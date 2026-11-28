@@ -1,9 +1,9 @@
 /**
  * Split keys, phase 2a (plan step 8j): the server side of passkeys in the
- * console. Passkeys and their keyslots; app keys and iOS shares the browser
- * makes, so the server never sees one; the iOS share API; server-made keys
- * refused with split keys on; and the ElevenLabs agent check, which the
- * console now feeds with the key it unlocked.
+ * console. Passkeys and their keyslots, added and removed only with proof
+ * that the browser holds the account's root; app keys and iOS shares the
+ * browser makes, so the server never sees one; the iOS share API; and
+ * server-made keys refused with split keys on.
  *
  * Each test acts in an account of its own, made with split keys off or on, so
  * both modes run here side by side. The browser's part is played by
@@ -19,7 +19,7 @@ import { forgetOpenedKeys } from "../vault/src/keys.js";
 import { open } from "../vault/src/seal.js";
 import { clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedHuman, seedManagementKey } from "./helpers.ts";
 import { TEST_VAULT_ENV } from "./local-vault.ts";
-import { newAppKey, newPasskey, newShare, openProviderKey, unlockWithPasskey } from "./split-keys-browser.ts";
+import { answerChallenge, newAppKey, newPasskey, newShare, unlockWithPasskey } from "./split-keys-browser.ts";
 import { enableSplitKeys, rootOf } from "./split-keys.ts";
 
 beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
@@ -91,7 +91,8 @@ const attestConfig = {
   routing: { providers: {} },
 };
 
-async function createApp(caller: Caller, config: unknown, extra: Record<string, unknown> = {}) {
+/** Creates an app as the console does: with no first key where split keys are on (ignored where they are off). */
+async function createApp(caller: Caller, config: unknown, extra: Record<string, unknown> = { without_first_key: true }) {
   return send(caller, "POST", "/v2/admin/apps", { name: "Split app", config, ...extra });
 }
 
@@ -121,10 +122,35 @@ function hosted(maxActiveKeysPerApp: number): Env {
   } as unknown as Env;
 }
 
+/** A fake proof, for calls refused before the proof is read. */
+const NO_PROOF = { challenge_id: "chl_aaaaaaaaaaaaaaaaaaaa", answer: "A".repeat(43) };
+
+/** A root challenge for `purpose`, as the console asks for one. */
+async function challenge(caller: Caller, purpose: "add_passkey" | "remove_passkey") {
+  const made = await send(caller, "POST", "/v2/admin/split-keys/challenges", { purpose });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  return made.body as { id: string; purpose: string; sealed_challenge: string; expires_at: string };
+}
+
+/** Proof that this browser holds the account's root, for `purpose`. */
+async function rootProof(caller: Caller, accountId: string, purpose: "add_passkey" | "remove_passkey") {
+  return answerChallenge(rootOf(accountId), accountId, await challenge(caller, purpose));
+}
+
+/** Adds a passkey with a fresh root proof, as the console does. */
+async function addPasskey(caller: Caller, accountId: string, body: Record<string, unknown>) {
+  return send(caller, "POST", "/v2/admin/split-keys/passkeys", { ...body, root_proof: await rootProof(caller, accountId, "add_passkey") });
+}
+
+/** Removes a passkey with a fresh root proof, as the console does. */
+async function removePasskey(caller: Caller, accountId: string, passkeyId: string) {
+  return send(caller, "POST", `/v2/admin/split-keys/passkeys/${passkeyId}/remove`, { root_proof: await rootProof(caller, accountId, "remove_passkey") });
+}
+
 const rowCount = async (sql: string, ...binds: unknown[]) => (await env.DB.prepare(sql).bind(...binds).first<{ n: number }>())?.n ?? 0;
 
 describe("split keys off: everything works as before, and nothing that needs a root does", () => {
-  it("reports split keys off, and refuses a passkey, a browser-made key or share, and a sealed provider key", async () => {
+  it("reports split keys off, and refuses a challenge, a passkey, and a browser-made key or share", async () => {
     const { accountId, caller } = await person(false);
     const state = await send(caller, "GET", "/v2/admin/split-keys");
     expect(state).toMatchObject({ status: 200, body: { account_id: accountId, mode: "off", root_public_key: null, passkeys: [] } });
@@ -134,7 +160,11 @@ describe("split keys off: everything works as before, and nothing that needs a r
     // Any 32 bytes stand in for a root: nothing is sealed to it, since every call is refused.
     const fakeRoot = crypto.getRandomValues(new Uint8Array(32));
     const passkey = await newPasskey(fakeRoot, accountId);
-    expect(await send(caller, "POST", "/v2/admin/split-keys/passkeys", passkey.body)).toMatchObject({ status: 409, body: { error: { code: "split_keys_off" } } });
+    expect(await send(caller, "POST", "/v2/admin/split-keys/passkeys", { ...passkey.body, root_proof: NO_PROOF })).toMatchObject({
+      status: 409,
+      body: { error: { code: "split_keys_off" } },
+    });
+    expect(await send(caller, "POST", "/v2/admin/split-keys/challenges", { purpose: "add_passkey" })).toMatchObject({ status: 409, body: { error: { code: "split_keys_off" } } });
 
     const app = await createApp(caller, apiKeyConfig());
     expect(app.status).toBe(201);
@@ -152,10 +182,8 @@ describe("split keys off: everything works as before, and nothing that needs a r
     });
     expect(await send(caller, "GET", `/v2/admin/apps/${attest.body.app.id}/key-shares`)).toMatchObject({ status: 200, body: { shares: [] } });
 
-    const connection = await openaiConnection(caller);
-    expect(await send(caller, "GET", `/v2/admin/providers/${connection.id}/sealed-key`)).toMatchObject({ status: 409, body: { error: { code: "split_keys_off" } } });
-
     expect(await rowCount("SELECT COUNT(*) AS n FROM account_passkey WHERE account_id = ?", accountId)).toBe(0);
+    expect(await rowCount("SELECT COUNT(*) AS n FROM split_key_challenge WHERE account_id = ?", accountId)).toBe(0);
     expect(await rowCount("SELECT COUNT(*) AS n FROM key_slot WHERE account_id = ?", accountId)).toBe(0);
     expect(await rowCount("SELECT COUNT(*) AS n FROM app_key_share WHERE app_id = ?", attest.body.app.id)).toBe(0);
   });
@@ -163,6 +191,8 @@ describe("split keys off: everything works as before, and nothing that needs a r
   it("makes app keys on the server, shown once, as before", async () => {
     const { caller } = await person(false);
     const connection = await openaiConnection(caller);
+    // As an older client sends it, and with the console's flag, which is ignored with split keys off.
+    expect((await createApp(caller, apiKeyConfig(connection.slug), {})).body.api_key).toMatchObject({ key: expect.stringMatching(/^agw_/u) });
     const app = await createApp(caller, apiKeyConfig(connection.slug));
     expect(app.body.api_key).toMatchObject({ key: expect.stringMatching(/^agw_/u) });
     const second = await send(caller, "POST", `/v2/admin/apps/${app.body.app.id}/keys`, { name: "Second" });
@@ -179,7 +209,7 @@ describe("split keys on", () => {
       const { accountId, caller } = await person(true);
       const root = rootOf(accountId);
       const passkey = await newPasskey(root, accountId, "My laptop");
-      const added = await send(caller, "POST", "/v2/admin/split-keys/passkeys", passkey.body);
+      const added = await addPasskey(caller, accountId, passkey.body);
       expect(added).toMatchObject({
         status: 201,
         body: { passkey: { id: passkey.body.id, name: "My laptop", credential_id: passkey.body.credential_id, last_used_at: null } },
@@ -209,13 +239,14 @@ describe("split keys on", () => {
       const { accountId, userId, caller } = await person(true);
       const other = await person(true);
       const passkey = await newPasskey(rootOf(accountId), accountId);
-      expect((await send(caller, "POST", "/v2/admin/split-keys/passkeys", passkey.body)).status).toBe(201);
+      expect((await addPasskey(caller, accountId, passkey.body)).status).toBe(201);
       const management = await managementKeyFor(accountId, userId);
       const another = await newPasskey(rootOf(accountId), accountId);
       for (const [method, path, body] of [
-        ["POST", "/v2/admin/split-keys/passkeys", another.body],
+        ["POST", "/v2/admin/split-keys/challenges", { purpose: "add_passkey" }],
+        ["POST", "/v2/admin/split-keys/passkeys", { ...another.body, root_proof: NO_PROOF }],
         ["POST", `/v2/admin/split-keys/passkeys/${passkey.body.id}/unlock`, undefined],
-        ["POST", `/v2/admin/split-keys/passkeys/${passkey.body.id}/remove`, undefined],
+        ["POST", `/v2/admin/split-keys/passkeys/${passkey.body.id}/remove`, { root_proof: NO_PROOF }],
       ] as const) {
         expect(await send(management, method, path, body)).toMatchObject({ status: 403, body: { error: { code: "session_required" } } });
       }
@@ -223,19 +254,19 @@ describe("split keys on", () => {
       expect((await send(management, "GET", "/v2/admin/split-keys")).body.passkeys).toHaveLength(1);
       // Another account's person finds no such passkey.
       expect((await send(other.caller, "POST", `/v2/admin/split-keys/passkeys/${passkey.body.id}/unlock`)).status).toBe(404);
-      expect((await send(other.caller, "POST", `/v2/admin/split-keys/passkeys/${passkey.body.id}/remove`)).status).toBe(404);
+      expect((await removePasskey(other.caller, other.accountId, passkey.body.id)).status).toBe(404);
     });
 
     it("refuses a keyslot that is not a sealed root, and a credential id taken already", async () => {
       const { accountId, caller } = await person(true);
       const passkey = await newPasskey(rootOf(accountId), accountId);
-      expect(await send(caller, "POST", "/v2/admin/split-keys/passkeys", { ...passkey.body, sealed_root: `${passkey.body.sealed_root}A` })).toMatchObject({
+      expect(await addPasskey(caller, accountId, { ...passkey.body, sealed_root: `${passkey.body.sealed_root}A` })).toMatchObject({
         status: 400,
         body: { error: { code: "invalid_request", message: expect.stringContaining("sealed_root") } },
       });
-      expect((await send(caller, "POST", "/v2/admin/split-keys/passkeys", passkey.body)).status).toBe(201);
+      expect((await addPasskey(caller, accountId, passkey.body)).status).toBe(201);
       const again = await newPasskey(rootOf(accountId), accountId);
-      expect(await send(caller, "POST", "/v2/admin/split-keys/passkeys", { ...again.body, credential_id: passkey.body.credential_id })).toMatchObject({
+      expect(await addPasskey(caller, accountId, { ...again.body, credential_id: passkey.body.credential_id })).toMatchObject({
         status: 409,
         body: { error: { code: "conflict" } },
       });
@@ -247,12 +278,59 @@ describe("split keys on", () => {
       const { accountId, caller } = await person(true);
       const first = await newPasskey(rootOf(accountId), accountId);
       const second = await newPasskey(rootOf(accountId), accountId);
-      for (const passkey of [first, second]) expect((await send(caller, "POST", "/v2/admin/split-keys/passkeys", passkey.body)).status).toBe(201);
-      expect(await send(caller, "POST", `/v2/admin/split-keys/passkeys/${first.body.id}/remove`)).toMatchObject({ status: 200, body: { removed: true } });
+      for (const passkey of [first, second]) expect((await addPasskey(caller, accountId, passkey.body)).status).toBe(201);
+      expect(await removePasskey(caller, accountId, first.body.id)).toMatchObject({ status: 200, body: { removed: true } });
       expect(await rowCount("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id = ?", first.body.id)).toBe(0);
-      expect(await send(caller, "POST", `/v2/admin/split-keys/passkeys/${second.body.id}/remove`)).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+      expect(await removePasskey(caller, accountId, second.body.id)).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
       expect(await rowCount("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id = ?", second.body.id)).toBe(1);
-      expect((await send(caller, "POST", `/v2/admin/split-keys/passkeys/${first.body.id}/remove`)).status).toBe(404);
+      expect((await removePasskey(caller, accountId, first.body.id)).status).toBe(404);
+    });
+    it("adds or removes a passkey only with proof that the browser holds the root: a wrong, used, expired, other purpose's or other account's answer is refused", async () => {
+      const { accountId, caller } = await person(true);
+      const other = await person(true);
+      const kept = await newPasskey(rootOf(accountId), accountId);
+      expect((await addPasskey(caller, accountId, kept.body)).status).toBe(201);
+      const planted = await newPasskey(crypto.getRandomValues(new Uint8Array(32)), accountId);
+      const refused = { status: 403, body: { error: { code: "forbidden", message: expect.stringContaining("root") } } };
+      const tryAdd = (root_proof: unknown) => send(caller, "POST", "/v2/admin/split-keys/passkeys", { ...planted.body, root_proof });
+
+      // A wrong answer: what a stolen sign-in without the root can send. The challenge is used up too.
+      const wrong = await challenge(caller, "add_passkey");
+      expect(await tryAdd({ challenge_id: wrong.id, answer: "B".repeat(43) })).toMatchObject(refused);
+      expect(await tryAdd(await answerChallenge(rootOf(accountId), accountId, wrong))).toMatchObject(refused);
+      // Opened with another root, it does not open at all.
+      await expect(answerChallenge(rootOf(other.accountId), accountId, await challenge(caller, "add_passkey"))).rejects.toThrow();
+
+      // A right answer is used once.
+      const once = await rootProof(caller, accountId, "add_passkey");
+      const extra = await newPasskey(rootOf(accountId), accountId);
+      expect((await send(caller, "POST", "/v2/admin/split-keys/passkeys", { ...extra.body, root_proof: once })).status).toBe(201);
+      expect(await tryAdd(once)).toMatchObject(refused);
+
+      // Expired.
+      const late = await challenge(caller, "add_passkey");
+      await env.DB.prepare("UPDATE split_key_challenge SET expires_at = ? WHERE id = ?").bind(Date.now() - 1, late.id).run();
+      expect(await tryAdd(await answerChallenge(rootOf(accountId), accountId, late))).toMatchObject(refused);
+
+      // Made for removing, used for adding; and the other way round.
+      expect(await tryAdd(await rootProof(caller, accountId, "remove_passkey"))).toMatchObject(refused);
+      expect(
+        await send(caller, "POST", `/v2/admin/split-keys/passkeys/${extra.body.id}/remove`, { root_proof: await rootProof(caller, accountId, "add_passkey") }),
+      ).toMatchObject(refused);
+
+      // Another account's challenge, answered with that account's root.
+      expect(await tryAdd(await rootProof(other.caller, other.accountId, "add_passkey"))).toMatchObject(refused);
+
+      // Nothing was planted, and nothing was removed.
+      expect(await rowCount("SELECT COUNT(*) AS n FROM account_passkey WHERE id = ?", planted.body.id)).toBe(0);
+      expect(await rowCount("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id = ?", planted.body.id)).toBe(0);
+      expect(await rowCount("SELECT COUNT(*) AS n FROM account_passkey WHERE account_id = ?", accountId)).toBe(2);
+      // Only the answer's hash is stored.
+      const pending = await challenge(caller, "add_passkey");
+      const proof = await answerChallenge(rootOf(accountId), accountId, pending);
+      const stored = await env.DB.prepare("SELECT answer_hash FROM split_key_challenge WHERE id = ?").bind(pending.id).first<{ answer_hash: string }>();
+      expect(stored?.answer_hash).toMatch(/^[0-9a-f]{64}$/u);
+      expect(stored?.answer_hash).not.toContain(proof.answer);
     });
   });
 
@@ -317,7 +395,7 @@ describe("split keys on", () => {
       expect(await rowCount("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id = ?", next.body.id)).toBe(0);
     });
 
-    it("refuses every key the server would make: a new key, a reserved one, and an app's first key", async () => {
+    it("refuses every key the server would make: a new key, a reserved one, and an app's first key unless the console asks for none", async () => {
       const { caller } = await person(true);
       const appId = (await createApp(caller, apiKeyConfig())).body.app.id as string;
       expect(await send(caller, "POST", `/v2/admin/apps/${appId}/keys`, { name: "Server key" })).toMatchObject({
@@ -328,13 +406,20 @@ describe("split keys on", () => {
         status: 409,
         body: { error: { code: "split_keys_unsupported" } },
       });
-      // An app made through a handoff gets no first key either, and so nothing to reveal.
-      const reserved = await send(caller, "POST", "/v2/admin/reserved/apps", { name: "Handed", config: apiKeyConfig() });
-      expect(reserved.status, JSON.stringify(reserved.body)).toBe(200);
-      const made = await send(caller, "POST", "/v2/admin/reserved/apps", { name: "Handed", config: apiKeyConfig(), handle: reserved.body.handle });
-      expect(made).toMatchObject({ status: 200, body: { state: "created", api_key: null } });
-      expect(made.body).not.toHaveProperty("reveal_url");
-      expect(await rowCount("SELECT COUNT(*) AS n FROM app_key WHERE app_id IN (?, ?)", appId, made.body.app.id)).toBe(0);
+      // An app-key app, as an older client creates one, or through a handoff: refused, and nothing is made.
+      const apps = await rowCount("SELECT COUNT(*) AS n FROM app WHERE account_id = (SELECT account_id FROM app WHERE id = ?)", appId);
+      expect(await createApp(caller, apiKeyConfig(), {})).toMatchObject({
+        status: 409,
+        body: { error: { code: "split_keys_unsupported", message: expect.stringContaining("console") } },
+      });
+      expect(await send(caller, "POST", "/v2/admin/reserved/apps", { name: "Handed", config: apiKeyConfig() })).toMatchObject({
+        status: 409,
+        body: { error: { code: "split_keys_unsupported" } },
+      });
+      expect(await rowCount("SELECT COUNT(*) AS n FROM app WHERE account_id = (SELECT account_id FROM app WHERE id = ?)", appId)).toBe(apps);
+      // The console's create makes the app with no key; an App Attest app needs no flag.
+      expect(await rowCount("SELECT COUNT(*) AS n FROM app_key WHERE app_id = ?", appId)).toBe(0);
+      expect((await createApp(caller, attestConfig, {})).status).toBe(201);
     });
   });
 
@@ -395,69 +480,19 @@ describe("split keys on", () => {
   });
 
   describe("ElevenLabs agents (#275)", () => {
-    const agentConfig = (slug: string) => ({
-      authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["elevenlabs.agent"], models: [AGENT] } } },
-    });
-    const agentSettings = { agent_id: AGENT, platform_settings: { auth: { enable_auth: true }, overrides: { conversation_config_override: { conversation: { max_duration_seconds: false } } } } };
-
-    async function elevenLabs(caller: Caller) {
+    it("can't be newly listed with split keys on: the save says plainly that agent checks don't work yet, and reads nothing", async () => {
+      const { caller } = await person(true);
       const slug = `elevenlabs-${crypto.randomUUID().slice(0, 6)}`;
-      const created = await send(caller, "POST", "/v2/admin/providers", { type: "elevenlabs", name: "ElevenLabs", slug, secret: EL_SECRET });
-      expect(created.status, JSON.stringify(created.body)).toBe(201);
-      return { slug, id: created.body.provider.id as string };
-    }
-
-    it("are checked with the key the console unlocked and sent, used only for that read", async () => {
-      const { accountId, userId, caller } = await person(true);
-      const connection = await elevenLabs(caller);
-      fetchSpy.mockImplementation(async () => Response.json(agentSettings));
-
-      // Without the key, the save says what to do; nothing is asked of ElevenLabs.
-      expect(await createApp(caller, agentConfig(connection.slug))).toMatchObject({ status: 409, body: { error: { code: "split_keys_unsupported" } } });
+      expect((await send(caller, "POST", "/v2/admin/providers", { type: "elevenlabs", name: "ElevenLabs", slug, secret: EL_SECRET })).status).toBe(201);
+      const config = {
+        authentication: { type: "api_key", end_user: { source: "none" } },
+        routing: { providers: { [slug]: { operations: ["elevenlabs.agent"], models: [AGENT] } } },
+      };
+      const saved = await createApp(caller, config);
+      expect(saved).toMatchObject({ status: 409, body: { error: { code: "split_keys_unsupported", message: expect.stringContaining("don't work with split keys on yet") } } });
+      // A key in the body is no way around it: the field does not exist.
+      expect((await createApp(caller, config, { without_first_key: true, agent_keys: { [slug]: EL_SECRET } })).status).toBe(400);
       expect(fetchSpy).not.toHaveBeenCalled();
-
-      // The console unlocks the key: still sealed to the root, opened in the browser.
-      expect(await send(await managementKeyFor(accountId, userId), "GET", `/v2/admin/providers/${connection.id}/sealed-key`)).toMatchObject({
-        status: 403,
-        body: { error: { code: "session_required" } },
-      });
-      const sealed = await send(caller, "GET", `/v2/admin/providers/${connection.id}/sealed-key`);
-      expect(sealed).toMatchObject({ status: 200, body: { connection_id: connection.id, sealed_key: expect.stringMatching(/^agwsplit1\./u) } });
-      const key = await openProviderKey(rootOf(accountId), sealed.body.sealed_key, sealed.body.additional_data);
-      expect(key).toBe(EL_SECRET);
-
-      const saved = await createApp(caller, agentConfig(connection.slug), { agent_keys: { [connection.slug]: key } });
-      expect(saved.status, JSON.stringify(saved.body)).toBe(201);
-      const asked = new Request(fetchSpy.mock.calls[0]![0] as RequestInfo, fetchSpy.mock.calls[0]![1]);
-      expect(asked.url).toBe(`https://api.elevenlabs.io/v1/convai/agents/${AGENT}`);
-      expect(asked.headers.get("xi-api-key")).toBe(EL_SECRET);
-      // Never stored, not even sealed.
-      const stored = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(saved.body.app.id).first<{ config_json: string }>();
-      expect(stored?.config_json).not.toContain(EL_SECRET);
-      expect(stored?.config_json).not.toContain("agent_keys");
-
-      // An update that newly lists it is checked the same way.
-      const plain = await createApp(caller, { ...agentConfig(connection.slug), routing: { providers: {} } });
-      const update = { name: "Split app", config: agentConfig(connection.slug), revision: plain.body.app.revision };
-      expect((await send(caller, "PUT", `/v2/admin/apps/${plain.body.app.id}`, update)).status).toBe(409);
-      expect((await send(caller, "PUT", `/v2/admin/apps/${plain.body.app.id}`, { ...update, agent_keys: { [connection.slug]: key } })).status).toBe(200);
-    });
-
-    it("never hands over a key saved before split keys were on: the KEK alone opens it, and it stays in the vault", async () => {
-      const { accountId, caller } = await person(false);
-      const connection = await elevenLabs(caller);
-      await enableSplitKeys(accountId);
-      expect(await send(caller, "GET", `/v2/admin/providers/${connection.id}/sealed-key`)).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
-    });
-
-    it("with split keys off, ignore any key a save sends and read the stored one, as before", async () => {
-      const { caller } = await person(false);
-      const connection = await elevenLabs(caller);
-      fetchSpy.mockImplementation(async () => Response.json(agentSettings));
-      const saved = await createApp(caller, agentConfig(connection.slug), { agent_keys: { [connection.slug]: "el-some-other-key-0123456789" } });
-      expect(saved.status, JSON.stringify(saved.body)).toBe(201);
-      expect(new Request(fetchSpy.mock.calls[0]![0] as RequestInfo, fetchSpy.mock.calls[0]![1]).headers.get("xi-api-key")).toBe(EL_SECRET);
     });
   });
 });

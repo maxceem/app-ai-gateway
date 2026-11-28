@@ -21,6 +21,15 @@ import { TEST_VAULT_ENV } from "./local-vault.ts";
 /** Whether this run is the split-key one: the test account has split keys on. */
 export const splitKeysOn = (env as unknown as { TEST_SPLIT_KEYS?: string }).TEST_SPLIT_KEYS === "1";
 
+/**
+ * An app create's body as the console sends it in the split-key run, asking
+ * for no first key, which the server never makes with split keys on (phase
+ * 2). The run with split keys off sends the body as it is.
+ */
+export function asConsoleCreate<T>(body: T): T {
+  return splitKeysOn && typeof body === "object" && body !== null ? { ...body, without_first_key: true } : body;
+}
+
 const roots = new Map<string, { readonly privateKey: Uint8Array; readonly publicKey: string }>();
 
 /** Turns split keys on for an account: a new root, and its public key in D1. Returns the public key. */

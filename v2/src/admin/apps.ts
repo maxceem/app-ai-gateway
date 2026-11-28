@@ -732,7 +732,7 @@ export async function createApp(c: AdminContext): Promise<Response> {
   const body = await parseBody(c, AppCreateRequestSchema);
   const config = await checkAppConfig(c.env.DB, actor.accountId, body.config);
   await checkConversations(c.env, actor.accountId, config, null);
-  await checkAgents(c.env, actor.accountId, config, null, body.agent_keys);
+  await checkAgents(c.env, actor.accountId, config, null);
   const cap = await planCap(c.env, c.env.DB, actor.accountId, "app");
   // The first key is not counted against the key ceiling, as v1, except when
   // the plan allows no keys at all: such a plan allows only App Attest apps.
@@ -741,8 +741,13 @@ export async function createApp(c: AdminContext): Promise<Response> {
       data: { limit: 0, used: 0 },
     });
   }
-  // With split keys on, the server makes no key (plan step 8j): the console makes the first one.
-  const firstKey = config.authentication.type === "api_key" && (await splitKeyMode(c.env, actor.accountId)) !== "on";
+  // With split keys on, the server makes no key (plan step 8j). Only a create that asks for no first key
+  // (the console, which makes keys in the browser) goes on; an older client is told to use the console.
+  let firstKey = config.authentication.type === "api_key";
+  if (firstKey && (await splitKeyMode(c.env, actor.accountId)) === "on") {
+    if (body.without_first_key !== true) throw serverKeyRefused();
+    firstKey = false;
+  }
   const now = Date.now();
   const id = await freshAppId(c.env.DB, body.name);
   const insert = c.env.DB.prepare(
@@ -799,7 +804,7 @@ async function saveApp(
   c: AdminContext,
   current: AppRow,
   revision: number | undefined,
-  body: { name: string; config: unknown; status?: "active" | "disabled" | undefined; agent_keys?: Record<string, string> | undefined },
+  body: { name: string; config: unknown; status?: "active" | "disabled" | undefined },
 ): Promise<Response> {
   const actor = c.get("actor");
   if (revision === undefined) {
@@ -808,7 +813,7 @@ async function saveApp(
   const against = judgedAgainst(current, body.status);
   const config = await checkAppConfig(c.env.DB, actor.accountId, body.config, against.stored, against.priced);
   await checkConversations(c.env, actor.accountId, config, storedConfig(current));
-  await checkAgents(c.env, actor.accountId, config, storedConfig(current), body.agent_keys);
+  await checkAgents(c.env, actor.accountId, config, storedConfig(current));
   const result = await c.env.DB.prepare(
     `UPDATE app SET name = ?, config_json = ?, status = COALESCE(?, status), revision = revision + 1, updated_at = ?
      WHERE id = ? AND account_id = ? AND revision = ?`,

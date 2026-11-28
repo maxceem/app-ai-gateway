@@ -63,6 +63,32 @@ export const SplitKeysResponseSchema = z
   })
   .meta({ id: "SplitKeysResponse" });
 
+export const RootChallengeRequestSchema = z
+  .object({ purpose: z.enum(["add_passkey", "remove_passkey"]).meta({ description: "What the answer will let this browser do." }) })
+  .strict()
+  .meta({ id: "RootChallengeRequest" });
+
+export const RootChallengeResponseSchema = z
+  .object({
+    id: z.string(),
+    purpose: z.enum(["add_passkey", "remove_passkey"]),
+    sealed_challenge: z.string().meta({
+      description:
+        "A random answer sealed to the account's root public key with HPKE (info `agw split key v1 root challenge`), as `agwsplit1.<enc>.<ciphertext>`. Its additional data is the JSON object, keys sorted, of `accountId`, `challengeId`, `purpose` and `service` (`app-ai-gateway`). Only a browser that holds the root opens it.",
+    }),
+    expires_at: z.string(),
+  })
+  .meta({ id: "RootChallengeResponse" });
+
+/** The answer to a root challenge: proof that the browser holds the account's root. */
+export const RootProofSchema = z
+  .object({
+    challenge_id: z.string().regex(/^chl_[0-9a-z]{20}$/u, { error: "must be a challenge id" }),
+    answer: z.string().regex(/^[A-Za-z0-9_-]{43}$/u, { error: "must be the challenge's answer" }),
+  })
+  .strict()
+  .meta({ description: "The challenge's id and its answer, as the browser opened it with the root. Each challenge is used once." });
+
 export const PasskeyCreateRequestSchema = z
   .object({
     id: z.string().regex(PASSKEY_ID, { error: "must be psk_ and 20 lower-case letters or digits" }),
@@ -72,9 +98,12 @@ export const PasskeyCreateRequestSchema = z
       .regex(/^[A-Za-z0-9_-]{16,1366}$/u, { error: "must be the WebAuthn credential id in base64url" }),
     public_key: PublicKeySchema,
     sealed_root: SealedRootSchema,
+    root_proof: RootProofSchema,
   })
   .strict()
   .meta({ id: "PasskeyCreateRequest" });
+
+export const PasskeyRemoveRequestSchema = z.object({ root_proof: RootProofSchema }).strict().meta({ id: "PasskeyRemoveRequest" });
 
 export const PasskeyResponseSchema = z.object({ passkey: PasskeySchema }).meta({ id: "PasskeyResponse" });
 
@@ -132,15 +161,3 @@ export const KeyShareCreateRequestSchema = z
 export const KeyShareRevokeResponseSchema = z
   .object({ app_id: z.string(), share: KeyShareSchema })
   .meta({ id: "KeyShareRevokeResponse" });
-
-export const ProviderSealedKeyResponseSchema = z
-  .object({
-    connection_id: z.string(),
-    sealed_key: z.string().meta({
-      description:
-        "The connection's provider key, still sealed to the account's root with HPKE (info `agw split key v1 secret`), as `agwsplit1.<enc>.<ciphertext>`.",
-    }),
-    additional_data: z.string().meta({ description: "The additional data it is sealed under, exactly as its UTF-8 bytes are used." }),
-  })
-  .meta({ id: "ProviderSealedKeyResponse" });
-

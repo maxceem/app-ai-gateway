@@ -20,7 +20,7 @@ import type { Caller } from "../src/proxy/serve.ts";
 import type { SealedCredentials } from "../src/providers/connections.ts";
 import { providerTtfbTimeoutMs, sendAttempts, type ClientSide, type ProxyContext } from "../src/proxy/serve.ts";
 import { STANDARD_MODE } from "../src/usage/service-modes.ts";
-import { sealForTest, testShare } from "./split-keys.ts";
+import { sealForTest, testShare, asConsoleCreate } from "./split-keys.ts";
 import {
   ACCOUNT_ID,
   clearCaches,
@@ -946,10 +946,12 @@ describe("saving rewrites and presets", () => {
       new Request(`${ORIGIN}/v2/admin/apps`, {
         method: "POST",
         headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          name: "Empty",
-          config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { model_rewrites: {} }, presets: {} },
-        }),
+        body: JSON.stringify(
+          asConsoleCreate({
+            name: "Empty",
+            config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { model_rewrites: {} }, presets: {} },
+          }),
+        ),
       }),
       env,
       ctx,

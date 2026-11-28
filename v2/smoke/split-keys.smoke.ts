@@ -3,9 +3,9 @@
  * account has them off, as every account does until it turns them on:
  *
  * - the account's state says they are off, with the salt its passkeys use;
- * - a key, an iOS share or a passkey the browser makes, and a provider key
- *   still sealed to the root, are only for a person signed in to the console,
- *   never for a management key;
+ * - a key, an iOS share or a passkey the browser makes, and the root
+ *   challenge that adding or removing a passkey needs, are only for a person
+ *   signed in to the console, never for a management key;
  * - an App Attest app lists its iOS shares (none), and an app-key app has none.
  *
  *   V2_BASE_URL=https://gateway.example.com \
@@ -38,6 +38,7 @@ async function createApp(name: string, config: unknown): Promise<string> {
 /** Shaped as the browser sends it; nothing here is a real key, share or root. */
 const PUBLIC_KEY = "A".repeat(43);
 const SEALED_ROOT = `agwsplit1.${"A".repeat(43)}.${"A".repeat(64)}`;
+const ROOT_PROOF = { challenge_id: "chl_aaaaaaaaaaaaaaaaaaaa", answer: "A".repeat(43) };
 
 test("split keys are off for the account, and what the browser makes is only for a person in the console", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const state = await admin("GET", "/v2/admin/split-keys");
@@ -56,9 +57,14 @@ test("split keys are off for the account, and what the browser makes is only for
   const sessionOnly = [
     ["POST", `/v2/admin/apps/${keyApp}/keys/sealed`, { id: "key_aaaaaaaaaaaaaaaaaaaa", name: "Smoke", key_hash: "0".repeat(64), key_prefix: "agw_AAAAAAAA", public_key: PUBLIC_KEY, sealed_root: SEALED_ROOT }],
     ["POST", `/v2/admin/apps/${attestApp}/key-shares`, { id: "shr_aaaaaaaaaaaaaaaaaaaa", name: "Smoke", public_key: PUBLIC_KEY, sealed_root: SEALED_ROOT }],
-    ["POST", "/v2/admin/split-keys/passkeys", { id: "psk_aaaaaaaaaaaaaaaaaaaa", name: "Smoke", credential_id: "A".repeat(27), public_key: PUBLIC_KEY, sealed_root: SEALED_ROOT }],
+    ["POST", "/v2/admin/split-keys/challenges", { purpose: "add_passkey" }],
+    [
+      "POST",
+      "/v2/admin/split-keys/passkeys",
+      { id: "psk_aaaaaaaaaaaaaaaaaaaa", name: "Smoke", credential_id: "A".repeat(27), public_key: PUBLIC_KEY, sealed_root: SEALED_ROOT, root_proof: ROOT_PROOF },
+    ],
     ["POST", "/v2/admin/split-keys/passkeys/psk_aaaaaaaaaaaaaaaaaaaa/unlock", undefined],
-    ["GET", "/v2/admin/providers/smoke-none/sealed-key", undefined],
+    ["POST", "/v2/admin/split-keys/passkeys/psk_aaaaaaaaaaaaaaaaaaaa/remove", { root_proof: ROOT_PROOF }],
   ] as const;
   for (const [method, path, body] of sessionOnly) {
     const refused = await admin(method, path, body);

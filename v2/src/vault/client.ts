@@ -81,6 +81,9 @@ export interface VaultCall {
   readonly credentials: SealedCallCredentials;
 }
 
+/** What a root challenge proves the caller may do (split keys, phase 2). */
+export type RootChallengePurpose = "add_passkey" | "remove_passkey";
+
 /** The kinds the gateway asks the vault to seal: a new provider key or Cloudflare token. */
 export type SealableKind = Extract<SecretKind, "providerKey" | "cloudflareGatewayToken">;
 
@@ -113,11 +116,10 @@ export interface VaultClient {
   /** A passkey's keyslot without the KEK layer, for the browser to open with the passkey. Refused for any other kind. */
   openPasskeySlot(identity: SecretIdentity<"keySlot">, blob: string): Promise<string>;
   /**
-   * A split-key account's provider key without the KEK layer, still sealed to
-   * the account's root, with the additional data it is sealed under: for the
-   * browser to open after a passkey unlock. Refused for a key the KEK alone opens.
+   * A challenge sealed to the account's root (split keys, phase 2), and the
+   * SHA-256 of its answer, in hex. Only a browser holding the root opens it.
    */
-  providerKeyForBrowser(identity: SecretIdentity<"providerKey">, blob: string): Promise<{ sealed: string; additionalData: string }>;
+  sealChallenge(accountId: string, challengeId: string, purpose: RootChallengePurpose, rootPublicKey: string): Promise<{ sealed: string; answerHash: string }>;
   /** Whether the vault's settings let it seal and open keys. */
   status(): Promise<"ok" | "misconfigured">;
 }
@@ -132,7 +134,7 @@ interface VaultBinding {
   credentialMatches(secret: string, publicKey: string): Promise<boolean>;
   sealKeySlot(identity: string[], inner: string): Promise<string>;
   openPasskeySlot(identity: string[], blob: string): Promise<string>;
-  providerKeyForBrowser(identity: string[], blob: string): Promise<{ sealed: string; additionalData: string }>;
+  sealChallenge(accountId: string, challengeId: string, purpose: string, rootPublicKey: string): Promise<{ sealed: string; answerHash: string }>;
   status(): Promise<"ok" | "misconfigured">;
 }
 
@@ -168,7 +170,7 @@ function bindingClient(binding: VaultBinding): VaultClient {
     credentialMatches: async (secret, publicKey) => await binding.credentialMatches(secret, publicKey),
     sealKeySlot: async (identity, inner) => await binding.sealKeySlot([...identity], inner),
     openPasskeySlot: async (identity, blob) => await binding.openPasskeySlot([...identity], blob),
-    providerKeyForBrowser: async (identity, blob) => await binding.providerKeyForBrowser([...identity], blob),
+    sealChallenge: async (accountId, challengeId, purpose, rootPublicKey) => await binding.sealChallenge(accountId, challengeId, purpose, rootPublicKey),
     status: async () => await binding.status(),
     call: async (input) => {
       const headers = new Headers(input.headers);

@@ -11,8 +11,8 @@
  * it, so a request reuses an opened key only when it brought the same
  * credential itself.
  */
-import { VaultBlobError, additionalData, open, sealAs, secretContext } from "./seal.js";
-import { checkKeySlotValue, isSplit, openRootWithCredential, openSecretWithRoot } from "./split.js";
+import { VAULT_SERVICE, VaultBlobError, additionalData, open, sealAs, secretContext } from "./seal.js";
+import { checkKeySlotValue, isSplit, openRootWithCredential, openSecretWithRoot, sealChallengeToRoot, toBase64Url } from "./split.js";
 
 /** @typedef {import("./seal.js").VaultEnv} VaultEnv */
 
@@ -180,19 +180,30 @@ export async function openPasskeySlot(env, identity, blob) {
   }
 }
 
+/** What a root challenge may be asked for. */
+const CHALLENGE_PURPOSES = new Set(["add_passkey", "remove_passkey"]);
+
 /**
- * A provider key of a split-key account without its KEK layer: still sealed
- * to the account's root, for the browser to open after a passkey unlocked
- * the root (split keys, phase 2). The console needs it to check an
- * ElevenLabs agent when an app lists one, as if the person typed the key
- * again. Refused for a key the KEK alone opens, which never leaves the vault.
- * @param {VaultEnv} env
- * @param {unknown} identity the key's
- * @param {unknown} blob
- * @returns {Promise<{ sealed: string, additionalData: string }>}
+ * A challenge's additional data: the account, the challenge and what it is for.
+ * @param {string} accountId @param {string} challengeId @param {string} purpose
  */
-export async function providerKeyForBrowser(env, identity, blob) {
-  const text = await open(env, "providerKey", identity, blob);
-  if (!isSplit(text)) throw new VaultBlobError("this key is not sealed to the account's root");
-  return { sealed: text, additionalData: new TextDecoder().decode(additionalData(secretContext("providerKey", identity))) };
+export function challengeData(accountId, challengeId, purpose) {
+  return additionalData({ accountId, challengeId, purpose, service: VAULT_SERVICE });
+}
+
+/**
+ * A new root challenge (split keys, phase 2): 32 random bytes sealed to the
+ * account's root public key, bound to the account, the challenge id and its
+ * purpose. The gateway gets the sealed value for the browser and the answer's
+ * SHA-256 to check it against, never the answer itself.
+ * @param {unknown} accountId @param {unknown} challengeId @param {unknown} purpose @param {unknown} rootPublicKey
+ * @returns {Promise<{ sealed: string, answerHash: string }>}
+ */
+export async function sealChallenge(accountId, challengeId, purpose, rootPublicKey) {
+  if (typeof accountId !== "string" || accountId === "" || typeof challengeId !== "string" || challengeId === "") throw new VaultBlobError("invalid challenge");
+  if (typeof purpose !== "string" || !CHALLENGE_PURPOSES.has(purpose)) throw new VaultBlobError("invalid challenge purpose");
+  if (typeof rootPublicKey !== "string") throw new VaultBlobError("invalid root public key");
+  const answer = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+  const sealed = await sealChallengeToRoot(rootPublicKey, challengeData(accountId, challengeId, purpose), answer);
+  return { sealed, answerHash: await sha256(answer) };
 }

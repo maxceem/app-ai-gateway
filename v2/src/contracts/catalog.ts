@@ -131,10 +131,12 @@ import {
   KeyShareRevokeResponseSchema,
   KeyShareSchema,
   PasskeyCreateRequestSchema,
+  PasskeyRemoveRequestSchema,
   PasskeyRemoveResponseSchema,
   PasskeyResponseSchema,
   PasskeyUnlockResponseSchema,
-  ProviderSealedKeyResponseSchema,
+  RootChallengeRequestSchema,
+  RootChallengeResponseSchema,
   SealedAppKeyCreateRequestSchema,
   SplitKeysResponseSchema,
 } from "./split-keys.ts";
@@ -234,13 +236,13 @@ export const CATALOG = {
     tags: ["Admin applications"],
     summary: "Create an app",
     description:
-      "Send `name`, `config` and an optional `status`. The gateway assigns the id: the name made URL-safe plus a random suffix. Every provider connection, operation and model the config names is checked, and a model with no price is refused with `pricing_not_configured`. An app-key app gets its first key, shown once as `api_key`; on an account with split keys on it gets none (`api_key` is null), and its keys are made in the console (`addSealedAppKey`).",
+      "Send `name`, `config` and an optional `status`. The gateway assigns the id: the name made URL-safe plus a random suffix. Every provider connection, operation and model the config names is checked, and a model with no price is refused with `pricing_not_configured`. An app-key app gets its first key, shown once as `api_key`. On an account with split keys on the server makes no key: such a create needs `without_first_key: true` (the app then has no key until the console adds one with `addSealedAppKey`), and is otherwise refused with `split_keys_unsupported`.",
     security: "management",
     request: AppCreateRequestSchema,
     status: 201,
     response: CreatedAppResponseSchema,
     responseDescription: "The app, and its first key for an app-key app.",
-    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS },
+    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, 409: `${PLAN_CAP_ERRORS[409]} ${SERVER_KEY_REFUSED}` },
   },
 
   getApp: {
@@ -452,19 +454,38 @@ export const CATALOG = {
     errors: ADMIN_ERRORS,
   },
 
+  createRootChallenge: {
+    method: "POST",
+    path: "/v2/admin/split-keys/challenges",
+    tags: ["Admin split keys"],
+    summary: "Get a challenge only the account's root opens",
+    description:
+      "Adding or removing a passkey needs proof that the browser holds the account's root, not only a console sign-in. The browser opens `sealed_challenge` with the root and sends its answer as `root_proof`. A challenge is for one purpose, is used once, right or wrong, and expires 5 minutes after it is made.",
+    security: "session",
+    request: RootChallengeRequestSchema,
+    status: 201,
+    response: RootChallengeResponseSchema,
+    responseDescription: "The challenge, sealed to the account's root.",
+    errors: { ...SPLIT_KEY_ERRORS, 409: "Split keys are off for this account (`split_keys_off`)." },
+  },
+
   addPasskey: {
     method: "POST",
     path: "/v2/admin/split-keys/passkeys",
     tags: ["Admin split keys"],
     summary: "Add a passkey that unlocks the account's keys",
     description:
-      "For an account with split keys on, from a browser that has unlocked the account's root. The browser registers a passkey with the PRF extension, evaluates it with the account's `prf_salt`, and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. It seals the root to that public key and sends the passkey's credential id, the public key and the keyslot. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change.",
+      "For an account with split keys on, from a browser that has unlocked the account's root. The browser registers a passkey with the PRF extension, evaluates it with the account's `prf_salt`, and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. It seals the root to that public key and sends the passkey's credential id, the public key, the keyslot, and the answer to a root challenge (`createRootChallenge`) as proof that it holds the root. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change.",
     security: "session",
     request: PasskeyCreateRequestSchema,
     status: 201,
     response: PasskeyResponseSchema,
     responseDescription: "The new passkey.",
-    errors: { ...SPLIT_KEY_ERRORS, 409: "Split keys are off for this account (`split_keys_off`), or the id or credential id is already taken (`conflict`)." },
+    errors: {
+      ...SPLIT_KEY_ERRORS,
+      403: `${SPLIT_KEY_ERRORS[403]} A wrong, used, expired or other account's root proof is refused (\`forbidden\`).`,
+      409: "Split keys are off for this account (`split_keys_off`), or the id or credential id is already taken (`conflict`).",
+    },
   },
 
   unlockPasskey: {
@@ -487,11 +508,18 @@ export const CATALOG = {
     params: PASSKEY_PARAM,
     tags: ["Admin split keys"],
     summary: "Remove a passkey",
-    description: "Its keyslot is deleted, so it no longer unlocks the account's keys. The last passkey of an account with split keys on can't be removed.",
+    description:
+      "Its keyslot is deleted, so it no longer unlocks the account's keys. Needs the answer to a root challenge (`createRootChallenge`) as `root_proof`. The last passkey of an account with split keys on can't be removed.",
     security: "session",
+    request: PasskeyRemoveRequestSchema,
     response: PasskeyRemoveResponseSchema,
     responseDescription: "The passkey was removed.",
-    errors: { ...SPLIT_KEY_ERRORS, 404: "No passkey of this account has this id.", 409: "It is the last passkey of an account with split keys on (`conflict`)." },
+    errors: {
+      ...SPLIT_KEY_ERRORS,
+      403: `${SPLIT_KEY_ERRORS[403]} A wrong, used, expired or other account's root proof is refused (\`forbidden\`).`,
+      404: "No passkey of this account has this id.",
+      409: "It is the last passkey of an account with split keys on (`conflict`).",
+    },
   },
 
   listAppUsers: {
@@ -822,24 +850,6 @@ export const CATALOG = {
     errors: ADMIN_ERRORS,
   },
 
-  getProviderSealedKey: {
-    method: "GET",
-    path: "/v2/admin/providers/{id}/sealed-key",
-    params: PROVIDER_PARAM,
-    tags: ["Admin providers"],
-    summary: "Get a provider key still sealed to the account's root",
-    description:
-      "For an account with split keys on, where a save can't open a provider key itself. The console opens the answer with the account's root after a passkey unlock, and sends the key in a save's `agent_keys`, so the save can read the ElevenLabs agents it newly lists. The key itself never leaves the vault here: only the sealed value does.",
-    security: "session",
-    response: ProviderSealedKeyResponseSchema,
-    responseDescription: "The connection's key, sealed to the account's root.",
-    errors: {
-      ...SPLIT_KEY_ERRORS,
-      404: "The provider connection does not exist in this account.",
-      409: "Split keys are off for this account (`split_keys_off`), or this connection has no key sealed to the account's root (`conflict`).",
-    },
-  },
-
   updateProvider: {
     method: "PUT",
     path: "/v2/admin/providers/{id}",
@@ -904,12 +914,12 @@ export const CATALOG = {
     tags: ["Admin applications"],
     summary: "Create an app once, in two calls",
     description:
-      "For an agent, which may retry but must create once, and must never see a key. Without `handle`, the document is checked as `createApp` checks it and the creation is reserved: nothing is created. With the same document and the answer's `handle`, the app is created, once; repeating that call answers the same app again, with `replayed: true`. An app-key app's first key is never in the answer: `reveal_url` names the console page where a person signed in as an owner or admin sees it once, within 15 minutes. On an account with split keys on, no first key is made: keys are made in the console.",
+      "For an agent, which may retry but must create once, and must never see a key. Without `handle`, the document is checked as `createApp` checks it and the creation is reserved: nothing is created. With the same document and the answer's `handle`, the app is created, once; repeating that call answers the same app again, with `replayed: true`. An app-key app's first key is never in the answer: `reveal_url` names the console page where a person signed in as an owner or admin sees it once, within 15 minutes. On an account with split keys on, an app-key app is refused with `split_keys_unsupported`: it is made in the console.",
     security: "management",
     request: ReservedAppRequestSchema,
     response: ReservedAppResponseSchema,
     responseDescription: "The reservation, or the app it created.",
-    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, ...RESERVATION_ERRORS },
+    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, ...RESERVATION_ERRORS, 409: `${RESERVATION_ERRORS[409]} ${SERVER_KEY_REFUSED}` },
   },
 
   createReservedAppKey: {

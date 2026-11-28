@@ -11,8 +11,7 @@
  * `GET v1/convai/agents/{id}`) with the values of real records (T16, T17a).
  *
  * Runs with split keys off and on (`vitest.config.ts`): with them on, `open` and the lookup open the key from
- * the session's own copies, and a save can't read an agent's settings (no app share) unless the console sends
- * the key it unlocked (`split-keys-console.test.ts`), so without it the save answers 409.
+ * the session's own copies, and a save can't read an agent's settings (no app share), so it answers 503.
  */
 import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
@@ -28,7 +27,7 @@ import { listPrice } from "../src/pricing/prices.ts";
 import { elevenlabs } from "../src/providers/elevenlabs.ts";
 import { lookupWorkId, PROVIDER_LOOKUP_WINDOW_MS } from "../src/ledger/sessions.ts";
 import { runSweep } from "../src/ledger/sweep.ts";
-import { sealForTest, splitKeysOn } from "./split-keys.ts";
+import { asConsoleCreate, sealForTest, splitKeysOn } from "./split-keys.ts";
 import { providerUserId } from "../src/relay/start-session.ts";
 import {
   ACCOUNT_ID,
@@ -193,7 +192,11 @@ async function admin(path: string, method: string, body: unknown) {
   const key = await seedManagementKey();
   const ctx = createExecutionContext();
   const response = await worker.fetch(
-    new Request(`${ORIGIN}${path}`, { method, headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(body) }),
+    new Request(`${ORIGIN}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify(method === "POST" && path === "/v2/admin/apps" ? asConsoleCreate(body) : body),
+    }),
     env,
     ctx,
   );

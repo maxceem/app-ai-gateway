@@ -684,6 +684,8 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
     await checkConversations(c.env, actor.accountId, payload.config, null);
     // As `createApp`: every agent it lists is read from ElevenLabs (Fable, #275 round 1).
     await checkAgents(c.env, actor.accountId, payload.config, null);
+    // With split keys on, the server never makes the first key (plan step 8j): the app is made in the console.
+    if (apiKeyApp && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused();
     // The first key is not counted against the key ceiling, as v1, except
     // when the plan allows no keys at all.
     if (apiKeyApp && (await planCeiling(c.env, actor.accountId, "appKey")) === 0) {
@@ -730,8 +732,7 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
         ),
       ];
       let key: { id: string; name: string; key: string; key_prefix: string; created_at: string } | null = null;
-      // With split keys on, the server makes no key (plan step 8j): it is made in the console.
-      if (apiKeyApp && (await splitKeyMode(c.env, actor.accountId)) !== "on") {
+      if (apiKeyApp) {
         const generated = await generateApiKey();
         key = { id: generated.id, name: "Initial key", key: generated.key, key_prefix: generated.keyPrefix, created_at: iso(now) };
         // Written only if the app insert just before it wrote: the engine

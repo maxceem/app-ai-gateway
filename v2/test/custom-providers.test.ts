@@ -32,7 +32,7 @@ import { clientAuth, requestCredential } from "../src/client-auth/client-auth.ts
 import { openai } from "../src/providers/openai.ts";
 import { storedPassthrough } from "../src/providers/passthrough.ts";
 import { declaredOperation } from "../src/providers/presets.ts";
-import { sealForTest } from "./split-keys.ts";
+import { sealForTest, asConsoleCreate } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedAccount, seedAppKey, seedManagementKey, seedRoutedApp, ledger } from "./helpers.ts";
 
 const ORIGIN = "https://gateway.test";
@@ -245,7 +245,7 @@ async function admin(key: string, method: string, path: string, body?: unknown) 
     new Request(`${ORIGIN}${path}`, {
       method,
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: JSON.stringify(method === "POST" && path === "/v2/admin/apps" ? asConsoleCreate(body) : body) }),
     }),
     env,
     ctx,

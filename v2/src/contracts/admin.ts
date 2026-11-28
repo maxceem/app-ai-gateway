@@ -71,27 +71,15 @@ export const CreatedAppResponseSchema = AppResponseSchema.extend({
   api_key: CreatedAppKeySchema.nullable(),
 }).meta({ id: "CreatedAppResponse" });
 
-/**
- * The provider keys a save may bring, by connection slug, for an account with
- * split keys on: the console opens them after a passkey unlock, so the save
- * can read the ElevenLabs agents it newly lists. Used for that check only,
- * never stored, and ignored with split keys off.
- */
-export const AgentKeysSchema = z
-  .record(z.string().max(64), z.string().min(1).max(4096))
-  .refine((keys) => Object.keys(keys).length <= 16, { error: "at most 16 connections" })
-  .optional()
-  .meta({
-    description:
-      "Only for an account with split keys on, where a save can't open a provider key itself: the key of each ElevenLabs connection whose agents the save newly lists, by the connection's slug, as the console opened it after a passkey unlock (`getProviderSealedKey`). Used only to read those agents' settings, never stored. Ignored with split keys off.",
-  });
-
 export const AppCreateRequestSchema = z
   .object({
     name: AppNameSchema,
     config: z.unknown(),
     status: z.enum(APP_STATUSES).optional(),
-    agent_keys: AgentKeysSchema,
+    without_first_key: z.boolean().optional().meta({
+      description:
+        "For an app-key app of an account with split keys on: `true` makes the app with no first key, because the console makes its keys in the browser (`addSealedAppKey`). Without it, such a create is refused with `split_keys_unsupported`. Ignored with split keys off, where the first key is made as always.",
+    }),
   })
   .strict()
   .meta({ id: "AppCreateRequest" });
@@ -103,7 +91,6 @@ export const AppUpdateRequestSchema = z
     status: z.enum(APP_STATUSES).optional(),
     /** The revision the app was read at. A stale one answers `409 app_revision_conflict`. */
     revision: z.number().int().positive().optional(),
-    agent_keys: AgentKeysSchema,
   })
   .strict()
   .meta({ id: "AppUpdateRequest" });

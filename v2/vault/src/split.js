@@ -25,6 +25,7 @@ export const SPLIT_PREFIX = "agwsplit1.";
 const INFO = /** @type {const} */ ({
   secret: "agw split key v1 secret",
   keySlot: "agw split key v1 keyslot",
+  challenge: "agw split key v1 root challenge",
 });
 
 const CREDENTIAL_INFO = "agw credential key v1";
@@ -119,7 +120,7 @@ export async function newRoot() {
 
 /**
  * Seals `plaintext` to a public key, bound to `aad`.
- * @param {"secret" | "keySlot"} what
+ * @param {"secret" | "keySlot" | "challenge"} what
  * @param {Uint8Array} publicKey
  * @param {Uint8Array} aad
  * @param {Uint8Array} plaintext
@@ -131,7 +132,7 @@ async function sealTo(what, publicKey, aad, plaintext) {
 
 /**
  * Opens a value `sealTo` made, with the private key it was sealed to.
- * @param {"secret" | "keySlot"} what
+ * @param {"secret" | "keySlot" | "challenge"} what
  * @param {Uint8Array} privateKey
  * @param {Uint8Array} aad
  * @param {string} text
@@ -212,3 +213,21 @@ export async function openRootWithCredential(secret, aad, text) {
   return root;
 }
 
+
+/**
+ * A challenge sealed to an account's root public key (split keys, phase 2):
+ * only a browser that holds the root opens it, so its answer proves that the
+ * caller holds the root, not only a console sign-in. Its own HPKE info, so a
+ * provider key or keyslot sealed to the root is never opened as a challenge.
+ * @param {string} rootPublicKey base64url
+ * @param {Uint8Array} aad the challenge's context: account, challenge id, purpose
+ * @param {string} answer
+ */
+export function sealChallengeToRoot(rootPublicKey, aad, answer) {
+  return sealTo("challenge", readPublicKey(rootPublicKey), aad, encoder.encode(answer));
+}
+
+/** A challenge's answer, opened with the root, as the browser does. @param {Uint8Array} rootPrivateKey @param {Uint8Array} aad @param {string} text */
+export async function openChallengeWithRoot(rootPrivateKey, aad, text) {
+  return new TextDecoder().decode(await openFrom("challenge", rootPrivateKey, aad, text));
+}

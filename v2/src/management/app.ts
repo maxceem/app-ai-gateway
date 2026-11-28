@@ -62,7 +62,7 @@ import {
   addPasskey,
   addSealedAppKey,
   createAppKeyShare,
-  getProviderSealedKey,
+  createRootChallenge,
   getSplitKeys,
   listAppKeyShares,
   removePasskey,
@@ -121,10 +121,10 @@ admin.get(path("listAppKeyShares"), listAppKeyShares);
 admin.post(path("createAppKeyShare"), createAppKeyShare);
 admin.post(path("revokeAppKeyShare"), revokeAppKeyShare);
 admin.get(path("getSplitKeys"), getSplitKeys);
+admin.post(path("createRootChallenge"), createRootChallenge);
 admin.post(path("addPasskey"), addPasskey);
 admin.post(path("unlockPasskey"), unlockPasskey);
 admin.post(path("removePasskey"), removePasskey);
-admin.get(path("getProviderSealedKey"), getProviderSealedKey);
 admin.get(path("listAppUsers"), listAppUsers);
 admin.get(path("listAppSeenUsers"), listAppSeenUsers);
 admin.get(path("listAppJobs"), listAppJobs);

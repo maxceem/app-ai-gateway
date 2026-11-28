@@ -10,7 +10,8 @@ import { GatewayError } from "../src/core/errors.ts";
 import { setVaultForTests, vault, vaultAnswer, type VaultClient } from "../src/vault/client.ts";
 import { localVault, TEST_VAULT_ENV } from "./local-vault.ts";
 import { additionalData, sealAs, secretContext } from "../vault/src/seal.js";
-import { credentialPublicKey, newRoot, openSecretWithRoot, sealRootToCredential } from "../vault/src/split.js";
+import { credentialPublicKey, newRoot, openChallengeWithRoot, sealRootToCredential } from "../vault/src/split.js";
+import { challengeData } from "../vault/src/keys.js";
 
 const KEY = "sk-test-binding-key-9876";
 const BASE = "https://llm.example.com/proxy/";
@@ -45,7 +46,7 @@ describe.each([
     expect(await client().credentialMatches("", publicKey)).toBe(false);
   });
 
-  it("seals a keyslot the browser made, gives back only a passkey's, and a provider key only still sealed to the root (split keys, phase 2)", async () => {
+  it("seals a keyslot the browser made, and gives back only a passkey's (split keys, phase 2)", async () => {
     const vaultClient = client();
     const root = await newRoot();
     const sealedFor = async (identity: [string, string, string]) =>
@@ -66,14 +67,19 @@ describe.each([
     await expect(vaultClient.sealKeySlot(passkey, "agwsplit1.AAAA.AAAA")).rejects.toThrow("not a keyslot");
     await expect(vaultClient.sealKeySlot(["acct_bind", "x_bind", "session"], inner)).rejects.toThrow("not a keyslot identity");
 
-    const sealed = await vaultClient.seal("providerKey", IDENTITY, KEY, root.publicKey);
-    const forBrowser = await vaultClient.providerKeyForBrowser(IDENTITY, sealed);
-    expect(forBrowser.sealed.startsWith("agwsplit1.")).toBe(true);
-    expect(await openSecretWithRoot(root.privateKey, new TextEncoder().encode(forBrowser.additionalData), forBrowser.sealed)).toBe(KEY);
-    // A key the KEK alone opens never leaves the vault.
-    await expect(vaultClient.providerKeyForBrowser(IDENTITY, await vaultClient.seal("providerKey", IDENTITY, KEY))).rejects.toThrow(
-      "not sealed to the account's root",
-    );
+  });
+
+  it("seals a root challenge that only the root opens, bound to its account, id and purpose, and gives back only its answer's hash (split keys, phase 2)", async () => {
+    const root = await newRoot();
+    const { sealed, answerHash } = await client().sealChallenge("acct_bind", "chl_bind", "add_passkey", root.publicKey);
+    const answer = await openChallengeWithRoot(root.privateKey, challengeData("acct_bind", "chl_bind", "add_passkey"), sealed);
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(answer)));
+    expect(answerHash).toBe(Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join(""));
+    for (const [account, id, purpose] of [["acct_other", "chl_bind", "add_passkey"], ["acct_bind", "chl_other", "add_passkey"], ["acct_bind", "chl_bind", "remove_passkey"]] as const) {
+      await expect(openChallengeWithRoot(root.privateKey, challengeData(account, id, purpose), sealed)).rejects.toThrow();
+    }
+    await expect(openChallengeWithRoot((await newRoot()).privateKey, challengeData("acct_bind", "chl_bind", "add_passkey"), sealed)).rejects.toThrow();
+    await expect(client().sealChallenge("acct_bind", "chl_bind", "unlock" as never, root.publicKey)).rejects.toThrow("invalid challenge purpose");
   });
 
   it("with split keys, seals to the root, sends only with the app's credential, and copies for later work (plan step 8j)", async () => {

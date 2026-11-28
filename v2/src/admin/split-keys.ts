@@ -24,12 +24,12 @@ import type { OperationResponse } from "../contracts/catalog.ts";
 import {
   KeyShareCreateRequestSchema,
   PasskeyCreateRequestSchema,
+  PasskeyRemoveRequestSchema,
+  RootChallengeRequestSchema,
   SealedAppKeyCreateRequestSchema,
 } from "../contracts/split-keys.ts";
 import type { KeySlotCredentialKind } from "../db/schema.ts";
-import { vault } from "../vault/client.ts";
-import { providerKeyIdentity, readConnection } from "../providers/connections.ts";
-import { connectionRow } from "./providers.ts";
+import { vault, type RootChallengePurpose } from "../vault/client.ts";
 import { prfSalt, splitKeyState } from "../vault/split-keys.ts";
 import { requireConsoleSession, requireManage, type AdminVariables } from "./actor.ts";
 import { appRow, parseBody, requireApiKeyApp, type AppRow } from "./apps.ts";
@@ -90,6 +90,63 @@ async function uniquely<T>(write: () => Promise<T>): Promise<T> {
 }
 
 // ---------------------------------------------------------------------------
+// Proof that the caller holds the account's root
+
+/** How long a root challenge can be answered. */
+const CHALLENGE_TTL_MS = 5 * 60_000;
+
+function newChallengeId(): string {
+  const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+  return `chl_${Array.from(crypto.getRandomValues(new Uint8Array(20)), (byte) => alphabet[byte % 36]).join("")}`;
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * A challenge sealed to the account's root, for adding or removing a passkey:
+ * a stolen console sign-in can't answer it, so it can't plant a passkey that
+ * never unlocks, nor remove the last one that does. The vault makes the
+ * answer and gives back only its hash.
+ */
+export async function createRootChallenge(c: AdminContext): Promise<Response> {
+  const actor = personWhoManages(c);
+  const { purpose } = await parseBody(c, RootChallengeRequestSchema);
+  const publicKey = await requireSplitKeys(c.env, actor.accountId);
+  const id = newChallengeId();
+  const { sealed, answerHash } = await vault(c.env).sealChallenge(actor.accountId, id, purpose, publicKey);
+  const now = Date.now();
+  const expiresAt = now + CHALLENGE_TTL_MS;
+  await c.env.DB.batch([
+    // Unanswered ones go once they expire, so they never pile up.
+    c.env.DB.prepare("DELETE FROM split_key_challenge WHERE account_id = ? AND expires_at <= ?").bind(actor.accountId, now),
+    c.env.DB.prepare("INSERT INTO split_key_challenge (id, account_id, purpose, answer_hash, expires_at) VALUES (?, ?, ?, ?, ?)").bind(
+      id,
+      actor.accountId,
+      purpose,
+      answerHash,
+      expiresAt,
+    ),
+  ]);
+  return c.json({ id, purpose, sealed_challenge: sealed, expires_at: iso(expiresAt) } satisfies OperationResponse<"createRootChallenge">, 201);
+}
+
+/**
+ * Checks a root proof and uses it up, right or wrong: it must answer a
+ * challenge of this account, made for this purpose, before it expired.
+ */
+async function requireRootProof(env: Env, accountId: string, purpose: RootChallengePurpose, proof: { challenge_id: string; answer: string }): Promise<void> {
+  const row = await env.DB.prepare("DELETE FROM split_key_challenge WHERE id = ? AND account_id = ? RETURNING purpose, answer_hash, expires_at")
+    .bind(proof.challenge_id, accountId)
+    .first<{ purpose: string; answer_hash: string; expires_at: number }>();
+  if (row === null || row.purpose !== purpose || row.expires_at <= Date.now() || row.answer_hash !== (await sha256Hex(proof.answer))) {
+    throw new GatewayError(403, "forbidden", "The proof that this browser holds the account's root was not accepted; unlock with a passkey and ask for a new challenge");
+  }
+}
+
+// ---------------------------------------------------------------------------
 // The account's state and its passkeys
 
 interface PasskeyRow {
@@ -130,6 +187,7 @@ export async function addPasskey(c: AdminContext): Promise<Response> {
   const actor = personWhoManages(c);
   const body = await parseBody(c, PasskeyCreateRequestSchema);
   await requireSplitKeys(c.env, actor.accountId);
+  await requireRootProof(c.env, actor.accountId, "add_passkey", body.root_proof);
   const blob = await sealKeySlot(c.env, actor.accountId, body.id, "passkey", body.sealed_root);
   const now = Date.now();
   await uniquely(() =>
@@ -178,6 +236,8 @@ export async function unlockPasskey(c: AdminContext): Promise<Response> {
 export async function removePasskey(c: AdminContext): Promise<Response> {
   const actor = personWhoManages(c);
   const passkeyId = c.req.param("passkey")!;
+  const { root_proof: proof } = await parseBody(c, PasskeyRemoveRequestSchema);
+  await requireRootProof(c.env, actor.accountId, "remove_passkey", proof);
   const [removed] = await c.env.DB.batch([
     // Never the last one while split keys are on: without a passkey nobody could make a key.
     c.env.DB.prepare(
@@ -318,34 +378,4 @@ export async function revokeAppKeyShare(c: AdminContext): Promise<Response> {
   const row = await c.env.DB.prepare(`SELECT ${SHARE_COLUMNS} FROM app_key_share WHERE id = ? AND app_id = ?`).bind(shareId, appId).first<ShareRow>();
   if (row === null) throw new GatewayError(404, "key_not_found", "iOS share not found");
   return c.json({ app_id: appId, share: shareView(row) } satisfies OperationResponse<"revokeAppKeyShare">);
-}
-
-// ---------------------------------------------------------------------------
-// A provider key for the browser to open
-
-/**
- * A connection's key, still sealed to the account's root, for the console to
- * open after a passkey unlock: a save that newly lists an ElevenLabs agent
- * needs it to read the agent's settings (`./agents.ts`), and the server can't
- * open it without an app's credential.
- */
-export async function getProviderSealedKey(c: AdminContext): Promise<Response> {
-  const actor = personWhoManages(c);
-  const row = await connectionRow(c.env.DB, actor.accountId, c.req.param("id")!);
-  await requireSplitKeys(c.env, actor.accountId);
-  const connection = await readConnection(c.env, actor.accountId, row.slug);
-  if (connection === null || connection.secretBlob === null) {
-    throw new GatewayError(409, "conflict", "This connection has no key sealed to the account's root");
-  }
-  let opened: { sealed: string; additionalData: string };
-  try {
-    opened = await vault(c.env).providerKeyForBrowser(providerKeyIdentity(connection), connection.secretBlob);
-  } catch (error) {
-    // A key saved before split keys were on opens with the KEK alone, and never leaves the vault.
-    if (error instanceof Error && error.message.includes("not sealed to the account's root")) {
-      throw new GatewayError(409, "conflict", "This connection has no key sealed to the account's root");
-    }
-    throw error;
-  }
-  return c.json({ connection_id: connection.id, sealed_key: opened.sealed, additional_data: opened.additionalData } satisfies OperationResponse<"getProviderSealedKey">);
 }

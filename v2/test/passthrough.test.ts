@@ -17,7 +17,7 @@ import { readPassthrough, storedPassthrough } from "../src/providers/passthrough
 import { isExtraClientHeader, mayCarryCredential } from "../src/proxy/headers.ts";
 import { callCharge, type CallAttempt } from "../src/proxy/call-charge.ts";
 import { STANDARD_MODE } from "../src/usage/service-modes.ts";
-import { sealForTest } from "./split-keys.ts";
+import { sealForTest, asConsoleCreate } from "./split-keys.ts";
 import { keyOrigin } from "../src/providers/connections.ts";
 import { ACCOUNT_ID, clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedAccount, seedAppKey, seedManagementKey, seedRoutedApp, ledger } from "./helpers.ts";
 
@@ -602,7 +602,7 @@ async function admin(key: string, method: string, path: string, body?: unknown) 
     new Request(`${ORIGIN}${path}`, {
       method,
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: JSON.stringify(method === "POST" && path === "/v2/admin/apps" ? asConsoleCreate(body) : body) }),
     }),
     env,
     ctx,
