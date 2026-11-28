@@ -1,8 +1,8 @@
 /**
- * Split keys in the tests (plan step 8j). Phase 2 (passkeys in the console)
- * does not exist yet, so a test makes a split-key account here, the way
- * turning split keys on will: a root key, its public key in D1, a keyslot for
- * each app key, and provider keys sealed to the root.
+ * Split keys in the tests (plan step 8j). Turning split keys on comes with
+ * phase 4, so a test makes a split-key account here, the way turning them on
+ * will: a root key, its public key in D1, a keyslot for each app key, and
+ * provider keys sealed to the root.
  *
  * The files that touch provider keys run twice: once as they are, and once
  * in the `v2-split-keys` project (`vitest.config.ts`), where the test
@@ -17,9 +17,19 @@ import type { SecretIdentity } from "../src/vault/secrets.ts";
 import { KeyShare } from "../src/vault/key-share.ts";
 import type { KeySlotCredentialKind } from "../src/db/schema.ts";
 import { TEST_VAULT_ENV } from "./local-vault.ts";
+import { newPasskey } from "./split-keys-browser.ts";
 
 /** Whether this run is the split-key one: the test account has split keys on. */
 export const splitKeysOn = (env as unknown as { TEST_SPLIT_KEYS?: string }).TEST_SPLIT_KEYS === "1";
+
+/**
+ * An app create's body as the console sends it in the split-key run, asking
+ * for no first key, which the server never makes with split keys on (phase
+ * 2). The run with split keys off sends the body as it is.
+ */
+export function asConsoleCreate<T>(body: T): T {
+  return splitKeysOn && typeof body === "object" && body !== null ? { ...body, without_first_key: true } : body;
+}
 
 const roots = new Map<string, { readonly privateKey: Uint8Array; readonly publicKey: string }>();
 
@@ -34,6 +44,17 @@ export async function enableSplitKeys(accountId: string): Promise<string> {
     .bind(accountId, root.publicKey, now, now)
     .run();
   return root.publicKey;
+}
+
+/**
+ * The account's root, as a browser holds it once a passkey unlocked it, for
+ * the test that plays the browser's part (`./split-keys-browser.ts`) before
+ * it has a passkey of its own.
+ */
+export function rootOf(accountId: string): Uint8Array {
+  const root = roots.get(accountId);
+  if (root === undefined) throw new Error(`split keys are not on for ${accountId}`);
+  return root.privateKey;
 }
 
 /** Whether a test made this account a split-key one. */
@@ -140,4 +161,21 @@ export function testShare(accountId: string): Promise<KeyShare | null> {
     );
   }
   return shares.get(accountId)!;
+}
+
+/**
+ * A passkey of a split-key account, stored as turning split keys on will add
+ * the first one (phase 4): its row, and its keyslot inside the KEK. Returns
+ * its id, WebAuthn credential id and PRF output, which only the passkey gives.
+ */
+export async function addPasskey(accountId: string, name = "Test passkey"): Promise<{ readonly id: string; readonly credentialId: string; readonly prf: Uint8Array }> {
+  const { prf, body } = await newPasskey(rootOf(accountId), accountId, name);
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO account_passkey(id, account_id, credential_id, name, created_at) VALUES (?, ?, ?, ?, ?)").bind(body.id, accountId, body.credential_id, name, now),
+    env.DB.prepare(
+      "INSERT INTO key_slot(id, account_id, credential_kind, credential_id, public_key, sealed_root, created_at) VALUES (?, ?, 'passkey', ?, ?, ?, ?)",
+    ).bind(`slot_${body.id}`, accountId, body.id, body.public_key, await sealAs(TEST_VAULT_ENV, "keySlot", [accountId, body.id, "passkey"], body.sealed_root), now),
+  ]);
+  return { id: body.id, credentialId: body.credential_id, prf };
 }

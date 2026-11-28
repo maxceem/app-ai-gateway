@@ -17,6 +17,7 @@ import {
   AppCreateRequestSchema,
   AppDeleteResponseSchema,
   AppKeyCreateRequestSchema,
+  AppKeySchema,
   AppKeyListResponseSchema,
   AppKeyRevokeResponseSchema,
   AppListResponseSchema,
@@ -124,6 +125,15 @@ import {
   RejectionEventListResponseSchema,
 } from "./diagnostics.ts";
 import { CliToolCallRequestSchema, CliToolCallResponseSchema, CliToolCatalogResponseSchema } from "./cli.ts";
+import {
+  KeyShareCreateRequestSchema,
+  KeyShareListResponseSchema,
+  KeyShareRevokeResponseSchema,
+  KeyShareSchema,
+  PasskeyUnlockResponseSchema,
+  SealedAppKeyCreateRequestSchema,
+  SplitKeysResponseSchema,
+} from "./split-keys.ts";
 import type { OperationSpec } from "./operation.ts";
 
 export { ErrorResponseSchema, HealthResponseSchema, type ErrorResponse, type HttpMethod, type OperationSpec, type SecurityKind } from "./operation.ts";
@@ -188,6 +198,19 @@ const RESERVATION_ERRORS = {
 } as const;
 const DEVICE_PARAM = { id: { description: "The id the code lookup answered." } } as const;
 
+/** Errors the split-key operations a browser calls with what it made can answer with (plan step 8j). */
+const SPLIT_KEY_ERRORS = {
+  ...SESSION_ONLY_ERRORS,
+  403: "Only a person signed in to the console can do this (`session_required`), only an owner or admin can (`forbidden`), or the tab names an account the person is not a member of (`account_forbidden`).",
+  409: "Split keys are off for this account (`split_keys_off`), the id is already taken (`conflict`), or the plan's ceiling is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
+} as const;
+
+/** What a server-made key answers on an account with split keys on. */
+const SERVER_KEY_REFUSED = "With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).";
+
+const PASSKEY_PARAM = { passkey: { description: "The passkey's id." } } as const;
+const SHARE_PARAM = { ...APP_PARAM, share: { description: "The iOS share's id." } } as const;
+
 export const CATALOG = {
   ...CLIENT_CATALOG,
   listApps: {
@@ -207,13 +230,13 @@ export const CATALOG = {
     tags: ["Admin applications"],
     summary: "Create an app",
     description:
-      "Send `name`, `config` and an optional `status`. The gateway assigns the id: the name made URL-safe plus a random suffix. Every provider connection, operation and model the config names is checked, and a model with no price is refused with `pricing_not_configured`. An app-key app gets its first key, shown once as `api_key`.",
+      "Send `name`, `config` and an optional `status`. The gateway assigns the id: the name made URL-safe plus a random suffix. Every provider connection, operation and model the config names is checked, and a model with no price is refused with `pricing_not_configured`. An app-key app gets its first key, shown once as `api_key`. On an account with split keys on the server makes no key: such a create needs `without_first_key: true` (the app then has no key until the console adds one with `addSealedAppKey`), and is otherwise refused with `split_keys_unsupported`.",
     security: "management",
     request: AppCreateRequestSchema,
     status: 201,
     response: CreatedAppResponseSchema,
     responseDescription: "The app, and its first key for an app-key app.",
-    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS },
+    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, 409: `${PLAN_CAP_ERRORS[409]} ${SERVER_KEY_REFUSED}` },
   },
 
   getApp: {
@@ -333,11 +356,28 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Create an app key",
     security: "management",
+    description: "The server makes the key. On an account with split keys on it is made in the console instead (`addSealedAppKey`).",
     request: AppKeyCreateRequestSchema,
     status: 201,
     response: CreatedAppKeySchema,
     responseDescription: "The new key, shown once.",
-    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS },
+    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, 409: `${PLAN_CAP_ERRORS[409]} ${SERVER_KEY_REFUSED}` },
+  },
+
+  addSealedAppKey: {
+    method: "POST",
+    path: "/v2/admin/apps/{app}/keys/sealed",
+    params: APP_PARAM,
+    tags: ["Admin app keys"],
+    summary: "Add an app key the browser made",
+    description:
+      "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X25519 key pair from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key and that keyslot: the key itself and the root never reach the server. The key pair is HPKE's DeriveKeyPair over HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v1`. Counted toward the plan's ceiling on active keys per app.",
+    security: "session",
+    request: SealedAppKeyCreateRequestSchema,
+    status: 201,
+    response: AppKeySchema,
+    responseDescription: "The new key, without the key itself.",
+    errors: SPLIT_KEY_ERRORS,
   },
 
   revokeAppKey: {
@@ -350,6 +390,76 @@ export const CATALOG = {
     response: AppKeyRevokeResponseSchema,
     responseDescription: "The revoked key.",
     errors: ADMIN_ERRORS,
+  },
+
+  listAppKeyShares: {
+    method: "GET",
+    path: "/v2/admin/apps/{app}/key-shares",
+    params: APP_PARAM,
+    tags: ["Admin app keys"],
+    summary: "List an App Attest app's iOS shares",
+    description: "An iOS share lets an App Attest app of an account with split keys on open the account's provider keys: the app sends it at `/auth/token`. Listed without the shares themselves, with when each was made and last used.",
+    security: "management",
+    response: KeyShareListResponseSchema,
+    responseDescription: "The app's iOS shares, without the shares themselves.",
+    errors: ADMIN_ERRORS,
+  },
+
+  createAppKeyShare: {
+    method: "POST",
+    path: "/v2/admin/apps/{app}/key-shares",
+    params: APP_PARAM,
+    tags: ["Admin app keys"],
+    summary: "Add an iOS share the browser made",
+    description:
+      "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X25519 key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key and that keyslot, and shows the share once, to put in the app's configuration. Shares count toward the plan's ceiling on active keys per app. To rotate one, ship an app version with a new share, then revoke the old one.",
+    security: "session",
+    request: KeyShareCreateRequestSchema,
+    status: 201,
+    response: KeyShareSchema,
+    responseDescription: "The new share, without the share itself.",
+    errors: SPLIT_KEY_ERRORS,
+  },
+
+  revokeAppKeyShare: {
+    method: "POST",
+    path: "/v2/admin/apps/{app}/key-shares/{share}/revoke",
+    params: SHARE_PARAM,
+    tags: ["Admin app keys"],
+    summary: "Revoke an iOS share",
+    description:
+      "New token exchanges with the share are refused at once. Tokens it already gave keep opening keys until the gateway's one-minute cache of shares runs out, and work that already holds sealed keys (jobs, live sessions) keeps them until its own expiry.",
+    security: "management",
+    response: KeyShareRevokeResponseSchema,
+    responseDescription: "The revoked share.",
+    errors: ADMIN_ERRORS,
+  },
+
+  getSplitKeys: {
+    method: "GET",
+    path: "/v2/admin/split-keys",
+    tags: ["Admin split keys"],
+    summary: "Get the account's split-key state and passkeys",
+    description:
+      "With split keys on, a stolen copy of the gateway's data cannot open the account's provider keys: they open only with a credential the account holds (an app key, an iOS share, or a passkey in the console). The passkeys listed here only unlock keys in the console; they are not a way to sign in.",
+    security: "management",
+    response: SplitKeysResponseSchema,
+    responseDescription: "The account's split-key mode, its root's public key, and its passkeys.",
+    errors: ADMIN_ERRORS,
+  },
+
+  unlockPasskey: {
+    method: "POST",
+    path: "/v2/admin/split-keys/passkeys/{passkey}/unlock",
+    params: PASSKEY_PARAM,
+    tags: ["Admin split keys"],
+    summary: "Get a passkey's keyslot, to unlock the account's root in the browser",
+    description:
+      "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. Passkeys are added when split keys are turned on, and more of them later; both come with later steps.",
+    security: "session",
+    response: PasskeyUnlockResponseSchema,
+    responseDescription: "The passkey's keyslot, still sealed to the passkey.",
+    errors: { ...SPLIT_KEY_ERRORS, 404: "No passkey of this account has this id.", 409: "Split keys are off for this account (`split_keys_off`)." },
   },
 
   listAppUsers: {
@@ -744,12 +854,12 @@ export const CATALOG = {
     tags: ["Admin applications"],
     summary: "Create an app once, in two calls",
     description:
-      "For an agent, which may retry but must create once, and must never see a key. Without `handle`, the document is checked as `createApp` checks it and the creation is reserved: nothing is created. With the same document and the answer's `handle`, the app is created, once; repeating that call answers the same app again, with `replayed: true`. An app-key app's first key is never in the answer: `reveal_url` names the console page where a person signed in as an owner or admin sees it once, within 15 minutes.",
+      "For an agent, which may retry but must create once, and must never see a key. Without `handle`, the document is checked as `createApp` checks it and the creation is reserved: nothing is created. With the same document and the answer's `handle`, the app is created, once; repeating that call answers the same app again, with `replayed: true`. An app-key app's first key is never in the answer: `reveal_url` names the console page where a person signed in as an owner or admin sees it once, within 15 minutes. On an account with split keys on, an app-key app is refused with `split_keys_unsupported`: it is made in the console.",
     security: "management",
     request: ReservedAppRequestSchema,
     response: ReservedAppResponseSchema,
     responseDescription: "The reservation, or the app it created.",
-    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, ...RESERVATION_ERRORS },
+    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, ...RESERVATION_ERRORS, 409: `${RESERVATION_ERRORS[409]} ${SERVER_KEY_REFUSED}` },
   },
 
   createReservedAppKey: {
@@ -764,7 +874,7 @@ export const CATALOG = {
     request: ReservedAppKeyRequestSchema,
     response: ReservedAppKeyResponseSchema,
     responseDescription: "The reservation, or the key it created, without its value.",
-    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, ...RESERVATION_ERRORS },
+    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, ...RESERVATION_ERRORS, 409: `${RESERVATION_ERRORS[409]} ${SERVER_KEY_REFUSED}` },
   },
 
   getOperation: {

@@ -24,6 +24,7 @@ import { listedAs } from "../providers/listing.ts";
 import { connectionDescription, readConnection, sealedCredentials } from "../providers/connections.ts";
 import { sealedUpstreamRequest } from "../providers/route.ts";
 import { vault } from "../vault/client.ts";
+import { splitKeyMode } from "../vault/split-keys.ts";
 
 /** The operation whose models are agents. */
 export const AGENT_OPERATION = "elevenlabs.agent";
@@ -33,12 +34,6 @@ const AGENT_READ_MS = 5_000;
 /** Whether a listed model is an agent: an id in ElevenLabs' own form for them, `agent_…`, priced as one. */
 export function isAgent(model: string): boolean {
   return listedAs("elevenlabs", model).type === "elevenlabs-agents";
-}
-
-/** Whether the account has split keys on, or is moving to them: its provider keys then need an app's share. */
-async function splitKeysOn(env: Env, accountId: string): Promise<boolean> {
-  const root = await env.DB.prepare("SELECT mode FROM account_key_root WHERE account_id = ?").bind(accountId).first<{ mode: string }>();
-  return root !== null && root.mode !== "off";
 }
 
 /** What an agent's settings say, as ElevenLabs answers them: null when both checks pass. */
@@ -76,14 +71,15 @@ export async function checkAgents(env: Env, accountId: string, config: AppConfig
     // The app's own check has refused a missing connection, and one of another type has no agents.
     if (connection === null || description === null || connection.type !== "elevenlabs") continue;
     if (connection.status === "disabled") throw refused(slug, agents[0]!, "can't be checked: the provider connection is disabled");
-    // With split keys on, the connection's key opens only with an app's share, which a save never has: no
-    // retry helps until the console can unlock keys (split keys, phase 2). Said plainly, never a 503.
-    if (await splitKeysOn(env, accountId)) {
+    // With split keys on, the connection's key opens only with an app's share, which a save never has, and
+    // the main Worker must never see the key itself. No retry helps, so it is said plainly, never a 503. A
+    // check run inside the vault is a follow-up (split keys, phase 2).
+    if ((await splitKeyMode(env, accountId)) !== "off") {
       log("info", "agent_check_split_keys", { slug });
       throw new GatewayError(
         409,
         "split_keys_unsupported",
-        `config.routing.providers.${slug}.models: ElevenLabs agents can't be checked on an account with split keys on yet, so they can't be listed until the console can unlock its keys`,
+        `config.routing.providers.${slug}.models: ElevenLabs agent checks don't work with split keys on yet, so an app can't newly list an agent while split keys are on`,
         undefined,
         { data: { slug, model: agents[0]! } },
       );

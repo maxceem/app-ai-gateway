@@ -166,6 +166,28 @@ export async function openSecretWithRoot(rootPrivateKey, aad, text) {
   return new TextDecoder().decode(await openFrom("secret", rootPrivateKey, aad, text));
 }
 
+/** The length of a sealed root: the root key and AES-GCM's 16-byte tag. */
+const SEALED_ROOT_BYTES = ROOT_BYTES + 16;
+
+/**
+ * Checks a keyslot's inner value that comes from outside the vault: one the
+ * browser sealed (split keys, phase 2), before the vault seals it with the
+ * KEK. It must be shaped as `sealRootToCredential` makes one, and hold
+ * exactly a root's length. Whether it holds the account's root only the
+ * credential's owner can tell: a wrong one simply never opens.
+ * @param {unknown} text
+ * @returns {string}
+ */
+export function checkKeySlotValue(text) {
+  if (typeof text !== "string" || !isSplit(text)) throw new SplitKeyError("not a keyslot");
+  const parts = text.slice(SPLIT_PREFIX.length).split(".");
+  if (parts.length !== 2) throw new SplitKeyError("not a keyslot");
+  if (fromBase64Url(parts[0] ?? "").length !== 32 || fromBase64Url(parts[1] ?? "").length !== SEALED_ROOT_BYTES) {
+    throw new SplitKeyError("not a keyslot");
+  }
+  return text;
+}
+
 /**
  * A keyslot's inner value: the root key sealed to a credential's public key.
  * @param {Uint8Array} rootPrivateKey
@@ -189,4 +211,3 @@ export async function openRootWithCredential(secret, aad, text) {
   if (root.length !== ROOT_BYTES) throw new SplitKeyError("a root key is 32 bytes");
   return root;
 }
-

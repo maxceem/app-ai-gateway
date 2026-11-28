@@ -79,8 +79,10 @@ export type ErrorCode =
   // MCP tools and the CLI's tool catalog (v1's codes).
   | "tool_not_found"
   | "tool_changed"
-  // An ElevenLabs agent can't be read when an app lists it on an account with split keys on (11a).
-  | "split_keys_unsupported";
+  // Split keys (plan step 8j): what the server can't do for an account with them on, such as make an
+  // app key itself (made in the console instead), and what needs them on, such as a key the browser made.
+  | "split_keys_unsupported"
+  | "split_keys_off";
 
 export type GatewayErrorData = Record<string, string | number | boolean>;
 

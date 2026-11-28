@@ -45,6 +45,29 @@ describe.each([
     expect(await client().credentialMatches("", publicKey)).toBe(false);
   });
 
+  it("seals a keyslot the browser made, and gives back only a passkey's (split keys, phase 2)", async () => {
+    const vaultClient = client();
+    const root = await newRoot();
+    const sealedFor = async (identity: [string, string, string]) =>
+      sealRootToCredential(root.privateKey, await credentialPublicKey(`secret of ${identity[1]}`), additionalData(secretContext("keySlot", identity)));
+    const passkey: [string, string, string] = ["acct_bind", "psk_bind", "passkey"];
+    const inner = await sealedFor(passkey);
+    const blob = await vaultClient.sealKeySlot(passkey, inner);
+    expect(blob.startsWith("local1.")).toBe(true);
+    expect(await vaultClient.openPasskeySlot(passkey, blob)).toBe(inner);
+    // Bound to its passkey: it does not open as another one's.
+    await expect(vaultClient.openPasskeySlot(["acct_bind", "psk_other", "passkey"], blob)).rejects.toThrow();
+    // An app key's keyslot never leaves the vault this way.
+    const appKey: [string, string, string] = ["acct_bind", "key_bind", "api_key"];
+    const appKeyBlob = await vaultClient.sealKeySlot(appKey, await sealedFor(appKey));
+    await expect(vaultClient.openPasskeySlot(appKey, appKeyBlob)).rejects.toThrow("only a passkey's keyslot");
+    // Only a sealed root of the right size, and only for a credential kind.
+    await expect(vaultClient.sealKeySlot(passkey, `${inner}A`)).rejects.toThrow("not a keyslot");
+    await expect(vaultClient.sealKeySlot(passkey, "agwsplit1.AAAA.AAAA")).rejects.toThrow("not a keyslot");
+    await expect(vaultClient.sealKeySlot(["acct_bind", "x_bind", "session"], inner)).rejects.toThrow("not a keyslot identity");
+
+  });
+
   it("with split keys, seals to the root, sends only with the app's credential, and copies for later work (plan step 8j)", async () => {
     const vaultClient = client();
     const root = await newRoot();

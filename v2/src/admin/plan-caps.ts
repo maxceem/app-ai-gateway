@@ -34,10 +34,13 @@ const CAPPED = {
     subject: "provider connections",
   },
   // Revoking is the only change a key's status makes, so nothing moves back
-  // into `active` behind this count.
+  // into `active` behind this count. An App Attest app's iOS shares count as
+  // its keys (split keys, plan step 8j); an app has only one kind. Written
+  // with one placeholder, as every count here.
   appKey: {
     limit: "maxActiveKeysPerApp",
-    count: "SELECT COUNT(*) FROM app_key WHERE app_id = ? AND status = 'active'",
+    count:
+      "SELECT (SELECT COUNT(*) FROM app_key WHERE app_id = scope.id AND status = 'active') + (SELECT COUNT(*) FROM app_key_share WHERE app_id = scope.id AND status = 'active') FROM (SELECT ? AS id) AS scope",
     subject: "active keys per app",
   },
 } as const satisfies Record<string, { limit: PlanLimitKey; count: string; subject: string }>;

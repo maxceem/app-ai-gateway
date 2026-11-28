@@ -253,7 +253,30 @@ export const accountKeyRoot = sqliteTable(
   (table) => [check("account_key_root_mode", oneOf(table.mode, ["off", "migrating", "on"]))],
 );
 
-/** What holds a keyslot: an app key, an iOS share (`app_key_share`), and passkeys in a later phase. */
+/**
+ * A passkey that unlocks an account's split keys in the console (plan step
+ * 8j, phase 2). Its keyslot (credential kind `passkey`) holds the account's
+ * root sealed to a key pair the browser derives from the passkey's PRF
+ * output, which never reaches the server. The passkey only unlocks: it is
+ * not a way to sign in, and the server never checks its signatures.
+ */
+export const accountPasskey = sqliteTable(
+  "account_passkey",
+  {
+    /** `psk_` and 20 lower-case letters or digits, chosen by the browser before it seals the keyslot. */
+    id: text("id").primaryKey(),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => mgmtOrganization.id),
+    /** The WebAuthn credential id, base64url, so the browser can ask for this passkey. */
+    credentialId: text("credential_id").notNull(),
+    name: text("name").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [uniqueIndex("account_passkey_credential").on(table.accountId, table.credentialId)],
+);
+
+/** What holds a keyslot: an app key, an iOS share (`app_key_share`), or a passkey (`account_passkey`). */
 export type KeySlotCredentialKind = "api_key" | "ios_share" | "passkey";
 
 /**
@@ -269,7 +292,7 @@ export const keySlot = sqliteTable(
       .notNull()
       .references(() => mgmtOrganization.id),
     credentialKind: text("credential_kind").$type<KeySlotCredentialKind>().notNull(),
-    /** The app key's id for `api_key`, the share's id for `ios_share`. */
+    /** The app key's id for `api_key`, the share's id for `ios_share`, the passkey's id for `passkey`. */
     credentialId: text("credential_id").notNull(),
     /** The credential's X25519 public key, base64url. */
     publicKey: text("public_key").notNull(),

@@ -853,7 +853,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
       "Creates an app from a document {name, config, status?}, the same one validate_app judges: call validate_app first. Two calls: without handle it checks the document and reserves the creation, creating nothing; with the same document and the answer's handle it creates the app, once. Repeating that call answers the same app again rather than creating another. The gateway assigns the app's id. An app-key app's first key is never in the answer: reveal_url names the page where a person signed in as an owner or admin sees it once.",
     operations: ["createReservedApp"],
     input: z.object({
-      config: CATALOG.createApp.request.meta({
+      config: APP_DOCUMENT.meta({
         description: "The app document: {name, config, status?}, exactly the body validate_app takes for a new app.",
       }),
       handle: RESERVATION_ARGUMENT,
@@ -862,10 +862,11 @@ export const MCP_TOOLS: readonly McpTool[] = [
     keyMetadataAt: [["api_key"]],
     cli: { command: "app add", requires: ["reservation"] },
     next: reservationNext("add_app"),
-    // The document is exactly the body `createApp` takes, read strictly, so a
-    // `handle` inside it can never pass for the tool's own.
+    // The document is the app document `validateApp` takes, read strictly, so a
+    // `handle` inside it can never pass for the tool's own. Not `createApp`'s
+    // body: its console-only `without_first_key` is refused by the handoff.
     check: (input) => {
-      const parsed = CATALOG.createApp.request.safeParse(input.config);
+      const parsed = APP_DOCUMENT.safeParse(input.config);
       if (!parsed.success) {
         const issue = parsed.error.issues[0];
         const where = ["config", ...(issue?.path ?? []).map(String)].join(".");

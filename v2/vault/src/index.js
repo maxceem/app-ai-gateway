@@ -14,6 +14,9 @@
  * - `reseal`: a credential sealed again for a new address, without leaving;
  * - `credentialMatches`: whether an app's credential (an iOS share) is the one
  *   its keyslot was made for (split keys, phase 3);
+ * - `sealKeySlot`: a keyslot the browser made, sealed with the KEK; and
+ *   `openPasskeySlot`: a passkey's keyslot without the KEK layer, for the
+ *   browser to open with the passkey (split keys, phase 2);
  * - `status`: whether its settings let it seal and open, for the health check.
  *
  * The relay reaches it through another entrypoint, `RelayKeys`, that only the
@@ -24,6 +27,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { callFromRequest, holds, storeCopy } from "./call.js";
 import { reseal, seal, vaultStatus } from "./seal.js";
 import { credentialMatches } from "./split.js";
+import { openPasskeySlot, sealKeySlot } from "./keys.js";
 import { sessionKey } from "./relay.js";
 
 /** @extends {WorkerEntrypoint<import("./seal.js").VaultEnv>} */
@@ -78,6 +82,22 @@ export default class Vault extends WorkerEntrypoint {
    */
   credentialMatches(secret, publicKey) {
     return credentialMatches(secret, publicKey);
+  }
+
+  /**
+   * @param {string[]} identity
+   * @param {string} inner
+   */
+  sealKeySlot(identity, inner) {
+    return sealKeySlot(this.env, identity, inner);
+  }
+
+  /**
+   * @param {string[]} identity
+   * @param {string} blob
+   */
+  openPasskeySlot(identity, blob) {
+    return openPasskeySlot(this.env, identity, blob);
   }
 
   status() {

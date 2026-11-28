@@ -50,7 +50,7 @@ import { readCustomAuth } from "../providers/passthrough.ts";
 import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
 import { cloudflareGatewayOrigin } from "../providers/destinations.ts";
 import { builtInProvider } from "../providers/index.ts";
-import { sealingRoot } from "../vault/split-keys.ts";
+import { sealingRoot, serverKeyRefused, splitKeyMode } from "../vault/split-keys.ts";
 import { vault } from "../vault/client.ts";
 import { requireConsoleSession, requireManage, type AdminVariables } from "./actor.ts";
 import { appRow, checkAppConfig, checkConversations, checkNewConnection, freshAppId, parseAppConfig, parseBody, requireApiKeyApp } from "./apps.ts";
@@ -684,6 +684,8 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
     await checkConversations(c.env, actor.accountId, payload.config, null);
     // As `createApp`: every agent it lists is read from ElevenLabs (Fable, #275 round 1).
     await checkAgents(c.env, actor.accountId, payload.config, null);
+    // With split keys on, the server never makes the first key (plan step 8j): the app is made in the console.
+    if (apiKeyApp && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused();
     // The first key is not counted against the key ceiling, as v1, except
     // when the plan allows no keys at all.
     if (apiKeyApp && (await planCeiling(c.env, actor.accountId, "appKey")) === 0) {
@@ -774,6 +776,8 @@ export async function createReservedAppKey(c: AdminContext): Promise<Response> {
   const liveChecks = async () => {
     consoleAt(c.env);
     requireApiKeyApp(await appRow(c.env.DB, actor.accountId, appId));
+    // With split keys on, the server never makes a key (plan step 8j): a person makes it in the console.
+    if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused();
     return planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
   };
 

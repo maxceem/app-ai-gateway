@@ -15,7 +15,7 @@ import { QueryBudget } from "../src/core/query-budget.ts";
 import { appFolderName, appPrefix } from "../src/conversations/storage.ts";
 import type { ConversationLog } from "../src/do/ConversationLog.ts";
 import { planIncludes } from "../src/billing/access.ts";
-import { sealForTest } from "./split-keys.ts";
+import { sealForTest, asConsoleCreate } from "./split-keys.ts";
 import { storedPassthrough } from "../src/providers/passthrough.ts";
 import { ACCOUNT_ID, clearCaches, ledger, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedAccount, seedAppKey, seedManagementKey, tokenForAppKey } from "./helpers.ts";
 
@@ -1363,7 +1363,7 @@ describe("turning conversation storage on", () => {
     const { response, text } = await call("/v2/admin/apps", {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({ name: `conv-${crypto.randomUUID().slice(0, 6)}`, config: { authentication: { type: "api_key", end_user: { source: "none" } }, ...config } }),
+      body: JSON.stringify(asConsoleCreate({ name: `conv-${crypto.randomUUID().slice(0, 6)}`, config: { authentication: { type: "api_key", end_user: { source: "none" } }, ...config } })),
     }, bindings);
     return { status: response.status, body: JSON.parse(text) as Record<string, any> };
   }

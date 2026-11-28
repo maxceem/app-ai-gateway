@@ -1385,6 +1385,10 @@
               "active",
               "disabled"
             ]
+          },
+          "without_first_key": {
+            "type": "boolean",
+            "description": "For an app-key app of an account with split keys on: `true` makes the app with no first key, because the console makes its keys in the browser (`addSealedAppKey`). Without it, such a create is refused with `split_keys_unsupported`. Ignored with split keys off, where the first key is made as always."
           }
         },
         "required": [
@@ -1713,6 +1717,47 @@
           "last_used_at"
         ]
       },
+      "SealedAppKeyCreateRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^key_[0-9a-z]{20}$/u"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "key_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$/u"
+          },
+          "key_prefix": {
+            "type": "string",
+            "pattern": "^agw_[0-9A-Za-z]{8}$/u"
+          },
+          "public_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$/u",
+            "description": "An X25519 public key, 32 bytes in base64url without padding."
+          },
+          "sealed_root": {
+            "type": "string",
+            "pattern": "^agwsplit1\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{64}$/u",
+            "description": "The account's root key sealed to the credential's public key with HPKE (RFC 9180: X25519, HKDF-SHA256, AES-256-GCM, base mode), as `agwsplit1.<enc>.<ciphertext>` in base64url. Its HPKE info is `agw split key v1 keyslot`, and its additional data is the keyslot's context: the account id, the credential id and the credential kind (`api_key`, `ios_share` or `passkey`)."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "key_hash",
+          "key_prefix",
+          "public_key",
+          "sealed_root"
+        ],
+        "additionalProperties": false
+      },
       "AppKeyRevokeResponse": {
         "type": "object",
         "properties": {
@@ -1726,6 +1771,183 @@
         "required": [
           "app_id",
           "key"
+        ]
+      },
+      "KeyShareListResponse": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "shares": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyShare"
+            }
+          }
+        },
+        "required": [
+          "app_id",
+          "shares"
+        ]
+      },
+      "KeyShare": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "revoked"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When an install last sent it at `/auth/token`."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "created_at",
+          "last_used_at"
+        ]
+      },
+      "KeyShareCreateRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^shr_[0-9a-z]{20}$/u"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "public_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$/u",
+            "description": "An X25519 public key, 32 bytes in base64url without padding."
+          },
+          "sealed_root": {
+            "type": "string",
+            "pattern": "^agwsplit1\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{64}$/u",
+            "description": "The account's root key sealed to the credential's public key with HPKE (RFC 9180: X25519, HKDF-SHA256, AES-256-GCM, base mode), as `agwsplit1.<enc>.<ciphertext>` in base64url. Its HPKE info is `agw split key v1 keyslot`, and its additional data is the keyslot's context: the account id, the credential id and the credential kind (`api_key`, `ios_share` or `passkey`)."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "public_key",
+          "sealed_root"
+        ],
+        "additionalProperties": false
+      },
+      "KeyShareRevokeResponse": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "share": {
+            "$ref": "#/components/schemas/KeyShare"
+          }
+        },
+        "required": [
+          "app_id",
+          "share"
+        ]
+      },
+      "SplitKeysResponse": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "The account every keyslot is bound to."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "migrating",
+              "on"
+            ],
+            "description": "`off` unless the account has turned split keys on."
+          },
+          "root_public_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account root's public key; null while split keys are off."
+          },
+          "prf_salt": {
+            "type": "string",
+            "description": "The salt to evaluate each passkey's PRF extension with, base64url: the same for every passkey of the account. The browser derives the passkey's key pair from the PRF output, which never reaches the server."
+          },
+          "passkeys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Passkey"
+            }
+          }
+        },
+        "required": [
+          "account_id",
+          "mode",
+          "root_public_key",
+          "prf_salt",
+          "passkeys"
+        ]
+      },
+      "Passkey": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "credential_id": {
+            "type": "string",
+            "description": "The WebAuthn credential id, base64url, to ask the browser for this passkey."
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "credential_id",
+          "created_at"
+        ]
+      },
+      "PasskeyUnlockResponse": {
+        "type": "object",
+        "properties": {
+          "sealed_root": {
+            "type": "string",
+            "description": "The passkey's keyslot: the account's root sealed to the key pair the browser derives from the passkey's PRF output. Only that passkey opens it."
+          }
+        },
+        "required": [
+          "sealed_root"
         ]
       },
       "EndUserListResponse": {
@@ -8234,7 +8456,7 @@
         ],
         "operationId": "createApp",
         "summary": "Create an app",
-        "description": "Send `name`, `config` and an optional `status`. The gateway assigns the id: the name made URL-safe plus a random suffix. Every provider connection, operation and model the config names is checked, and a model with no price is refused with `pricing_not_configured`. An app-key app gets its first key, shown once as `api_key`.",
+        "description": "Send `name`, `config` and an optional `status`. The gateway assigns the id: the name made URL-safe plus a random suffix. Every provider connection, operation and model the config names is checked, and a model with no price is refused with `pricing_not_configured`. An app-key app gets its first key, shown once as `api_key`. On an account with split keys on the server makes no key: such a create needs `without_first_key: true` (the app then has no key until the console adds one with `addSealedAppKey`), and is otherwise refused with `split_keys_unsupported`.",
         "security": [
           {
             "ManagementBearer": []
@@ -8315,7 +8537,7 @@
             }
           },
           "409": {
-            "description": "The plan's ceiling on this resource is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
+            "description": "The plan's ceiling on this resource is reached (`billing_plan_limit_reached`, with `limit` and `used`). With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9046,6 +9268,7 @@
         ],
         "operationId": "createAppKey",
         "summary": "Create an app key",
+        "description": "The server makes the key. On an account with split keys on it is made in the console instead (`addSealedAppKey`).",
         "security": [
           {
             "ManagementBearer": []
@@ -9149,7 +9372,7 @@
             }
           },
           "409": {
-            "description": "The plan's ceiling on this resource is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
+            "description": "The plan's ceiling on this resource is reached (`billing_plan_limit_reached`, with `limit` and `used`). With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9160,6 +9383,105 @@
           },
           "503": {
             "description": "Billing could not be reached, so nothing was saved. Retry shortly.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/apps/{app}/keys/sealed": {
+      "post": {
+        "tags": [
+          "Admin app keys"
+        ],
+        "operationId": "addSealedAppKey",
+        "summary": "Add an app key the browser made",
+        "description": "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X25519 key pair from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key and that keyslot: the key itself and the root never reach the server. The key pair is HPKE's DeriveKeyPair over HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v1`. Counted toward the plan's ceiling on active keys per app.",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The app id."
+            },
+            "required": true,
+            "description": "The app id.",
+            "name": "app",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SealedAppKeyCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new key, without the key itself.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid console sign-in is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a person signed in to the console can do this (`session_required`), only an owner or admin can (`forbidden`), or the tab names an account the person is not a member of (`account_forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Split keys are off for this account (`split_keys_off`), the id is already taken (`conflict`), or the plan's ceiling is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9251,6 +9573,436 @@
           },
           "404": {
             "description": "The app, key or provider connection does not exist in this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/apps/{app}/key-shares": {
+      "get": {
+        "tags": [
+          "Admin app keys"
+        ],
+        "operationId": "listAppKeyShares",
+        "summary": "List an App Attest app's iOS shares",
+        "description": "An iOS share lets an App Attest app of an account with split keys on open the account's provider keys: the app sends it at `/auth/token`. Listed without the shares themselves, with when each was made and last used.",
+        "security": [
+          {
+            "ManagementBearer": []
+          },
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The app id."
+            },
+            "required": true,
+            "description": "The app id.",
+            "name": "app",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The app's iOS shares, without the shares themselves.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyShareListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid management key, OAuth token or console sign-in is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credential has only the read grant, or its owner is not an account owner or admin. A console tab naming an account the person is not a member of (`x-account-id`) is refused with `account_forbidden`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The app, key or provider connection does not exist in this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Admin app keys"
+        ],
+        "operationId": "createAppKeyShare",
+        "summary": "Add an iOS share the browser made",
+        "description": "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X25519 key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key and that keyslot, and shows the share once, to put in the app's configuration. Shares count toward the plan's ceiling on active keys per app. To rotate one, ship an app version with a new share, then revoke the old one.",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The app id."
+            },
+            "required": true,
+            "description": "The app id.",
+            "name": "app",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyShareCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new share, without the share itself.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyShare"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid console sign-in is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a person signed in to the console can do this (`session_required`), only an owner or admin can (`forbidden`), or the tab names an account the person is not a member of (`account_forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Split keys are off for this account (`split_keys_off`), the id is already taken (`conflict`), or the plan's ceiling is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/apps/{app}/key-shares/{share}/revoke": {
+      "post": {
+        "tags": [
+          "Admin app keys"
+        ],
+        "operationId": "revokeAppKeyShare",
+        "summary": "Revoke an iOS share",
+        "description": "New token exchanges with the share are refused at once. Tokens it already gave keep opening keys until the gateway's one-minute cache of shares runs out, and work that already holds sealed keys (jobs, live sessions) keeps them until its own expiry.",
+        "security": [
+          {
+            "ManagementBearer": []
+          },
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The app id."
+            },
+            "required": true,
+            "description": "The app id.",
+            "name": "app",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The iOS share's id."
+            },
+            "required": true,
+            "description": "The iOS share's id.",
+            "name": "share",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The revoked share.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyShareRevokeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid management key, OAuth token or console sign-in is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credential has only the read grant, or its owner is not an account owner or admin. A console tab naming an account the person is not a member of (`x-account-id`) is refused with `account_forbidden`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The app, key or provider connection does not exist in this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/split-keys": {
+      "get": {
+        "tags": [
+          "Admin split keys"
+        ],
+        "operationId": "getSplitKeys",
+        "summary": "Get the account's split-key state and passkeys",
+        "description": "With split keys on, a stolen copy of the gateway's data cannot open the account's provider keys: they open only with a credential the account holds (an app key, an iOS share, or a passkey in the console). The passkeys listed here only unlock keys in the console; they are not a way to sign in.",
+        "security": [
+          {
+            "ManagementBearer": []
+          },
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account's split-key mode, its root's public key, and its passkeys.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitKeysResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid management key, OAuth token or console sign-in is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credential has only the read grant, or its owner is not an account owner or admin. A console tab naming an account the person is not a member of (`x-account-id`) is refused with `account_forbidden`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The app, key or provider connection does not exist in this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/split-keys/passkeys/{passkey}/unlock": {
+      "post": {
+        "tags": [
+          "Admin split keys"
+        ],
+        "operationId": "unlockPasskey",
+        "summary": "Get a passkey's keyslot, to unlock the account's root in the browser",
+        "description": "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. Passkeys are added when split keys are turned on, and more of them later; both come with later steps.",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The passkey's id."
+            },
+            "required": true,
+            "description": "The passkey's id.",
+            "name": "passkey",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The passkey's keyslot, still sealed to the passkey.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyUnlockResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid console sign-in is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a person signed in to the console can do this (`session_required`), only an owner or admin can (`forbidden`), or the tab names an account the person is not a member of (`account_forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No passkey of this account has this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Split keys are off for this account (`split_keys_off`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -12232,7 +12984,7 @@
         ],
         "operationId": "createReservedApp",
         "summary": "Create an app once, in two calls",
-        "description": "For an agent, which may retry but must create once, and must never see a key. Without `handle`, the document is checked as `createApp` checks it and the creation is reserved: nothing is created. With the same document and the answer's `handle`, the app is created, once; repeating that call answers the same app again, with `replayed: true`. An app-key app's first key is never in the answer: `reveal_url` names the console page where a person signed in as an owner or admin sees it once, within 15 minutes.",
+        "description": "For an agent, which may retry but must create once, and must never see a key. Without `handle`, the document is checked as `createApp` checks it and the creation is reserved: nothing is created. With the same document and the answer's `handle`, the app is created, once; repeating that call answers the same app again, with `replayed: true`. An app-key app's first key is never in the answer: `reveal_url` names the console page where a person signed in as an owner or admin sees it once, within 15 minutes. On an account with split keys on, an app-key app is refused with `split_keys_unsupported`: it is made in the console.",
         "security": [
           {
             "ManagementBearer": []
@@ -12313,7 +13065,7 @@
             }
           },
           "409": {
-            "description": "`operation_mismatch`: the handle was reserved for other arguments or another account. `already_completed`: it was executed too long ago to repeat its answer. `conflict`: another call is executing it; nothing was written. `billing_plan_limit_reached`: the plan's ceiling is reached.",
+            "description": "`operation_mismatch`: the handle was reserved for other arguments or another account. `already_completed`: it was executed too long ago to repeat its answer. `conflict`: another call is executing it; nothing was written. `billing_plan_limit_reached`: the plan's ceiling is reached. With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -12445,7 +13197,7 @@
             }
           },
           "409": {
-            "description": "`operation_mismatch`: the handle was reserved for other arguments or another account. `already_completed`: it was executed too long ago to repeat its answer. `conflict`: another call is executing it; nothing was written. `billing_plan_limit_reached`: the plan's ceiling is reached.",
+            "description": "`operation_mismatch`: the handle was reserved for other arguments or another account. `already_completed`: it was executed too long ago to repeat its answer. `conflict`: another call is executing it; nothing was written. `billing_plan_limit_reached`: the plan's ceiling is reached. With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).",
             "content": {
               "application/json": {
                 "schema": {
