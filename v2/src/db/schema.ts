@@ -272,29 +272,8 @@ export const accountPasskey = sqliteTable(
     credentialId: text("credential_id").notNull(),
     name: text("name").notNull(),
     createdAt: integer("created_at").notNull(),
-    lastUsedAt: integer("last_used_at"),
   },
   (table) => [uniqueIndex("account_passkey_credential").on(table.accountId, table.credentialId)],
-);
-
-/**
- * A challenge sealed to an account's root (split keys, phase 2): its answer
- * proves the caller holds the root, not only a console sign-in, before a
- * passkey is added or removed. Only the answer's SHA-256 is stored. Used
- * once, and only until it expires a few minutes after it was made.
- */
-export const splitKeyChallenge = sqliteTable(
-  "split_key_challenge",
-  {
-    id: text("id").primaryKey(),
-    accountId: text("account_id")
-      .notNull()
-      .references(() => mgmtOrganization.id),
-    purpose: text("purpose").notNull(),
-    answerHash: text("answer_hash").notNull(),
-    expiresAt: integer("expires_at").notNull(),
-  },
-  (table) => [index("split_key_challenge_account").on(table.accountId)],
 );
 
 /** What holds a keyslot: an app key, an iOS share (`app_key_share`), or a passkey (`account_passkey`). */

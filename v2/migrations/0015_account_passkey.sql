@@ -8,7 +8,6 @@ CREATE TABLE `account_passkey` (
 	`credential_id` text NOT NULL,
 	`name` text NOT NULL,
 	`created_at` integer NOT NULL,
-	`last_used_at` integer,
 	FOREIGN KEY (`account_id`) REFERENCES `mgmt_organization`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint

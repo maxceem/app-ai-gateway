@@ -10,13 +10,10 @@
  *   as the vault derives it on a request (`credentialPublicKey`).
  * - A keyslot is the root sealed to that public key, bound to the account,
  *   the credential id and its kind.
- * - A root challenge opens only with the root; its answer proves the browser
- *   holds it, before a passkey is added or removed.
  */
 import { deriveKeyPair, expand, extract, openBase } from "../vault/src/hpke.js";
-import { challengeData } from "../vault/src/keys.js";
 import { additionalData, secretContext } from "../vault/src/seal.js";
-import { credentialPublicKey, fromBase64Url, openChallengeWithRoot, sealRootToCredential, toBase64Url } from "../vault/src/split.js";
+import { credentialPublicKey, fromBase64Url, sealRootToCredential, toBase64Url } from "../vault/src/split.js";
 import { hashApiKey } from "../src/client-auth/api-keys.ts";
 
 const encoder = new TextEncoder();
@@ -44,7 +41,7 @@ export async function passkeyKeyPair(prf: Uint8Array) {
   return deriveKeyPair(await expand(await extract(new Uint8Array(0), prf), encoder.encode("agw passkey key v1"), 32));
 }
 
-/** A passkey as the browser registers it: its PRF output stays here, the rest goes to the server. */
+/** A passkey as the browser will register it (phase 4): its PRF output stays in the browser. */
 export async function newPasskey(root: Uint8Array, accountId: string, name = "Test passkey") {
   const prf = crypto.getRandomValues(new Uint8Array(32));
   const id = `psk_${random(20, BASE36)}`;
@@ -101,13 +98,4 @@ export async function newShare(root: Uint8Array, accountId: string) {
   const share = `${id}.${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
   const publicKey = await credentialPublicKey(share);
   return { share, body: { id, name: "Release 1.0", public_key: publicKey, sealed_root: await sealRoot(root, publicKey, accountId, id, "ios_share") } };
-}
-
-/** A root challenge's answer, opened with the root as the console opens it: the proof it sends back. */
-export async function answerChallenge(
-  root: Uint8Array,
-  accountId: string,
-  challenge: { id: string; purpose: string; sealed_challenge: string },
-): Promise<{ challenge_id: string; answer: string }> {
-  return { challenge_id: challenge.id, answer: await openChallengeWithRoot(root, challengeData(accountId, challenge.id, challenge.purpose), challenge.sealed_challenge) };
 }

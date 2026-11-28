@@ -9,6 +9,7 @@
 import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import worker from "../src/index.ts";
 import { attestAuthentication, clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedHuman, seedManagementKey } from "./helpers.ts";
 
@@ -576,6 +577,18 @@ describe("the tools", () => {
     expect(smuggled.status).toBe(400);
     expect(smuggled.body.error.message).toContain("config");
     const apps = await env.DB.prepare("SELECT COUNT(*) AS n FROM app WHERE name = 'Smuggled'").first<{ n: number }>();
+    expect(apps!.n).toBe(0);
+  });
+
+  it("neither advertises nor takes the console's without_first_key in add_app's document (Gemini Neon, #280 round 1)", async () => {
+    const key = await seedManagementKey();
+    const { MCP_TOOLS } = await import("../src/mcp/tools.ts");
+    const addApp = MCP_TOOLS.find((tool) => tool.name === "add_app")!;
+    expect(JSON.stringify(z.toJSONSchema(addApp.input))).not.toContain("without_first_key");
+    const refused = await send({ key }, "POST", "/v2/cli/tools/add_app", { config: { name: "Flagged", config: apiKeyConfig, without_first_key: true } });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toContain("config");
+    const apps = await env.DB.prepare("SELECT COUNT(*) AS n FROM app WHERE name = 'Flagged'").first<{ n: number }>();
     expect(apps!.n).toBe(0);
   });
 

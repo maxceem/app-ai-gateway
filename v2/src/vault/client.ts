@@ -81,9 +81,6 @@ export interface VaultCall {
   readonly credentials: SealedCallCredentials;
 }
 
-/** What a root challenge proves the caller may do (split keys, phase 2). */
-export type RootChallengePurpose = "add_passkey" | "remove_passkey";
-
 /** The kinds the gateway asks the vault to seal: a new provider key or Cloudflare token. */
 export type SealableKind = Extract<SecretKind, "providerKey" | "cloudflareGatewayToken">;
 
@@ -115,11 +112,6 @@ export interface VaultClient {
   sealKeySlot(identity: SecretIdentity<"keySlot">, inner: string): Promise<string>;
   /** A passkey's keyslot without the KEK layer, for the browser to open with the passkey. Refused for any other kind. */
   openPasskeySlot(identity: SecretIdentity<"keySlot">, blob: string): Promise<string>;
-  /**
-   * A challenge sealed to the account's root (split keys, phase 2), and the
-   * SHA-256 of its answer, in hex. Only a browser holding the root opens it.
-   */
-  sealChallenge(accountId: string, challengeId: string, purpose: RootChallengePurpose, rootPublicKey: string): Promise<{ sealed: string; answerHash: string }>;
   /** Whether the vault's settings let it seal and open keys. */
   status(): Promise<"ok" | "misconfigured">;
 }
@@ -134,7 +126,6 @@ interface VaultBinding {
   credentialMatches(secret: string, publicKey: string): Promise<boolean>;
   sealKeySlot(identity: string[], inner: string): Promise<string>;
   openPasskeySlot(identity: string[], blob: string): Promise<string>;
-  sealChallenge(accountId: string, challengeId: string, purpose: string, rootPublicKey: string): Promise<{ sealed: string; answerHash: string }>;
   status(): Promise<"ok" | "misconfigured">;
 }
 
@@ -170,7 +161,6 @@ function bindingClient(binding: VaultBinding): VaultClient {
     credentialMatches: async (secret, publicKey) => await binding.credentialMatches(secret, publicKey),
     sealKeySlot: async (identity, inner) => await binding.sealKeySlot([...identity], inner),
     openPasskeySlot: async (identity, blob) => await binding.openPasskeySlot([...identity], blob),
-    sealChallenge: async (accountId, challengeId, purpose, rootPublicKey) => await binding.sealChallenge(accountId, challengeId, purpose, rootPublicKey),
     status: async () => await binding.status(),
     call: async (input) => {
       const headers = new Headers(input.headers);

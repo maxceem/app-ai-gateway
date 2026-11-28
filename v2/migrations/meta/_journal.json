@@ -110,15 +110,8 @@
     {
       "idx": 15,
       "version": "6",
-      "when": 1795904928255,
+      "when": 1795908018406,
       "tag": "0015_account_passkey",
-      "breakpoints": true
-    },
-    {
-      "idx": 16,
-      "version": "6",
-      "when": 1795906821815,
-      "tag": "0016_split_key_challenge",
       "breakpoints": true
     }
   ]

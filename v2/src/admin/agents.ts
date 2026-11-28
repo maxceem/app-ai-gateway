@@ -24,6 +24,7 @@ import { listedAs } from "../providers/listing.ts";
 import { connectionDescription, readConnection, sealedCredentials } from "../providers/connections.ts";
 import { sealedUpstreamRequest } from "../providers/route.ts";
 import { vault } from "../vault/client.ts";
+import { splitKeyMode } from "../vault/split-keys.ts";
 
 /** The operation whose models are agents. */
 export const AGENT_OPERATION = "elevenlabs.agent";
@@ -33,12 +34,6 @@ const AGENT_READ_MS = 5_000;
 /** Whether a listed model is an agent: an id in ElevenLabs' own form for them, `agent_…`, priced as one. */
 export function isAgent(model: string): boolean {
   return listedAs("elevenlabs", model).type === "elevenlabs-agents";
-}
-
-/** Whether the account has split keys on, or is moving to them: its provider keys then need an app's share. */
-async function splitKeysOn(env: Env, accountId: string): Promise<boolean> {
-  const root = await env.DB.prepare("SELECT mode FROM account_key_root WHERE account_id = ?").bind(accountId).first<{ mode: string }>();
-  return root !== null && root.mode !== "off";
 }
 
 /** What an agent's settings say, as ElevenLabs answers them: null when both checks pass. */
@@ -79,7 +74,7 @@ export async function checkAgents(env: Env, accountId: string, config: AppConfig
     // With split keys on, the connection's key opens only with an app's share, which a save never has, and
     // the main Worker must never see the key itself. No retry helps, so it is said plainly, never a 503. A
     // check run inside the vault is a follow-up (split keys, phase 2).
-    if (await splitKeysOn(env, accountId)) {
+    if ((await splitKeyMode(env, accountId)) !== "off") {
       log("info", "agent_check_split_keys", { slug });
       throw new GatewayError(
         409,

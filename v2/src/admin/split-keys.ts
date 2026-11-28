@@ -1,7 +1,8 @@
 /**
  * Split keys in the management API (plan step 8j, phase 2): the passkeys that
  * unlock an account's root in the console, and the app keys and iOS shares
- * the browser makes with it.
+ * the browser makes with it. Passkeys are added when split keys are turned on
+ * (phase 4), and more of them later (phase 5).
  *
  * With split keys on, the server never makes a credential that opens the
  * account's keys, and never sees one. The browser unlocks the root with a
@@ -21,15 +22,9 @@
 import type { Context } from "hono";
 import { GatewayError } from "../core/errors.ts";
 import type { OperationResponse } from "../contracts/catalog.ts";
-import {
-  KeyShareCreateRequestSchema,
-  PasskeyCreateRequestSchema,
-  PasskeyRemoveRequestSchema,
-  RootChallengeRequestSchema,
-  SealedAppKeyCreateRequestSchema,
-} from "../contracts/split-keys.ts";
+import { KeyShareCreateRequestSchema, SealedAppKeyCreateRequestSchema } from "../contracts/split-keys.ts";
 import type { KeySlotCredentialKind } from "../db/schema.ts";
-import { vault, type RootChallengePurpose } from "../vault/client.ts";
+import { vault } from "../vault/client.ts";
 import { prfSalt, splitKeyState } from "../vault/split-keys.ts";
 import { requireConsoleSession, requireManage, type AdminVariables } from "./actor.ts";
 import { appRow, parseBody, requireApiKeyApp, type AppRow } from "./apps.ts";
@@ -77,72 +72,20 @@ function insertKeySlot(db: D1Database, accountId: string, credentialId: string, 
     .bind(`slot_${credentialId}`, accountId, kind, credentialId, publicKey, blob, now);
 }
 
-/** A write refused because an id or hash the browser chose is taken. */
+/**
+ * A write refused because something the browser chose is taken: the same key
+ * again (its hash), or an id. Each gets its own advice, since a new id never
+ * helps a key that is already registered.
+ */
 async function uniquely<T>(write: () => Promise<T>): Promise<T> {
   try {
     return await write();
   } catch (error) {
-    if (error instanceof Error && /UNIQUE constraint failed/u.test(error.message)) {
-      throw new GatewayError(409, "conflict", "That id is already taken; make the credential again with a new one");
+    if (!(error instanceof Error) || !/UNIQUE constraint failed/u.test(error.message)) throw error;
+    if (/app_key\.key_hash/u.test(error.message)) {
+      throw new GatewayError(409, "conflict", "This key is already registered; make a new key in the browser");
     }
-    throw error;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Proof that the caller holds the account's root
-
-/** How long a root challenge can be answered. */
-const CHALLENGE_TTL_MS = 5 * 60_000;
-
-function newChallengeId(): string {
-  const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
-  return `chl_${Array.from(crypto.getRandomValues(new Uint8Array(20)), (byte) => alphabet[byte % 36]).join("")}`;
-}
-
-async function sha256Hex(text: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-/**
- * A challenge sealed to the account's root, for adding or removing a passkey:
- * a stolen console sign-in can't answer it, so it can't plant a passkey that
- * never unlocks, nor remove the last one that does. The vault makes the
- * answer and gives back only its hash.
- */
-export async function createRootChallenge(c: AdminContext): Promise<Response> {
-  const actor = personWhoManages(c);
-  const { purpose } = await parseBody(c, RootChallengeRequestSchema);
-  const publicKey = await requireSplitKeys(c.env, actor.accountId);
-  const id = newChallengeId();
-  const { sealed, answerHash } = await vault(c.env).sealChallenge(actor.accountId, id, purpose, publicKey);
-  const now = Date.now();
-  const expiresAt = now + CHALLENGE_TTL_MS;
-  await c.env.DB.batch([
-    // Unanswered ones go once they expire, so they never pile up.
-    c.env.DB.prepare("DELETE FROM split_key_challenge WHERE account_id = ? AND expires_at <= ?").bind(actor.accountId, now),
-    c.env.DB.prepare("INSERT INTO split_key_challenge (id, account_id, purpose, answer_hash, expires_at) VALUES (?, ?, ?, ?, ?)").bind(
-      id,
-      actor.accountId,
-      purpose,
-      answerHash,
-      expiresAt,
-    ),
-  ]);
-  return c.json({ id, purpose, sealed_challenge: sealed, expires_at: iso(expiresAt) } satisfies OperationResponse<"createRootChallenge">, 201);
-}
-
-/**
- * Checks a root proof and uses it up, right or wrong: it must answer a
- * challenge of this account, made for this purpose, before it expired.
- */
-async function requireRootProof(env: Env, accountId: string, purpose: RootChallengePurpose, proof: { challenge_id: string; answer: string }): Promise<void> {
-  const row = await env.DB.prepare("DELETE FROM split_key_challenge WHERE id = ? AND account_id = ? RETURNING purpose, answer_hash, expires_at")
-    .bind(proof.challenge_id, accountId)
-    .first<{ purpose: string; answer_hash: string; expires_at: number }>();
-  if (row === null || row.purpose !== purpose || row.expires_at <= Date.now() || row.answer_hash !== (await sha256Hex(proof.answer))) {
-    throw new GatewayError(403, "forbidden", "The proof that this browser holds the account's root was not accepted; unlock with a passkey and ask for a new challenge");
+    throw new GatewayError(409, "conflict", "That id is already taken; make the credential again with a new id");
   }
 }
 
@@ -154,7 +97,6 @@ interface PasskeyRow {
   name: string;
   credential_id: string;
   created_at: number;
-  last_used_at: number | null;
 }
 
 const passkeyView = (row: PasskeyRow) => ({
@@ -162,14 +104,13 @@ const passkeyView = (row: PasskeyRow) => ({
   name: row.name,
   credential_id: row.credential_id,
   created_at: iso(row.created_at),
-  last_used_at: isoOrNull(row.last_used_at),
 });
 
 export async function getSplitKeys(c: AdminContext): Promise<Response> {
   const accountId = c.get("actor").accountId;
   const [state, { results }] = await Promise.all([
     splitKeyState(c.env, accountId),
-    c.env.DB.prepare("SELECT id, name, credential_id, created_at, last_used_at FROM account_passkey WHERE account_id = ? ORDER BY created_at, id")
+    c.env.DB.prepare("SELECT id, name, credential_id, created_at FROM account_passkey WHERE account_id = ? ORDER BY created_at, id")
       .bind(accountId)
       .all<PasskeyRow>(),
   ]);
@@ -183,31 +124,6 @@ export async function getSplitKeys(c: AdminContext): Promise<Response> {
   } satisfies OperationResponse<"getSplitKeys">);
 }
 
-export async function addPasskey(c: AdminContext): Promise<Response> {
-  const actor = personWhoManages(c);
-  const body = await parseBody(c, PasskeyCreateRequestSchema);
-  await requireSplitKeys(c.env, actor.accountId);
-  await requireRootProof(c.env, actor.accountId, "add_passkey", body.root_proof);
-  const blob = await sealKeySlot(c.env, actor.accountId, body.id, "passkey", body.sealed_root);
-  const now = Date.now();
-  await uniquely(() =>
-    c.env.DB.batch([
-      c.env.DB.prepare("INSERT INTO account_passkey (id, account_id, credential_id, name, created_at) VALUES (?, ?, ?, ?, ?)").bind(
-        body.id,
-        actor.accountId,
-        body.credential_id,
-        body.name,
-        now,
-      ),
-      insertKeySlot(c.env.DB, actor.accountId, body.id, "passkey", body.public_key, blob, now),
-    ]),
-  );
-  return c.json(
-    { passkey: passkeyView({ id: body.id, name: body.name, credential_id: body.credential_id, created_at: now, last_used_at: null }) } satisfies OperationResponse<"addPasskey">,
-    201,
-  );
-}
-
 function passkeyNotFound(): GatewayError {
   return new GatewayError(404, "not_found", "No passkey of this account has this id");
 }
@@ -215,7 +131,7 @@ function passkeyNotFound(): GatewayError {
 export async function unlockPasskey(c: AdminContext): Promise<Response> {
   const actor = personWhoManages(c);
   const passkeyId = c.req.param("passkey")!;
-  const publicKey = await requireSplitKeys(c.env, actor.accountId);
+  await requireSplitKeys(c.env, actor.accountId);
   const row = await c.env.DB.prepare(
     `SELECT s.sealed_root AS blob FROM account_passkey p
      JOIN key_slot s ON s.credential_kind = 'passkey' AND s.credential_id = p.id AND s.account_id = p.account_id
@@ -225,36 +141,7 @@ export async function unlockPasskey(c: AdminContext): Promise<Response> {
     .first<{ blob: string }>();
   if (row === null) throw passkeyNotFound();
   const sealedRoot = await vault(c.env).openPasskeySlot([actor.accountId, passkeyId, "passkey"], row.blob);
-  const now = Date.now();
-  // Within the hour, as an app key's last use: one write an hour at most.
-  await c.env.DB.prepare("UPDATE account_passkey SET last_used_at = ? WHERE id = ? AND account_id = ? AND (last_used_at IS NULL OR last_used_at < ?)")
-    .bind(now, passkeyId, actor.accountId, now - 3_600_000)
-    .run();
-  return c.json({ passkey_id: passkeyId, root_public_key: publicKey, sealed_root: sealedRoot } satisfies OperationResponse<"unlockPasskey">);
-}
-
-export async function removePasskey(c: AdminContext): Promise<Response> {
-  const actor = personWhoManages(c);
-  const passkeyId = c.req.param("passkey")!;
-  const { root_proof: proof } = await parseBody(c, PasskeyRemoveRequestSchema);
-  await requireRootProof(c.env, actor.accountId, "remove_passkey", proof);
-  const [removed] = await c.env.DB.batch([
-    // Never the last one while split keys are on: without a passkey nobody could make a key.
-    c.env.DB.prepare(
-      `DELETE FROM account_passkey WHERE id = ?1 AND account_id = ?2
-       AND (NOT EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ?2 AND mode <> 'off')
-            OR (SELECT COUNT(*) FROM account_passkey WHERE account_id = ?2) > 1)`,
-    ).bind(passkeyId, actor.accountId),
-    c.env.DB.prepare(
-      "DELETE FROM key_slot WHERE credential_kind = 'passkey' AND credential_id = ?1 AND account_id = ?2 AND NOT EXISTS (SELECT 1 FROM account_passkey WHERE id = ?1)",
-    ).bind(passkeyId, actor.accountId),
-  ]);
-  if (removed?.meta.changes !== 1) {
-    const exists = await c.env.DB.prepare("SELECT 1 AS found FROM account_passkey WHERE id = ? AND account_id = ?").bind(passkeyId, actor.accountId).first();
-    if (exists === null) throw passkeyNotFound();
-    throw new GatewayError(409, "conflict", "This is the account's last passkey, and split keys are on: add another passkey first");
-  }
-  return c.json({ removed: true, passkey_id: passkeyId } satisfies OperationResponse<"removePasskey">);
+  return c.json({ sealed_root: sealedRoot } satisfies OperationResponse<"unlockPasskey">);
 }
 
 // ---------------------------------------------------------------------------

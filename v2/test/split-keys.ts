@@ -17,6 +17,7 @@ import type { SecretIdentity } from "../src/vault/secrets.ts";
 import { KeyShare } from "../src/vault/key-share.ts";
 import type { KeySlotCredentialKind } from "../src/db/schema.ts";
 import { TEST_VAULT_ENV } from "./local-vault.ts";
+import { newPasskey } from "./split-keys-browser.ts";
 
 /** Whether this run is the split-key one: the test account has split keys on. */
 export const splitKeysOn = (env as unknown as { TEST_SPLIT_KEYS?: string }).TEST_SPLIT_KEYS === "1";
@@ -160,4 +161,21 @@ export function testShare(accountId: string): Promise<KeyShare | null> {
     );
   }
   return shares.get(accountId)!;
+}
+
+/**
+ * A passkey of a split-key account, stored as turning split keys on will add
+ * the first one (phase 4): its row, and its keyslot inside the KEK. Returns
+ * its id, WebAuthn credential id and PRF output, which only the passkey gives.
+ */
+export async function addPasskey(accountId: string, name = "Test passkey"): Promise<{ readonly id: string; readonly credentialId: string; readonly prf: Uint8Array }> {
+  const { prf, body } = await newPasskey(rootOf(accountId), accountId, name);
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO account_passkey(id, account_id, credential_id, name, created_at) VALUES (?, ?, ?, ?, ?)").bind(body.id, accountId, body.credential_id, name, now),
+    env.DB.prepare(
+      "INSERT INTO key_slot(id, account_id, credential_kind, credential_id, public_key, sealed_root, created_at) VALUES (?, ?, 'passkey', ?, ?, ?, ?)",
+    ).bind(`slot_${body.id}`, accountId, body.id, body.public_key, await sealAs(TEST_VAULT_ENV, "keySlot", [accountId, body.id, "passkey"], body.sealed_root), now),
+  ]);
+  return { id: body.id, credentialId: body.credential_id, prf };
 }

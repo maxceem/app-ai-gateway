@@ -10,7 +10,7 @@
 import { callProvider, holds, storeCopy } from "../vault/src/call.js";
 import { reseal, seal, vaultStatus } from "../vault/src/seal.js";
 import { credentialMatches } from "../vault/src/split.js";
-import { openPasskeySlot, sealChallenge, sealKeySlot } from "../vault/src/keys.js";
+import { openPasskeySlot, sealKeySlot } from "../vault/src/keys.js";
 import { vaultAnswer, type VaultClient } from "../src/vault/client.ts";
 
 /** The test vault's settings: local mode, a test-only key of 32 zero bytes, as `vitest.config.ts` gives the vault Worker. */
@@ -31,7 +31,6 @@ export function localVault(_env: Env): VaultClient {
     credentialMatches: (secret, publicKey) => credentialMatches(secret, publicKey),
     sealKeySlot: (identity, inner) => sealKeySlot(vaultEnv, [...identity], inner),
     openPasskeySlot: (identity, blob) => openPasskeySlot(vaultEnv, [...identity], blob),
-    sealChallenge: (accountId, challengeId, purpose, rootPublicKey) => sealChallenge(accountId, challengeId, purpose, rootPublicKey),
     status: () => Promise.resolve(vaultStatus(vaultEnv)),
   };
 }

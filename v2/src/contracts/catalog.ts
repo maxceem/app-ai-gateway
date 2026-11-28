@@ -130,13 +130,7 @@ import {
   KeyShareListResponseSchema,
   KeyShareRevokeResponseSchema,
   KeyShareSchema,
-  PasskeyCreateRequestSchema,
-  PasskeyRemoveRequestSchema,
-  PasskeyRemoveResponseSchema,
-  PasskeyResponseSchema,
   PasskeyUnlockResponseSchema,
-  RootChallengeRequestSchema,
-  RootChallengeResponseSchema,
   SealedAppKeyCreateRequestSchema,
   SplitKeysResponseSchema,
 } from "./split-keys.ts";
@@ -454,40 +448,6 @@ export const CATALOG = {
     errors: ADMIN_ERRORS,
   },
 
-  createRootChallenge: {
-    method: "POST",
-    path: "/v2/admin/split-keys/challenges",
-    tags: ["Admin split keys"],
-    summary: "Get a challenge only the account's root opens",
-    description:
-      "Adding or removing a passkey needs proof that the browser holds the account's root, not only a console sign-in. The browser opens `sealed_challenge` with the root and sends its answer as `root_proof`. A challenge is for one purpose, is used once, right or wrong, and expires 5 minutes after it is made.",
-    security: "session",
-    request: RootChallengeRequestSchema,
-    status: 201,
-    response: RootChallengeResponseSchema,
-    responseDescription: "The challenge, sealed to the account's root.",
-    errors: { ...SPLIT_KEY_ERRORS, 409: "Split keys are off for this account (`split_keys_off`)." },
-  },
-
-  addPasskey: {
-    method: "POST",
-    path: "/v2/admin/split-keys/passkeys",
-    tags: ["Admin split keys"],
-    summary: "Add a passkey that unlocks the account's keys",
-    description:
-      "For an account with split keys on, from a browser that has unlocked the account's root. The browser registers a passkey with the PRF extension, evaluates it with the account's `prf_salt`, and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. It seals the root to that public key and sends the passkey's credential id, the public key, the keyslot, and the answer to a root challenge (`createRootChallenge`) as proof that it holds the root. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change.",
-    security: "session",
-    request: PasskeyCreateRequestSchema,
-    status: 201,
-    response: PasskeyResponseSchema,
-    responseDescription: "The new passkey.",
-    errors: {
-      ...SPLIT_KEY_ERRORS,
-      403: `${SPLIT_KEY_ERRORS[403]} A wrong, used, expired or other account's root proof is refused (\`forbidden\`).`,
-      409: "Split keys are off for this account (`split_keys_off`), or the id or credential id is already taken (`conflict`).",
-    },
-  },
-
   unlockPasskey: {
     method: "POST",
     path: "/v2/admin/split-keys/passkeys/{passkey}/unlock",
@@ -495,31 +455,11 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Get a passkey's keyslot, to unlock the account's root in the browser",
     description:
-      "The browser opens the answer with the key pair it derives from the passkey's PRF output, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share.",
+      "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. Passkeys are added when split keys are turned on, and more of them later; both come with later steps.",
     security: "session",
     response: PasskeyUnlockResponseSchema,
     responseDescription: "The passkey's keyslot, still sealed to the passkey.",
     errors: { ...SPLIT_KEY_ERRORS, 404: "No passkey of this account has this id.", 409: "Split keys are off for this account (`split_keys_off`)." },
-  },
-
-  removePasskey: {
-    method: "POST",
-    path: "/v2/admin/split-keys/passkeys/{passkey}/remove",
-    params: PASSKEY_PARAM,
-    tags: ["Admin split keys"],
-    summary: "Remove a passkey",
-    description:
-      "Its keyslot is deleted, so it no longer unlocks the account's keys. Needs the answer to a root challenge (`createRootChallenge`) as `root_proof`. The last passkey of an account with split keys on can't be removed.",
-    security: "session",
-    request: PasskeyRemoveRequestSchema,
-    response: PasskeyRemoveResponseSchema,
-    responseDescription: "The passkey was removed.",
-    errors: {
-      ...SPLIT_KEY_ERRORS,
-      403: `${SPLIT_KEY_ERRORS[403]} A wrong, used, expired or other account's root proof is refused (\`forbidden\`).`,
-      404: "No passkey of this account has this id.",
-      409: "It is the last passkey of an account with split keys on (`conflict`).",
-    },
   },
 
   listAppUsers: {
