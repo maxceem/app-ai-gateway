@@ -10,7 +10,7 @@ import { GatewayError } from "../src/core/errors.ts";
 import { setVaultForTests, vault, vaultAnswer, type VaultClient } from "../src/vault/client.ts";
 import { localVault, TEST_VAULT_ENV } from "./local-vault.ts";
 import { additionalData, sealAs, secretContext } from "../vault/src/seal.js";
-import { credentialPublicKey, newRoot, sealRootToCredential } from "../vault/src/split.js";
+import { credentialPublicKey, newRoot, openSecretWithRoot, sealRootToCredential } from "../vault/src/split.js";
 
 const KEY = "sk-test-binding-key-9876";
 const BASE = "https://llm.example.com/proxy/";
@@ -43,6 +43,37 @@ describe.each([
     expect(await client().credentialMatches(`${share}x`, publicKey)).toBe(false);
     expect(await client().credentialMatches(share, "not-a-key")).toBe(false);
     expect(await client().credentialMatches("", publicKey)).toBe(false);
+  });
+
+  it("seals a keyslot the browser made, gives back only a passkey's, and a provider key only still sealed to the root (split keys, phase 2)", async () => {
+    const vaultClient = client();
+    const root = await newRoot();
+    const sealedFor = async (identity: [string, string, string]) =>
+      sealRootToCredential(root.privateKey, await credentialPublicKey(`secret of ${identity[1]}`), additionalData(secretContext("keySlot", identity)));
+    const passkey: [string, string, string] = ["acct_bind", "psk_bind", "passkey"];
+    const inner = await sealedFor(passkey);
+    const blob = await vaultClient.sealKeySlot(passkey, inner);
+    expect(blob.startsWith("local1.")).toBe(true);
+    expect(await vaultClient.openPasskeySlot(passkey, blob)).toBe(inner);
+    // Bound to its passkey: it does not open as another one's.
+    await expect(vaultClient.openPasskeySlot(["acct_bind", "psk_other", "passkey"], blob)).rejects.toThrow();
+    // An app key's keyslot never leaves the vault this way.
+    const appKey: [string, string, string] = ["acct_bind", "key_bind", "api_key"];
+    const appKeyBlob = await vaultClient.sealKeySlot(appKey, await sealedFor(appKey));
+    await expect(vaultClient.openPasskeySlot(appKey, appKeyBlob)).rejects.toThrow("only a passkey's keyslot");
+    // Only a sealed root of the right size, and only for a credential kind.
+    await expect(vaultClient.sealKeySlot(passkey, `${inner}A`)).rejects.toThrow("not a keyslot");
+    await expect(vaultClient.sealKeySlot(passkey, "agwsplit1.AAAA.AAAA")).rejects.toThrow("not a keyslot");
+    await expect(vaultClient.sealKeySlot(["acct_bind", "x_bind", "session"], inner)).rejects.toThrow("not a keyslot identity");
+
+    const sealed = await vaultClient.seal("providerKey", IDENTITY, KEY, root.publicKey);
+    const forBrowser = await vaultClient.providerKeyForBrowser(IDENTITY, sealed);
+    expect(forBrowser.sealed.startsWith("agwsplit1.")).toBe(true);
+    expect(await openSecretWithRoot(root.privateKey, new TextEncoder().encode(forBrowser.additionalData), forBrowser.sealed)).toBe(KEY);
+    // A key the KEK alone opens never leaves the vault.
+    await expect(vaultClient.providerKeyForBrowser(IDENTITY, await vaultClient.seal("providerKey", IDENTITY, KEY))).rejects.toThrow(
+      "not sealed to the account's root",
+    );
   });
 
   it("with split keys, seals to the root, sends only with the app's credential, and copies for later work (plan step 8j)", async () => {

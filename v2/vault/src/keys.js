@@ -11,8 +11,8 @@
  * it, so a request reuses an opened key only when it brought the same
  * credential itself.
  */
-import { VaultBlobError, additionalData, open, secretContext } from "./seal.js";
-import { isSplit, openRootWithCredential, openSecretWithRoot } from "./split.js";
+import { VaultBlobError, additionalData, open, sealAs, secretContext } from "./seal.js";
+import { checkKeySlotValue, isSplit, openRootWithCredential, openSecretWithRoot } from "./split.js";
 
 /** @typedef {import("./seal.js").VaultEnv} VaultEnv */
 
@@ -135,4 +135,64 @@ export async function keyForRequest(env, kind, identity, blob, options = {}) {
   }
   openedCache.set(cacheKey, { value, at: Date.now() });
   return value;
+}
+
+/** The credentials a keyslot can be made for: an app key, an iOS share, a passkey. */
+const SLOT_KINDS = new Set(["api_key", "ios_share", "passkey"]);
+
+/**
+ * A keyslot the browser made (split keys, phase 2): the account's root sealed
+ * to a new credential's public key, which the browser could do because a
+ * passkey unlocked the root there. The vault adds the KEK layer, as for every
+ * keyslot. The root and the credential's secret never reach the server.
+ * @param {VaultEnv} env
+ * @param {unknown} identity the keyslot's: account, credential id, kind
+ * @param {unknown} inner
+ * @returns {Promise<string>}
+ */
+export async function sealKeySlot(env, identity, inner) {
+  if (!Array.isArray(identity) || !SLOT_KINDS.has(identity[2])) throw new VaultBlobError("not a keyslot identity");
+  try {
+    checkKeySlotValue(inner);
+  } catch {
+    throw new VaultBlobError("not a keyslot");
+  }
+  return sealAs(env, "keySlot", identity, /** @type {string} */ (inner));
+}
+
+/**
+ * A passkey's keyslot without its KEK layer, for the browser to open with the
+ * passkey's PRF output (split keys, phase 2). Only a passkey's keyslot ever
+ * leaves the vault this way: what comes out is still sealed to a key only the
+ * passkey gives.
+ * @param {VaultEnv} env
+ * @param {unknown} identity the keyslot's: account, passkey id, "passkey"
+ * @param {unknown} blob
+ * @returns {Promise<string>}
+ */
+export async function openPasskeySlot(env, identity, blob) {
+  if (!Array.isArray(identity) || identity[2] !== "passkey") throw new VaultBlobError("only a passkey's keyslot opens for the browser");
+  const inner = await open(env, "keySlot", identity, blob);
+  try {
+    return checkKeySlotValue(inner);
+  } catch {
+    throw new VaultBlobError("not a keyslot");
+  }
+}
+
+/**
+ * A provider key of a split-key account without its KEK layer: still sealed
+ * to the account's root, for the browser to open after a passkey unlocked
+ * the root (split keys, phase 2). The console needs it to check an
+ * ElevenLabs agent when an app lists one, as if the person typed the key
+ * again. Refused for a key the KEK alone opens, which never leaves the vault.
+ * @param {VaultEnv} env
+ * @param {unknown} identity the key's
+ * @param {unknown} blob
+ * @returns {Promise<{ sealed: string, additionalData: string }>}
+ */
+export async function providerKeyForBrowser(env, identity, blob) {
+  const text = await open(env, "providerKey", identity, blob);
+  if (!isSplit(text)) throw new VaultBlobError("this key is not sealed to the account's root");
+  return { sealed: text, additionalData: new TextDecoder().decode(additionalData(secretContext("providerKey", identity))) };
 }

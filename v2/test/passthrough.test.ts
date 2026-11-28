@@ -702,8 +702,10 @@ describe("saving a listed path", () => {
       config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { operations: ["passthrough"] } } } },
     });
     expect(app.status).toBe(201);
+    // With split keys on the server makes no first key; one made as the browser makes it stands in.
+    const appKey = (app.body.api_key?.key as string | undefined) ?? (await seedAppKey(app.body.app.id as string)).key;
     for (const path of ["v1/embeddings", "v1/responses", "v1/chat/completions"]) {
-      const { response, text } = await send("POST", `/v2/apps/${app.body.app.id}/proxy/${slug}/${path}`, app.body.api_key.key, {
+      const { response, text } = await send("POST", `/v2/apps/${app.body.app.id}/proxy/${slug}/${path}`, appKey, {
         body: JSON.stringify({ model: "text-embedding-3-small", input: "x" }),
         headers: { "content-type": "application/json" },
       });

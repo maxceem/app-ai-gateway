@@ -50,7 +50,7 @@ import { readCustomAuth } from "../providers/passthrough.ts";
 import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
 import { cloudflareGatewayOrigin } from "../providers/destinations.ts";
 import { builtInProvider } from "../providers/index.ts";
-import { sealingRoot } from "../vault/split-keys.ts";
+import { sealingRoot, serverKeyRefused, splitKeyMode } from "../vault/split-keys.ts";
 import { vault } from "../vault/client.ts";
 import { requireConsoleSession, requireManage, type AdminVariables } from "./actor.ts";
 import { appRow, checkAppConfig, checkConversations, checkNewConnection, freshAppId, parseAppConfig, parseBody, requireApiKeyApp } from "./apps.ts";
@@ -730,7 +730,8 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
         ),
       ];
       let key: { id: string; name: string; key: string; key_prefix: string; created_at: string } | null = null;
-      if (apiKeyApp) {
+      // With split keys on, the server makes no key (plan step 8j): it is made in the console.
+      if (apiKeyApp && (await splitKeyMode(c.env, actor.accountId)) !== "on") {
         const generated = await generateApiKey();
         key = { id: generated.id, name: "Initial key", key: generated.key, key_prefix: generated.keyPrefix, created_at: iso(now) };
         // Written only if the app insert just before it wrote: the engine
@@ -774,6 +775,8 @@ export async function createReservedAppKey(c: AdminContext): Promise<Response> {
   const liveChecks = async () => {
     consoleAt(c.env);
     requireApiKeyApp(await appRow(c.env.DB, actor.accountId, appId));
+    // With split keys on, the server never makes a key (plan step 8j): a person makes it in the console.
+    if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused();
     return planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
   };
 

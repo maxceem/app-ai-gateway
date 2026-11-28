@@ -104,6 +104,20 @@ export interface VaultClient {
    * step 8j, phase 3). Only yes or no comes back.
    */
   credentialMatches(secret: string, publicKey: string): Promise<boolean>;
+  /**
+   * A keyslot the browser made (split keys, phase 2), sealed with the KEK:
+   * the account's root sealed to a new credential's public key. Only its
+   * shape is checked; a wrong one simply never opens.
+   */
+  sealKeySlot(identity: SecretIdentity<"keySlot">, inner: string): Promise<string>;
+  /** A passkey's keyslot without the KEK layer, for the browser to open with the passkey. Refused for any other kind. */
+  openPasskeySlot(identity: SecretIdentity<"keySlot">, blob: string): Promise<string>;
+  /**
+   * A split-key account's provider key without the KEK layer, still sealed to
+   * the account's root, with the additional data it is sealed under: for the
+   * browser to open after a passkey unlock. Refused for a key the KEK alone opens.
+   */
+  providerKeyForBrowser(identity: SecretIdentity<"providerKey">, blob: string): Promise<{ sealed: string; additionalData: string }>;
   /** Whether the vault's settings let it seal and open keys. */
   status(): Promise<"ok" | "misconfigured">;
 }
@@ -116,6 +130,9 @@ interface VaultBinding {
   reseal(kind: string, from: string[], to: string[], blob: string): Promise<string>;
   holds(credentials: SealedCallCredentials, texts: string[]): Promise<boolean[]>;
   credentialMatches(secret: string, publicKey: string): Promise<boolean>;
+  sealKeySlot(identity: string[], inner: string): Promise<string>;
+  openPasskeySlot(identity: string[], blob: string): Promise<string>;
+  providerKeyForBrowser(identity: string[], blob: string): Promise<{ sealed: string; additionalData: string }>;
   status(): Promise<"ok" | "misconfigured">;
 }
 
@@ -149,6 +166,9 @@ function bindingClient(binding: VaultBinding): VaultClient {
     reseal: async (kind, from, to, blob) => await binding.reseal(kind, [...from], [...to], blob),
     holds: async (credentials, texts) => await binding.holds(credentials, [...texts]),
     credentialMatches: async (secret, publicKey) => await binding.credentialMatches(secret, publicKey),
+    sealKeySlot: async (identity, inner) => await binding.sealKeySlot([...identity], inner),
+    openPasskeySlot: async (identity, blob) => await binding.openPasskeySlot([...identity], blob),
+    providerKeyForBrowser: async (identity, blob) => await binding.providerKeyForBrowser([...identity], blob),
     status: async () => await binding.status(),
     call: async (input) => {
       const headers = new Headers(input.headers);

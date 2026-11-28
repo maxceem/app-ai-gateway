@@ -50,6 +50,7 @@ import { checkAgents } from "./agents.ts";
 import { applyAppPatch } from "./app-patch.ts";
 import { sameJson } from "../contracts/canonical-json.ts";
 import { planCap, planCeiling } from "./plan-caps.ts";
+import { serverKeyRefused, splitKeyMode } from "../vault/split-keys.ts";
 
 type AdminContext = Context<{ Bindings: Env; Variables: AdminVariables }>;
 
@@ -731,7 +732,7 @@ export async function createApp(c: AdminContext): Promise<Response> {
   const body = await parseBody(c, AppCreateRequestSchema);
   const config = await checkAppConfig(c.env.DB, actor.accountId, body.config);
   await checkConversations(c.env, actor.accountId, config, null);
-  await checkAgents(c.env, actor.accountId, config, null);
+  await checkAgents(c.env, actor.accountId, config, null, body.agent_keys);
   const cap = await planCap(c.env, c.env.DB, actor.accountId, "app");
   // The first key is not counted against the key ceiling, as v1, except when
   // the plan allows no keys at all: such a plan allows only App Attest apps.
@@ -740,6 +741,8 @@ export async function createApp(c: AdminContext): Promise<Response> {
       data: { limit: 0, used: 0 },
     });
   }
+  // With split keys on, the server makes no key (plan step 8j): the console makes the first one.
+  const firstKey = config.authentication.type === "api_key" && (await splitKeyMode(c.env, actor.accountId)) !== "on";
   const now = Date.now();
   const id = await freshAppId(c.env.DB, body.name);
   const insert = c.env.DB.prepare(
@@ -747,7 +750,7 @@ export async function createApp(c: AdminContext): Promise<Response> {
      SELECT ?, ?, ?, ?, 1, ?, ?, ? WHERE ${cap.condition} AND NOT EXISTS (SELECT 1 FROM retired_app_id WHERE id = ?)`,
   ).bind(id, actor.accountId, body.name, JSON.stringify(config), body.status ?? "active", now, now, ...cap.binds, id);
   // An app-key app gets its first key, shown once, as v1. Written only if the app was.
-  const key = config.authentication.type === "api_key" ? await createKey(c.env.DB, id, "Initial key", now, true) : null;
+  const key = firstKey ? await createKey(c.env.DB, id, "Initial key", now, true) : null;
   const [written] = await c.env.DB.batch(key === null ? [insert] : [insert, key.statement]);
   if (written?.meta.changes !== 1) {
     await cap.assertNotReached();
@@ -796,7 +799,7 @@ async function saveApp(
   c: AdminContext,
   current: AppRow,
   revision: number | undefined,
-  body: { name: string; config: unknown; status?: "active" | "disabled" | undefined },
+  body: { name: string; config: unknown; status?: "active" | "disabled" | undefined; agent_keys?: Record<string, string> | undefined },
 ): Promise<Response> {
   const actor = c.get("actor");
   if (revision === undefined) {
@@ -805,7 +808,7 @@ async function saveApp(
   const against = judgedAgainst(current, body.status);
   const config = await checkAppConfig(c.env.DB, actor.accountId, body.config, against.stored, against.priced);
   await checkConversations(c.env, actor.accountId, config, storedConfig(current));
-  await checkAgents(c.env, actor.accountId, config, storedConfig(current));
+  await checkAgents(c.env, actor.accountId, config, storedConfig(current), body.agent_keys);
   const result = await c.env.DB.prepare(
     `UPDATE app SET name = ?, config_json = ?, status = COALESCE(?, status), revision = revision + 1, updated_at = ?
      WHERE id = ? AND account_id = ? AND revision = ?`,
@@ -1003,6 +1006,7 @@ export async function createAppKey(c: AdminContext): Promise<Response> {
   const appId = c.req.param("app")!;
   const body = await parseBody(c, AppKeyCreateRequestSchema);
   requireApiKeyApp(await appRow(c.env.DB, actor.accountId, appId));
+  if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused();
   const cap = await planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
   const key = await createKey(c.env.DB, appId, body.name, Date.now(), true, cap);
   const result = await key.statement.run();

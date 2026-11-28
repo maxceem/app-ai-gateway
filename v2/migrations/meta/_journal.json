@@ -106,6 +106,13 @@
       "when": 1795661020194,
       "tag": "0014_app_key_share",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1795904928255,
+      "tag": "0015_account_passkey",
+      "breakpoints": true
     }
   ]
 }

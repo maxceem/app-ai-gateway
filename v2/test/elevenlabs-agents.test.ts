@@ -11,7 +11,8 @@
  * `GET v1/convai/agents/{id}`) with the values of real records (T16, T17a).
  *
  * Runs with split keys off and on (`vitest.config.ts`): with them on, `open` and the lookup open the key from
- * the session's own copies, and a save can't read an agent's settings (no app share), so it answers 503.
+ * the session's own copies, and a save can't read an agent's settings (no app share) unless the console sends
+ * the key it unlocked (`split-keys-console.test.ts`), so without it the save answers 409.
  */
 import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";

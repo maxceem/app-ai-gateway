@@ -58,6 +58,17 @@ import {
   revealOperation,
 } from "../admin/handoffs.ts";
 import { listModelPrices } from "../admin/prices.ts";
+import {
+  addPasskey,
+  addSealedAppKey,
+  createAppKeyShare,
+  getProviderSealedKey,
+  getSplitKeys,
+  listAppKeyShares,
+  removePasskey,
+  revokeAppKeyShare,
+  unlockPasskey,
+} from "../admin/split-keys.ts";
 import { getAppSnippet } from "../admin/app-snippet.ts";
 import { listProviderTypes } from "../admin/provider-types.ts";
 import { sendSupportMessage } from "../admin/support.ts";
@@ -104,6 +115,16 @@ admin.get(path("getAppSnippet"), getAppSnippet);
 admin.get(path("listAppKeys"), listAppKeys);
 admin.post(path("createAppKey"), createAppKey);
 admin.post(path("revokeAppKey"), revokeAppKey);
+// Split keys (plan step 8j, phase 2): keys and iOS shares the browser makes, and the passkeys that unlock them.
+admin.post(path("addSealedAppKey"), addSealedAppKey);
+admin.get(path("listAppKeyShares"), listAppKeyShares);
+admin.post(path("createAppKeyShare"), createAppKeyShare);
+admin.post(path("revokeAppKeyShare"), revokeAppKeyShare);
+admin.get(path("getSplitKeys"), getSplitKeys);
+admin.post(path("addPasskey"), addPasskey);
+admin.post(path("unlockPasskey"), unlockPasskey);
+admin.post(path("removePasskey"), removePasskey);
+admin.get(path("getProviderSealedKey"), getProviderSealedKey);
 admin.get(path("listAppUsers"), listAppUsers);
 admin.get(path("listAppSeenUsers"), listAppSeenUsers);
 admin.get(path("listAppJobs"), listAppJobs);

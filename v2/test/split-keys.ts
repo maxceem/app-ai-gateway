@@ -1,8 +1,8 @@
 /**
- * Split keys in the tests (plan step 8j). Phase 2 (passkeys in the console)
- * does not exist yet, so a test makes a split-key account here, the way
- * turning split keys on will: a root key, its public key in D1, a keyslot for
- * each app key, and provider keys sealed to the root.
+ * Split keys in the tests (plan step 8j). Turning split keys on comes with
+ * phase 4, so a test makes a split-key account here, the way turning them on
+ * will: a root key, its public key in D1, a keyslot for each app key, and
+ * provider keys sealed to the root.
  *
  * The files that touch provider keys run twice: once as they are, and once
  * in the `v2-split-keys` project (`vitest.config.ts`), where the test
@@ -34,6 +34,17 @@ export async function enableSplitKeys(accountId: string): Promise<string> {
     .bind(accountId, root.publicKey, now, now)
     .run();
   return root.publicKey;
+}
+
+/**
+ * The account's root, as a browser holds it once a passkey unlocked it, for
+ * the test that plays the browser's part (`./split-keys-browser.ts`) before
+ * it has a passkey of its own.
+ */
+export function rootOf(accountId: string): Uint8Array {
+  const root = roots.get(accountId);
+  if (root === undefined) throw new Error(`split keys are not on for ${accountId}`);
+  return root.privateKey;
 }
 
 /** Whether a test made this account a split-key one. */
