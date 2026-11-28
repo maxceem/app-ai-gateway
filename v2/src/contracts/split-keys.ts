@@ -84,7 +84,8 @@ export const RootChallengeResponseSchema = z
 export const RootProofSchema = z
   .object({
     challenge_id: z.string().regex(/^chl_[0-9a-z]{20}$/u, { error: "must be a challenge id" }),
-    answer: z.string().regex(/^[A-Za-z0-9_-]{43}$/u, { error: "must be the challenge's answer" }),
+    // Only bounded here: an answer of the wrong form still uses its challenge up, as a wrong one does (`requireRootProof`).
+    answer: z.string().max(128, { error: "must be the challenge's answer" }),
   })
   .strict()
   .meta({ description: "The challenge's id and its answer, as the browser opened it with the root. Each challenge is used once." });

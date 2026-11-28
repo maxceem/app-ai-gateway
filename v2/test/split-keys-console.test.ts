@@ -298,6 +298,10 @@ describe("split keys on", () => {
       const wrong = await challenge(caller, "add_passkey");
       expect(await tryAdd({ challenge_id: wrong.id, answer: "B".repeat(43) })).toMatchObject(refused);
       expect(await tryAdd(await answerChallenge(rootOf(accountId), accountId, wrong))).toMatchObject(refused);
+      // An answer of the wrong form uses its challenge up too.
+      const malformed = await challenge(caller, "add_passkey");
+      expect(await tryAdd({ challenge_id: malformed.id, answer: "short" })).toMatchObject(refused);
+      expect(await tryAdd(await answerChallenge(rootOf(accountId), accountId, malformed))).toMatchObject(refused);
       // Opened with another root, it does not open at all.
       await expect(answerChallenge(rootOf(other.accountId), accountId, await challenge(caller, "add_passkey"))).rejects.toThrow();
 

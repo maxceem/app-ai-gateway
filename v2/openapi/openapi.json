@@ -2037,7 +2037,7 @@
               },
               "answer": {
                 "type": "string",
-                "pattern": "^[A-Za-z0-9_-]{43}$/u"
+                "maxLength": 128
               }
             },
             "required": [
@@ -2108,7 +2108,7 @@
               },
               "answer": {
                 "type": "string",
-                "pattern": "^[A-Za-z0-9_-]{43}$/u"
+                "maxLength": 128
               }
             },
             "required": [
