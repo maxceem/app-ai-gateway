@@ -163,6 +163,47 @@ describe("the idle rule (plan section 5; T18)", () => {
   });
 });
 
+describe("a healthy call for its whole length (plan step 12b; the 30-minute real run, T41)", () => {
+  it("keeps one side channel to the 30-minute cap, with a keepalive a minute and no gap, books every turn, then hangs up at the cap", async () => {
+    const s = setup();
+    const core = await s.started();
+    const startedAt = s.now();
+    let turns = 0;
+    let ticks = 0;
+    // A turn every 2.5 minutes. OpenAI answers each keepalive within a second, and only that echo is heard.
+    while (s.closes.length === 0 && s.now() - startedAt < 31 * 60_000) {
+      s.tick(TICK_MS);
+      ticks += 1;
+      // The relay itself set the alarm for this tick: a hand-run tick never stands in for a missing one.
+      expect(s.store.alarm).toBe(s.now());
+      if ((s.now() - startedAt) % 150_000 === 0) {
+        turns += 1;
+        await core.recordUsage({ id: `resp_${turns}`, measures: { input_tokens: 50, output_tokens: 20 } }, "per_turn");
+      }
+      const sent = s.sides[0]!.keepalives;
+      await core.alarm();
+      // One at the attach, then one on every second tick, never late; the tick that ends the call sends none.
+      if (s.closes.length === 0) expect(s.sides[0]!.keepalives).toBe(1 + Math.floor(ticks / 2));
+      if (s.sides[0]!.keepalives > sent) core.heard();
+    }
+    // The hang-up comes on the 30-minute tick.
+    expect(s.now() - startedAt).toBe(30 * 60_000);
+    expect(s.closes).toEqual(["time_cap"]);
+    expect(s.hangups).toEqual(["rtc_1"]);
+    expect(s.sides).toHaveLength(1);
+    expect(s.sides[0]!.keepalives).toBe(30);
+    // Attached once, and never let go, lost or attached again.
+    expect(s.logs.filter((event) => String(event.message).startsWith("relay_side_channel_")).map((event) => event.message)).toEqual(["relay_side_channel_attached"]);
+    const booked = slices(s.checkpoints);
+    for (const slice of booked) expect([slice.gapMs, slice.gaps]).toEqual([0, 0]);
+    expect(booked.reduce((sum, slice) => sum + slice.sessionMs, 0)).toBe(30 * 60_000);
+    // Each turn in its own slice, whole: nothing dropped, nothing counted twice.
+    const withTurns = booked.filter((slice) => (slice.measures.input_tokens ?? 0) + (slice.measures.output_tokens ?? 0) > 0);
+    expect(withTurns.map((slice) => [slice.measures.input_tokens, slice.measures.output_tokens])).toEqual(Array.from({ length: 12 }, () => [50, 20]));
+    expect(turns).toBe(12);
+  });
+});
+
 describe("billing while detached (plan step 12: no plan minutes and no clock charges; the slot held)", () => {
   it("a call whose side channel stays down for 10 minutes books no connection time then, only a gap, and stays active until a 404", async () => {
     // The reattach at the close gets the first 503, then each of 20 ticks one more; the 21st tick gets the 404.
