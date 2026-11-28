@@ -163,6 +163,37 @@ describe("the idle rule (plan section 5; T18)", () => {
   });
 });
 
+describe("a healthy call for its whole length (plan step 12b; the 30-minute real run, T41)", () => {
+  it("keeps one side channel to the 30-minute cap, with a keepalive a minute and no gap, books every turn, then hangs up at the cap", async () => {
+    const s = setup();
+    const core = await s.started();
+    const startedAt = s.now();
+    let turns = 0;
+    // OpenAI answers each keepalive within a second, so every tick hears the side channel; a turn every 2.5 minutes.
+    while (s.closes.length === 0 && s.now() - startedAt < 31 * 60_000) {
+      s.tick(TICK_MS);
+      core.heard();
+      if ((s.now() - startedAt) % 150_000 === 0) {
+        turns += 1;
+        await core.recordUsage({ id: `resp_${turns}`, measures: { input_tokens: 50, output_tokens: 20 } }, "per_turn");
+      }
+      await core.alarm();
+    }
+    expect(s.closes).toEqual(["time_cap"]);
+    expect(s.hangups).toEqual(["rtc_1"]);
+    expect(s.sides).toHaveLength(1);
+    // One at the attach, then one a minute.
+    expect(s.sides[0]!.keepalives).toBe(30);
+    // Attached once, and never let go, lost or attached again.
+    expect(s.logs.filter((event) => String(event.message).startsWith("relay_side_channel_")).map((event) => event.message)).toEqual(["relay_side_channel_attached"]);
+    const booked = slices(s.checkpoints);
+    expect(booked.reduce((sum, slice) => sum + slice.gapMs, 0)).toBe(0);
+    expect(booked.reduce((sum, slice) => sum + slice.sessionMs, 0)).toBe(30 * 60_000);
+    expect(booked.reduce((sum, slice) => sum + (slice.measures.input_tokens ?? 0), 0)).toBe(turns * 50);
+    expect(turns).toBe(12);
+  });
+});
+
 describe("billing while detached (plan step 12: no plan minutes and no clock charges; the slot held)", () => {
   it("a call whose side channel stays down for 10 minutes books no connection time then, only a gap, and stays active until a 404", async () => {
     // The reattach at the close gets the first 503, then each of 20 ticks one more; the 21st tick gets the 404.
