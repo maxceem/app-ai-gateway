@@ -25,7 +25,7 @@ import type { OperationResponse } from "../contracts/catalog.ts";
 import { KeyShareCreateRequestSchema, SealedAppKeyCreateRequestSchema } from "../contracts/split-keys.ts";
 import type { KeySlotCredentialKind } from "../db/schema.ts";
 import { vault } from "../vault/client.ts";
-import { prfSalt, splitKeyState } from "../vault/split-keys.ts";
+import { prfSalt, splitKeyMode, splitKeyState } from "../vault/split-keys.ts";
 import { requireConsoleSession, requireManage, type AdminVariables } from "./actor.ts";
 import { appRow, parseBody, requireApiKeyApp, type AppRow } from "./apps.ts";
 import { planCap } from "./plan-caps.ts";
@@ -47,11 +47,9 @@ function splitKeysOff(): GatewayError {
   return new GatewayError(409, "split_keys_off", "Split keys are off for this account, so there is no root to seal to");
 }
 
-/** The account's root public key; refused while split keys are off. */
-async function requireSplitKeys(env: Env, accountId: string): Promise<string> {
-  const state = await splitKeyState(env, accountId);
-  if (state === null || state.mode === "off") throw splitKeysOff();
-  return state.publicKey;
+/** Refused while split keys are off: there is no root to seal to. */
+async function requireSplitKeys(env: Env, accountId: string): Promise<void> {
+  if ((await splitKeyMode(env, accountId)) === "off") throw splitKeysOff();
 }
 
 /**
