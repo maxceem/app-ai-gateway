@@ -15,3 +15,9 @@ export const RECONNECT_MESSAGE_MAX = 512;
 
 /** How long a provider connect may take before its outcome counts as unknown. */
 export const PROVIDER_CONNECT_TIMEOUT_MS = 15_000;
+
+/**
+ * The places a new session object may be asked to start in (`RELAY_LOCATION_HINT`): Cloudflare's
+ * Durable Object location hints. An object stays where it started, so a hint changes only new sessions.
+ */
+export const LOCATION_HINTS = Object.freeze(["wnam", "enam", "sam", "weur", "eeur", "apac", "apac-ne", "apac-se", "oc", "afr", "me"]);

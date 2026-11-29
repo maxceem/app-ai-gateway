@@ -4,6 +4,7 @@
  */
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { LOCATION_HINTS } from "../relay/src/constants.js";
 
 /**
  * The keys that decide how Wrangler builds a Worker, not how it runs it. The
@@ -117,6 +118,11 @@ export function deployProblems(main: WorkerConfig, vault: WorkerConfig, relay: W
       "The relay and the vault must both set RELAY_TICKET_PUBLIC_KEY in their vars, to the same value: the public half of the gateway's " +
         "RELAY_TICKET_PRIVATE_KEY, which setup-local-secrets.ts prints.",
     );
+  }
+  // Optional: where new session objects start. A value Cloudflare doesn't know would be ignored, so it is refused here.
+  const hint = relay.vars?.RELAY_LOCATION_HINT;
+  if (hint !== undefined && !(typeof hint === "string" && LOCATION_HINTS.includes(hint))) {
+    problems.push(`The relay's RELAY_LOCATION_HINT must be one of ${LOCATION_HINTS.join(", ")}, or left out.`);
   }
   const strategy = relay.durable_objects?.code_update_strategy;
   if (strategy?.mode !== RELAY_CODE_UPDATE.mode || strategy.max_delay !== RELAY_CODE_UPDATE.max_delay) {

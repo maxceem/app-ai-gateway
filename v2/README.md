@@ -245,6 +245,20 @@ address. On a first install the gateway is deployed a second time, once the rela
 known. The address the gateway has now is read before anything is deployed; if it can't be read
 for a gateway that exists, nothing is deployed.
 
+`RELAY_LOCATION_HINT`, in the relay profile's `vars`, is optional. It says where new live sessions
+start: one of `wnam`, `enam`, `sam`, `weur`, `eeur`, `apac`, `apac-ne`, `apac-se`, `oc`, `afr`
+or `me` (Cloudflare's Durable Object location hints). Cloudflare treats a hint as a preference, not
+a promise.
+
+- Leave it out, and each session starts near the app that opened it, as before.
+- Set it to the region the gateway is placed in, next to your D1 database, and the relay's checks
+  with the gateway no longer cross the world for apps far from that region. In our measurements
+  from Asia, the gateway checks at the start became about 0.6 s faster, but the app's own link to
+  the relay often took about 0.5 s longer to open, so the total depends on the provider. Its
+  frames then travel to that region too.
+
+A session stays where it started, so a change applies only to new sessions.
+
 Before deploying anything, it refuses configs that don't fit together:
 
 - a binding that names the wrong Worker;
@@ -255,6 +269,7 @@ Before deploying anything, it refuses configs that don't fit together:
 - a gateway bound to the vault's `RelayKeys` entrypoint, or a relay not bound to `RelayKeys` and
   `RelayContract`;
 - a relay and a vault without the same `RELAY_TICKET_PUBLIC_KEY`;
+- a relay `RELAY_LOCATION_HINT` that is not one of Cloudflare's location hints;
 - two Workers with the same name;
 - a relay with no custom domain and no workers.dev address, unless the gateway config sets
   `RELAY_URL`.
