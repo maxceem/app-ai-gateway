@@ -6,7 +6,8 @@ description: What changes for your apps when they move from the first version of
 On the hosted service, your account, apps and keys move to v2 for you. The
 move happens once, when v2 is released. v1 keeps serving the apps your users
 already have installed for a while, so they don't notice the move. These
-guides describe v2 only.
+guides describe v2, except the self-hosting guides, which still describe v1
+until the release.
 
 If you run the gateway yourself, the release notes explain how to move your
 deployment.
@@ -36,8 +37,9 @@ deployment.
 
 - **The address.** `/v1/apps/{app}/…` becomes `/v2/apps/{app}/…`. App IDs and
   app keys stay the same.
-- **Custom endpoints are now presets.** `/v1/apps/{app}/endpoints/{slug}`
-  becomes `/v2/apps/{app}/presets/{slug}`, with the same name. See
+- **Custom endpoints are now presets.** A custom endpoint that v2 can serve
+  moves as a preset with the same name: `/v1/apps/{app}/endpoints/{slug}`
+  becomes `/v2/apps/{app}/presets/{slug}`. See
   [Presets](/applications/custom-endpoints).
 - **Check before you switch traffic.** The base URL alone isn't always
   enough. Check the app's routes, presets and model names in the v2 console
@@ -63,13 +65,16 @@ deployment.
 - console logins with email and password, and links to Google sign-in;
 - management keys made in the console;
 - provider connections, with their keys and your own prices;
-- apps, with their sign-in settings, providers, presets, limits, model
-  rewrites and conversation storage;
+- apps, with the settings v2 can hold: sign-in, providers, presets, limits,
+  model rewrites and conversation storage;
 - app keys, App Attest keys, and your apps' users, blocked ones included;
 - your usage history from the last 90 days, which budgets count, and stored
   conversations.
 
 Temporary accounts made by the v1 CLI, and their apps, don't move.
+
+Some settings v2 can't hold as v1 did. Check the migration report for the
+settings that changed or were left out.
 
 ## What to do again
 
@@ -85,10 +90,10 @@ Temporary accounts made by the v1 CLI, and their apps, don't move.
 
 - **Make changes in v2.** A change you make in v1 after the move does not
   reach v2.
-- **A provider key you rotate only in v2 breaks the installed v1 apps that
-  use it.** v1 keeps its own copy of the old key. To rotate a key while both
-  run, add the new key in both v1 and v2 first, then revoke the old one at
-  the provider.
+- **Changing a provider key in v2 leaves v1 on its old copy.** Revoking the
+  old key at the provider then breaks the v1 apps that still use it. To
+  rotate a key while both run, add the new key in both v1 and v2 first, then
+  revoke the old one.
 - **Blocking a user** in v2 doesn't block them in v1. If they may still use an
   older install of your app, block them in both.
 - **Limits count each version on its own.** v1's traffic after the move isn't

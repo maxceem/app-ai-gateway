@@ -154,9 +154,9 @@ const USER_PARAMS = { app: { description: "The app id." }, user: { description: 
 
 /** Errors a create can answer with when the account's plan sets a ceiling. */
 const PLAN_CAP_ERRORS = {
-  402: "No plan is available for this account.",
-  409: "The plan's ceiling on this resource is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
-  503: "Billing could not be reached, so nothing was saved. Retry shortly.",
+  402: "The account can't create this right now.",
+  409: "A limit on the account is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
+  503: "The account's limits could not be read, so nothing was saved. Retry shortly.",
 } as const;
 
 /** Errors every management route can answer with. */
@@ -201,7 +201,7 @@ const OPERATION_PARAM = { id: { description: "The operation's id, as the call th
 /** Errors a reserved create can answer with, beside the create's own. */
 const RESERVATION_ERRORS = {
   404: "`operation_not_found`: this server never gave out that handle. Otherwise the app does not exist in this account.",
-  409: "`operation_mismatch`: the handle was reserved for other arguments or another account. `already_completed`: it was executed too long ago to repeat its answer. `conflict`: another call is executing it; nothing was written. `billing_plan_limit_reached`: the plan's ceiling is reached.",
+  409: "`operation_mismatch`: the handle was reserved for other arguments or another account. `already_completed`: it was executed too long ago to repeat its answer. `conflict`: another call is executing it; nothing was written. `billing_plan_limit_reached`: a limit on the account is reached.",
   410: "`operation_expired`: the reservation lapsed, 15 minutes after it was made, before it was executed.",
 } as const;
 const DEVICE_PARAM = { id: { description: "The id the code lookup answered." } } as const;
@@ -210,7 +210,7 @@ const DEVICE_PARAM = { id: { description: "The id the code lookup answered." } }
 const SPLIT_KEY_ERRORS = {
   ...SESSION_ONLY_ERRORS,
   403: "Only a person signed in to the console can do this (`session_required`), only an owner or admin can (`forbidden`), or the tab names an account the person is not a member of (`account_forbidden`).",
-  409: "Split keys are off for this account (`split_keys_off`), the id is already taken or the account's root is not the one the browser used (`conflict`), or the plan's ceiling is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
+  409: "Split keys are off for this account (`split_keys_off`), the id is already taken or the account's root is not the one the browser used (`conflict`), or a limit on the account is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
 } as const;
 
 /** What a server-made key answers on an account with split keys on. */
@@ -379,7 +379,7 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Add an app key the browser made",
     description:
-      "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X25519 key pair from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key, that keyslot and the key's root-made tag (`tag`, which names the key's app): the key itself and the root never reach the server. The key pair is HPKE's DeriveKeyPair over HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v1`. Counted toward the plan's ceiling on active keys per app. The server stores the key only if its tag checks out.",
+      "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X25519 key pair from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key, that keyslot and the key's root-made tag (`tag`, which names the key's app): the key itself and the root never reach the server. The key pair is HPKE's DeriveKeyPair over HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v1`. The server stores the key only if its tag checks out.",
     security: "session",
     request: SealedAppKeyCreateRequestSchema,
     status: 201,
@@ -420,7 +420,7 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Add an iOS share the browser made",
     description:
-      "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X25519 key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key, that keyslot and the share's root-made tag (`tag`, which names the share's app), and shows the share once, to put in the app's configuration. Shares count toward the plan's ceiling on active keys per app. To rotate one, ship an app version with a new share, then revoke the old one. The server stores the share only if its tag checks out.",
+      "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X25519 key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key, that keyslot and the share's root-made tag (`tag`, which names the share's app), and shows the share once, to put in the app's configuration. To rotate one, ship an app version with a new share, then revoke the old one. The server stores the share only if its tag checks out.",
     security: "session",
     request: KeyShareCreateRequestSchema,
     status: 201,
@@ -886,7 +886,7 @@ export const CATALOG = {
     errors: {
       ...ADMIN_ERRORS,
       ...PLAN_CAP_ERRORS,
-      409: "The slug is already in use, or the plan's ceiling on provider connections is reached (`billing_plan_limit_reached`).",
+      409: "The slug is already in use, or a limit on the account's provider connections is reached (`billing_plan_limit_reached`).",
     },
   },
 
@@ -955,7 +955,7 @@ export const CATALOG = {
     status: 201,
     response: OpenedHandoffResponseSchema,
     responseDescription: "The operation and the link a person approves it on.",
-    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, 409: "A connection with that slug exists, or the plan's ceiling is reached.", 429: "Too many operations started by this account. Carries Retry-After." },
+    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, 409: "A connection with that slug exists, or a limit on the account is reached.", 429: "Too many operations started by this account. Carries Retry-After." },
   },
 
   openProviderKeyHandoff: {
@@ -1269,7 +1269,7 @@ export const CATALOG = {
     request: HandoffSubmitRequestSchema,
     response: HandoffAnswerResponseSchema,
     responseDescription: "Approved: the connection is added, or its key replaced.",
-    errors: { ...CONSOLE_PAGE_ERRORS, 409: "It was declined, the connection changed, a connection with that slug exists, or the plan's ceiling is reached.", 429: "Too many answers to this step. Carries Retry-After." },
+    errors: { ...CONSOLE_PAGE_ERRORS, 409: "It was declined, the connection changed, a connection with that slug exists, or a limit on the account is reached.", 429: "Too many answers to this step. Carries Retry-After." },
   },
 
   denyHandoff: {

@@ -151,8 +151,8 @@ export const PlanAllowanceSchema = z.object({
   periodStart: z.string().meta({ description: "When this period began (UTC, inclusive)." }),
   periodEnd: z.string().meta({ description: "When this period ends (UTC, exclusive)." }),
   used: z.number().int().meta({ description: "Requests sent to providers in this period, across all apps." }),
-  limit: z.number().int().meta({ description: "The plan's maxRequestsPerMonth." }),
-  resetAt: z.string().meta({ description: "When the allowance resets; the same as periodEnd." }),
+  limit: z.number().int().meta({ description: "The period's request limit." }),
+  resetAt: z.string().meta({ description: "When the count resets; the same as periodEnd." }),
 });
 
 /** What a person may do about the subscription, decided here so no client restates the billing provider's rules. */
@@ -260,9 +260,9 @@ export const BillingCancelResponseSchema = z.object({ ok: z.literal(true) }).met
  */
 export const SessionBillingSchema = z.object({
   state: z.enum(["billed", "unavailable"]),
-  planName: z.string().nullable().meta({ description: "The plan's name; null when no plan resolves or billing cannot be read." }),
+  planName: z.string().nullable().meta({ description: "A name to show; null when there is none or it cannot be read." }),
   allowance: PlanAllowanceSchema.pick({ used: true, limit: true, resetAt: true }).nullable().meta({
-    description: "This period's requests against the plan's allowance; null when the plan sets no monthly limit or it cannot be read.",
+    description: "This period's requests against its limit; null when there is no limit or it cannot be read.",
   }),
 });
 

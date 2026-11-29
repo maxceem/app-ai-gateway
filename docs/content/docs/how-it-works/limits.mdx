@@ -99,8 +99,9 @@ has its own limits on how many may be open at once. See
 [Limits on sessions](/integrate/live-sessions#limits-on-sessions).
 
 A [job](/applications/jobs) is checked like any request when it is
-submitted. Its estimated cost counts toward budgets once it is recorded, and
-is corrected when the job settles.
+submitted. Its estimated cost counts toward budgets once it is recorded. It
+is corrected when the job settles, or stays when the provider gives no usable
+final figure.
 
 ## How far over a budget spend can go
 
@@ -116,7 +117,7 @@ In normal operation:
   the next check sees it.
 - **A live session** records its use and is checked again usually once a
   minute. Use between two checks can add spend before the session is closed.
-  An answer still running at the check is counted when it ends. An
+  Token use that is reported at the end of an answer counts then. An
   [ElevenLabs agent call](/integrate/live-sessions#elevenlabs-agents) is
   charged an estimate while it runs.
 - **A job** can go over by the difference between its estimate and what the
@@ -128,8 +129,8 @@ working rather than stopping:
 - If the limit checks are slow or can't be reached, requests are served and
   new sessions start without them. The app's limit on open sessions holds
   only while its limit checks work.
-- If the gateway's main service is down, sessions that are already open keep
-  running, unchecked, until their 30-minute cap. New sessions can't start.
+- If the gateway's main service is down, sessions that are already open can
+  keep running, unchecked, up to their 30-minute cap. New sessions can't start.
 - If the gateway can't take a session's usage for a long time, some of it
   may go uncounted.
 - An OpenAI call over WebRTC whose hang-up keeps failing can run to OpenAI's

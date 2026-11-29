@@ -79,10 +79,11 @@ wrong than to fail it.
   binding, change where data is kept, change sign-in code or its imports,
   change request limits or the plan allowance, change a compatibility date,
   or change how the docs deploy.
-- Every API operation is declared once in `v2/src/contracts/catalog.ts`; the
-  OpenAPI document, clients and server mounts derive from it. Never edit
-  `v2/openapi/openapi.json` manually; run `pnpm run openapi:generate` in `v2/`
-  instead.
+- Every typed API operation is declared once in `v2/src/contracts/catalog.ts`;
+  the OpenAPI document, clients and server mounts derive from it. The proxy
+  and preset routes are outside the catalog: they follow the provider
+  descriptions in `v2/src/providers/`. Never edit `v2/openapi/openapi.json`
+  manually; run `pnpm run openapi:generate` in `v2/` instead.
 - Keep provider proxy bodies permissive: they preserve provider-native formats.
 
 ## Compatibility with older clients
@@ -177,8 +178,9 @@ Rules that follow from these:
 - `verify` does not cover Worker configuration (the deploy dry runs under
   "Deploying" in `v2/README.md`) or `docs/` (`pnpm run docs:build`).
 - `v2/smoke/` holds checks that run against a live deployment, not the code;
-  see "Commands" in `v2/README.md`. `verify` only typechecks them. Each check
-  is a contract with existing clients, and older releases' checks keep running
+  see "Commands" in `v2/README.md`. `verify` typechecks them, and runs the v2
+  mock's offline tests (`v2/test/smoke-mock.test.ts`). Each check is a
+  contract with existing clients, and older releases' checks keep running
   against newer deployments: add a check for new behaviour, and change an
   existing assertion only when that contract changes on purpose, saying so in
   the pull request.

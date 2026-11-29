@@ -119,12 +119,12 @@ user on a server app. A server app without end users has no per-user limits.
 
 | Limit | Value | At the limit |
 | --- | --- | --- |
-| Voice conversations open at once, each user | 2 | A new one replaces the user's oldest |
-| Voice conversations a user has asked for, counting ones still connecting | 4 | A new one is refused with `429 session_limit`. An app reaches this only by asking for sessions faster than it opens them |
-| Streams open at once, each user | 5 | A new one is refused with `429 session_limit` |
+| Voice conversations open at once, each user | 2 | A newly connected one can replace the user's oldest |
+| Voice conversations a user has asked for, counting ones still connecting | 4 | A new one is refused with `429 session_limit` |
+| Streams starting or open, each user | 5 | A new one is refused with `429 session_limit` |
 | Voice conversations starting or open, whole app | 10 by default | A new one is refused with `429 session_limit` |
 | Streams starting or open, whole app | 50 by default | A new one is refused with `429 session_limit` |
-| Length of one session | 30 minutes | The relay closes the session's WebSocket with `1000 time_cap` |
+| Length of one session | 30 minutes | The relay ends the session |
 
 You can change the two app limits in the app's
 [settings](/applications/limits#live-sessions). A `session_limit` refusal says
@@ -137,9 +137,13 @@ Your app's budgets apply to sessions too:
   known to be spent.
 - Starting a session doesn't count toward requests per minute or per day.
 - While a session runs, the gateway records its use, usually once a minute,
-  and checks the budgets again. A session over a budget is closed with
-  `1000 budget_stop`. A blocked user's session, and one whose provider
-  connection was turned off or removed, is also closed at that check.
+  and checks the budgets again. When it sees a spent budget, the relay ends
+  the session. It also ends a blocked user's session, and one whose provider
+  connection was turned off or removed, at that check.
+
+When the relay ends a session at the time cap or for a spent budget, it
+closes the app's relay WebSocket with `1000 time_cap` or `1000 budget_stop`.
+With WebRTC, it asks OpenAI to hang up the call.
 
 How far a session can go over a budget is on
 [Limits and blocking](/how-it-works/limits#how-far-over-a-budget-spend-can-go).
@@ -154,13 +158,14 @@ How far a session can go over a budget is on
 | Gemini Live | The tokens of each turn, as Gemini reports them |
 | ElevenLabs agents | The session's time at the agent's base rate a minute, as an estimate. See [ElevenLabs agents](#elevenlabs-agents) |
 | ElevenLabs text to speech | The characters of the text the app sends, as for a text-to-speech call. Connection time is not counted |
-| Deepgram speech to text | The session's time: the audio Deepgram reports it heard, or the time from the first audio to the end, whichever is longer. Every billed channel counts, and keyterms can add a charge |
+| Deepgram speech to text | The session's time: the audio Deepgram reports it heard, or the time from the first audio to the end, whichever is longer. The gateway counts the channels Deepgram reports, and keyterms can add a charge |
 | A custom provider's live path | The connection time, at your price a minute |
 
 Only ElevenLabs agents are corrected afterwards, to ElevenLabs' own figure.
 
-A session shows in the app's [usage](/applications/usage) as one charge a
-minute while it runs, and one at the end. A charge can be marked:
+The gateway records a session's usage about once a minute, and again when
+the session ends. Each record is a charge in the app's
+[usage](/applications/usage). A charge can be marked:
 
 - `estimated`: the gateway worked out part of the charge itself, such as for
   an answer cut short that never reported its usage;
@@ -294,10 +299,9 @@ For ElevenLabs agents, a lost link ends the call. Start a new conversation.
   `1007` or `1008`, or `1011` when Gemini's code can't be passed on. Read the
   reason: sending the same setup again gets the same refusal.
 - **xAI voice.** xAI's `ping` does not keep a session alive. Send the
-  heartbeat. xAI never ends a quiet session, and its time is counted in full,
-  silence included, until the session ends. Push-to-talk sessions (without
-  xAI's `server_vad`) are counted by their whole time too. So the gateway's
-  figure for them can be higher than xAI's own bill.
+  heartbeat. Once the session's clock starts, the gateway counts its time in
+  full, silence included, push-to-talk sessions (without xAI's `server_vad`)
+  too. So the gateway's figure for them can be higher than xAI's own bill.
 - **OpenAI GPT-Live.** Send `session.start` first; its model is set to the
   session's. Its backend may use a model your app may call through Responses,
   with function tools only, at the standard `service_tier`; transcript
@@ -381,8 +385,8 @@ through the relay.
   possible: ElevenLabs makes every new connection a new conversation. Start a new
   session. Clear the audio left from the old call first, give the new call a
   short greeting with `first_message`, and send the earlier turns as a
-  `contextual_update` if the agent should know them. This also happens when
-  iOS suspends the app, such as when a phone call takes the audio.
+  `contextual_update` if the agent should know them. The call also ends if
+  iOS suspends the app, such as for a phone call, and that drops its link.
 - **If ElevenLabs refuses the call** (a deleted agent, say), the session never
   starts: `4000 provider_unavailable`.
 - **ElevenLabs' own limits apply.** Your ElevenLabs plan allows a number of calls

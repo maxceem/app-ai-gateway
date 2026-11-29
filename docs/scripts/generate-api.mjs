@@ -78,7 +78,7 @@ Download the [OpenAPI document](/openapi.json) for request and response schemas.
   <Card title="Live sessions" href="/api/live-sessions/startSession" description="Start a voice or other live session through the relay." />
   <Card title="Admin applications" href="/api/admin-applications/listApps" description="Create, check, change and delete apps." />
   <Card title="Admin providers" href="/api/admin-providers/listProviders" description="Provider connections and their keys." />
-  <Card title="Admin usage" href="/api/admin-usage/getAppUsage" description="Totals, daily usage and every charge." />
+  <Card title="Admin usage" href="/api/admin-usage/getAppUsage" description="Totals, daily usage and recent charges." />
   <Card title="Admin access" href="/api/admin-access/createManagementKey" description="Accounts, management keys, and CLI and MCP sign-ins." />
 </Cards>
 `);

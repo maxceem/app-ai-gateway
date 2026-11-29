@@ -3,6 +3,10 @@ title: Custom domain and rate limiting
 description: Serve the gateway on your own hostname, give your apps a separate API host, and see the limits that bound abuse.
 ---
 
+<Callout title="v1 only">
+  This guide describes v1; the v2 version comes with the release.
+</Callout>
+
 A `workers.dev` address works, but it belongs to no zone of yours, so there is
 nowhere to attach a WAF rule. Serving the gateway on a domain you own in
 Cloudflare gives you one, and lets you refuse a flood before it ever starts a
