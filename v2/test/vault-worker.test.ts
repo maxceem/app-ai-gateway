@@ -5,7 +5,7 @@
  * never carries the key header back.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { allowedUrl, callProvider, holds, keyHeaderAllowed, readCredentials, under, VAULT_ERROR_HEADER } from "../vault/src/call.js";
+import { allowedUrl, callProvider, cloudflareOrigin, useCloudflareStandIn, holds, keyHeaderAllowed, readCredentials, under, VAULT_ERROR_HEADER } from "../vault/src/call.js";
 import { CLOUDFLARE_SLUGS, KEY_HEADERS, PROVIDER_HOSTS } from "../vault/src/hosts.js";
 import { CONTEXT_NAMES, open, reseal, seal, sealAs, secretContext as vaultContext, vaultStatus } from "../vault/src/seal.js";
 import { createKmsClient } from "@maxceem/cf-kms/client";
@@ -80,6 +80,61 @@ describe("where a key may go", () => {
     expect(allowedUrl(`${gateway}openai/x`, { cloudflareToken: token, providerKey: key })).toBe(`${gateway}openai/x`);
     expect(allowedUrl(`${gateway}openai/x`, { cloudflareToken: token, providerKey: { ...key, identity: ["a", "c", "openai", "", "", ""] } })).toBeNull();
     expect(allowedUrl(`${gateway}openai/x`, {})).toBeNull();
+  });
+
+  it("with a test deployment's stand-in, sends Cloudflare-routed calls only there, by the same rules, and never to Cloudflare", () => {
+    const origin = "https://mock.example.workers.dev/";
+    const token = { blob: "t", identity: ["a", "c", "cf-acct", "cf-gw"] };
+    const gateway = `${origin}v1/cf-acct/cf-gw/`;
+    const real = "https://gateway.ai.cloudflare.com/v1/cf-acct/cf-gw/";
+    // Sealed as the gateway seals a Cloudflare-routed key: under Cloudflare's own origin.
+    const sealedFor = keyOrigin({ type: "openai", baseUrl: null, cloudflareGateway: { accountId: "cf-acct", gatewayId: "cf-gw" } });
+    expect(sealedFor).toBe(real);
+    const key = { blob: "k", identity: ["a", "c", "openai", sealedFor, "", ""], header: "authorization", format: "Bearer {key}" };
+    // The stand-in gets the call, with the provider's path check kept, for a key, a token, or both.
+    expect(allowedUrl(`${gateway}openai/x`, { providerKey: key }, origin)).toBe(`${gateway}openai/x`);
+    expect(allowedUrl(`${gateway}openai/x`, { cloudflareToken: token }, origin)).toBe(`${gateway}openai/x`);
+    expect(allowedUrl(`${gateway}openai/x`, { cloudflareToken: token, providerKey: key }, origin)).toBe(`${gateway}openai/x`);
+    expect(allowedUrl(`${gateway}fal/fal-ai/flux`, { providerKey: key }, origin)).toBeNull();
+    expect(allowedUrl(`${origin}v1/cf-acct/other/openai/x`, { cloudflareToken: token }, origin)).toBeNull();
+    expect(allowedUrl(`${origin}v1/cf-acct/other/openai/x`, { providerKey: key }, origin)).toBeNull();
+    // Cloudflare itself is refused while the stand-in is on, for a key and for a token.
+    for (const path of ["openai/x", "fal/x"]) {
+      expect(allowedUrl(`${real}${path}`, { providerKey: key }, origin)).toBeNull();
+      expect(allowedUrl(`${real}${path}`, { cloudflareToken: token }, origin)).toBeNull();
+    }
+    // The stand-in is the smoke mock, which also serves direct connections, even one whose base URL is its `v1/`.
+    for (const base of [origin, `${origin}v1/`]) {
+      const direct = { ...key, identity: ["a", "c", "openai", base, "", ""] };
+      expect(allowedUrl(`${base}chat/completions`, { providerKey: direct }, origin)).toBe(`${base}chat/completions`);
+    }
+    // Without it, the stand-in is just another host: no Cloudflare-routed key or token goes there.
+    expect(allowedUrl(`${gateway}openai/x`, { cloudflareToken: token })).toBeNull();
+    expect(allowedUrl(`${gateway}openai/x`, { providerKey: key })).toBeNull();
+  });
+
+  it("sets the stand-in only from the test entry point; the normal one never reads it", () => {
+    expect(cloudflareOrigin()).toBe("https://gateway.ai.cloudflare.com/");
+    // The vault's files, as text, read when the test is built.
+    type Glob = ImportMeta & { glob<T>(pattern: string, options: { query: string; import: string; eager: true }): Record<string, T> };
+    const sources = (import.meta as Glob).glob<string>("../vault/src/*.js", { query: "?raw", import: "default", eager: true });
+    const entry = (import.meta as Glob).glob<string>("../vault/test-entry.js", { query: "?raw", import: "default", eager: true });
+    const testEntry = Object.values(entry)[0] ?? "";
+    expect(Object.keys(sources)).toContain("../vault/src/index.js");
+    for (const [file, text] of Object.entries(sources)) {
+      expect(text, file).not.toContain("TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN");
+      // Defined in call.js, called nowhere in src/.
+      expect(text.split("useCloudflareStandIn(").length - 1, file).toBe(file.endsWith("/call.js") ? 1 : 0);
+    }
+    expect(testEntry).toContain("useCloudflareStandIn(env.TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN)");
+    try {
+      useCloudflareStandIn("https://mock.example.workers.dev");
+      expect(cloudflareOrigin()).toBe("https://mock.example.workers.dev/");
+      useCloudflareStandIn(undefined);
+      expect(cloudflareOrigin()).toBe("https://mock.example.workers.dev/");
+    } finally {
+      useCloudflareStandIn("https://gateway.ai.cloudflare.com/");
+    }
   });
 
   it("sends a key sealed for a Cloudflare AI Gateway only under its own provider's path there", () => {

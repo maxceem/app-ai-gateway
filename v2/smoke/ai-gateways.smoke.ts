@@ -6,7 +6,8 @@
  *   from our list, and the app is named in Vercel's spend attribution.
  * - Cloudflare AI Gateway, a setting on a built-in provider: the request goes
  *   to the gateway's URL with its token and no provider key, and is billed
- *   from the provider's own answer. Run only where the deployment's
+ *   from the provider's own answer; with a provider key of its own, the key
+ *   goes through the same gateway. Run only where the deployment's
  *   test build has the mock as Cloudflare's stand-in (V2_MOCK_CLOUDFLARE=1),
  *   so nothing reaches Cloudflare.
  *
@@ -20,6 +21,7 @@
  */
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { keyMark } from "./support.ts";
 
 const base = process.env.V2_BASE_URL ?? "";
 const managementKey = process.env.V2_MANAGEMENT_KEY ?? "";
@@ -39,6 +41,7 @@ async function admin(method: string, path: string, body?: unknown): Promise<{ st
 const run = Date.now().toString(36);
 const vercelSlug = `smoke-vercel-${run}`;
 const cloudflareSlug = `smoke-cf-${run}`;
+const cloudflareKeySlug = `smoke-cf-key-${run}`;
 const providerIds: string[] = [];
 let appId = "";
 let appKey = "";
@@ -67,6 +70,17 @@ before(async () => {
     assert.equal(cloudflare.body.provider.secretHint, null);
     providerIds.push(cloudflare.body.provider.id);
     providers[cloudflareSlug] = { operations: ["openai.chat"] };
+    // With its own provider key as well: the key goes through the same gateway.
+    const withKey = await admin("POST", "/v2/admin/providers", {
+      type: "openai",
+      name: "Smoke Cloudflare with key",
+      slug: cloudflareKeySlug,
+      secret: "sk-mock-smoke-key",
+      cloudflareGateway: { accountId: "smoke-account", gatewayId: "smoke-gateway", token: "cf-mock-smoke-token" },
+    });
+    assert.equal(withKey.status, 201, JSON.stringify(withKey.body));
+    providerIds.push(withKey.body.provider.id);
+    providers[cloudflareKeySlug] = { operations: ["openai.chat"] };
   }
   const app = await admin("POST", "/v2/admin/apps", {
     name: "Smoke AI gateways",
@@ -124,6 +138,14 @@ test("a Cloudflare-routed call reaches the gateway with its token and the app's 
   assert.equal(usage.charges, 1);
   assert.equal(usage.output_tokens, 5);
   assert.ok(usage.cost_nano > 0, JSON.stringify(usage));
+});
+
+test("a Cloudflare-routed call with the connection's own provider key reaches the gateway with the token and the key", { skip: skipCloudflare }, async () => {
+  const response = await call(cloudflareKeySlug, { model: "gpt-4o-mini", messages: [{ role: "user", content: "Hi" }] }, `smoke-cf-key-${run}`);
+  const text = await response.text();
+  assert.equal(response.status, 200, text);
+  assert.equal(response.headers.get("x-mock-via-cloudflare"), "openai");
+  assert.equal(response.headers.get("x-mock-key"), keyMark("authorization", "fixture-smoke"));
 });
 
 test("a connection that could not be sent is refused when saved", { skip }, async () => {

@@ -7,11 +7,11 @@
  *   override goes on, and the call is billed by its time at the base rate a minute, as an estimate;
  * - a duration override in the client's first message ends the call with 1008.
  *
- * The two call checks need `V2_MOCK_REACHABLE=1`, set only when the mock has an address the gateway can
- * reach outside an app request: the signed URL is asked for when the relay calls `open`, and Cloudflare
- * refuses that call to the mock's workers.dev address (error 1042, answered as a 404), as it refuses the
- * sweep's. For the same reason the conversation lookup after the call is not checked here. The tests cover
- * both (`test/elevenlabs-agents.test.ts`).
+ * The two call checks need `V2_MOCK_REACHABLE=1`, set only when the gateway can reach the mock outside an
+ * app request: the signed URL is asked for when the relay calls `open`. A vault that calls a mock on
+ * workers.dev from there gets Cloudflare's error 1042 (answered as a 404), as the sweep does, unless the
+ * vault has the `global_fetch_strictly_public` flag (README, "Test deployment settings"). The conversation
+ * lookup after the call is not checked here. The tests cover both (`test/elevenlabs-agents.test.ts`).
  *
  *   V2_BASE_URL=https://gateway.example.com \
  *   V2_MANAGEMENT_KEY=agw_mgmt_… \
@@ -34,7 +34,7 @@ const skip =
     : false;
 
 /** The call checks: they need the gateway to reach the mock from `open` (see above). */
-const callSkip = skip !== false ? skip : process.env.V2_MOCK_REACHABLE === "1" ? false : "V2_MOCK_REACHABLE=1 is needed: the mock's workers.dev address can't be reached from open (error 1042)";
+const callSkip = skip !== false ? skip : process.env.V2_MOCK_REACHABLE === "1" ? false : "V2_MOCK_REACHABLE=1 is needed: the gateway must reach the mock from open (error 1042 otherwise)";
 
 const AGENT = "agent_smoke";
 const made = { provider: "", apps: [] as string[] };

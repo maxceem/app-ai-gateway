@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { CONNECT_ATTEMPT_MS } from "./user-agent.ts";
 import { admin, assertHolds, check, checkId, cleanUp, expectCli, expectResponse, expectStatus, fail, note, readJson, REQUEST_TIMEOUT_MS, same, send, TEST_TIMEOUT_MS, uniqueSlug } from "./support.ts";
 
 const consoleUrl = process.env.V2_CONSOLE_URL ?? "";
@@ -43,7 +44,9 @@ function consoleOrigin(): string {
  */
 function agw(home: string, ...argv: string[]): Promise<{ code: number; json: any }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [bin, ...argv, "--json"], {
+    // The same time per address as the checks' own requests (`CONNECT_ATTEMPT_MS`): on a busy machine
+    // Node's default made agw fail with connection_failed before it sent anything.
+    const child = spawn(process.execPath, [`--network-family-autoselection-attempt-timeout=${CONNECT_ATTEMPT_MS}`, bin, ...argv, "--json"], {
       // Only what agw needs, as v1's check gives it: its state and cache in this run's own
       // directory on every system (Windows reads LOCALAPPDATA), and nothing else from this
       // process's environment.

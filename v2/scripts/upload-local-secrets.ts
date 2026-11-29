@@ -68,8 +68,10 @@ if (envName !== undefined && raw.rawConfig.env?.[envName] === undefined) refuse(
 if (typeof raw.rawConfig.main === "string" && resolve(dirname(config), raw.rawConfig.main) === join(V2_DIR, "relay", "src", "index.js")) {
   refuse(`${config} is the relay's: the relay holds no secrets, so nothing was uploaded.`);
 }
-/** Whether the config is the vault Worker's: it runs `vault/src/index.js`. */
-const isVault = typeof raw.rawConfig.main === "string" && resolve(dirname(config), raw.rawConfig.main) === join(V2_DIR, "vault", "src", "index.js");
+/** Whether the config is the vault Worker's: it runs `vault/src/index.js`, or the test vault's `vault/test-entry.js`, which wraps it. */
+const isVault =
+  typeof raw.rawConfig.main === "string" &&
+  [join(V2_DIR, "vault", "src", "index.js"), join(V2_DIR, "vault", "test-entry.js")].includes(resolve(dirname(config), raw.rawConfig.main));
 
 // The vault's own file by default, where `setup-local-secrets.ts` puts its key.
 const dir = givenDir ?? (isVault ? join(V2_DIR, "vault") : V2_DIR);
