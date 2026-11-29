@@ -117,6 +117,7 @@ export const REPORT_CODES = {
   conversations_not_copied: "Stored conversations were not copied in this run, on purpose (--no-conversations), or because the run did not apply.",
   conversations_copied: "Stored conversations were copied into v2's bucket, under each app's account.",
   conversation_unexpected: "Objects under an app's folder in v1's bucket that v1 does not write were left where they are.",
+  bucket_folder_unexpected: "Folders in v1's conversation bucket whose names are not v1 app ids were left alone and not retired.",
   retired_from_bucket: "App ids found only in v1's conversation bucket (deleted apps) are retired, so v2 never gives them out again.",
   conversation_batch_split: "A batch of records that spans UTC midnight is split by day, as v2 keeps one UTC day per batch.",
   conversation_unreadable: "A stored batch that could not be read is not copied.",

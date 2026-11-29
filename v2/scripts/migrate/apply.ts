@@ -40,12 +40,15 @@ export function targetNames(config: V2Config): { worker: string; database: strin
 }
 
 /**
- * The import Worker's name: the v2 Worker's, cut to leave room, with
- * `-import` after it. Never the v2 Worker's own name, which a deploy would
- * overwrite and the clean-up would then delete.
+ * The import Worker's name: the v2 Worker's, cut to leave room, then
+ * `-import-` and a random part made for this run. Never the v2 Worker's own
+ * name, and never one an earlier run could have left, so the clean-up only
+ * ever deletes this run's Worker (it also refuses to deploy over a Worker
+ * that already exists).
  */
-export function importWorkerName(v2Name: string): string {
-  const name = `${v2Name.slice(0, 63 - "-import".length).replace(/-+$/u, "")}-import`;
+export function importWorkerName(v2Name: string, suffix = randomBytes(4).toString("hex")): string {
+  const tail = `-import-${suffix}`;
+  const name = `${v2Name.slice(0, 63 - tail.length).replace(/-+$/u, "")}${tail}`;
   if (name === v2Name) throw new Error("the import Worker's name would be the v2 Worker's own: rename one of them");
   return name;
 }
@@ -76,12 +79,28 @@ function wranglerEnv(): NodeJS.ProcessEnv {
   return { ...shell, WRANGLER_LOG_SANITIZE: "true" };
 }
 
-function wrangler(args: readonly string[], what: string): string {
-  const run = spawnSync(wranglerBin(), args, { cwd: V2_DIR, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: wranglerEnv(), maxBuffer: 256 * 1024 * 1024 });
-  if (run.error !== undefined || run.status !== 0) {
-    // Wrangler's own words, which name commands and files, never a bound value: they are sanitized.
-    throw new Error(`${what} failed: ${(run.stderr || run.stdout || String(run.error)).trim().split("\n").slice(-5).join(" ")}`);
+/**
+ * A Wrangler command that failed. Its message is fixed text: what failed,
+ * Wrangler's exit code and Cloudflare's error code where it printed one,
+ * never Wrangler's own words, which can quote SQL values or paths.
+ */
+export class WranglerError extends Error {
+  /** Wrangler's own output, for the checks below only: never printed. */
+  readonly output: string;
+  readonly cloudflareCode: number | null;
+  constructor(what: string, status: number | null, output: string) {
+    const code = /\[code: (\d+)\]/u.exec(output)?.[1];
+    super(`${what} failed (Wrangler exited with ${status ?? "no code"}${code === undefined ? "" : `, Cloudflare error ${code}`}).`);
+    this.name = "WranglerError";
+    this.output = output;
+    this.cloudflareCode = code === undefined ? null : Number(code);
   }
+}
+
+/** Runs Wrangler with `--env ""`, so no environment a shell or config names is ever picked (as `../deploy.ts` runs it). */
+function wrangler(args: readonly string[], what: string): string {
+  const run = spawnSync(wranglerBin(), [...args, "--env", ""], { cwd: V2_DIR, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: wranglerEnv(), maxBuffer: 256 * 1024 * 1024 });
+  if (run.error !== undefined || run.status !== 0) throw new WranglerError(what, run.status, `${run.stderr ?? ""}\n${run.stdout ?? ""}`);
   return run.stdout;
 }
 
@@ -116,17 +135,36 @@ export function readV2Target(configPath: string): HistoryTarget {
   return { accounts, apps, connections };
 }
 
-/** Runs a SQL file against v2's D1, as one import: if a row fails, none of the file stays. */
-export function applySqlFile(configPath: string, file: string): void {
-  wrangler(["d1", "execute", "DB", "--remote", "-c", configPath, "--yes", "--file", file], "Writing to v2's database");
+/** Runs a SQL file against v2's D1, as one import: if a row fails, none of the file stays. Says whether the account guard stopped it. */
+export function applySqlFile(configPath: string, file: string, guard: RegExp): void {
+  try {
+    wrangler(["d1", "execute", "DB", "--remote", "-c", configPath, "--yes", "--file", file], "Writing to v2's database");
+  } catch (error) {
+    if (error instanceof WranglerError && guard.test(error.output)) {
+      throw new Error("Nothing was written to D1: v2 now holds an account (a sign-up since the check?), and the import stopped as one.");
+    }
+    throw error;
+  }
 }
 
 /** The import Worker, while it is deployed. */
 export interface ImportClient {
-  ledger(batch: LedgerImport): Promise<Record<ImportedKind, number>>;
+  /** Refused once `safeUntil` (epoch ms) has passed: the run's charge cutoff is no longer safe. */
+  ledger(batch: LedgerImport, safeUntil: number): Promise<Record<ImportedKind, number>>;
   conversations(appId: string, accountId: string, cursor: string | null): Promise<CopyAnswer>;
   /** The app ids v1's bucket has a folder for. */
-  v1Apps(): Promise<string[]>;
+  v1Apps(): Promise<{ apps: string[]; other: number }>;
+}
+
+/** What the import Worker answers once the run's cutoff is no longer safe. */
+export const DEADLINE_PASSED = "cutoff_expired";
+
+/** The run lasted past the time its charge cutoff is safe until. */
+export class CutoffExpired extends Error {
+  constructor() {
+    super("The run lasted past the second UTC midnight since it started, so its charge cutoff is no longer safe. Nothing after that point was written. Run the same command again: it takes a new cutoff and skips what is there.");
+    this.name = "CutoffExpired";
+  }
 }
 
 /** The error an interrupt (Ctrl-C, SIGTERM) stops the run with. */
@@ -157,8 +195,10 @@ async function call<T>(url: string, token: string, path: string, body: unknown, 
       continue;
     }
     if (response.ok) return (await response.json()) as T;
-    const answer = (await response.json().catch(() => ({}))) as { error?: unknown };
-    last = new Error(`the import Worker answered ${response.status}${typeof answer.error === "string" ? ` (${answer.error})` : ""}`);
+    const answer = (await response.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
+    if (answer.code === DEADLINE_PASSED) throw new CutoffExpired();
+    // Only the Worker's own code, never its words, which may quote a value.
+    last = new Error(`the import Worker answered ${response.status}${typeof answer.code === "string" && /^[a-z_]{1,40}$/u.test(answer.code) ? ` (${answer.code})` : ""}`);
     // A new workers.dev address may answer 404 for a moment; any other refusal is final.
     if (response.status < 500 && response.status !== 404) throw last;
   }
@@ -171,23 +211,38 @@ function pause(ms: number): void {
 }
 
 /**
- * Deletes the import Worker, trying three times. A Worker already gone counts
- * as deleted. Throws, saying so plainly, when the delete cannot be confirmed.
+ * Whether a Worker of this name exists in the account the config names, by
+ * Wrangler's lookup of its deployments: a list means it exists, Cloudflare's
+ * "no such Worker" (10007) means it does not, anything else is not known.
+ */
+function workerExists(workerConfig: string, name: string): boolean | null {
+  try {
+    wrangler(["deployments", "list", "-c", workerConfig, "--name", name, "--json"], "Looking up the import Worker");
+    return true;
+  } catch (error) {
+    return error instanceof WranglerError && error.cloudflareCode === NO_SUCH_WORKER ? false : null;
+  }
+}
+
+/** Cloudflare's code for a Worker that does not exist. */
+const NO_SUCH_WORKER = 10007;
+
+/**
+ * Deletes this run's import Worker, trying three times, and confirms it is
+ * gone with a lookup. Throws, saying so plainly, when it cannot confirm it.
  */
 function deleteImportWorker(workerConfig: string, name: string): void {
-  let last = "";
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (attempt > 0) pause(3_000);
     try {
-      wrangler(["delete", "-c", workerConfig, "--force"], "Deleting the import Worker");
-      return;
-    } catch (error) {
-      last = (error as Error).message;
-      if (/does not exist|10007/u.test(last)) return;
+      wrangler(["delete", "-c", workerConfig, "--name", name, "--force"], "Deleting the import Worker");
+    } catch {
+      // Judged by the lookup below, never by the delete's own words.
     }
+    if (workerExists(workerConfig, name) === false) return;
   }
   throw new Error(
-    `The import Worker ${name} could not be confirmed deleted (${last}). It holds a token that writes history into any account of the v2 deployment: delete it now, with \`wrangler delete --name ${name}\` or in the Cloudflare dashboard.`,
+    `The import Worker ${name} could not be confirmed deleted. It holds a token that writes history into any account of the v2 deployment: delete it now, with \`wrangler delete --name ${name}\` or in the Cloudflare dashboard.`,
   );
 }
 
@@ -225,15 +280,20 @@ export async function withImportWorker<T>(configPath: string, v1Bucket: string |
     { mode: 0o600 },
   );
   const secrets = join(folder, "secrets.json");
+  /** Whether this run may have made the Worker: only after the lookup found no Worker of its name. */
+  let ours = false;
   let deployed = false;
   let failure: unknown;
   try {
     if (signal.aborted) throw new Interrupted();
+    const before = workerExists(workerConfig, name);
+    if (before !== false) throw new Error(`A Worker named ${name} ${before === true ? "already exists" : "may already exist (the lookup did not answer)"}: nothing was deployed over it.`);
+    ours = true;
     writeFileSync(secrets, JSON.stringify({ IMPORT_TOKEN: token }), { mode: 0o600, flag: "wx" });
     let output: string;
     try {
-      deployed = true;
       output = wrangler(["deploy", "-c", workerConfig, "--secrets-file", secrets], "Deploying the import Worker");
+      deployed = true;
     } finally {
       rmSync(secrets, { force: true });
     }
@@ -242,17 +302,19 @@ export async function withImportWorker<T>(configPath: string, v1Bucket: string |
     // A new workers.dev address can take a moment to answer.
     await call<{ ok: boolean }>(url, token, "/health", undefined, signal);
     return await work({
-      ledger: async (batch) => (await call<{ written: Record<ImportedKind, number> }>(url, token, "/ledger", batch, signal)).written,
+      ledger: async (batch, safeUntil) => (await call<{ written: Record<ImportedKind, number> }>(url, token, "/ledger", { ...batch, safeUntil }, signal)).written,
       conversations: (appId, accountId, cursor) => call<CopyAnswer>(url, token, "/conversations", { appId, accountId, cursor }, signal),
       v1Apps: async () => {
         const apps: string[] = [];
+        let other = 0;
         let cursor: string | null = null;
         do {
-          const page: { apps: string[]; cursor: string | null } = await call(url, token, "/v1-apps", { cursor }, signal);
+          const page: { apps: string[]; other: number; cursor: string | null } = await call(url, token, "/v1-apps", { cursor }, signal);
           apps.push(...page.apps);
+          other += page.other;
           cursor = page.cursor;
         } while (cursor !== null);
-        return apps;
+        return { apps, other };
       },
     });
   } catch (error) {
@@ -260,7 +322,8 @@ export async function withImportWorker<T>(configPath: string, v1Bucket: string |
     throw error;
   } finally {
     try {
-      if (deployed) deleteImportWorker(workerConfig, name);
+      // A deploy that failed or was interrupted may still have made it: the lookup says, and it can only be this run's.
+      if (deployed || (ours && workerExists(workerConfig, name) !== false)) deleteImportWorker(workerConfig, name);
     } catch (error) {
       // The Worker may still be up: that is the run's failure now, said with what stopped it before.
       const before = failure === undefined ? "" : ` The run had already stopped: ${(failure as Error).message}`;

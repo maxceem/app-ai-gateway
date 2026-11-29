@@ -8,7 +8,9 @@
  * - `POST /ledger`: one account's history, into that account's ledger
  *   object, through the object's `query` with the ledger's import statements
  *   in one transaction (`../../src/ledger/import.ts`). It answers how many
- *   rows were really written: a row already there is skipped.
+ *   rows were really written: a row already there is skipped. Each call
+ *   carries the time the run's charge cutoff stays safe until; after it, the
+ *   Worker writes nothing and answers `cutoff_expired`.
  * - `POST /v1-apps`: the app ids v1's bucket holds a folder for, a page at
  *   a time, so deleted apps' ids can be retired too.
  * - `POST /conversations`: copies a page of one app's stored conversations
@@ -72,13 +74,16 @@ function ledgerStub(env: ImportEnv, accountId: string): LedgerStub {
   return stub as unknown as LedgerStub;
 }
 
-async function importLedger(env: ImportEnv, batch: LedgerImport): Promise<Response> {
-  if (typeof batch?.accountId !== "string" || batch.accountId === "") return Response.json({ error: "accountId is required" }, { status: 400 });
+async function importLedger(env: ImportEnv, input: LedgerImport & { safeUntil?: unknown }): Promise<Response> {
+  const { safeUntil, ...batch } = input ?? ({} as typeof input);
+  // The run's charge cutoff is safe only until then (`cutoffSafeUntil`): past it, the script takes a new one.
+  if (typeof safeUntil !== "number" || Date.now() >= safeUntil) return Response.json({ code: "cutoff_expired" }, { status: 409 });
+  if (typeof batch.accountId !== "string" || batch.accountId === "") return Response.json({ code: "account_required" }, { status: 400 });
   let built;
   try {
     built = importStatements(batch);
-  } catch (error) {
-    return Response.json({ error: (error as Error).message }, { status: 400 });
+  } catch {
+    return Response.json({ code: "row_refused" }, { status: 400 });
   }
   if (built.statements.length === 0) return Response.json({ written: importedCounts([], []) });
   const results = await ledgerStub(env, batch.accountId).query(built.statements, true);
@@ -114,14 +119,14 @@ export interface CopyAnswer {
 
 async function copyConversations(env: ImportEnv, input: { appId?: unknown; accountId?: unknown; cursor?: unknown }): Promise<Response> {
   const { V1_CONVERSATIONS: v1, CONVERSATIONS: v2 } = env;
-  if (v1 === undefined || v2 === undefined) return Response.json({ error: "no conversation buckets are bound" }, { status: 400 });
-  if (typeof input.appId !== "string" || typeof input.accountId !== "string") return Response.json({ error: "appId and accountId are required" }, { status: 400 });
+  if (v1 === undefined || v2 === undefined) return Response.json({ code: "no_buckets" }, { status: 400 });
+  if (typeof input.appId !== "string" || typeof input.accountId !== "string") return Response.json({ code: "app_required" }, { status: 400 });
   const from = `conversations/${input.appId}/`;
   let to: string;
   try {
     to = appPrefix(input.accountId, input.appId);
-  } catch (error) {
-    return Response.json({ error: (error as Error).message }, { status: 400 });
+  } catch {
+    return Response.json({ code: "app_refused" }, { status: 400 });
   }
   const listed = await v1.list({ prefix: from, limit: OBJECTS_PER_CALL, ...(typeof input.cursor === "string" ? { cursor: input.cursor } : {}) });
   let copied = 0;
@@ -193,30 +198,34 @@ async function copyConversations(env: ImportEnv, input: { appId?: unknown; accou
   return Response.json(answer);
 }
 
-/** The app ids v1's bucket has a folder for, a page at a time. */
+/** A v1 app id, as v1 makes every one: a lower-case stem, `-`, and twelve characters of Crockford's base32 (v1's `generatedAppId`). */
+export const V1_APP_ID = /^(?=.{14,63}$)[a-z0-9]+(?:-[a-z0-9]+)*-[0-9abcdefghjkmnpqrstvwxyz]{12}$/u;
+
+/** The app ids v1's bucket has a folder for, a page at a time; any other folder is only counted. */
 async function v1Apps(env: ImportEnv, input: { cursor?: unknown }): Promise<Response> {
-  if (env.V1_CONVERSATIONS === undefined) return Response.json({ error: "no conversation buckets are bound" }, { status: 400 });
+  if (env.V1_CONVERSATIONS === undefined) return Response.json({ code: "no_buckets" }, { status: 400 });
   const listed = await env.V1_CONVERSATIONS.list({ prefix: "conversations/", delimiter: "/", limit: 1000, ...(typeof input.cursor === "string" ? { cursor: input.cursor } : {}) });
-  const apps = listed.delimitedPrefixes.map((prefix) => prefix.slice("conversations/".length, -1)).filter((id) => id !== "" && !id.includes("~"));
-  return Response.json({ apps, cursor: listed.truncated ? listed.cursor : null });
+  const names = listed.delimitedPrefixes.map((prefix) => prefix.slice("conversations/".length, -1));
+  const apps = names.filter((id) => V1_APP_ID.test(id));
+  return Response.json({ apps, other: names.length - apps.length, cursor: listed.truncated ? listed.cursor : null });
 }
 
 /** The Worker's one handler, exported for tests. */
 export async function handleImport(request: Request, env: ImportEnv): Promise<Response> {
-  if (!(await authorized(request, env))) return Response.json({ error: "unauthorized" }, { status: 401 });
+  if (!(await authorized(request, env))) return Response.json({ code: "unauthorized" }, { status: 401 });
   const { pathname } = new URL(request.url);
   if (request.method === "GET" && pathname === "/health") return Response.json({ ok: true, conversations: env.CONVERSATIONS !== undefined && env.V1_CONVERSATIONS !== undefined });
-  if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
+  if (request.method !== "POST") return Response.json({ code: "not_found" }, { status: 404 });
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return Response.json({ error: "the body is not JSON" }, { status: 400 });
+    return Response.json({ code: "not_json" }, { status: 400 });
   }
-  if (pathname === "/ledger") return importLedger(env, body as LedgerImport);
+  if (pathname === "/ledger") return importLedger(env, body as LedgerImport & { safeUntil?: unknown });
   if (pathname === "/conversations") return copyConversations(env, body as Record<string, unknown>);
   if (pathname === "/v1-apps") return v1Apps(env, body as Record<string, unknown>);
-  return Response.json({ error: "not found" }, { status: 404 });
+  return Response.json({ code: "not_found" }, { status: 404 });
 }
 
 export default { fetch: handleImport };

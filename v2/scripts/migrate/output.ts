@@ -2,12 +2,10 @@
  * What a migration run writes, and the checks it runs before writing it.
  *
  * - The rows as SQL INSERT statements, one per row, for
- *   `wrangler d1 execute --file`. What is written skips a row already there
- *   (`ON CONFLICT DO NOTHING`), so a first run that stopped can run again
- *   from the same export; what is checked is plain, so a row the run makes
- *   twice stops it. The file starts with a guard that aborts the whole
- *   import when v2 holds an account this export does not
- *   (`accountGuardStatement`). A text value holding a NUL byte is written as
+ *   `wrangler d1 execute --file`. Plain INSERTs, into a v2 that holds no
+ *   account yet: the file starts with a guard that aborts the whole import
+ *   when it holds one (`accountGuardStatement`), and a first run whose
+ *   settings landed skips them when run again (`firstRunSettings`). A text value holding a NUL byte is written as
  *   `CAST(X'…' AS TEXT)`, which a quoted literal cannot carry.
  * - Before that, the rows go into a fresh database built from v2's own
  *   migrations, here in memory. A row the v2 tables refuse stops the run.
@@ -65,22 +63,45 @@ export function endUserStatements(rows: readonly Row[]): Statement[] {
   });
 }
 
-/**
- * Every row as INSERT statements, table by table in `TABLE_ORDER`. With
- * `skipExisting`, as written for v2: a row already there (by its key) is
- * skipped, never changed.
- */
-export function insertStatements(rows: V2Rows, options: { readonly skipExisting?: boolean } = {}): Statement[] {
+/** Every row as INSERT statements, table by table in `TABLE_ORDER`. */
+export function insertStatements(rows: V2Rows): Statement[] {
   return TABLE_ORDER.flatMap((table) =>
     rows[table].map((row) => {
       const columns = Object.keys(row);
       return {
         table,
         row: String(row.id ?? `${row.app_id} ${row.key_id}`),
-        sql: `INSERT INTO ${table} (${columns.map((column) => `"${column}"`).join(", ")}) VALUES (${columns.map((column) => literal(row[column]!)).join(", ")})${options.skipExisting === true ? " ON CONFLICT DO NOTHING" : ""};`,
+        sql: `INSERT INTO ${table} (${columns.map((column) => `"${column}"`).join(", ")}) VALUES (${columns.map((column) => literal(row[column]!)).join(", ")});`,
       };
     }),
   );
+}
+
+/** A fixed code for why SQLite refused a statement, never its message, which can quote a value. */
+export function sqliteCode(error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  const constraint = /^(UNIQUE|NOT NULL|CHECK|FOREIGN KEY|PRIMARY KEY) constraint failed/u.exec(message)?.[1];
+  if (constraint !== undefined) return `${constraint.toLowerCase().replace(" ", "_")}_constraint`;
+  if (message.startsWith("table ") && message.includes(" has no column ")) return "unknown_column";
+  return "sqlite_error";
+}
+
+/**
+ * What a first run does with its settings, from the accounts v2 holds: the
+ * settings are one import, so they have landed whole or not at all.
+ * - v2 holds none of them, and nothing else: write them.
+ * - v2 holds every one of them, and nothing else: they are done. Skip them
+ *   (and the end users that go with them), so nothing deleted in v2 since
+ *   comes back, and go on with history.
+ * - Anything else is refused.
+ */
+export function firstRunSettings(v2Accounts: readonly string[], movedAccounts: ReadonlySet<string>): "write" | "done" | { refused: string } {
+  const foreign = v2Accounts.filter((id) => !movedAccounts.has(id)).length;
+  const held = v2Accounts.filter((id) => movedAccounts.has(id)).length;
+  if (foreign > 0) return { refused: `v2 holds ${foreign} account(s) this export does not move` };
+  if (held === 0) return "write";
+  if (held === movedAccounts.size) return "done";
+  return { refused: `v2 holds ${held} of the ${movedAccounts.size} accounts this export moves, which one settings import never leaves` };
 }
 
 /** What the guard writes when it stops an import, so the script can name the reason. */
@@ -88,10 +109,10 @@ export const GUARD_FAILURE = /NOT NULL constraint failed: retired_app_id\.retire
 
 /**
  * The first statement of a first run's import: it fails, and so aborts the
- * whole import (one transaction), when v2 holds any account but `accountIds`,
- * the accounts this export moves. So a sign-up between the script's own
- * check and the import stops the import instead of mixing with it. It writes
- * nothing when it passes.
+ * whole import (one transaction), when v2 holds any account but `accountIds`
+ * (none, as the script writes it: settings go only into a v2 with no account).
+ * So a sign-up between the script's own check and the import stops the
+ * import instead of mixing with it. It writes nothing when it passes.
  */
 export function accountGuardStatement(accountIds: readonly string[]): Statement {
   const others = accountIds.length === 0 ? "" : ` WHERE id NOT IN (${accountIds.map((id) => literal(id)).join(", ")})`;
@@ -144,7 +165,7 @@ export async function checkAgainstV2(result: MigrationResult | null, statements:
     try {
       db.exec(sql);
     } catch (error) {
-      throw new Error(`the ${table} row ${row} does not fit v2's tables (${(error as Error).message})`, { cause: error });
+      throw new Error(`the ${table} row ${row} does not fit v2's tables (${sqliteCode(error)})`, { cause: error });
     }
   }
   const lines: ReportLine[] = [];
@@ -187,6 +208,7 @@ export interface SafeLine {
   readonly subject: string;
   readonly read_first: boolean;
   readonly apps?: readonly string[];
+  readonly count?: number;
 }
 
 export function safeLine(line: ReportLine): SafeLine {
@@ -197,6 +219,7 @@ export function safeLine(line: ReportLine): SafeLine {
     subject: printedSubject(line.subject),
     read_first: readFirst(line),
     ...(line.apps === undefined ? {} : { apps: [...line.apps].sort() }),
+    ...(line.count === undefined ? {} : { count: line.count }),
   };
 }
 
@@ -282,7 +305,8 @@ export function importLocally(db: DatabaseSync, batch: LedgerImport): Record<Imp
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
-    throw error;
+    // The statement's number and a fixed code: SQLite's own words can quote a value.
+    throw new Error(`a ledger row of account ${batch.accountId} does not fit (statement ${changes.length + 1} of the batch, ${sqliteCode(error)})`, { cause: error });
   }
   return importedCounts(kinds, changes);
 }

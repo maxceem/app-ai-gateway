@@ -30,8 +30,8 @@ import { secretVault } from "../src/vault/index.ts";
 import { VAULT_SERVICE } from "../src/vault/types.ts";
 import type { AppConfig } from "../src/contracts/app-config.ts";
 import type { LedgerImport } from "../src/ledger/import.ts";
-import { chargeOf, costNano, planHistory, V2_KEEPS_CHARGES_DAYS, type HistoryTarget } from "./migrate/history.ts";
-import { accountGuardStatement, checkAgainstV2, emptyLedgerDatabase, emptyV2Database, endUserStatements, GUARD_FAILURE, importLocally, insertStatements, printedReport, printedSubject, retireStatements } from "./migrate/output.ts";
+import { chargeOf, costNano, cutoffSafeUntil, planHistory, V2_KEEPS_CHARGES_DAYS, type HistoryTarget } from "./migrate/history.ts";
+import { accountGuardStatement, checkAgainstV2, firstRunSettings, sqliteCode, emptyLedgerDatabase, emptyV2Database, endUserStatements, GUARD_FAILURE, importLocally, insertStatements, printedReport, printedSubject, retireStatements } from "./migrate/output.ts";
 import { importWorkerName } from "./migrate/apply.ts";
 import { migrateSettings, type MigrationResult, type Row } from "./migrate/settings.ts";
 import { loadV1Export, readV1Settings, type V1UsageEvent } from "./migrate/v1-rows.ts";
@@ -593,10 +593,10 @@ test("a printed subject names a connection by id, never by its name", () => {
 
 // ---------------------------------------------------------------- resuming, and the guard (review of #289)
 
-/** The first run's D1 import as the script writes it: the guard, settings and end users, each skipped where there. */
+/** The first run's D1 import as the script writes it: the guard, the settings and the end users, then retired ids. */
 const firstRunFile = (extraRetired: readonly string[] = []) => [
-  accountGuardStatement(run1.result.rows.mgmt_organization.map((row) => row.id as string)),
-  ...insertStatements(run1.result.rows, { skipExisting: true }),
+  accountGuardStatement([]),
+  ...insertStatements(run1.result.rows),
   ...endUserStatements(run1.history.endUsers),
   ...retireStatements(extraRetired, NOW.getTime()),
 ];
@@ -611,23 +611,33 @@ function importFile(db: DatabaseSync, statements: readonly { sql: string }[]): v
     throw error;
   }
 }
+const accountsIn = (db: DatabaseSync) => db.prepare("SELECT id FROM mgmt_organization").all().map((row) => row.id as string);
+const moved = () => new Set(run1.result.rows.mgmt_organization.map((row) => row.id as string));
 
-test("a first run that stopped runs again from the same export: rows are skipped where there, a change made since stays", () => {
+test("a first run whose settings landed skips them when run again: an app deleted in v2 since stays deleted (Sol P1 on #289, round 2)", () => {
   const v2 = emptyV2Database(V2_MIGRATIONS);
-  importFile(v2, firstRunFile());
+  assert.equal(firstRunSettings(accountsIn(v2), moved()), "write");
+  importFile(v2, firstRunFile(["deleted-7k3m9p2q4r5s"]));
   // The end users went in with the apps, blocked ones blocked (Sol P1 on #289).
   assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM app_end_user WHERE status = 'blocked'").get() as { n: number }).n, 1);
-  v2.exec("UPDATE app SET name = 'Renamed in v2' WHERE id = 'app1'");
-  v2.exec("UPDATE app_end_user SET status = 'active' WHERE id = 'end-b'");
-  importFile(v2, firstRunFile(["deleted-in-bucket"]));
-  assert.equal((v2.prepare("SELECT name FROM app WHERE id = 'app1'").get() as { name: string }).name, "Renamed in v2");
-  assert.equal((v2.prepare("SELECT status FROM app_end_user WHERE id = 'end-b'").get() as { status: string }).status, "active");
-  assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM app").get() as { n: number }).n, run1.result.rows.app.length);
-  // An app id only v1's bucket names is retired too (Sol 7, Fable 1 on #289).
-  assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM retired_app_id WHERE id = 'deleted-in-bucket'").get() as { n: number }).n, 1);
+  assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM retired_app_id WHERE id = 'deleted-7k3m9p2q4r5s'").get() as { n: number }).n, 1);
+  // Deleted in v2 between the two runs.
+  v2.exec("DELETE FROM app_end_user WHERE app_id = 'app3'; DELETE FROM app_key WHERE app_id = 'app3'; DELETE FROM app WHERE id = 'app3'");
+  // Run again: every account is there, so the settings landed whole, and none of it is written again.
+  assert.equal(firstRunSettings(accountsIn(v2), moved()), "done");
+  assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM app WHERE id = 'app3'").get() as { n: number }).n, 0, "app3 stays deleted");
+  // Writing them anyway would bring app3 back: the reason to skip.
+  assert.throws(() => importFile(v2, firstRunFile()), GUARD_FAILURE);
 });
 
-test("the guard aborts the whole first-run import when v2 holds an account this export does not move (Sol 5 on #289)", () => {
+test("a first run is refused when v2 holds an account it does not move, or only some of its accounts", () => {
+  const ids = moved();
+  assert.deepEqual(firstRunSettings([...ids, "org_signed_up"], ids), { refused: "v2 holds 1 account(s) this export does not move" });
+  const some = firstRunSettings([[...ids][0]!], ids);
+  assert.ok(typeof some === "object" && /holds 1 of the 4 accounts/u.test(some.refused));
+});
+
+test("the guard aborts the whole first-run import when v2 holds any account by then (Sol 5 on #289)", () => {
   const v2 = emptyV2Database(V2_MIGRATIONS);
   v2.exec("INSERT INTO mgmt_user (id, name, email, kind, email_verified, created_at, updated_at) VALUES ('u_new', 'New', 'new@example.test', 'human', 1, 1, 1)");
   v2.exec("INSERT INTO mgmt_organization (id, name, created_by_user_id, created_at, updated_at) VALUES ('org_signed_up', 'New', 'u_new', '2026-12-01', '2026-12-01')");
@@ -636,15 +646,33 @@ test("the guard aborts the whole first-run import when v2 holds an account this 
   assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM retired_app_id").get() as { n: number }).n, 0);
 });
 
-test("the import Worker is never named as the v2 Worker (Gemini Neon 4 on #289)", () => {
-  assert.equal(importWorkerName("agw-test-v2"), "agw-test-v2-import");
-  const long = `${"a".repeat(51)}-v2-x-`;
-  assert.equal(importWorkerName(long).length <= 63, true);
-  assert.ok(!importWorkerName(long).includes("--"));
-  // 63 characters ending in -import: cutting it and adding -import gives the same name back.
-  const clash = `${"b".repeat(56)}-import`;
+test("a run's charge cutoff is safe until the second UTC midnight after it starts", () => {
+  assert.equal(cutoffSafeUntil(new Date("2026-12-01T23:59:00Z")), Date.parse("2026-12-03T00:00:00Z"));
+  assert.equal(cutoffSafeUntil(new Date("2026-12-01T00:00:00Z")), Date.parse("2026-12-03T00:00:00Z"));
+});
+
+test("an error SQLite raises is printed as a fixed code, never its words", () => {
+  const db = emptyV2Database(V2_MIGRATIONS);
+  let caught: unknown;
+  try {
+    db.exec("INSERT INTO retired_app_id (id, retired_at) VALUES ('secret-looking-value', NULL)");
+  } catch (error) {
+    caught = error;
+  }
+  assert.equal(sqliteCode(caught), "not_null_constraint");
+  assert.equal(sqliteCode(new Error("near \"sk-live\": syntax error")), "sqlite_error");
+});
+
+test("the import Worker gets a name of its own for each run, never the v2 Worker's (Gemini Neon 4, Sol round 2 on #289)", () => {
+  assert.equal(importWorkerName("agw-test-v2", "abcd1234"), "agw-test-v2-import-abcd1234");
+  assert.notEqual(importWorkerName("agw-test-v2"), importWorkerName("agw-test-v2"), "a random part per run");
+  const long = `${"a".repeat(45)}-v2-x-`;
+  assert.ok(importWorkerName(long, "abcd1234").length <= 63);
+  assert.ok(!importWorkerName(long, "abcd1234").includes("--"));
+  // 63 characters ending in the same tail: cutting it and adding the tail gives the same name back.
+  const clash = `${"b".repeat(47)}-import-abcd1234`;
   assert.equal(clash.length, 63);
-  assert.throws(() => importWorkerName(clash), /would be the v2 Worker's own/u);
+  assert.throws(() => importWorkerName(clash, "abcd1234"), /would be the v2 Worker's own/u);
 });
 
 test("a vault failure is printed as fixed text: a cf-kms code only from the known list, never a service's own words (Sol 8 on #289)", () => {
@@ -668,4 +696,20 @@ test("--apply copies conversations only when told where they are, or told not to
     assert.match(run.stderr, /--apply needs --v1-bucket <name> to copy stored conversations, or --no-conversations/u);
   }
   assert.deepEqual(readdirSync(folder), [], "nothing was read or written");
+});
+
+test("--apply is refused when v1's conversation bucket is v2's own (Sol P1 on #289, round 2)", () => {
+  const folder = mkdtempSync(join(tmpdir(), "agw-migrate-bucket-"));
+  const vars = (env: Record<string, string>) => Object.entries(env).map(([name, value]) => `${name}=${value}`).join("\n");
+  writeFileSync(join(folder, "v1.vars"), vars(LOCAL_V1), { mode: 0o600 });
+  writeFileSync(join(folder, "v2.vars"), vars(LOCAL_V2), { mode: 0o600 });
+  writeFileSync(join(folder, "wrangler.json"), JSON.stringify({ name: "agw-t-bucket", main: "x.ts", compatibility_date: "2026-07-24", r2_buckets: [{ binding: "CONVERSATIONS", bucket_name: "shared-bucket" }] }));
+  const run = spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", join(V2_DIR, "scripts", "migrate.ts"), "--from", "export.sql", "--out", "out", "--apply", "-c", "wrangler.json", "--v1-bucket", "shared-bucket", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars"],
+    { cwd: folder, encoding: "utf8", env: { ...process.env, INIT_CWD: folder } },
+  );
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /--v1-bucket is v2's own conversation bucket/u);
+  assert.deepEqual(readdirSync(folder).sort(), ["v1.vars", "v2.vars", "wrangler.json"], "nothing was written");
 });

@@ -106,6 +106,17 @@ const DAY_MS = 86_400_000;
  */
 export const V2_KEEPS_CHARGES_DAYS = 90;
 
+/**
+ * Until when a run that started at `now` may write its charges: the second
+ * UTC midnight after it. Until then, v2's retention (charges dated before
+ * the day 90 days back) cannot reach the oldest day the cutoff keeps (89
+ * days back). The import Worker refuses ledger writes after it, and the
+ * script asks to run again, which takes a new cutoff.
+ */
+export function cutoffSafeUntil(now: Date): number {
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) + 2 * DAY_MS;
+}
+
 /** A v1 dollar figure as whole nano-dollars, once: a paid figure never becomes free (table map 3.1). */
 export function costNano(usd: number): number {
   if (!Number.isFinite(usd) || usd <= 0) return 0;
@@ -450,12 +461,12 @@ export function planHistory(db: DatabaseSync, context: HistoryContext, target: H
 
   const report = (): ReportLine[] => {
     const lines: ReportLine[] = [];
-    if (rollups > 0) lines.push({ kind: "left_out", code: "rollup_left_out", subject: "v1 day totals", what: `${explain("rollup_left_out")} (${rollups} ${rollups === 1 ? "row" : "rows"})` });
+    if (rollups > 0) lines.push({ kind: "left_out", code: "rollup_left_out", subject: "v1 day totals", what: `${explain("rollup_left_out")} (${rollups} ${rollups === 1 ? "row" : "rows"})`, count: rollups });
     for (const [kind, map] of [["left_out", counts.leftOut], ["changed", counts.changed]] as const) {
       for (const [code, bySubject] of map) {
         for (const [subject, n] of bySubject) {
           const known = code as ReportCode;
-          lines.push({ kind: kind === "left_out" ? "left_out" : known === "charge_operation_unrecognized" ? "check" : "changed", code: known, subject, what: `${explain(known)} (${n} ${n === 1 ? "row" : "rows"})` });
+          lines.push({ kind: kind === "left_out" ? "left_out" : known === "charge_operation_unrecognized" ? "check" : "changed", code: known, subject, what: `${explain(known)} (${n} ${n === 1 ? "row" : "rows"})`, count: n });
         }
       }
     }

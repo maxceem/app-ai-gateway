@@ -727,10 +727,10 @@ test("the script reads an export and writes its files only its user can read, an
   // The shared report holds no detail; details.json, private, holds it for the owner.
   assert.ok(!JSON.stringify(report).includes("llm-proxy.example.com"));
   assert.ok(readFileSync(join(out, "details.json"), "utf8").includes("llm-proxy.example.com"));
-  // Settings and end users are one import that skips rows already there, behind the account guard.
+  // Settings and end users are one import, behind the account guard.
   assert.match(written, /^INSERT INTO retired_app_id .*guard/u);
   assert.match(written, /INSERT INTO app_end_user /u);
-  assert.match(written, /ON CONFLICT DO NOTHING;\n/u);
+  assert.match(written, /ON CONFLICT\(app_id, id\) DO NOTHING;\n/u);
   for (const output of [run.stdout, run.stderr, written, JSON.stringify(report)]) {
     for (const secret of [...Object.values(KEY), CF_TOKEN, VERCEL_TOKEN, V1_VAULT.SECRET_VAULT_LOCAL_KEK_V1, V2_VAULT.SECRET_VAULT_LOCAL_KEK_V9]) assert.ok(!output.includes(secret));
   }

@@ -19,9 +19,12 @@
  *   with that deployment's vault settings. Provider keys and gateway tokens
  *   are opened with v1's and sealed with v2's, in memory only. Neither file
  *   is printed or copied. Every moved account starts with split keys off.
- *   Every row it writes is skipped where v2 already has it, so a first run
- *   that stopped is run again the same way, from the same export, as long
- *   as every account in v2 is one this export moves.
+ *   Its settings and end users are one import, written only into a v2 that
+ *   holds no account. A first run that stopped is run again the same way,
+ *   from the same export: when v2 already holds every account this export
+ *   moves, the settings landed whole, so they are skipped (nothing deleted
+ *   in v2 since comes back) and the history goes on. Anything in between is
+ *   refused.
  * - `--run second`, when v1 shuts down, adds only history: rows keep their
  *   ids and are skipped where v2 has them, and no setting is written, so
  *   nothing set in v2 since is overwritten. It reads v2's accounts, apps and
@@ -47,8 +50,10 @@
  *   import, the ledger history and the stored conversations, and deletes the
  *   import Worker whatever ends the run, an interrupt included. A delete it
  *   cannot confirm fails the run. `--v1-bucket` names v1's conversation
- *   bucket; `--no-conversations` copies none, on purpose. One of the two is
- *   required.
+ *   bucket, which must not be v2's; `--no-conversations` copies none, on
+ *   purpose. One of the two is required. A run that lasts past the second
+ *   UTC midnight since it started stops: run it again, and it takes a new
+ *   charge cutoff. Every Wrangler call runs with `--env ""`.
  *
  * Before anything is written, every D1 row goes into a fresh v2 database
  * built from v2's migrations, and every ledger row into a fresh ledger, so a
@@ -83,9 +88,8 @@
  *    `details.json` for what each line is about. Fix what can be fixed in v1
  *    first, and run it again.
  * 5. Run it with `--out <folder> --apply -c <v2 config> --v1-bucket <name>`.
- *    v2's database holds v2's migrations, and no account but ones this
- *    export moves (none, the first time). If it stops, run the same command
- *    again.
+ *    v2's database holds v2's migrations and no account. If it stops, run
+ *    the same command again.
  * 6. When v1 shuts down, at least 5 minutes after its last request (v1
  *    writes stored conversations within 5 minutes), export again and run it
  *    with `--run second`, the same way.
@@ -100,14 +104,15 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { ImportedKind } from "../src/ledger/import.ts";
-import { applySqlFile, Interrupted, readV2Config, readV2Target, targetNames, v2AccountIds, v2ConversationBucket, withImportWorker, type V2Config } from "./migrate/apply.ts";
-import { planHistory, type HistoryTarget, type Run } from "./migrate/history.ts";
+import { applySqlFile, CutoffExpired, Interrupted, readV2Config, readV2Target, targetNames, v2AccountIds, v2ConversationBucket, withImportWorker, type V2Config } from "./migrate/apply.ts";
+import { cutoffSafeUntil, planHistory, type HistoryTarget, type Run } from "./migrate/history.ts";
 import {
   accountGuardStatement,
   checkAgainstV2,
   detailsJson,
   emptyLedgerDatabase,
   endUserStatements,
+  firstRunSettings,
   GUARD_FAILURE,
   importLocally,
   insertStatements,
@@ -116,6 +121,7 @@ import {
   reportJson,
   reportMarkdown,
   retireStatements,
+  sqliteCode,
   type Statement,
   type TableCounts,
 } from "./migrate/output.ts";
@@ -134,6 +140,17 @@ const CALLER_DIR = process.env.INIT_CWD ?? process.cwd();
 /** A message as printed: a connection by its id, never its name. */
 function printable(message: string): string {
   return message.replace(/connection \S+ \(([^()\s]+)\) of account /gu, "connection $1 of account ");
+}
+
+/**
+ * An error as printed: this script's own text, or a fixed code for what is
+ * not, so SQLite's or a parser's words, which can quote a value, never are.
+ */
+function fixedMessage(error: unknown): string {
+  if ((error as { code?: unknown } | null)?.code === "ERR_SQLITE_ERROR") return `SQLite refused a statement (${sqliteCode(error)})`;
+  if (error instanceof SyntaxError) return "an answer could not be read as JSON";
+  if (error instanceof TypeError || error instanceof RangeError) return `an unexpected error (${error.name})`;
+  return printable(error instanceof Error ? error.message : "an unexpected error");
 }
 
 function stop(message: string): never {
@@ -200,10 +217,12 @@ if (configPath !== undefined) {
     v2Config = await readV2Config(configPath);
     if (run === "second") secondTarget = readV2Target(configPath);
   } catch (error) {
-    stop(`The v2 deployment cannot be read: ${(error as Error).message}`);
+    stop(`The v2 deployment cannot be read: ${fixedMessage(error)}`);
   }
 }
 const conversationBucket = v2Config === undefined ? null : v2ConversationBucket(v2Config);
+// One bucket for both: v1's nightly clean-up deletes every folder of an app v1 does not know, which is all of v2's.
+if (apply && v1Bucket !== null && v1Bucket === conversationBucket) stop("--v1-bucket is v2's own conversation bucket. v1's nightly clean-up would delete v2's folders there: give v2 a bucket of its own.");
 
 // From here every way out goes through the clean-up below: an interrupt only asks the run to stop.
 const stopping = new AbortController();
@@ -221,7 +240,7 @@ let exported;
 try {
   exported = await openV1Export(path(from));
 } catch (error) {
-  stop(`The v1 export does not load: ${(error as Error).message}`);
+  stop(`The v1 export does not load: ${fixedMessage(error)}`);
 }
 // The copy holds the export's secrets: it goes whatever ends the run.
 const { close } = exported;
@@ -337,20 +356,23 @@ try {
       writePrivately(folder, "details.json", detailsJson(now, lines));
     };
     // The first run's settings and end users are one import, so blocked users are blocked from the first request; it starts with the guard.
-    const d1Statements = (extra: readonly Statement[]) =>
-      run === "first"
-        ? [accountGuardStatement([...target.accounts]), ...insertStatements(result!.rows, { skipExisting: true }), ...userStatements, ...extra]
-        : [...userStatements, ...extra];
+    // A first run whose settings already landed writes none of it again (`firstRunSettings`): only the retired ids from v1's bucket.
+    const d1Statements = (extra: readonly Statement[], settingsDone: boolean) =>
+      run === "first" && !settingsDone ? [accountGuardStatement([]), ...insertStatements(result!.rows), ...userStatements, ...extra] : [...(run === "first" ? [] : userStatements), ...extra];
     const d1Name = run === "first" ? "settings.sql" : "end-users.sql";
-    const writeD1 = (extra: readonly Statement[]) => writePrivately(folder, d1Name, `${d1Statements(extra).map((statement) => statement.sql).join("\n")}\n`);
+    const writeD1 = (extra: readonly Statement[], settingsDone = false) =>
+      writePrivately(folder, settingsDone ? "retired.sql" : d1Name, `${d1Statements(extra, settingsDone).map((statement) => statement.sql).join("\n")}\n`);
     writeD1([]);
     writeReport(title, report, tables);
     console.log(`Wrote the run to ${folder}. Read before applying: ${report.filter(readFirst).length} lines, at the top of report.md. details.json there is private.`);
 
     if (apply) {
+      let settingsDone = false;
       if (run === "first") {
-        const foreign = v2AccountIds(configPath!).filter((id) => !target.accounts.has(id));
-        if (foreign.length > 0) throw new Error(`Nothing was written: v2 holds ${foreign.length} account(s) this export does not move. A first run writes only into a v2 whose every account comes from this export.`);
+        const state = firstRunSettings(v2AccountIds(configPath!), target.accounts);
+        if (typeof state === "object") throw new Error(`Nothing was written: ${state.refused}. A first run writes into a v2 with no account, or finishes one whose settings it already wrote.`);
+        settingsDone = state === "done";
+        if (settingsDone) console.log("v2 already holds every account of this export: its settings landed in an earlier run, so they are not written again. Going on with history.");
       }
       if (!(await confirmed(v2Config!))) throw new Error("Nothing was written: not confirmed.");
       checkStop();
@@ -362,21 +384,22 @@ try {
         let retire: string[] = [];
         if (copying) {
           const known = new Set([...target.apps.keys(), ...(result?.rows.retired_app_id.map((row) => row.id as string) ?? [])]);
-          retire = (await client.v1Apps()).filter((id) => !known.has(id)).sort();
-          if (retire.length > 0) lines.push({ kind: "changed", code: "retired_from_bucket", subject: "app ids in v1's bucket", what: `${retire.length}: ${retire.join(", ")}`, apps: retire });
+          const found = await client.v1Apps();
+          retire = found.apps.filter((id) => !known.has(id)).sort();
+          if (retire.length > 0) lines.push({ kind: "changed", code: "retired_from_bucket", subject: "app ids in v1's bucket", what: `${retire.length}: ${retire.join(", ")}`, apps: retire, count: retire.length });
+          if (found.other > 0) lines.push({ kind: "check", code: "bucket_folder_unexpected", subject: "v1's conversation bucket", what: `${found.other} folders`, count: found.other });
         }
         checkStop();
-        const file = writeD1(retireStatements(retire, now.getTime()));
-        try {
-          applySqlFile(configPath!, file);
-        } catch (error) {
-          if (GUARD_FAILURE.test((error as Error).message)) throw new Error("Nothing was written to D1: v2 now holds an account this export does not move (a sign-up since the check?). The import stopped as one.");
-          throw error;
+        const statements = d1Statements(retireStatements(retire, now.getTime()), settingsDone);
+        if (statements.length > 0) {
+          applySqlFile(configPath!, writeD1(retireStatements(retire, now.getTime()), settingsDone), GUARD_FAILURE);
+          console.log(`Wrote ${settingsDone ? "retired.sql" : d1Name} into v2's database.`);
         }
-        console.log(`Wrote ${d1Name} into v2's database.`);
+        const safeUntil = cutoffSafeUntil(now);
         for (const batch of history.ledger()) {
           checkStop();
-          sum(await client.ledger(batch), written);
+          if (Date.now() >= safeUntil) throw new CutoffExpired();
+          sum(await client.ledger(batch, safeUntil), written);
         }
         if (!copying) return;
         for (const { appId, accountId } of history.conversations) {
@@ -391,13 +414,13 @@ try {
             } while (cursor !== null);
           } catch (error) {
             if (error instanceof Interrupted) throw error;
-            lines.push({ kind: "left_out", code: "conversation_copy_failed", subject: `app ${appId}`, what: (error as Error).message });
+            lines.push({ kind: "left_out", code: "conversation_copy_failed", subject: `app ${appId}`, what: fixedMessage(error) });
           }
           for (const key of Object.keys(totals) as (keyof typeof totals)[]) totals[key] += app[key];
           const subject = `app ${appId}`;
           if (app.split > 0) lines.push({ kind: "changed", code: "conversation_batch_split", subject, what: `${app.split} batches split by day.` });
           if (app.unreadable > 0) lines.push({ kind: "left_out", code: "conversation_unreadable", subject, what: `${app.unreadable} batches could not be read.` });
-          if (app.unexpected > 0) lines.push({ kind: "check", code: "conversation_unexpected", subject, what: `${app.unexpected} objects left where they are.` });
+          if (app.unexpected > 0) lines.push({ kind: "check", code: "conversation_unexpected", subject, what: `${app.unexpected} objects left where they are.`, count: app.unexpected });
         }
         lines.push({ kind: "changed", code: "conversations_copied", subject: "stored conversations", what: `${totals.copied} copied, ${totals.skipped} already there.` });
       });
@@ -417,7 +440,7 @@ try {
   }
 } catch (error) {
   exitCode = error instanceof Interrupted ? 130 : 1;
-  console.error(printable((error as Error).message));
+  console.error(fixedMessage(error));
 } finally {
   close();
 }

@@ -92,6 +92,8 @@ export interface ReportLine {
   readonly details?: readonly string[];
   /** The apps a line is about, by id, where its subject is a connection: safe to share, unlike `what`. */
   readonly apps?: readonly string[];
+  /** How many rows or objects a line counts, where it counts some. */
+  readonly count?: number;
 }
 
 /** A v2 row: column name to value. */

@@ -104,12 +104,25 @@ describe("the import Worker", () => {
 
   it("writes an account's history into its ledger and says how many rows were new", async () => {
     const account = "acc_worker";
-    const body = { accountId: account, charges: [charge(account, "ev_w1", Date.now() - 40 * DAY_MS, 7)] };
+    const body = { accountId: account, charges: [charge(account, "ev_w1", Date.now() - 40 * DAY_MS, 7)], safeUntil: Date.now() + DAY_MS };
     const first = (await (await post("/ledger", body)).json()) as { written: Record<string, number> };
     expect(first.written).toEqual({ charge: 1, rejection: 0, auth_event: 0 });
     const second = (await (await post("/ledger", body)).json()) as { written: Record<string, number> };
     expect(second.written).toEqual({ charge: 0, rejection: 0, auth_event: 0 });
-    expect((await post("/ledger", { accountId: account, charges: [charge("acc_other", "ev_w2", Date.now(), 1)] })).status).toBe(400);
+    const refused = await post("/ledger", { accountId: account, charges: [charge("acc_other", "ev_w2", Date.now(), 1)], safeUntil: Date.now() + DAY_MS });
+    expect(refused.status).toBe(400);
+    // Only a fixed code, never the row's own text.
+    expect(await refused.json()).toEqual({ code: "row_refused" });
+  });
+
+  it("writes nothing once the run's cutoff is no longer safe, and says so with its code", async () => {
+    const account = "acc_worker_late";
+    const late = await post("/ledger", { accountId: account, charges: [charge(account, "ev_late", Date.now(), 1)], safeUntil: Date.now() - 1 });
+    expect(late.status).toBe(409);
+    expect(await late.json()).toEqual({ code: "cutoff_expired" });
+    const missing = await post("/ledger", { accountId: account, charges: [charge(account, "ev_late", Date.now(), 1)] });
+    expect(missing.status).toBe(409);
+    expect(await ledger(account).prepare("SELECT COUNT(*) AS n FROM charge").first("n")).toBe(0);
   });
 
   it("copies an app's conversations under its account, splits a batch that spans UTC midnight, and skips what is there", async () => {
@@ -150,11 +163,11 @@ describe("the import Worker", () => {
 
   it("lists the app ids v1's bucket has a folder for, so deleted apps' ids can be retired", async () => {
     const bucket = conversations();
-    await bucket.put("conversations/app_deleted_1/2026-09-01/media/" + "c".repeat(64) + ".png", new Uint8Array([1]));
-    const answer = (await (await post("/v1-apps", { cursor: null })).json()) as { apps: string[]; cursor: string | null };
-    expect(answer.apps).toContain("app_deleted_1");
-    // v2's own folders (`<account>~<app>`) are never taken for a v1 app.
-    expect(answer.apps.some((id) => id.includes("~"))).toBe(false);
+    await bucket.put("conversations/chat-7k3m9p2q4r5s/2026-09-01/media/" + "c".repeat(64) + ".png", new Uint8Array([1]));
+    const answer = (await (await post("/v1-apps", { cursor: null })).json()) as { apps: string[]; other: number; cursor: string | null };
+    expect(answer.apps).toEqual(["chat-7k3m9p2q4r5s"]);
+    // Folders that are not v1 app ids (the other tests' made-up names, v2's `<account>~<app>`) are only counted.
+    expect(answer.other).toBeGreaterThan(0);
   });
 
   it("goes on page by page", async () => {
