@@ -11,6 +11,24 @@ The primary target is iOS applications, with secure measures for calling AI APIs
 - The project is distributed as an open-source, self-hosted project. It should be very easy to deploy for anyone who wants to self-host it.
 - The project is also deployed as a hosted cloud version, so anyone who doesn't want to self-host can start using it right away. The cloud deployment process doesn't have to be as easy as the self-hosted one, but it must prioritize reliability and security for cloud customers.
 
+## Where the code lives
+
+- `v2/` holds the current gateway. `v2/README.md` says what is where, and
+  lists its commands:
+  - the gateway Worker, `v2/src/`;
+  - the relay Worker for live sessions, `v2/relay/`;
+  - the vault Worker, which seals provider keys and sends the calls that
+    carry them, `v2/vault/`;
+  - the console, `v2/console/`, and `agw` 2, `v2/cli/`;
+  - the smoke checks, `v2/smoke/`.
+- The Swift package is `app-ai-gateway-swift/`. Its 2.0 calls v2.
+- While v1 still lives at the repository root, it keeps serving installed
+  apps until its shutdown. It takes only security fixes, serious bug fixes
+  and price updates. Build everything new in `v2/`.
+- The guides in `docs/` describe v2 only, plus one "Moving from v1" page.
+- The rules below name v2's files. v1's are mostly at the same paths without
+  `v2/`.
+
 ## Serving requests
 
 An app's users must never get a failed request because of a problem in the
@@ -61,19 +79,24 @@ wrong than to fail it.
   binding, change where data is kept, change sign-in code or its imports,
   change request limits or the plan allowance, change a compatibility date,
   or change how the docs deploy.
-- Every API operation is declared once in `src/contracts/catalog.ts`; the
+- Every API operation is declared once in `v2/src/contracts/catalog.ts`; the
   OpenAPI document, clients and server mounts derive from it. Never edit
-  `openapi/openapi.json` manually; run `pnpm run openapi:generate` instead.
+  `v2/openapi/openapi.json` manually; run `pnpm run openapi:generate` in `v2/`
+  instead.
 - Keep provider proxy bodies permissive: they preserve provider-native formats.
 
 ## Compatibility with older clients
 
 An installed `agw` outlives many gateway releases, so a newer gateway must
-never break an older CLI's work.
+never break an older CLI's work. The v2 release breaks older CLIs on purpose:
+agw 2 manages v2 gateways only, and agw 1.x v1 gateways only. From v2 on,
+every agw 2.x must keep working against every later v2 gateway. The full
+policy is `v2/cli/COMPATIBILITY.md`; check a change against it before you
+change anything `agw` reads.
 
-- Additions to API responses and the app configuration are additive and
-  optional. Never make an existing field required, change what one means, or
-  remove one that older clients read.
+- Additions to API responses, the app configuration and the MCP tool list are
+  additive and optional. Never make an existing field required, change what
+  one means, or remove one that older clients read.
 - Write a new configuration field only when it differs from its default, so
   older clients meet it only once the feature is used. Put a new writable app
   setting inside `config`: the CLI writes back only `name`, `config` and
@@ -81,10 +104,13 @@ never break an older CLI's work.
 - Add an enum value only where clients tolerate unknown values: a string they
   display or store. A value that drives a client's control flow, such as an
   operation's `state` or a protocol version, needs a new field instead.
-- The CLI keeps and resends fields it does not know (`cli/src/tolerant.ts`).
-  It edits only what a flag names, and asks before an `--file` update drops
-  them. Add every new optional config field to `EVERY_OPTION` in
-  `smoke/tests/deploy/management/cli.smoke.ts`, which published CLIs read and
+- New commands arrive as MCP tools: `agw` builds most of its commands from
+  the gateway's tool list (`/v2/cli/tools`), so a gateway release adds a
+  command without an `agw` release. Keep the paths `agw` calls itself, which
+  the policy lists.
+- The CLI keeps and resends fields it does not know (`v2/cli/src/tolerant.ts`).
+  It edits only what a flag names. Add every new optional config field to
+  `everyOption` in `v2/smoke/cli.smoke.ts`, which published CLIs read and
   write back.
 
 ## Documentation changes
@@ -116,30 +142,32 @@ Rules that follow from these:
 - Never print or commit provider keys, `BETTER_AUTH_SECRET`, vault keys
   (`SECRET_VAULT_LOCAL_KEK_*`, `SECRET_VAULT_KMS_TOKEN`), management keys,
   gateway application keys, or development credentials.
-- Provider keys are per-organization rows in D1, encrypted through
-  `src/vault/` [v2: sealed and opened only by the vault Worker, `v2/vault/`]. They are write-only: no response body may ever contain a
-  submitted secret, only its `secretHint`.
+- Provider keys are per-account rows in D1, sealed by the vault Worker
+  (`v2/vault/`; v1 uses `src/vault/`). They are write-only: no
+  response body may ever contain a submitted secret, only its `secretHint`.
 - Use Wrangler secret commands, stdin, hidden prompts, or ignored local files for
   secret values. Do not place secret values in command arguments.
 - Everything the optional `MANAGEMENT_ANALYTICS` dataset is written is declared
-  in `src/analytics/management.ts`, built field by field there: constants and
-  bounded tokens, never an error message, a request value or a credential.
+  in `v2/src/analytics/management.ts`, built field by field there: constants
+  and bounded tokens, never an error message, a request value or a credential.
   Never write it from the application request path.
 - Everything the optional `ANALYTICS` binding is sent is declared in
-  `src/analytics/hook.ts`, built field by field there. Never pass it anything
-  else, and never call it from the application request path.
+  `v2/src/analytics/hook.ts`, built field by field there. Never pass it
+  anything else, and never call it from the application request path.
 
 ## Verification
 
-- `pnpm run check` — types across every project, plus generated-OpenAPI drift.
-  About five seconds. Run it after every edit.
+- `pnpm run check` — types across every project, v1 and v2, plus
+  generated-OpenAPI drift. About five seconds. Run it after every edit.
 - `pnpm run test` — both test suites and the deploy-script tests, about a
   minute. Run it when a change touches behaviour, and while working on one
   prefer the files that cover it:
-  `pnpm exec vitest run test/<name>.test.ts` for the Worker, or
-  `pnpm --filter @app-ai-gateway/console exec vitest run src/<path>.test.tsx`
-  for the console. Do not use `vitest --changed`: nearly every test imports the
-  shared routes, so it selects most of the suite anyway.
+  `pnpm --filter @app-ai-gateway/gateway-v2 exec vitest run test/<name>.test.ts`
+  for the gateway Worker, or
+  `pnpm --filter @app-ai-gateway/console-v2 exec vitest run src/<path>.test.tsx`
+  for the console. `v2/README.md` lists the rest, such as `pnpm run v2:check`
+  and `pnpm run v2:cli:test`. Do not use `vitest --changed`: nearly every test
+  imports the shared routes, so it selects most of the suite anyway.
 - `pnpm run verify` — both of the above, once, before a commit or hand-off. It
   costs essentially no more than `pnpm run test` alone, because the checks run
   alongside the suites rather than after them.
@@ -147,18 +175,18 @@ Rules that follow from these:
   prints nothing for 5 minutes, and fail it as a silence timeout, naming the
   last test file it printed. `CHECK_SILENCE_MINUTES` changes the limit; `0`
   turns it off.
-- `verify` does not cover Worker configuration (`pnpm run deploy:dry-run`, and
-  `pnpm run deploy:prebuilt:dry-run` for the release's prebuilt deploy) or
-  `docs/` (`pnpm run docs:build`).
-- `smoke/` holds checks that run against a live deployment, not the code; see
-  `smoke/README.md`. `verify` only typechecks them and runs the mock's offline
-  tests. Each check is a contract with existing clients, and older releases'
-  checks keep running against newer deployments: add a check for new
-  behaviour, and change an existing assertion only when that contract changes
-  on purpose, saying so in the pull request. Never print what `smoke/.state/`
-  holds: it contains application keys.
-- In tests, use `seedHuman` from `test/helpers.ts` rather than signing up, which
-  costs about two and a half seconds.
+- `verify` does not cover Worker configuration (the deploy dry runs under
+  "Deploying" in `v2/README.md`) or `docs/` (`pnpm run docs:build`).
+- `v2/smoke/` holds checks that run against a live deployment, not the code;
+  see "Commands" in `v2/README.md`. `verify` only typechecks them. Each check
+  is a contract with existing clients, and older releases' checks keep running
+  against newer deployments: add a check for new behaviour, and change an
+  existing assertion only when that contract changes on purpose, saying so in
+  the pull request.
+- v1's smoke checks are in `smoke/`; see `smoke/README.md`. Never print what
+  `smoke/.state/` holds: it contains application keys.
+- In tests, use `seedHuman` from `v2/test/helpers.ts` rather than signing up,
+  which costs about two and a half seconds.
 - Vitest runs can record their results in a ledger (`scripts/test-ledger/`),
   which finds flaky, slow and never-failing tests over time. It writes nothing
   unless `TEST_LEDGER_DIR` is set or `~/.local/state/test-ledger/` exists. A

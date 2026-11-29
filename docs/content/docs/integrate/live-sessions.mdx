@@ -31,8 +31,8 @@ These providers are served today:
 | A custom provider | the WebSocket path you list | none. See [A live provider the gateway doesn't know](#a-live-provider-the-gateway-doesnt-know) |
 
 Text to speech and speech to text streams have their own limit on open
-sessions, apart from voice conversations. At that limit a new stream is
-refused, since the app may still be playing or reading the one before.
+sessions, apart from voice conversations. See
+[Limits on sessions](#limits-on-sessions).
 
 The app's settings must allow the operation, as for any call. See
 [Provider access](/applications/provider-access). Live sessions need a
@@ -108,6 +108,67 @@ for await event in session.events {
 `startXAIVoiceSession(model:)` and `startGeminiLiveSession(model:)` work the
 same way. For Gemini Live, send Gemini's `setup` as the first message, as
 usual.
+
+## Limits on sessions
+
+A session is either a **voice conversation** (OpenAI Realtime, GPT-Live, xAI
+voice, Gemini Live, ElevenLabs agents and a custom provider's live path) or a
+**stream** (ElevenLabs text to speech and Deepgram speech to text). Each kind
+has its own limits. "Each user" means each install on an iOS app, and each
+user on a server app.
+
+| Limit | Value | At the limit |
+| --- | --- | --- |
+| Voice conversations open at once, each user | 2 | A new one replaces the user's oldest, once the new one has connected. The old one ends with `1000 replaced` |
+| Voice conversations starting or running, each user | 4 | A new one is refused with `429 session_limit` |
+| Streams open at once, each user | 5 | A new one is refused with `429 session_limit`, since the app may still be playing or reading the one before |
+| Voice conversations open at once, whole app | 10 by default | A new one is refused with `429 session_limit` |
+| Streams open at once, whole app | 50 by default | A new one is refused with `429 session_limit` |
+| Length of one session | 30 minutes | It ends with `1000 time_cap` |
+
+You can change the two app limits in the app's
+[settings](/applications/limits#live-sessions). A `session_limit` refusal says
+whose limit it was in `data.scope` (`user` or `app`) and which kind in
+`data.kind` (`conversational` or `streaming`).
+
+Your app's budgets apply to sessions too:
+
+- A session starts only while the user's and the app's monthly budgets have
+  money left.
+- Starting a session doesn't count toward requests per minute or per day.
+- While a session runs, the gateway records its use about once a minute and
+  checks the budgets again. A session over a budget ends with
+  `1000 budget_stop`. A blocked user's session, and one whose provider
+  connection was turned off or removed, also ends at that minute's check.
+
+How far a session can go over a budget is on
+[Limits and blocking](/how-it-works/limits#how-far-over-a-budget-spend-can-go).
+
+## What a session costs
+
+Each session shows in the app's [usage](/applications/usage) as one charge
+for each of those minutes, plus a correction when the provider's own figure
+comes later.
+
+| Session | What is counted | Corrected afterwards |
+| --- | --- | --- |
+| OpenAI Realtime, over WebSocket or WebRTC | The tokens of each answer, as OpenAI reports them, and each transcription of the user's speech at its transcription model's price | No |
+| OpenAI GPT-Live | The session's time, by the minute: the relay's clock or OpenAI's own voice seconds, whichever is longer. Each model call GPT-Live makes is added at that model's price | No |
+| xAI voice | The session's time, from the first audio or the first answer to the end, or the audio xAI bills, whichever is longer. Each text message the app adds is counted too | No |
+| Gemini Live | The tokens of each turn, as Gemini reports them | No |
+| ElevenLabs agents | The session's time at the agent's base rate a minute, as an estimate | Yes, to ElevenLabs' own figure for the conversation |
+| ElevenLabs text to speech | The characters of the text the app sends, as for a text-to-speech call. Connection time is not counted | No |
+| Deepgram speech to text | The session's time: the audio Deepgram reports it heard, or the time from the first audio to the end, whichever is longer | No |
+| A custom provider's live path | The connection time, at your price a minute | No |
+
+When a provider reports no usage for part of a session, the charge says so:
+
+- **An answer cut short** by the session's end, or by Gemini's connection
+  swap, never gets its usage report. It is charged from the audio the relay
+  passed on, and marked `estimated`.
+- **Time the relay couldn't follow,** such as after a relay restart or while it
+  lost sight of a WebRTC call, has an unknown cost. Its charge is marked
+  `partial`.
 
 ## The relay's messages
 
@@ -190,10 +251,14 @@ Ask the gateway for a new session, naming the old one in `takes_over`, when:
 - the Swift client ends with code `0` and `reconnect_failed`, `link_lost` or
   `send_queue_full`.
 
-iOS suspends an app soon after another app takes the audio or the app goes to
-the background without audio. If it stays suspended for more than about
-90 s, the relay ends the session, and the app learns it when it runs again.
-Start a new session then.
+iOS suspends an app soon after another app takes the audio, such as a phone
+call, or after the app goes to the background without audio. A suspended app
+loses its link within seconds. When it runs again, `LiveSession` comes back to
+the same session if the relay still holds it: for about 90–120 s after the
+app's last message. After longer, the session ends with `session_ended`:
+start a new session then. For
+ElevenLabs agents, a lost link always ends the call, so a suspended app always
+needs a new conversation. See [ElevenLabs agents](#elevenlabs-agents).
 
 ## Close codes
 
@@ -228,7 +293,10 @@ Start a new session then.
   `1007` or `1008`, or `1011` when Gemini's code can't be passed on. Read the
   reason: sending the same setup again gets the same refusal.
 - **xAI voice.** xAI's `ping` does not keep a session alive. Send the
-  heartbeat.
+  heartbeat. xAI never ends a quiet session, and its time is counted in full,
+  silence included, until the session ends. Push-to-talk sessions (without
+  xAI's `server_vad`) are counted the same way, by their whole time, so the
+  gateway's figure can be higher than xAI's own bill for them, never lower.
 - **OpenAI GPT-Live.** Send `session.start` first; its model is set to the
   session's. Its backend may use a model your app may call through Responses,
   with function tools only, at the standard `service_tier`; transcript
@@ -320,9 +388,13 @@ through the relay.
   higher price, wait in a queue, or be refused, depending on the agent's
   settings: see [Voice in an iOS app](#voice-in-an-ios-app). An app may open
   10 voice sessions at once by default.
-- A few minutes after a call ends, its charge is corrected to ElevenLabs' own
-  figure for the conversation, when the connection's key may read the agent's
-  conversations.
+- **While a call runs, it is charged an estimate:** its time at the agent's
+  base rate a minute. Burst minutes, the agent's LLM and other extras are not
+  in it. A few minutes after the call ends, the charge is corrected to
+  ElevenLabs' own dollar figure for the conversation, when the connection's
+  key may read the agent's conversations. When ElevenLabs' record holds a
+  charge the gateway doesn't know how to count, such as one for post-call
+  analysis, the estimate stays. So does it when the agent was deleted.
 
 ### Voice in an iOS app
 
@@ -444,6 +516,27 @@ does for you:
 - **Answer the agent's tools and send other messages** with `send(text:)`, in
   ElevenLabs' own format. Messages the client doesn't handle itself come as
   `.message` events.
+
+**A cut answer is missing from the transcript.** `voice.transcript` gets the
+agent's turn only when ElevenLabs sends its text. An answer cut by
+`stopSpeaking()` or by a lost connection may have no agent turn, so the
+transcript ends with the user's turn. If the new conversation should know
+that, add a turn of your own before you build the context:
+
+```swift
+var turns = voice.transcript
+if turns.last?.role == .user {
+    turns.append(.init(role: .agent, text: "(My answer was cut off. The user didn't hear it.)"))
+}
+let context = ElevenLabsVoiceClient.contextualUpdate(for: turns)
+```
+
+**A suspended app loses the call.** With the `audio` background mode, a call
+goes on while the app is in the background. iOS still suspends the app when
+another app takes the audio, such as a phone call. Within seconds the link is
+lost, and the call with it. The client can't keep the conversation: when the
+app runs again, the conversation ends with `connectionLost` set. Start a new
+conversation then, as in the example above, or let the user start again.
 
 **Other voices near the phone break turn-taking.** ElevenLabs decides when
 the user has finished speaking. People talking nearby, or a TV, keep the

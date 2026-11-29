@@ -38,7 +38,8 @@ will not clear it.
   },
   "per_app": {
     "requests": { "per_minute": null, "per_day": null },
-    "spending": { "monthly_nano": 100000000000 }
+    "spending": { "monthly_nano": 100000000000 },
+    "sessions": { "conversational": 5 }
   }
 }
 ```
@@ -57,3 +58,18 @@ will not clear it.
   `apple_account`, `install` or `user`. Left out, it is `apple_account` on an iOS
   app and `user` on a server app. `user` on an iOS app needs signed-in users, and
   a server app takes only `user`: it has no installs and no Apple Accounts.
+
+## Live sessions
+
+`per_app.sessions` caps how many [live sessions](/integrate/live-sessions) the
+whole app may have open at once. It has no field on the **Limits** tab: set it
+in the app's [configuration](/applications/settings#configuration) on the
+**Settings** tab, or with `agw app replace`.
+
+- `conversational`: voice conversations, such as OpenAI Realtime or an
+  ElevenLabs agent. The default is 10.
+- `streaming`: text to speech and speech to text streams. The default is 50.
+
+Each is a whole number from 1 to 10,000. Leave it out for the default. The
+limits on each user's sessions are fixed. See
+[Limits on sessions](/integrate/live-sessions#limits-on-sessions).

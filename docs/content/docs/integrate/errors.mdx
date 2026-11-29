@@ -64,6 +64,7 @@ app.
 | --- | --- | --- | --- |
 | `app_rate_limited` | 429 | A request limit on the app refused the call. `data.scope` is `install`, `user` or `app` | Wait `Retry-After` seconds. `install` or `user`: slow this caller down. `app`: the whole app is busy |
 | `app_budget_exhausted` | 429 | A monthly budget on the app is spent. `data.scope` is `apple_account`, `install`, `user` or `app` | Wait for next month, or raise the budget |
+| `session_limit` | 429 | A new live session would pass a limit on open sessions. `data.scope` is `user` or `app`, and `data.kind` is `conversational` or `streaming`. See [Limits on sessions](/integrate/live-sessions#limits-on-sessions) | Close a session the user no longer needs, or wait `Retry-After` seconds |
 | `max_output_tokens_exceeded` | 403 | The request asks for more output than the app allows | Ask for less |
 | `payload_too_large` | 413 | The body is too large: over 20 MiB on a proxy or preset request, or over 256 KiB on a sign-in call | Send less |
 

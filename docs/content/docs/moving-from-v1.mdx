@@ -1,0 +1,99 @@
+---
+title: Moving from v1
+description: What changes for your apps when they move from the first version of the gateway to v2, what moves with your account, and what to do again.
+---
+
+This version of App AI Gateway, v2, replaces the first one, v1. Your account,
+apps and keys move to v2 for you. v1 keeps serving the apps your users already
+have installed for a while, so they don't notice the move. These guides
+describe v2 only.
+
+## v1 and v2 side by side
+
+- **v1 stays where it is,** at `https://api.appaigateway.com/v1/…`, and keeps
+  serving installed apps, unchanged.
+- **v2 is on the same addresses under `/v2`:** your apps call
+  `https://api.appaigateway.com/v2/…`, and the console is at
+  `https://console.appaigateway.com/v2`.
+- **v1 takes no new sign-ups and no new apps** once v2 is out.
+- **v1 shuts down on the date we announce** when v2 is released. After that
+  date, an app that still calls v1 fails. Move every app before then, and
+  give your users time to install the new version of an iOS app.
+
+## What changes for an app
+
+- **The address.** `/v1/apps/{app}/…` becomes `/v2/apps/{app}/…`. App IDs stay
+  the same, and so do app keys: a server app only changes its base URL, such
+  as `https://api.appaigateway.com/v2/apps/{app}/proxy/openai/v1`.
+- **Custom endpoints are now presets.** `/v1/apps/{app}/endpoints/{slug}`
+  becomes `/v2/apps/{app}/presets/{slug}`, with the same name. See
+  [Presets](/applications/custom-endpoints).
+- **iOS apps use the Swift package 2.0.** It calls v2 only, and 1.x calls v1
+  only, because each signs its own paths. Ship a new release of your app with
+  2.0. Installs still on 1.x keep working through v1 until it shuts down. Your
+  users don't sign in again: the package gets a new gateway token by itself,
+  and registers a new App Attest key if v2 doesn't know the install's key.
+  What changed in the package's API is under "Upgrading to 2.0" in its
+  [README](https://github.com/maxceem/app-ai-gateway-swift#upgrading-to-20).
+  An app that calls the gateway without the package follows
+  [iOS apps](/integrate/ios).
+- **The CLI is `agw` 2.** Install it with `npm install -g @maxceem/agw@2`.
+  agw 1.x manages v1 only, and agw 2 manages v2 only: each stops with a short
+  message at the other. See [CLI](/automation/cli).
+- **App settings have a new shape.** For example, an app allows operations
+  instead of listing paths, and budgets are in nano-dollars. A script or a file
+  that writes v1 settings must be updated. Read an app from v2 first, with
+  `agw app show`, and start from that.
+
+## What moves
+
+These move to v2 for you:
+
+- your account, its members and open invitations;
+- console logins, with email and password or with Google;
+- management keys;
+- provider connections, with their keys and your own prices;
+- apps, with their sign-in settings, providers, presets, limits, model
+  rewrites and conversation storage;
+- app keys, App Attest keys, and your apps' users, blocked ones included;
+- the last 90 days of usage, sign-in events and errors, and stored
+  conversations. Older usage moves as daily totals.
+
+Monthly budgets go on from the usage that moved. Requests per minute and per
+day start again from zero.
+
+After the move, open each app in the v2 console and check that its settings
+are as you expect.
+
+## What to do again
+
+- **Sign in to the console again,** at `https://console.appaigateway.com/v2`,
+  with the same email and password, or with Google.
+- **Sign the CLI in again:** install agw 2 and run `agw account login`. CLI
+  logins don't move.
+- **Connect your MCP clients again,** to
+  `https://console.appaigateway.com/v2/mcp`, and approve them. MCP connections
+  don't move. See [MCP](/automation/mcp).
+- **Ask for a new email link** in v2 if one from v1 is still unused, such as
+  a password reset. It doesn't work for v2.
+
+## While both run
+
+- **Make changes in v2.** A change you make in v1 after the move does not
+  reach v2.
+- **A provider key you rotate only in v2 breaks your installed v1 apps.** v1
+  keeps its own copy of the old key, so when you revoke the old key at the
+  provider, every app still calling v1 fails. To rotate a key while both run,
+  add the new key in both v1 and v2 first, then revoke the old one.
+- **Blocking a user** in v2 doesn't block them in v1. If they may still use an
+  older install of your app, block them in both.
+- **Limits count each version on its own.** v1's traffic after the move isn't
+  in v2's budgets, and v2's isn't in v1's. So a user with an old and a new
+  install of your app can spend what was left of a budget once in each.
+- **Usage of apps still calling v1** shows in the v1 console. It is copied
+  into v2 when v1 shuts down.
+
+## Self-hosting
+
+If you run the gateway yourself, the release notes say how to move your own
+deployment to v2.
