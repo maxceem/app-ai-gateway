@@ -2,8 +2,8 @@
  * Split keys in the tests (plan step 8j). Turning them on through the API
  * goes through a move first (phase 4, `split-keys-modes.test.ts`); the other
  * tests make a split-key account here at once, as Finish leaves one: a root
- * key, its public key in D1, a keyslot for each app key, and provider keys
- * sealed to the root.
+ * key, its public key and signing key in D1, a keyslot with its root-made
+ * tag for each app key, and provider keys sealed to the root.
  *
  * The files that touch provider keys run twice: once as they are, and once
  * in the `v2-split-keys` project (`vitest.config.ts`), where the test
@@ -14,6 +14,7 @@
 import { env } from "cloudflare:workers";
 import { additionalData, seal, sealAs, secretContext } from "../vault/src/seal.js";
 import { credentialPublicKey, newRoot, sealRootToCredential } from "../vault/src/split.js";
+import { rootSigningKey, signingPublicKey, tagCredential } from "../vault/src/tag.js";
 import type { SecretIdentity } from "../src/vault/secrets.ts";
 import { KeyShare } from "../src/vault/key-share.ts";
 import type { KeySlotCredentialKind } from "../src/db/schema.ts";
@@ -40,9 +41,9 @@ export async function enableSplitKeys(accountId: string): Promise<string> {
   roots.set(accountId, root);
   const now = Date.now();
   await env.DB.prepare(
-    "INSERT OR REPLACE INTO account_key_root(account_id, public_key, mode, migration_json, created_at, updated_at) VALUES (?, ?, 'on', NULL, ?, ?)",
+    "INSERT OR REPLACE INTO account_key_root(account_id, public_key, signing_public_key, mode, migration_json, created_at, updated_at) VALUES (?, ?, ?, 'on', NULL, ?, ?)",
   )
-    .bind(accountId, root.publicKey, now, now)
+    .bind(accountId, root.publicKey, await signingPublicKey(root.privateKey), now, now)
     .run();
   return root.publicKey;
 }
@@ -63,19 +64,24 @@ export function hasSplitKeys(accountId: string): boolean {
   return roots.has(accountId);
 }
 
-/** A credential's keyslot, sealed: the root sealed to the credential's public key, inside the KEK. */
+/** A credential's root-made tag, as the browser signs it with the account's root (phase 5). */
+export async function tagOf(accountId: string, credentialId: string, kind: KeySlotCredentialKind, publicKey: string): Promise<string> {
+  return tagCredential((await rootSigningKey(rootOf(accountId))).privateKey, accountId, credentialId, kind, publicKey);
+}
+
+/** A credential's keyslot, sealed: the root sealed to the credential's public key, inside the KEK, with its tag. */
 async function makeKeySlot(
   accountId: string,
   credentialId: string,
   secret: string,
   kind: KeySlotCredentialKind = "api_key",
-): Promise<{ readonly blob: string; readonly publicKey: string }> {
+): Promise<{ readonly blob: string; readonly publicKey: string; readonly tag: string }> {
   const root = roots.get(accountId);
   if (root === undefined) throw new Error(`split keys are not on for ${accountId}`);
   const identity = [accountId, credentialId, kind];
   const publicKey = await credentialPublicKey(secret);
   const inner = await sealRootToCredential(root.privateKey, publicKey, additionalData(secretContext("keySlot", identity)));
-  return { blob: await sealAs(TEST_VAULT_ENV, "keySlot", identity, inner), publicKey };
+  return { blob: await sealAs(TEST_VAULT_ENV, "keySlot", identity, inner), publicKey, tag: await tagOf(accountId, credentialId, kind, publicKey) };
 }
 
 /**
@@ -83,11 +89,11 @@ async function makeKeySlot(
  * will make it (phase 2).
  */
 export async function addKeySlot(accountId: string, credentialId: string, secret: string): Promise<void> {
-  const { blob, publicKey } = await makeKeySlot(accountId, credentialId, secret);
+  const { blob, publicKey, tag } = await makeKeySlot(accountId, credentialId, secret);
   await env.DB.prepare(
-    "INSERT OR REPLACE INTO key_slot(id, account_id, credential_kind, credential_id, public_key, sealed_root, created_at) VALUES (?, ?, 'api_key', ?, ?, ?, ?)",
+    "INSERT OR REPLACE INTO key_slot(id, account_id, credential_kind, credential_id, public_key, sealed_root, tag, created_at) VALUES (?, ?, 'api_key', ?, ?, ?, ?, ?)",
   )
-    .bind(`slot_${credentialId}`, accountId, credentialId, publicKey, blob, Date.now())
+    .bind(`slot_${credentialId}`, accountId, credentialId, publicKey, blob, tag, Date.now())
     .run();
 }
 
@@ -103,13 +109,13 @@ export async function addIosShare(accountId: string, appId: string, name = "test
     .replaceAll("/", "_")
     .replace(/=+$/u, "");
   const share = `${id}.${secret}`;
-  const { blob, publicKey } = await makeKeySlot(accountId, id, share, "ios_share");
+  const { blob, publicKey, tag } = await makeKeySlot(accountId, id, share, "ios_share");
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare("INSERT INTO app_key_share(id, app_id, name, status, created_at) VALUES (?, ?, ?, 'active', ?)").bind(id, appId, name, now),
     env.DB.prepare(
-      "INSERT INTO key_slot(id, account_id, credential_kind, credential_id, public_key, sealed_root, created_at) VALUES (?, ?, 'ios_share', ?, ?, ?, ?)",
-    ).bind(`slot_${id}`, accountId, id, publicKey, blob, now),
+      "INSERT INTO key_slot(id, account_id, credential_kind, credential_id, public_key, sealed_root, tag, created_at) VALUES (?, ?, 'ios_share', ?, ?, ?, ?, ?)",
+    ).bind(`slot_${id}`, accountId, id, publicKey, blob, tag, now),
   ]);
   return { id, share };
 }
@@ -173,10 +179,25 @@ export async function addPasskey(accountId: string, name = "Test passkey"): Prom
   const { prf, body } = await newPasskey(rootOf(accountId), accountId, name);
   const now = Date.now();
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO account_passkey(id, account_id, credential_id, name, created_at) VALUES (?, ?, ?, ?, ?)").bind(body.id, accountId, body.credential_id, name, now),
+    env.DB.prepare("INSERT INTO account_passkey(id, account_id, credential_id, name, public_key, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
+      body.id,
+      accountId,
+      body.credential_id,
+      name,
+      body.public_key,
+      now,
+    ),
     env.DB.prepare(
-      "INSERT INTO key_slot(id, account_id, credential_kind, credential_id, public_key, sealed_root, created_at) VALUES (?, ?, 'passkey', ?, ?, ?, ?)",
-    ).bind(`slot_${body.id}`, accountId, body.id, body.public_key, await sealAs(TEST_VAULT_ENV, "keySlot", [accountId, body.id, "passkey"], body.sealed_root), now),
+      "INSERT INTO key_slot(id, account_id, credential_kind, credential_id, public_key, sealed_root, tag, created_at) VALUES (?, ?, 'passkey', ?, ?, ?, ?, ?)",
+    ).bind(
+      `slot_${body.id}`,
+      accountId,
+      body.id,
+      body.public_key,
+      await sealAs(TEST_VAULT_ENV, "keySlot", [accountId, body.id, "passkey"], body.sealed_root),
+      await tagOf(accountId, body.id, "passkey", body.public_key),
+      now,
+    ),
   ]);
   return { id: body.id, credentialId: body.credential_id, prf };
 }

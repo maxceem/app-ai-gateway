@@ -14,9 +14,11 @@
  * - `reseal`: a credential sealed again for a new address, without leaving;
  * - `credentialMatches`: whether an app's credential (an iOS share) is the one
  *   its keyslot was made for (split keys, phase 3);
- * - `sealKeySlot`: a keyslot the browser made, sealed with the KEK; and
- *   `openPasskeySlot`: a passkey's keyslot without the KEK layer, for the
- *   browser to open with the passkey (split keys, phase 2);
+ * - `sealKeySlot`: a keyslot the browser made, sealed with the KEK once its
+ *   root-made tag checks out (phase 5); `openPasskeySlot`: a passkey's
+ *   keyslot without the KEK layer, for the browser to open with the passkey
+ *   (split keys, phase 2); and `openAppKeySlot`: the same for an app key,
+ *   for a browser that holds the key, when every passkey is lost (phase 5);
  * - `newAccountRoot`, `sealToRoot` and `enrollKey`: moving an account to
  *   split keys (phase 4, `./move.js`), each giving back only sealed values;
  * - `status`: whether its settings let it seal and open, for the health check.
@@ -29,7 +31,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { callFromRequest, holds, storeCopy } from "./call.js";
 import { reseal, seal, vaultStatus } from "./seal.js";
 import { credentialMatches } from "./split.js";
-import { openPasskeySlot, sealKeySlot } from "./keys.js";
+import { openAppKeySlot, openPasskeySlot, sealKeySlot } from "./keys.js";
 import { enrollKey, newAccountRoot, sealToRoot } from "./move.js";
 import { sessionKey } from "./relay.js";
 
@@ -90,9 +92,10 @@ export default class Vault extends WorkerEntrypoint {
   /**
    * @param {string[]} identity
    * @param {string} inner
+   * @param {{ publicKey: string, tag: string, signingPublicKey: string }} [tagged]
    */
-  sealKeySlot(identity, inner) {
-    return sealKeySlot(this.env, identity, inner);
+  sealKeySlot(identity, inner, tagged) {
+    return sealKeySlot(this.env, identity, inner, tagged);
   }
 
   /**
@@ -101,6 +104,14 @@ export default class Vault extends WorkerEntrypoint {
    */
   openPasskeySlot(identity, blob) {
     return openPasskeySlot(this.env, identity, blob);
+  }
+
+  /**
+   * @param {string[]} identity
+   * @param {string} blob
+   */
+  openAppKeySlot(identity, blob) {
+    return openAppKeySlot(this.env, identity, blob);
   }
 
   /**

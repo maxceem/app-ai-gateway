@@ -3,7 +3,8 @@
  * keys, an app key that has no keyslot yet gets one the first time a request
  * brings it. The request carries the key itself, which proves the caller
  * holds it; the vault seals the account's root to the key's public key from
- * the temporary root copy, and only that keyslot, still sealed, comes back.
+ * the temporary root copy, and only that keyslot, still sealed, comes back,
+ * with the key's root-made tag (phase 5).
  *
  * It never slows or fails the request: it runs after the answer is sent,
  * with a time limit, at most once per key in an isolate every few minutes,
@@ -41,17 +42,17 @@ async function enroll(env: Env, accountId: string, apiKeyId: string, secret: str
   const move = JSON.parse(root.migration_json) as SplitKeyMove;
   // Past the copy's own expiry the vault fills no keyslot: the key stays unenrolled, and Finish lists it.
   if (move.started_at + ROOT_COPY_TTL_MS <= Date.now()) return;
-  const { publicKey, sealedRoot } = await vault(env).enrollKey(secret, [accountId, apiKeyId, "api_key"], move.root_copy, root.public_key);
+  const { publicKey, sealedRoot, tag } = await vault(env).enrollKey(secret, [accountId, apiKeyId, "api_key"], move.root_copy, root.public_key);
   // Written only while the move is still the same one and the key is still this account's and active,
   // so a keyslot never lands after Finish, turn-off or a revoke. Another isolate's may have landed first.
   await env.DB.prepare(
-    `INSERT INTO key_slot (id, account_id, credential_kind, credential_id, public_key, sealed_root, created_at)
-     SELECT ?, ?, 'api_key', ?, ?, ?, ?
+    `INSERT INTO key_slot (id, account_id, credential_kind, credential_id, public_key, sealed_root, tag, created_at)
+     SELECT ?, ?, 'api_key', ?, ?, ?, ?, ?
      WHERE EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ? AND mode = 'migrating' AND public_key = ?)
        AND EXISTS (SELECT 1 FROM app_key k JOIN app a ON a.id = k.app_id WHERE k.id = ? AND k.status = 'active' AND a.account_id = ?)
      ON CONFLICT DO NOTHING`,
   )
-    .bind(`slot_${apiKeyId}`, accountId, apiKeyId, publicKey, sealedRoot, Date.now(), accountId, root.public_key, apiKeyId, accountId)
+    .bind(`slot_${apiKeyId}`, accountId, apiKeyId, publicKey, sealedRoot, tag, Date.now(), accountId, root.public_key, apiKeyId, accountId)
     .run();
   await forgetApiKey(secret, apiKeyId);
 }

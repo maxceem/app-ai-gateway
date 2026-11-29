@@ -12,6 +12,7 @@ import { localVault, TEST_VAULT_ENV } from "./local-vault.ts";
 import { additionalData, open, sealAs, secretContext } from "../vault/src/seal.js";
 import { credentialPublicKey, newRoot, openRootWithCredential, openSecretWithRoot, sealRootToCredential, toBase64Url } from "../vault/src/split.js";
 import { publicKeyOf } from "../vault/src/hpke.js";
+import { rootSigningKey, signingPublicKey, tagCredential, tagMatches } from "../vault/src/tag.js";
 import { passkeyKeyPair, unlockWithPasskey } from "./split-keys-browser.ts";
 
 const KEY = "sk-test-binding-key-9876";
@@ -70,17 +71,58 @@ describe.each([
 
   });
 
+  it("seals a browser-made keyslot only when its root-made tag checks out, and gives an app key's keyslot back for recovery (split keys, phase 5)", async () => {
+    const vaultClient = client();
+    const root = await newRoot();
+    const signing = await rootSigningKey(root.privateKey);
+    const secret = "agw_binding_recovery_key";
+    const publicKey = await credentialPublicKey(secret);
+    const identity: [string, string, string] = ["acct_bind", "key_tagged", "api_key"];
+    const inner = await sealRootToCredential(root.privateKey, publicKey, additionalData(secretContext("keySlot", identity)));
+    const tag = await tagCredential(signing.privateKey, ...identity, publicKey);
+    const blob = await vaultClient.sealKeySlot(identity, inner, { publicKey, tag, signingPublicKey: signing.publicKey });
+    expect(await open(TEST_VAULT_ENV, "keySlot", identity, blob)).toBe(inner);
+    // A tag for another id, kind or public key, or signed by another root, seals nothing.
+    const otherRoot = await rootSigningKey((await newRoot()).privateKey);
+    for (const wrong of [
+      await tagCredential(signing.privateKey, "acct_bind", "key_other", "api_key", publicKey),
+      await tagCredential(signing.privateKey, "acct_bind", "key_tagged", "ios_share", publicKey),
+      await tagCredential(signing.privateKey, "acct_other", "key_tagged", "api_key", publicKey),
+      await tagCredential(signing.privateKey, "acct_bind", "key_tagged", "api_key", await credentialPublicKey("another key")),
+      await tagCredential(otherRoot.privateKey, ...identity, publicKey),
+      "A".repeat(86),
+    ]) {
+      await expect(vaultClient.sealKeySlot(identity, inner, { publicKey, tag: wrong, signingPublicKey: signing.publicKey })).rejects.toThrow("the tag was not made");
+    }
+    // A public key X25519 refuses is never sealed to, whatever its tag.
+    const zero = toBase64Url(new Uint8Array(32));
+    const zeroTag = await tagCredential(signing.privateKey, "acct_bind", "psk_zero", "passkey", zero);
+    await expect(vaultClient.sealKeySlot(["acct_bind", "psk_zero", "passkey"], inner, { publicKey: zero, tag: zeroTag, signingPublicKey: signing.publicKey })).rejects.toThrow(
+      "not a usable public key",
+    );
+    // The app key's keyslot leaves without its KEK layer, and only the key opens it.
+    const opened = await vaultClient.openAppKeySlot(identity, blob);
+    expect(await openRootWithCredential(secret, additionalData(secretContext("keySlot", identity)), opened)).toEqual(root.privateKey);
+    await expect(vaultClient.openAppKeySlot(["acct_bind", "key_tagged", "ios_share"], blob)).rejects.toThrow("only a keyslot of kind api_key");
+    await expect(vaultClient.openAppKeySlot(["acct_bind", "key_other", "api_key"], blob)).rejects.toThrow();
+  });
+
   it("makes an account's root, seals keys to it and enrolls an app key, giving back only sealed values (split keys, phase 4)", async () => {
     const vaultClient = client();
     const prf = crypto.getRandomValues(new Uint8Array(32));
     const passkeyPair = await passkeyKeyPair(prf);
     const passkeyId = "psk_bindbindbindbindbind";
     const made = await vaultClient.newAccountRoot("acct_bind", passkeyId, toBase64Url(passkeyPair.publicKey));
-    expect(Object.keys(made).sort()).toEqual(["passkeySlot", "rootCopy", "rootPublicKey"]);
+    expect(Object.keys(made).sort()).toEqual(["passkeySlot", "passkeyTag", "rootCopy", "rootPublicKey", "signingPublicKey"]);
     // The passkey's keyslot holds the root: the browser opens it with the passkey.
     const passkeyIdentity: [string, string, string] = ["acct_bind", passkeyId, "passkey"];
     const root = await unlockWithPasskey(prf, await vaultClient.openPasskeySlot(passkeyIdentity, made.passkeySlot), "acct_bind", passkeyId);
     expect(toBase64Url(await publicKeyOf(root))).toBe(made.rootPublicKey);
+    // The signing key is the root's, and the passkey's tag checks out with it for this passkey only (phase 5).
+    expect(made.signingPublicKey).toBe(await signingPublicKey(root));
+    const passkeyPublic = toBase64Url(passkeyPair.publicKey);
+    expect(await tagMatches(made.signingPublicKey, made.passkeyTag, "acct_bind", passkeyId, "passkey", passkeyPublic)).toBe(true);
+    expect(await tagMatches(made.signingPublicKey, made.passkeyTag, "acct_bind", "psk_other", "passkey", passkeyPublic)).toBe(false);
     // The root copy never leaves the vault, not even as a passkey's keyslot.
     await expect(vaultClient.openPasskeySlot(passkeyIdentity, made.rootCopy)).rejects.toThrow();
     await expect(vaultClient.newAccountRoot("acct_bind", "key_bind", toBase64Url(passkeyPair.publicKey))).rejects.toThrow("not a passkey's identity");
@@ -97,6 +139,7 @@ describe.each([
     const slotIdentity: [string, string, string] = ["acct_bind", "key_enroll", "api_key"];
     const enrolled = await vaultClient.enrollKey(secret, slotIdentity, made.rootCopy, made.rootPublicKey);
     expect(enrolled.publicKey).toBe(await credentialPublicKey(secret));
+    expect(await tagMatches(made.signingPublicKey, enrolled.tag, "acct_bind", "key_enroll", "api_key", enrolled.publicKey)).toBe(true);
     const slotInner = await open(TEST_VAULT_ENV, "keySlot", slotIdentity, enrolled.sealedRoot);
     expect(await openRootWithCredential(secret, additionalData(secretContext("keySlot", slotIdentity)), slotInner)).toEqual(root);
     // Only an app key, only from the account's own copy, and only for its own root.

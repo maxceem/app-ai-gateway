@@ -250,6 +250,12 @@ export const accountKeyRoot = sqliteTable(
       .references(() => mgmtOrganization.id),
     /** X25519, base64url. New provider keys of the account are sealed to it. */
     publicKey: text("public_key").notNull(),
+    /**
+     * Ed25519, base64url: the signing key the root gives (phase 5,
+     * `vault/src/tag.js`). Every keyslot's root-made tag checks out with it.
+     * Null only for a root made before phase 5.
+     */
+    signingPublicKey: text("signing_public_key"),
     mode: text("mode").$type<SplitKeyMode>().notNull(),
     /**
      * While the account moves to split keys (`migrating`, phase 4): when the
@@ -282,6 +288,13 @@ export const accountPasskey = sqliteTable(
     /** The WebAuthn credential id, base64url, so the browser can ask for this passkey. */
     credentialId: text("credential_id").notNull(),
     name: text("name").notNull(),
+    /**
+     * The passkey's X25519 public key, base64url, which the browser derives
+     * from its PRF output (phase 5). A passkey with no keyslot is pending: a
+     * person who can unlock approves it by sealing the root to this key.
+     * Null only for a passkey added before phase 5.
+     */
+    publicKey: text("public_key"),
     createdAt: integer("created_at").notNull(),
   },
   (table) => [uniqueIndex("account_passkey_credential").on(table.accountId, table.credentialId)],
@@ -309,6 +322,13 @@ export const keySlot = sqliteTable(
     publicKey: text("public_key").notNull(),
     /** The root key, sealed to the public key and then with the KEK (vault kind `keySlot`). */
     sealedRoot: text("sealed_root").notNull(),
+    /**
+     * The root-made tag (phase 5, `vault/src/tag.js`): an Ed25519 signature
+     * with the root's signing key over the account, the credential id and
+     * kind, and the public key. Root rotation re-seals only to credentials
+     * whose tag checks out. Null for a keyslot made without one.
+     */
+    tag: text("tag"),
     createdAt: integer("created_at").notNull(),
   },
   (table) => [

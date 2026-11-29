@@ -19,7 +19,7 @@ import { forgetOpenedKeys } from "../vault/src/keys.js";
 import { open } from "../vault/src/seal.js";
 import { clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedHuman, seedManagementKey } from "./helpers.ts";
 import { TEST_VAULT_ENV } from "./local-vault.ts";
-import { newAppKey, newShare, unlockWithPasskey } from "./split-keys-browser.ts";
+import { newAppKey, newShare, signTag, unlockWithPasskey } from "./split-keys-browser.ts";
 import { addPasskey, enableSplitKeys, rootOf } from "./split-keys.ts";
 
 beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
@@ -267,8 +267,9 @@ describe("split keys on", () => {
         status: 409,
         body: { error: { code: "conflict", message: expect.stringContaining("make a new key") } },
       });
-      // A taken id: a new id helps.
-      expect(await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, { ...next.body, id: browserKey.body.id })).toMatchObject({
+      // A taken id: a new id helps. Its tag is signed for that id, so only the id is wrong.
+      const takenTag = await signTag(rootOf(accountId), accountId, browserKey.body.id, "api_key", next.body.public_key);
+      expect(await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, { ...next.body, id: browserKey.body.id, tag: takenTag })).toMatchObject({
         status: 409,
         body: { error: { code: "conflict", message: expect.stringContaining("new id") } },
       });

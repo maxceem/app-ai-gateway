@@ -12,7 +12,9 @@
  * credential itself.
  */
 import { VaultBlobError, additionalData, open, sealAs, secretContext } from "./seal.js";
-import { checkKeySlotValue, isSplit, openRootWithCredential, openSecretWithRoot } from "./split.js";
+import { encap } from "./hpke.js";
+import { checkKeySlotValue, isSplit, openRootWithCredential, openSecretWithRoot, readPublicKey } from "./split.js";
+import { tagMatches } from "./tag.js";
 
 /** @typedef {import("./seal.js").VaultEnv} VaultEnv */
 
@@ -145,37 +147,81 @@ const SLOT_KINDS = new Set(["api_key", "ios_share", "passkey"]);
  * to a new credential's public key, which the browser could do because a
  * passkey unlocked the root there. The vault adds the KEK layer, as for every
  * keyslot. The root and the credential's secret never reach the server.
+ *
+ * With `tagged` (phase 5), the keyslot comes with its root-made tag
+ * (`./tag.js`), which must check out with the account's signing public key
+ * for exactly this credential and public key; otherwise nothing is sealed.
  * @param {VaultEnv} env
  * @param {unknown} identity the keyslot's: account, credential id, kind
  * @param {unknown} inner
+ * @param {{ publicKey?: unknown, tag?: unknown, signingPublicKey?: unknown }} [tagged]
  * @returns {Promise<string>}
  */
-export async function sealKeySlot(env, identity, inner) {
+export async function sealKeySlot(env, identity, inner, tagged) {
   if (!Array.isArray(identity) || !SLOT_KINDS.has(identity[2])) throw new VaultBlobError("not a keyslot identity");
+  const context = secretContext("keySlot", identity);
   try {
     checkKeySlotValue(inner);
   } catch {
     throw new VaultBlobError("not a keyslot");
   }
+  if (tagged !== undefined && tagged !== null) {
+    // A point X25519 refuses, such as all zeros, would make a keyslot anyone could open.
+    try {
+      await encap(readPublicKey(tagged.publicKey));
+    } catch {
+      throw new VaultBlobError("not a usable public key");
+    }
+    const valid = await tagMatches(tagged.signingPublicKey, tagged.tag, context.accountId ?? "", context.credentialId ?? "", context.credentialKind ?? "", tagged.publicKey);
+    if (!valid) throw new VaultBlobError("the tag was not made with the account's root for this credential");
+  }
   return sealAs(env, "keySlot", identity, /** @type {string} */ (inner));
 }
 
 /**
- * A passkey's keyslot without its KEK layer, for the browser to open with the
- * passkey's PRF output (split keys, phase 2). Only a passkey's keyslot ever
- * leaves the vault this way: what comes out is still sealed to a key only the
- * passkey gives.
+ * Opens a keyslot's KEK layer for the browser, for the one kind given.
  * @param {VaultEnv} env
- * @param {unknown} identity the keyslot's: account, passkey id, "passkey"
+ * @param {"passkey" | "api_key"} kind
+ * @param {unknown} identity
  * @param {unknown} blob
- * @returns {Promise<string>}
  */
-export async function openPasskeySlot(env, identity, blob) {
-  if (!Array.isArray(identity) || identity[2] !== "passkey") throw new VaultBlobError("only a passkey's keyslot opens for the browser");
+async function slotForBrowser(env, kind, identity, blob) {
+  if (!Array.isArray(identity) || identity[2] !== kind) throw new VaultBlobError(`only a keyslot of kind ${kind} opens here`);
   const inner = await open(env, "keySlot", identity, blob);
   try {
     return checkKeySlotValue(inner);
   } catch {
     throw new VaultBlobError("not a keyslot");
   }
+}
+
+/**
+ * A passkey's keyslot without its KEK layer, for the browser to open with the
+ * passkey's PRF output (split keys, phase 2). Only a passkey's keyslot, and
+ * an app key's to a browser that holds the key ({@link openAppKeySlot}),
+ * leave the vault this way: what comes out is still sealed to a key only the
+ * credential gives.
+ * @param {VaultEnv} env
+ * @param {unknown} identity the keyslot's: account, passkey id, "passkey"
+ * @param {unknown} blob
+ * @returns {Promise<string>}
+ */
+export function openPasskeySlot(env, identity, blob) {
+  if (!Array.isArray(identity) || identity[2] !== "passkey") return Promise.reject(new VaultBlobError("only a passkey's keyslot opens for the browser"));
+  return slotForBrowser(env, "passkey", identity, blob);
+}
+
+/**
+ * An app key's keyslot without its KEK layer (split keys, phase 5): the way
+ * back when every passkey is lost. The browser holds the app key itself, so
+ * it opens the root with it and adds a new passkey. What comes out is still
+ * sealed to the key's own public key, so it is worth nothing to anyone who
+ * lacks the key; a copy of the data and the KEK holds the same already.
+ * @param {VaultEnv} env
+ * @param {unknown} identity the keyslot's: account, app key id, "api_key"
+ * @param {unknown} blob
+ * @returns {Promise<string>}
+ */
+export function openAppKeySlot(env, identity, blob) {
+  return slotForBrowser(env, "api_key", identity, blob);
 }
