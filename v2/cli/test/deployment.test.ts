@@ -20,7 +20,7 @@ import type { Flags } from "../src/parser.ts";
 import { VERSION } from "../src/manifest.ts";
 import type { ReleaseArtifact, ReleaseConfig } from "../src/release.ts";
 import { hasCode } from "./helpers.ts";
-import { privateFailure, wranglerEnvironment } from "../src/cloudflare.ts";
+import { CLOUDFLARE_API, privateFailure, wranglerEnvironment } from "../src/cloudflare.ts";
 
 const V2_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ACCOUNT = "account-1";
@@ -500,15 +500,39 @@ test("setup refuses a secret already on the wrong Worker before writing anything
   assert.equal(cloud.runs.length, done);
 });
 
-test("a retry goes on when the ticket key was rotated: the installation is known by its id", async (t) => {
+test("a setup retry never undoes a ticket key someone rotated since: it stops, and writes nothing", async (t) => {
   let fail = true;
   const cloud = fakeCloud({}, { failOn: (run) => fail && run.args[0] === "deploy" && run.config?.name === "agw-t-relay" });
   const d = await deps(t, cloud.cf, await artifact(t));
   await assert.rejects(deploymentSetup(ctx, setupFlags(), d));
   fail = false;
   cloud.workers.set("agw-t-vault", cloud.workers.get("agw-t-vault")!.map((b) => (b.name === "RELAY_TICKET_PUBLIC_KEY" ? { ...b, text: "rotated" } : b)));
-  const resumed = await deploymentSetup(ctx, setupFlags(), d);
-  assert.equal(resumed.installed, true);
+  const done = cloud.runs.length;
+  await assert.rejects(deploymentSetup(ctx, setupFlags(), d), (error: { code?: string; nextAction?: string }) => {
+    assert.equal(error.code, "ticket_key_changed");
+    assert.match(error.nextAction ?? "", /agw deployment update --name agw-t/u);
+    return true;
+  });
+  assert.equal(cloud.runs.length, done);
+});
+
+test("Wrangler is pinned to Cloudflare's production API and sign-in, and a secret upload leaves no output file", () => {
+  process.env["WRANGLER_API_ENVIRONMENT"] = "staging";
+  process.env["CLOUDFLARE_COMPLIANCE_REGION"] = "fedramp_high";
+  process.env["WRANGLER_OUTPUT_FILE_PATH"] = "/tmp/elsewhere.json";
+  try {
+    const env = wranglerEnvironment({ private: true });
+    assert.equal(env["CLOUDFLARE_API_BASE_URL"], CLOUDFLARE_API);
+    assert.equal(env["WRANGLER_API_ENVIRONMENT"], "production");
+    assert.equal(env["CLOUDFLARE_COMPLIANCE_REGION"], "public");
+    assert.equal(env["WRANGLER_AUTH_DOMAIN"], "dash.cloudflare.com");
+    assert.equal(env["WRANGLER_OUTPUT_FILE_PATH"], "");
+    assert.equal(env["WRANGLER_OUTPUT_FILE_DIRECTORY"], "");
+  } finally {
+    delete process.env["WRANGLER_API_ENVIRONMENT"];
+    delete process.env["CLOUDFLARE_COMPLIANCE_REGION"];
+    delete process.env["WRANGLER_OUTPUT_FILE_PATH"];
+  }
 });
 
 test("a failed secret upload names the Worker and its status, never Wrangler's output, and writes no Wrangler log", async (t) => {
@@ -541,6 +565,6 @@ test("a failed secret upload names the Worker and its status, never Wrangler's o
     delete process.env["CF_API_BASE_URL"];
   });
   const env = wranglerEnvironment();
-  assert.equal(env["CLOUDFLARE_API_BASE_URL"], undefined);
+  assert.equal(env["CLOUDFLARE_API_BASE_URL"], CLOUDFLARE_API);
   assert.equal(env["CF_API_BASE_URL"], undefined);
 });

@@ -76,6 +76,20 @@ export function wranglerFailure(
   );
 }
 
+/** The Cloudflare API this CLI calls. */
+export const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4";
+
+/** Wrangler's settings that pick its API and sign-in hosts, pinned to Cloudflare's production ones. */
+const PRODUCTION_CLOUDFLARE: Readonly<Record<string, string>> = {
+  CLOUDFLARE_API_BASE_URL: CLOUDFLARE_API,
+  WRANGLER_API_ENVIRONMENT: "production",
+  CLOUDFLARE_COMPLIANCE_REGION: "public",
+  WRANGLER_AUTH_DOMAIN: "dash.cloudflare.com",
+  WRANGLER_AUTH_URL: "https://dash.cloudflare.com/oauth2/auth",
+  WRANGLER_TOKEN_URL: "https://dash.cloudflare.com/oauth2/token",
+  WRANGLER_REVOKE_URL: "https://dash.cloudflare.com/oauth2/revoke",
+};
+
 /**
  * A failed run that carried secrets, told without anything Wrangler printed:
  * the command, the Worker's config and the exit status.
@@ -120,11 +134,18 @@ export function wranglerEnvironment({
   };
   // The profiles are files, never Wrangler environments (`--env ""` on every deploy).
   delete env["CLOUDFLARE_ENV"];
-  // Wrangler talks to the same Cloudflare API this CLI checks identities on, never another endpoint.
-  delete env["CLOUDFLARE_API_BASE_URL"];
+  // Wrangler talks to the Cloudflare API this CLI checks identities on, and signs in at
+  // Cloudflare's own dashboard. Set rather than removed: Wrangler reads `.env` files once it
+  // starts, and a value in the process environment wins over theirs.
   delete env["CF_API_BASE_URL"];
+  Object.assign(env, PRODUCTION_CLOUDFLARE);
   for (const name of secretNames) delete env[name];
-  if (privateRun) env["WRANGLER_WRITE_LOGS"] = "false";
+  if (privateRun) {
+    // A run that carries secrets leaves nothing on disk: no log file and no output file.
+    env["WRANGLER_WRITE_LOGS"] = "false";
+    env["WRANGLER_OUTPUT_FILE_PATH"] = "";
+    env["WRANGLER_OUTPUT_FILE_DIRECTORY"] = "";
+  }
   return env;
 }
 
@@ -377,7 +398,7 @@ export class Cloudflare {
   ): Promise<CloudflareEnvelope<T> | null> {
     let response: Response;
     try {
-      response = await this.fetch("https://api.cloudflare.com/client/v4" + path, {
+      response = await this.fetch(CLOUDFLARE_API + path, {
         method,
         redirect: "error",
         headers: {

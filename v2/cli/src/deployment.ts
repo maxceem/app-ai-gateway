@@ -542,6 +542,15 @@ export async function deploymentSetup(ctx: Context, flags: Flags, deps: Deployme
         `A Worker under one of these names is not the installation this machine started: ${strangers.join(" ")}`,
         "Nothing was deployed. Choose another --name.",
       );
+    // A setup retry deploys the record's ticket key: over a key someone rotated since, it would undo the rotation.
+    const rotated = (["vault", "relay"] as const).filter((worker) => live[worker] !== null && varsOf(live[worker]!).RELAY_TICKET_PUBLIC_KEY !== recorded.ticketPublicKey);
+    if (rotated.length > 0)
+      fail(
+        "ticket_key_changed",
+        `The live session ticket key of ${rotated.map((worker) => names[worker]).join(" and ")} is not the one this setup made, so it was rotated since; nothing was written.`,
+        `Finish the rotation on the Workers themselves: the same RELAY_TICKET_PUBLIC_KEY on ${names.vault} and ${names.relay}, and its private half as RELAY_TICKET_PRIVATE_KEY on ${names.gateway}. ` +
+          `Then, once all three exist, run agw deployment update --name ${names.gateway}, which keeps the live keys.`,
+      );
   }
   const mode = recorded?.vaultMode ?? vaultModeOf(flags["vault-mode"]);
   if (recorded && flags["vault-mode"] !== undefined && flags["vault-mode"] !== recorded.vaultMode)
