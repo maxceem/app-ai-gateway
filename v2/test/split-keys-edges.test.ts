@@ -410,7 +410,7 @@ async function rotation(caller: Caller, accountId: string, root: Uint8Array, opt
         sealed_root: await sealRoot(next.privateKey, entry.public_key, accountId, entry.id, entry.kind),
         tag: await signTag(next.privateKey, accountId, entry.id, entry.kind, entry.public_key, entry.app_id),
       });
-    } else dropped.push({ kind: entry.kind, id: entry.id });
+    } else dropped.push({ kind: entry.kind, id: entry.id, app_id: entry.app_id, public_key: entry.public_key });
   }
   const signing = options.signWith === undefined ? oldSigning : await rootSigningKey(options.signWith);
   const signed = { accountId, rootPublicKey: toBase64Url(await publicKeyOf(root)), newRootPublicKey: next.publicKey, newSigningPublicKey: newSigning.publicKey };
@@ -610,8 +610,25 @@ describe("rotating the root", () => {
     expect((await first<{ public_key: string }>("SELECT public_key FROM account_key_root WHERE account_id = ?", accountId))?.public_key).toBe(request.body.new_root_public_key);
   });
 
-  it("refuses, changing nothing, when a key is made in place of a kept one while it runs (Sol, #283)", async () => {
+  it("refuses, changing nothing, when a key is made in place of a dropped one after the list, or of a kept one while it runs (Sol, #283)", async () => {
     const { accountId, caller, root } = await splitAccount("on");
+    // A key the browser drops: its app goes and a key with its id lands in another app, after the browser's list.
+    const droppedApp = await keylessApp(caller);
+    const untagged = await newAppKey(root, accountId);
+    expect((await send(caller, "POST", `/v2/admin/apps/${droppedApp}/keys/sealed`, untagged.body)).status).toBe(201);
+    const stale = await rotation(caller, accountId, root);
+    expect(stale.body.dropped.map((entry) => entry.id)).toEqual([untagged.body.id]);
+    expect((await send(caller, "DELETE", `/v2/admin/apps/${droppedApp}?confirm=${droppedApp}`)).status).toBe(200);
+    const laterApp = await keylessApp(caller);
+    const sameId = { ...(await newAppKey(root, accountId)).body, id: untagged.body.id };
+    expect((await send(caller, "POST", `/v2/admin/apps/${laterApp}/keys/sealed`, sameId)).status).toBe(201);
+    const beforeStale = await rotationRows(accountId);
+    expect(await send(caller, "POST", "/v2/admin/split-keys/rotate", stale.body)).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+    expect(await rotationRows(accountId)).toEqual(beforeStale);
+    expect(await first("SELECT status FROM app_key WHERE id = ?", untagged.body.id)).toEqual({ status: "active" });
+    expect((await send(caller, "POST", `/v2/admin/apps/${laterApp}/keys/${untagged.body.id}/revoke`)).status).toBe(200);
+
+    // A key the browser keeps, replaced while the rotation runs.
     const appId = await keylessApp(caller);
     const key = await newAppKey(root, accountId, { appId });
     expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, key.body)).status).toBe(201);

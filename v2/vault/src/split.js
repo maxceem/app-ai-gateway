@@ -90,11 +90,22 @@ export function readPublicKey(value) {
  * @param {unknown} value base64url
  */
 export async function usableX25519Key(value) {
+  const bytes = readX25519Key(value);
+  await encap(bytes);
+  return bytes;
+}
+
+/**
+ * An X25519 public key's bytes, refused unless canonical (RFC 7748): the top
+ * bit clear, and a u-coordinate below 2^255 - 19. Every seal to a public key
+ * goes through it, provider keys and keyslots alike.
+ * @param {unknown} value base64url
+ */
+export function readX25519Key(value) {
   const bytes = readPublicKey(value);
   // Little-endian: the top byte holds the top bit; below p = 2^255 - 19 unless every byte is at its largest.
   const tooLarge = bytes[31] === 0x7f && bytes.subarray(1, 31).every((byte) => byte === 0xff) && (bytes[0] ?? 0) >= 0xed;
   if (((bytes[31] ?? 0) & 0x80) !== 0 || tooLarge) throw new SplitKeyError("an X25519 public key is written canonically");
-  await encap(bytes);
   return bytes;
 }
 
@@ -178,8 +189,8 @@ async function openFrom(what, privateKey, aad, text) {
  * @param {Uint8Array} aad
  * @param {string} plaintext
  */
-export function sealSecretToRoot(rootPublicKey, aad, plaintext) {
-  return sealTo("secret", readPublicKey(rootPublicKey), aad, encoder.encode(plaintext));
+export async function sealSecretToRoot(rootPublicKey, aad, plaintext) {
+  return sealTo("secret", readX25519Key(rootPublicKey), aad, encoder.encode(plaintext));
 }
 
 /** @param {Uint8Array} rootPrivateKey @param {Uint8Array} aad @param {string} text */
@@ -217,7 +228,7 @@ export function checkKeySlotValue(text) {
  */
 export function sealRootToCredential(rootPrivateKey, credentialPublicKey, aad) {
   if (rootPrivateKey.length !== ROOT_BYTES) throw new SplitKeyError("a root key is 32 bytes");
-  return sealTo("keySlot", readPublicKey(credentialPublicKey), aad, rootPrivateKey);
+  return sealTo("keySlot", readX25519Key(credentialPublicKey), aad, rootPrivateKey);
 }
 
 /**

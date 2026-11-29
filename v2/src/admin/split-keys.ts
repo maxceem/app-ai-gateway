@@ -391,8 +391,14 @@ export async function rotateSplitKeyRoot(c: AdminContext): Promise<Response> {
     if (current.get(key)!.tag === null) throw new GatewayError(400, "invalid_request", `keyslots: ${slot.id} has no tag, so it can't be kept; leave it out (dropped)`);
     kept.add(key);
   }
-  const listed = new Set([...kept, ...body.dropped.map((entry) => ref(entry.kind, entry.id))]);
-  if ([...current.keys()].some((key) => !listed.has(key))) throw changedMeanwhile();
+  // Every credential not kept is one the browser drops, as it saw it: the same app and public key, so a
+  // replacement made since its list is never revoked in its place (Sol, #283).
+  const droppedAsSeen = new Map(body.dropped.map((entry) => [ref(entry.kind, entry.id), entry]));
+  for (const [key, row] of current) {
+    if (kept.has(key)) continue;
+    const seen = droppedAsSeen.get(key);
+    if (seen === undefined || seen.app_id !== row.app_id || seen.public_key !== row.public_key) throw changedMeanwhile();
+  }
   const keptPasskeys = body.keyslots.filter((slot) => slot.kind === "passkey").map((slot) => slot.id);
   const droppedRows = [...current.values()].filter((row) => !kept.has(ref(row.kind, row.id)));
   const dropped = droppedRows.map((row) => ({ kind: row.kind, id: row.id }));

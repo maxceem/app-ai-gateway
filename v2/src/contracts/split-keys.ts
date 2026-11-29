@@ -267,6 +267,17 @@ const CredentialRefSchema = z
   .strict()
   .meta({ id: "SplitKeyCredentialRef" });
 
+/** A credential a rotation leaves out, as the browser saw it, so a replacement made since is never revoked in its place. */
+const DroppedCredentialSchema = z
+  .object({
+    kind: CredentialKindSchema,
+    id: z.string().max(64),
+    app_id: z.string().max(64).nullable().meta({ description: "Its app, as `listSplitKeyCredentials` gave it; null for a passkey." }),
+    public_key: PublicKeySchema,
+  })
+  .strict()
+  .meta({ id: "SplitKeyDroppedCredential" });
+
 export const SplitKeysRotateRequestSchema = z
   .object({
     root_public_key: RootPublicKeySchema.meta({ description: "The account's current root, which the browser unlocked and this rotation replaces." }),
@@ -293,9 +304,9 @@ export const SplitKeysRotateRequestSchema = z
         description:
           "The new root sealed to each credential the browser keeps, with its new tag. Keep only credentials whose stored tag (`listSplitKeyCredentials`) checks out with the current root's signing key; the server checks it again. At least one passkey must be kept.",
       }),
-    dropped: z.array(CredentialRefSchema).max(10_000).meta({
+    dropped: z.array(DroppedCredentialSchema).max(10_000).meta({
       description:
-        "The credentials `listSplitKeyCredentials` listed that the browser leaves out, because their tag doesn't check out. The rotation revokes those app keys and iOS shares and removes those passkeys. With `keyslots`, it must cover every credential that holds the root, or the rotation is refused, so a credential added meanwhile is never dropped unseen.",
+        "The credentials `listSplitKeyCredentials` listed that the browser leaves out, because their tag doesn't check out. The rotation revokes those app keys and iOS shares and removes those passkeys. With `keyslots`, it must cover every credential that holds the root, or the rotation is refused, so a credential added meanwhile is never dropped unseen. Each entry names the app and public key the list gave; if a credential with that id now has another, the rotation is refused, so a replacement is never revoked in its place.",
     }),
     remove_provider_keys: z.literal(true).meta({
       description:

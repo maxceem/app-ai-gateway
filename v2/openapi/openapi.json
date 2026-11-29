@@ -2360,10 +2360,10 @@
           "dropped": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/SplitKeyCredentialRef"
+              "$ref": "#/components/schemas/SplitKeyDroppedCredential"
             },
             "maxItems": 10000,
-            "description": "The credentials `listSplitKeyCredentials` listed that the browser leaves out, because their tag doesn't check out. The rotation revokes those app keys and iOS shares and removes those passkeys. With `keyslots`, it must cover every credential that holds the root, or the rotation is refused, so a credential added meanwhile is never dropped unseen."
+            "description": "The credentials `listSplitKeyCredentials` listed that the browser leaves out, because their tag doesn't check out. The rotation revokes those app keys and iOS shares and removes those passkeys. With `keyslots`, it must cover every credential that holds the root, or the rotation is refused, so a credential added meanwhile is never dropped unseen. Each entry names the app and public key the list gave; if a credential with that id now has another, the rotation is refused, so a replacement is never revoked in its place."
           },
           "remove_provider_keys": {
             "type": "boolean",
@@ -2415,6 +2415,43 @@
           "id",
           "sealed_root",
           "tag"
+        ],
+        "additionalProperties": false
+      },
+      "SplitKeyDroppedCredential": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "api_key",
+              "ios_share",
+              "passkey"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "app_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64,
+            "description": "Its app, as `listSplitKeyCredentials` gave it; null for a passkey."
+          },
+          "public_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$/u",
+            "description": "An X25519 public key, 32 bytes in base64url without padding."
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "app_id",
+          "public_key"
         ],
         "additionalProperties": false
       },

@@ -103,6 +103,10 @@ describe.each([
     const atPrime = new Uint8Array(32).fill(0xff);
     atPrime[0] = 0xed;
     atPrime[31] = 0x7f;
+    // Nothing is sealed to a root that isn't canonical either: no provider key, no keyslot.
+    for (const root of [topBit, atPrime].map(toBase64Url)) {
+      await expect(vaultClient.seal("providerKey", IDENTITY, KEY, root)).rejects.toThrow("canonically");
+    }
     for (const unusable of [new Uint8Array(32), topBit, atPrime]) {
       const text = toBase64Url(unusable);
       const unusableTag = await tagCredential(signing.privateKey, "acct_bind", "psk_unusable", "passkey", text);
