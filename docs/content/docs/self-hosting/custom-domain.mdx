@@ -61,24 +61,17 @@ To serve it on a hostname of yours, add a custom domain to the relay's profile:
 }
 ```
 
-The deploy then gives the gateway `https://relay.example.com` as `RELAY_URL`. A
-session is a WebSocket on `/v2/relay/session`; the relay answers its health
-check on `/v2/relay/healthz` and a JSON `404` for everything else.
+The deploy then gives the gateway `https://relay.example.com` as `RELAY_URL`.
 
-`RELAY_LOCATION_HINT`, in the relay's `vars`, is optional. It says where new
-live sessions start: one of `wnam`, `enam`, `sam`, `weur`, `eeur`, `apac`,
-`apac-ne`, `apac-se`, `oc`, `afr` or `me`. Cloudflare treats it as a preference,
-not a promise.
+**For a gateway installed with `agw`**, add the custom domain to the relay
+Worker in the dashboard, then set the gateway's `RELAY_URL` variable to
+`https://relay.example.com`. `agw deployment update` keeps both. Apps that
+start a session after that use the new address.
 
-- Leave it out, and each session starts near the app that opened it.
-- Set it to the region your gateway and its D1 database are in, and the relay's
-  checks with the gateway no longer cross the world for apps far from that
-  region. Measured from Asia, those checks became about 0.6 s faster, but the
-  app's own connection to the relay often took about 0.5 s longer to open. So
-  whether the total is faster depends on the provider. The session's audio
-  then also travels to that region.
-
-A session stays where it started, so a change applies to new sessions only.
+A session is a WebSocket on `/v2/relay/session`; the relay answers its health
+check on `/v2/relay/healthz` and a JSON `404` for everything else. To choose
+where new sessions start, see
+[`RELAY_LOCATION_HINT`](/self-hosting/configuration#relay_location_hint).
 
 ## Share a host with a v1 gateway
 
@@ -104,15 +97,33 @@ before the v1 custom domain, so v1 needs no change:
 }
 ```
 
+**For a gateway installed with `agw`**, add the same five routes to the
+gateway Worker in the dashboard (**Settings → Domains & Routes → Add route**),
+and set its `CONSOLE_ORIGIN` to `https://gateway.example.com`.
+`agw deployment update` leaves routes and variables as they are.
+
 v1 keeps `/v1`, `/mcp`, `/oauth/*` and its own `/.well-known/oauth-*`
 addresses. Without the two `/.well-known/.../v2` routes, the CLI and MCP
 clients cannot find v2's sign-in.
 
 <Callout type="warn" title="Let /v2 through your WAF rules">
   If a WAF rule on that host blocks every path outside `/v1/`, as the v1 guide
-  suggested for an API host, it blocks v2 too. Change it to let `/v2` and the
-  `/.well-known/.../v2` addresses through before you move any app.
+  suggested for an API host, it blocks v2 too. Before you move any app, change
+  it so it still lets through everything it allowed for v1, and also `/v2`,
+  everything under `/v2/`, and the OAuth discovery routes above.
 </Callout>
+
+For example, a rule that blocked everything outside `/v1/` becomes:
+
+```txt
+(http.host eq "gateway.example.com"
+  and not starts_with(http.request.uri.path, "/v1/")
+  and http.request.uri.path ne "/v2"
+  and not starts_with(http.request.uri.path, "/v2/")
+  and http.request.uri.path ne "/.well-known/oauth-authorization-server/v2"
+  and http.request.uri.path ne "/.well-known/oauth-protected-resource/v2"
+  and not starts_with(http.request.uri.path, "/.well-known/oauth-protected-resource/v2/"))
+```
 
 A `workers.dev` address can't route by path, so there v2 always has its own
 address.
@@ -176,7 +187,7 @@ Create three rules, each counting by client IP:
 
 The rules match on the path alone, so they cover every host in the zone.
 
-#### On the Free and Pro plans
+#### On Cloudflare's Free and Pro plans
 
 - Cloudflare's Free plan allows **one** rate limiting rule, with a fixed
   ten-second counting period and a ten-second block. Spend it on sign-in, at 2

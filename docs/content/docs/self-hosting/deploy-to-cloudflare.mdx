@@ -34,12 +34,19 @@ agw deployment setup --name my-gateway --email you@example.com
 - `--email` is who may sign up. Separate several addresses with commas. You
   can change it later; see
   [`ALLOWED_REGISTRATION_EMAILS`](/self-hosting/configuration#allowed_registration_emails).
-- Add `--dry-run` first to see the plan. It changes nothing.
+- Add `--dry-run` first to see what it would do. It changes nothing.
 
 `agw` acts on your account through Wrangler, which it brings with it. It reuses
 an earlier `wrangler login`, or `CLOUDFLARE_API_TOKEN` from the environment. It
 opens a browser only when it finds neither. With `CLOUDFLARE_API_TOKEN` set,
-add `--no-input --yes` so nothing prompts.
+add `--no-input --yes` so nothing prompts. The token needs two permissions on
+the account:
+
+- **Workers Scripts: Edit**, to deploy the three Workers and their secrets;
+- **D1: Edit**, to create the database and apply its migrations.
+
+Cloudflare's **Edit Cloudflare Workers** token template plus **D1: Edit** is
+enough.
 
 Setup does this, in order:
 
@@ -53,6 +60,8 @@ Setup does this, in order:
 
 If it stops halfway, for example on a network error, run the same command
 again. It goes on from where it stopped and never makes a second vault key.
+Before it deploys over a Worker it made on an earlier try, it checks that the
+Worker is still that one, so a retry never takes over somebody else's.
 
 ## Choose a vault mode
 
@@ -74,13 +83,27 @@ keys, ideally in a separate Cloudflare account:
 
 ```sh
 agw deployment setup --name my-gateway --email you@example.com \
-  --vault-mode kms --kms-url https://kms.example.com --key-stdin < kms-token
+  --vault-mode kms --kms-url https://kms.example.com --key-stdin --yes < kms-token
 ```
 
-The KMS token comes from a hidden prompt, or from stdin with `--key-stdin`.
-`agw` passes it to the vault and never writes it to disk. See
-[Running kms mode](/self-hosting/configuration#running-kms-mode) for the cf-kms
-side.
+- The KMS token comes from a hidden prompt, or from stdin with `--key-stdin`.
+  With a pipe there is no prompt to answer, so add `--yes`. `agw` hands the
+  token to Wrangler on stdin and never writes it to disk.
+- Run cf-kms in another Cloudflare account, or on a custom domain. A Worker
+  can't reach another Worker of the same account at its `workers.dev`
+  address, so a vault calling a cf-kms there can't seal or open keys.
+- Setup checks that the vault has its settings, but it can't check them
+  against cf-kms. Save one provider key in the console: that is the real
+  check. If it fails, put the right token or address on the vault, then try
+  again:
+
+  ```sh
+  npx wrangler secret put SECRET_VAULT_KMS_TOKEN --name my-gateway-vault
+  npx wrangler secret put SECRET_VAULT_KMS_URL --name my-gateway-vault
+  ```
+
+See [Running kms mode](/self-hosting/configuration#running-kms-mode) for the
+cf-kms side.
 
 You choose the mode once, at setup. Moving a gateway that already stores keys
 to the other mode means sealing every key again, which `agw` does not do.
@@ -109,23 +132,42 @@ hostname of your own.
 
 ## Where the gateway comes from
 
-Each `agw` version installs exactly one gateway release. The first deployment
-command downloads it once: one archive, published with the project's GitHub
-release. It is checked against a SHA-256 built into `agw` before anything is
-unpacked, and kept under `$XDG_CACHE_HOME/agw/v2` (`~/.cache/agw/v2`, or
-`%LOCALAPPDATA%\agw\v2\cache` on Windows). An archive that does not match is
+Each `agw` version installs exactly one gateway release, downloaded once from
+the project's GitHub release. It is checked against a SHA-256 built into
+`agw` before anything is unpacked, and an archive that doesn't match is
 refused.
 
 On a machine with no route to GitHub, download `gateway-<version>.tar.gz` from
-the release that matches `agw --version` elsewhere, copy it over, and name it:
+the release that matches `agw --version` elsewhere, and pass it with
+`--release-archive <path>`.
 
-```sh
-agw deployment setup --name my-gateway --email you@example.com \
-  --release-archive "./gateway-$(agw --version).tar.gz"
-```
+## What agw keeps on this machine
 
-The same check applies. `AGW_RELEASE_ARCHIVE` sets the same path for every
-deployment command.
+Everything is in `~/.local/state/agw/v2/` (`$XDG_STATE_HOME/agw/v2`, or
+`%LOCALAPPDATA%\agw\v2` on Windows), readable only by you:
+
+| Path | What it is |
+| --- | --- |
+| `connection.json` | The gateway this CLI is connected to, and its sign-in. |
+| `installations/<id>.json` | Setup's record: where it stopped. It holds the gateway's signing keys only until the gateway has them. |
+| `installations/<id>.vault-key.env` | In `local` mode, the backup of the vault key. Keep a copy elsewhere too. |
+| `deployments/<account>/<name>/` | The generated Wrangler configs and the copy of the release they deploy. |
+
+The downloaded release is cached in `~/.cache/agw/v2/`.
+
+## Start over or uninstall
+
+Delete, in this order:
+
+1. the relay, the gateway and the vault Workers, in the dashboard or with
+   `npx wrangler delete --name my-gateway-relay`, then `my-gateway`, then
+   `my-gateway-vault`;
+2. the D1 database `my-gateway-<id>`, under **Storage & Databases → D1**;
+3. the record `installations/<id>.json`, so setup starts fresh next time.
+
+Keep the vault key file until you are sure you won't need the keys it opens.
+If you delete the Workers but not the record, setup says so and names the
+file to delete.
 
 To deploy from a checkout of the repository instead, for your own changes or
 your own CI, see [Deploy with Wrangler](/self-hosting/deploy-with-wrangler).

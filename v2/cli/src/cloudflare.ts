@@ -26,8 +26,8 @@ export interface WranglerOptions {
   /** Secret values that must never appear in a reported failure. */
   redact?: string[];
   /**
-   * Names of the secrets a `--secrets-file` carries. Wrangler lets the
-   * process environment override that file's values, so these names are
+   * Names of the secrets this run puts on a Worker. Wrangler can let the
+   * process environment stand in for a secret's value, so these names are
    * removed from the environment the run gets.
    */
   secretNames?: string[];
@@ -215,7 +215,15 @@ export interface WorkerBinding {
   /** A service binding's Worker and entrypoint. */
   service?: string;
   entrypoint?: string;
+  /** An R2 bucket binding's bucket and jurisdiction. */
   bucket_name?: string;
+  jurisdiction?: string;
+  /** An Analytics Engine binding's dataset. */
+  dataset?: string;
+  /** A `send_email` binding's address rules. */
+  destination_address?: string;
+  allowed_destination_addresses?: string[];
+  allowed_sender_addresses?: string[];
 }
 
 export interface WorkerSettings {

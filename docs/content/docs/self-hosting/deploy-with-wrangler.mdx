@@ -118,13 +118,15 @@ says what to change:
 - a relay and a vault without the same `RELAY_TICKET_PUBLIC_KEY`;
 - a relay with no address to give the gateway.
 
-It also reads the names, never the values, of each Worker's secrets. It stops
-when the gateway or the relay holds a vault secret, or a `kms` vault holds a
-local one. Wrangler keeps a Worker's secrets across deploys, so a vault key on
-the wrong Worker would otherwise stay there.
+A live deploy also reads the names, never the values, of each Worker's
+secrets. It stops when the gateway holds a vault secret, the relay holds any
+secret, or a vault holds the other mode's secrets. Wrangler keeps a Worker's
+secrets across deploys, so a vault key on the wrong Worker would otherwise stay
+there.
 
-`--dry-run` makes every check and runs `wrangler deploy --dry-run` for each
-Worker. It changes nothing.
+`--dry-run` makes every check above except the secret names, which need your
+account, and runs `wrangler deploy --dry-run` for each Worker. It changes
+nothing.
 
 <Callout type="warn" title="Deploy the relay only with this command">
   The relay's `code_update_strategy` keeps open sessions on the old code for

@@ -83,8 +83,10 @@ email, and run `agw deployment connect --url` with the same address.
   provider keys cannot be opened if the vault Worker is lost.
 - `kms`: the vault asks your own [cf-kms](https://github.com/maxceem/cf-kms)
   Worker instead. Pass `--vault-mode kms --kms-url <its address>`. The token
-  comes from a hidden prompt, or from stdin with `--key-stdin`. `agw` never
-  writes it to disk.
+  comes from a hidden prompt, or from stdin with `--key-stdin` (then add
+  `--yes`). `agw` hands it to Wrangler on stdin and never writes it to disk.
+  Save one provider key afterwards: that is the real check that the vault
+  reaches the KMS.
 
 **Updates.**
 
@@ -93,13 +95,16 @@ agw deployment update --name my-gateway
 ```
 
 This installs the release of this `agw` over the three Workers. Each Worker
-keeps its variables, secrets and custom domains. It refuses:
+keeps its variables, secrets, custom domains and `workers.dev` setting, and the
+gateway its optional `CONVERSATIONS`, `EMAIL`, `MANAGEMENT_ANALYTICS` and
+`ANALYTICS` bindings. If it stops halfway, run it again. It refuses:
 
 - a v1 gateway. v2 is installed as new Workers beside it, and you move your
   apps;
-- a gateway or relay that holds a vault secret, or a kms vault that holds a
-  local key;
-- a Worker with bindings this release does not declare.
+- three Workers that are not one installation `agw` made;
+- a gateway that holds a vault secret, a relay that holds any secret, or a
+  vault that holds the other mode's secrets;
+- a Worker with other bindings this release does not declare.
 
 The gateway's code comes from one archive published with the GitHub release
 that matches `agw --version`. It is checked against a SHA-256 built into

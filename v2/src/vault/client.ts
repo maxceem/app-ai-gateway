@@ -10,6 +10,7 @@
  * (`setVaultForTests`), so their fetch stand-ins see what the vault sends; a
  * test runs both. It is never a setting a deployment can choose.
  */
+import { errorFacts } from "../core/error-facts.ts";
 import { GatewayError } from "../core/errors.ts";
 import { log } from "../core/log.ts";
 import type { VaultRequestCredential } from "./key-share.ts";
@@ -273,15 +274,42 @@ function bindingClient(binding: VaultBinding): VaultClient {
   };
 }
 
+/**
+ * A seal that fails because a kms vault can't use cf-kms (`cf-kms: …`, a
+ * `KmsError`), or because the vault's own settings are wrong, is an outage, not
+ * the caller's mistake: `503 service_unavailable`, which the caller may retry,
+ * logged once by its class. Every other failure, such as the vault refusing the
+ * value itself, passes on as it is.
+ */
+async function sealing<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    const outage = error instanceof Error && (error.message.startsWith("cf-kms: ") || error.name === "VaultConfigurationError");
+    if (!outage) throw error;
+    log("error", "vault_seal_failed", { error: errorFacts(error) });
+    throw new GatewayError(503, "service_unavailable", "The vault could not seal the key; try again shortly");
+  }
+}
+
+/** The client with its seals answering an outage as `503` (`sealing`). */
+function withSealOutages(client: VaultClient): VaultClient {
+  return {
+    ...client,
+    seal: (kind, identity, plaintext, rootPublicKey) => sealing(() => client.seal(kind, identity, plaintext, rootPublicKey)),
+    reseal: (kind, from, to, blob) => sealing(() => client.reseal(kind, from, to, blob)),
+  };
+}
+
 /** The vault, through the `VAULT` binding. A deployment without one cannot send a provider key. */
 export function vault(env: Env): VaultClient {
-  if (testVault !== null) return testVault(env);
+  if (testVault !== null) return withSealOutages(testVault(env));
   const binding = (env as unknown as { VAULT?: VaultBinding }).VAULT;
   if (binding === undefined) {
     log("error", "vault_unbound", {});
     throw new GatewayError(503, "service_unavailable", "The vault is not reachable");
   }
-  return bindingClient(binding);
+  return withSealOutages(bindingClient(binding));
 }
 
 const VAULT_STATUS_DEADLINE_MS = 1_000;

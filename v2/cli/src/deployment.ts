@@ -12,28 +12,36 @@
  * same rules as `deploy.ts` (`v2/scripts/deploy-lib.ts`) before anything is
  * deployed.
  *
- * Secrets go to Wrangler only in a `--secrets-file` that is readable only by
- * this user and deleted right after the deploy, never as an argument, and are
- * never printed. The vault's secrets go to the vault alone. Afterwards the
- * names (never the values) of each Worker's secrets are read back and checked.
+ * Secrets reach Wrangler only on stdin (`wrangler secret bulk`, as
+ * `secrets:upload` sends them), right after the Worker's deploy: never as an
+ * argument, never in a file Wrangler reads, never printed. The vault's
+ * secrets go to the vault alone. Afterwards the names (never the values) of
+ * each Worker's secrets are read back and checked.
  *
  * Setup is resumable: its record (`<state>/installations/<id>.json`, private)
  * says where it stopped, and holds the gateway's generated secrets only until
  * the gateway has them. In `local` vault mode the vault key is also kept in a
  * private file beside it, as the backup: without it, stored provider keys can
  * never be opened again outside the vault Worker. A KMS token is never written
- * to disk except in the moment of the deploy.
+ * to disk.
+ *
+ * Each Worker under one of the three names must be this installation's before
+ * anything is deployed over it: the gateway's `DEPLOYMENT_ID` is the record's
+ * id, the vault's and the relay's `RELAY_TICKET_PUBLIC_KEY` is the record's
+ * key, and the relay's `MAIN` binding names the gateway. So a retry never
+ * takes over a Worker someone else made under a name in between.
  *
  * Update needs no record: it reads what it needs from the three Workers, so it
- * works from any machine. A v1 gateway is never updated: v2 is installed as
- * new Workers beside it (plan section 9.1).
+ * works from any machine, and checks the same identity among them. A v1
+ * gateway is never updated: v2 is installed as new Workers beside it (plan
+ * section 9.1).
  */
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { cp, open, readFile, readdir, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { copyFile, mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { deployProblems, prebuiltProblems, secretProblems, type WorkerConfig } from "../../scripts/deploy-lib.ts";
-import { Cloudflare, resultOf, type CloudflareClient, type D1Database, type WorkerBinding, type WorkerDomain, type WorkerScript } from "./cloudflare.ts";
+import { Cloudflare, resultOf, type CloudflareClient, type D1Database, type WorkerBinding, type WorkerDomain } from "./cloudflare.ts";
 import { fail } from "./common.ts";
 import type { Context } from "./context.ts";
 import { confirm, prompt, secret } from "./input.ts";
@@ -88,6 +96,20 @@ interface Installation {
   gatewaySecrets?: Record<string, string>;
 }
 
+/** Whether a Worker answers on its workers.dev address, and on preview addresses. */
+interface Exposure {
+  workers_dev: boolean;
+  preview_urls: boolean;
+}
+
+/** The gateway's optional bindings a person may add in the dashboard, which an update keeps as they are. */
+interface OptionalBindings {
+  r2_buckets?: Record<string, unknown>[];
+  send_email?: Record<string, unknown>[];
+  analytics_engine_datasets?: Record<string, unknown>[];
+  services?: Record<string, unknown>[];
+}
+
 /** What the configs are built from: a fresh install's choices, or what the three Workers hold now. */
 interface Target {
   accountId: string;
@@ -95,8 +117,9 @@ interface Target {
   database: { id: string; name: string };
   vars: Record<WorkerName, Record<string, unknown>>;
   domains: Record<WorkerName, string[]>;
-  /** The optional bucket for stored conversations. */
-  conversations?: string;
+  /** Each Worker's live workers.dev and preview settings, on an update; the release's on a setup. */
+  exposure?: Record<WorkerName, Exposure>;
+  optional?: OptionalBindings;
 }
 
 export interface SetupResult {
@@ -242,16 +265,18 @@ export function buildConfigs(artifact: ReleaseArtifact, target: Target): Record<
     main,
     vars: target.vars[worker],
     ...routes(worker),
+    ...(target.exposure === undefined ? {} : target.exposure[worker]),
   });
+  const { services: optionalServices = [], ...optional } = target.optional ?? {};
   return {
     vault: base("vault", "./release/vault/src/index.js"),
     gateway: {
       ...base("gateway", "./release/gateway/worker/index.js"),
       no_bundle: true,
       assets: { ...configs.gateway.assets, directory: "./release/gateway/console" },
-      services: rename(configs.gateway),
+      services: [...rename(configs.gateway), ...optionalServices],
       d1_databases: [{ binding: "DB", database_id: target.database.id, database_name: target.database.name, migrations_dir: "./release/gateway/migrations" }],
-      ...(target.conversations === undefined ? {} : { r2_buckets: [{ binding: "CONVERSATIONS", bucket_name: target.conversations }] }),
+      ...optional,
     },
     relay: { ...base("relay", "./release/relay/src/index.js"), services: rename(configs.relay) },
   };
@@ -275,7 +300,11 @@ async function writeConfigs(home: string, artifact: ReleaseArtifact, target: Tar
   const dir = join(home, "deployments", target.accountId, target.names.gateway);
   await protectedDirectory(dir);
   await rm(join(dir, "release"), { recursive: true, force: true });
-  await cp(artifact.directory, join(dir, "release"), { recursive: true });
+  // Only what the release's manifest vouches for: nothing else the cache folder may hold is uploaded.
+  for (const path of [...Object.keys(artifact.manifest.files), "manifest.json"]) {
+    await mkdir(dirname(join(dir, "release", path)), { recursive: true, mode: 0o700 });
+    await copyFile(join(artifact.directory, path), join(dir, "release", path));
+  }
   for (const worker of WORKERS) await writePrivate(join(dir, `${worker}.json`), JSON.stringify(configs[worker], null, 2) + "\n");
   return dir;
 }
@@ -284,24 +313,21 @@ async function writeConfigs(home: string, artifact: ReleaseArtifact, target: Tar
 // Cloudflare.
 
 /** One Wrangler run against one Worker's generated config, pinned to its top level. */
-function wrangler(cf: CloudflareClient, dir: string, worker: WorkerName, args: string[], options: { redact?: string[]; secretNames?: string[] } = {}): Promise<string> {
+function wrangler(
+  cf: CloudflareClient,
+  dir: string,
+  worker: WorkerName,
+  args: string[],
+  options: { input?: string; redact?: string[]; secretNames?: string[] } = {},
+): Promise<string> {
   return cf.run([...args, "--config", join(dir, `${worker}.json`), "--env", ""], { cwd: dir, ...options });
 }
 
-/** Deploys one Worker, with `secrets` in a private file that is deleted right after. */
+/** Deploys one Worker, then puts `secrets` on it through Wrangler's stdin, never in a file or an argument. */
 async function deployWorker(cf: CloudflareClient, dir: string, worker: WorkerName, secrets?: Record<string, string>): Promise<void> {
-  if (secrets === undefined) {
-    await wrangler(cf, dir, worker, ["deploy"]);
-    return;
-  }
-  const path = join(dir, `${worker}.secrets.json`);
-  await rm(path, { force: true });
-  try {
-    await writePrivate(path, JSON.stringify(secrets));
-    await wrangler(cf, dir, worker, ["deploy", "--secrets-file", path], { redact: Object.values(secrets), secretNames: Object.keys(secrets) });
-  } finally {
-    await rm(path, { force: true });
-  }
+  await wrangler(cf, dir, worker, ["deploy"]);
+  if (secrets === undefined) return;
+  await wrangler(cf, dir, worker, ["secret", "bulk"], { input: JSON.stringify(secrets), redact: Object.values(secrets), secretNames: Object.keys(secrets) });
 }
 
 /** A Worker's bindings, or null when there is no such Worker. */
@@ -392,28 +418,94 @@ async function verify(deps: DeploymentDeps, accountId: string, names: Names, vau
   if (relay?.ok !== true) fail("deployment_unhealthy", `The relay at ${urls.relay} does not answer its health check yet.`, "Run the same command again once it does.", 3);
 }
 
+
+// ---------------------------------------------------------------------------
+// Identity.
+
+/** The three Workers' bindings as they are now, null for one that doesn't exist. */
+type Live = Record<WorkerName, WorkerBinding[] | null>;
+
+async function liveWorkers(cf: CloudflareClient, accountId: string, names: Names): Promise<Live> {
+  return {
+    gateway: await bindingsOf(cf, accountId, names.gateway),
+    vault: await bindingsOf(cf, accountId, names.vault),
+    relay: await bindingsOf(cf, accountId, names.relay),
+  };
+}
+
+const serviceOf = (bindings: readonly WorkerBinding[], name: string): string | undefined =>
+  bindings.find((binding) => binding.type === "service" && binding.name === name)?.service;
+
+/**
+ * Why the Workers that exist under the three names are not one installation's,
+ * or an empty list: the gateway's `DEPLOYMENT_ID` is `id`, the vault's and the
+ * relay's `RELAY_TICKET_PUBLIC_KEY` is `ticketKey`, and the relay's `MAIN`
+ * binding names the gateway. A missing value counts as a different one.
+ */
+export function identityProblems(live: Live, names: Names, expected: { id: string; ticketKey: string }): string[] {
+  const problems: string[] = [];
+  if (live.gateway !== null && varsOf(live.gateway).DEPLOYMENT_ID !== expected.id) problems.push(`${names.gateway} has another DEPLOYMENT_ID, or none.`);
+  for (const worker of ["vault", "relay"] as const) {
+    const bindings = live[worker];
+    if (bindings !== null && varsOf(bindings).RELAY_TICKET_PUBLIC_KEY !== expected.ticketKey) problems.push(`${names[worker]} has another RELAY_TICKET_PUBLIC_KEY, or none.`);
+  }
+  if (live.relay !== null && serviceOf(live.relay, "MAIN") !== names.gateway) problems.push(`${names.relay} is not bound to ${names.gateway}.`);
+  return problems;
+}
+
+/** Whether a Worker answers on workers.dev and on previews, as it is now. */
+async function exposureOf(cf: CloudflareClient, accountId: string, name: string): Promise<Exposure> {
+  const live = await resultOf<{ enabled?: boolean; previews_enabled?: boolean }>(cf, `/accounts/${accountId}/workers/scripts/${encodeURIComponent(name)}/subdomain`);
+  return { workers_dev: live.enabled === true, preview_urls: live.previews_enabled === true };
+}
+
 // ---------------------------------------------------------------------------
 // Setup.
 
+/** The next step that checks a kms vault for real, and how to fix its address or token. */
+const kmsNext = (names: Names): string =>
+  `Save one provider key in the console: that is the real check that the vault reaches your KMS. If it fails, fix the token with npx wrangler secret put SECRET_VAULT_KMS_TOKEN --name ${names.vault}, or the address with SECRET_VAULT_KMS_URL.`;
+
+/** Which Workers a record's phase says exist by now. */
+function expectedWorkers(phase: Installation["phase"]): WorkerName[] {
+  if (phase === "ready") return ["vault", "gateway", "relay"];
+  if (phase === "deployed") return ["vault", "gateway"];
+  if (phase === "vault") return ["vault"];
+  return [];
+}
+
 export async function deploymentSetup(ctx: Context, flags: Flags, deps: DeploymentDeps = defaultDeps()): Promise<SetupResult> {
+  if (flags["vault-mode"] !== "kms" && (flags["kms-url"] !== undefined || flags["key-stdin"]))
+    fail("conflicting_flags", "--kms-url and --key-stdin are for the kms vault mode.", "Add --vault-mode kms, or leave them out for the local mode.");
   const artifact = await deps.loadRelease(flags["release-archive"]);
   const version = artifact.manifest.version;
   await deps.cf.authenticate(flags);
   const names = workerNames(flags.name ?? (await prompt("Gateway Worker name", flags, { defaultValue: DEFAULT_NAME })));
   const accountId = await deps.cf.account(flags);
   const recorded = await findRecord(deps.home, accountId, names.gateway);
-  const workers = await deps.cf.all<WorkerScript>(`/accounts/${accountId}/workers/scripts`);
-  const taken = WORKERS.map((worker) => names[worker]).filter((name) => workers.some((script) => script.id === name));
+  const live = await liveWorkers(deps.cf, accountId, names);
+  const taken = WORKERS.filter((worker) => live[worker] !== null).map((worker) => names[worker]);
   if (taken.length > 0 && !recorded)
     fail(
       "worker_name_collision",
       `A Worker already uses the name ${taken.join(", ")}.`,
       "Choose another --name: setup never takes over existing Workers. To upgrade a v2 gateway, run agw deployment update. A v1 gateway stays as it is: install v2 beside it.",
     );
-  if (recorded && taken.includes(names.gateway)) {
-    const deployed = varsOf((await bindingsOf(deps.cf, accountId, names.gateway)) ?? []).DEPLOYMENT_ID;
-    if (deployed !== undefined && deployed !== recorded.id)
-      fail("deployment_identity_mismatch", `The Worker ${names.gateway} is not the installation this machine started.`, "Choose another --name.");
+  if (recorded) {
+    const missing = expectedWorkers(recorded.phase).filter((worker) => live[worker] === null);
+    if (missing.length > 0)
+      fail(
+        "installation_record_stale",
+        `This machine's record of ${names.gateway} says ${missing.map((worker) => names[worker]).join(", ")} exist, but Cloudflare has no such Worker: they were deleted.`,
+        `To install again from the start, delete the record, then run the same command:\n${recordPath(deps.home, recorded.id)}`,
+      );
+    const strangers = identityProblems(live, names, { id: recorded.id, ticketKey: recorded.ticketPublicKey });
+    if (strangers.length > 0)
+      fail(
+        "deployment_identity_mismatch",
+        `A Worker under one of these names is not the installation this machine started: ${strangers.join(" ")}`,
+        "Nothing was deployed. Choose another --name.",
+      );
   }
   const mode = recorded?.vaultMode ?? vaultModeOf(flags["vault-mode"]);
   if (recorded && flags["vault-mode"] !== undefined && flags["vault-mode"] !== recorded.vaultMode)
@@ -430,8 +522,8 @@ export async function deploymentSetup(ctx: Context, flags: Flags, deps: Deployme
     ...(record.vaultMode === "local" ? { vaultKeyFile: vaultKeyPath(deps.home, record.id) } : {}),
   });
   if (recorded?.phase === "ready") {
-    await verify(deps, accountId, names, await vaultVarsNow(deps, accountId, names), { gateway: recorded.url, relay: recorded.relayUrl }, recorded.version);
-    return { alreadyInstalled: true, ...result(recorded), next: "Already installed. Run agw deployment update to install a newer release." };
+    const newer = recorded.version !== version ? ` To install ${version}, run agw deployment update --name ${names.gateway}.` : "";
+    return { alreadyInstalled: true, ...result(recorded), next: `Already installed.${newer}${recorded.vaultMode === "kms" ? ` ${kmsNext(names)}` : ""}` };
   }
   const allowedEmails = recorded?.allowedEmails ?? emailsOf(flags.email ?? (await prompt("Email that may sign up (comma-separate several)", flags)));
   const needsVaultSecrets = !recorded || recorded.phase === "prepared";
@@ -451,6 +543,8 @@ export async function deploymentSetup(ctx: Context, flags: Flags, deps: Deployme
   const kmsToken = kmsUrl === undefined ? undefined : await deps.readSecret(flags, "KMS token");
   if (kmsUrl !== undefined && !kmsToken) fail("input_required", "The KMS token is required in kms mode.", "Run again and type it in the hidden prompt, or pipe it with --key-stdin.");
   const record = recorded ?? (await prepare(deps.home, { accountId, names, url, relayUrl, vaultMode: mode, allowedEmails, version }));
+  // A newer agw resuming a setup installs its own release.
+  if (record.version !== version) await advance(deps.home, record, record.phase, { version });
   const vaultSecrets: Record<string, string> | undefined =
     record.phase !== "prepared"
       ? undefined
@@ -461,7 +555,7 @@ export async function deploymentSetup(ctx: Context, flags: Flags, deps: Deployme
   return {
     installed: true,
     ...result(record),
-    next: `Open ${url}/v2/ and sign up with ${allowedEmails.split(",")[0]}. Then run agw deployment connect --url ${url}.`,
+    next: `Open ${url}/v2/ and sign up with ${allowedEmails.split(",")[0]}. Then run agw deployment connect --url ${url}.${mode === "kms" ? ` ${kmsNext(names)}` : ""}`,
   };
 }
 
@@ -534,31 +628,58 @@ async function install(ctx: Context, deps: DeploymentDeps, artifact: ReleaseArti
   await advance(home, record, "ready");
 }
 
-async function vaultVarsNow(deps: DeploymentDeps, accountId: string, names: Names): Promise<Record<string, unknown>> {
-  return varsOf((await bindingsOf(deps.cf, accountId, names.vault)) ?? []);
-}
-
 // ---------------------------------------------------------------------------
 // Update.
 
-/** The binding names a release's config declares, which an update keeps. */
-function declaredBindings(config: ReleaseConfig): Set<string> {
-  return new Set(
-    [
-      ...(config.services ?? []).map((service) => service.binding),
-      ...(config.d1_databases ?? []).map((db) => db["binding"]),
-      ...(config.durable_objects?.bindings ?? []).map((binding) => binding.name),
-      config.assets?.["binding"],
-    ].filter((name): name is string => typeof name === "string"),
-  );
+type BindingKind = WorkerBinding["type"];
+
+/** Each binding name a release's config declares, with the kind it must be. */
+function declaredBindings(config: ReleaseConfig): Map<string, BindingKind> {
+  const declared = new Map<string, BindingKind>();
+  for (const service of config.services ?? []) if (typeof service.binding === "string") declared.set(service.binding, "service");
+  for (const db of config.d1_databases ?? []) if (typeof db["binding"] === "string") declared.set(db["binding"], "d1");
+  for (const binding of config.durable_objects?.bindings ?? []) if (typeof binding.name === "string") declared.set(binding.name, "durable_object_namespace");
+  if (typeof config.assets?.["binding"] === "string") declared.set(config.assets["binding"], "assets");
+  return declared;
 }
 
-/** Bindings an update would drop: anything but variables, secrets and what the release declares. */
-function unsupportedBindings(bindings: readonly WorkerBinding[], config: ReleaseConfig, extra: readonly string[] = []): string[] {
-  const declared = declaredBindings(config);
+/** The gateway's optional bindings a person may add in the dashboard, which an update keeps (`v2/README.md`). */
+const OPTIONAL_GATEWAY_BINDINGS: ReadonlyMap<string, BindingKind> = new Map([
+  ["CONVERSATIONS", "r2_bucket"],
+  ["EMAIL", "send_email"],
+  ["MANAGEMENT_ANALYTICS", "analytics_engine"],
+  ["ANALYTICS", "service"],
+]);
+
+/** Bindings an update would drop or get wrong: an undeclared kind of binding, or a known name of another kind. */
+function unsupportedBindings(bindings: readonly WorkerBinding[], config: ReleaseConfig, optional: ReadonlyMap<string, BindingKind> = new Map()): string[] {
+  const known = new Map([...declaredBindings(config), ...optional]);
   return bindings
-    .filter((binding) => !["plain_text", "json", "secret_text"].includes(binding.type) && !declared.has(binding.name) && !extra.includes(binding.name))
-    .map((binding) => binding.name);
+    .filter((binding) => !["plain_text", "json", "secret_text"].includes(binding.type) && known.get(binding.name) !== binding.type)
+    .map((binding) => (known.has(binding.name) ? `${binding.name} (a ${binding.type}, not a ${known.get(binding.name)})` : binding.name));
+}
+
+/** The gateway's optional bindings as they are now, in config form, each kept as it is. */
+function optionalBindings(bindings: readonly WorkerBinding[]): OptionalBindings {
+  const optional: OptionalBindings = {};
+  const named = (name: string) => bindings.find((binding) => binding.name === name && binding.type === OPTIONAL_GATEWAY_BINDINGS.get(name));
+  const bucket = named("CONVERSATIONS");
+  if (bucket) optional.r2_buckets = [{ binding: bucket.name, bucket_name: bucket.bucket_name, ...(bucket.jurisdiction ? { jurisdiction: bucket.jurisdiction } : {}) }];
+  const email = named("EMAIL");
+  if (email)
+    optional.send_email = [
+      {
+        name: email.name,
+        ...(email.destination_address ? { destination_address: email.destination_address } : {}),
+        ...(email.allowed_destination_addresses ? { allowed_destination_addresses: email.allowed_destination_addresses } : {}),
+        ...(email.allowed_sender_addresses ? { allowed_sender_addresses: email.allowed_sender_addresses } : {}),
+      },
+    ];
+  const dataset = named("MANAGEMENT_ANALYTICS");
+  if (dataset) optional.analytics_engine_datasets = [{ binding: dataset.name, ...(dataset.dataset ? { dataset: dataset.dataset } : {}) }];
+  const hook = named("ANALYTICS");
+  if (hook) optional.services = [{ binding: hook.name, service: hook.service, ...(hook.entrypoint ? { entrypoint: hook.entrypoint } : {}) }];
+  return optional;
 }
 
 export async function deploymentUpdate(ctx: Context, flags: Flags, deps: DeploymentDeps = defaultDeps()): Promise<UpdateResult> {
@@ -569,29 +690,40 @@ export async function deploymentUpdate(ctx: Context, flags: Flags, deps: Deploym
   const accountId = await deps.cf.account(flags);
   const gateway = await bindingsOf(deps.cf, accountId, name);
   if (gateway === null) fail("worker_not_found", `There is no Worker named ${name} in Cloudflare account ${accountId}.`, "Check --name and --cloudflare-account-id.");
-  const vaultBinding = gateway.find((binding) => binding.type === "service" && binding.name === "VAULT");
-  if (!vaultBinding?.service)
+  const vaultName = serviceOf(gateway, "VAULT");
+  if (!vaultName)
     fail(
       "not_v2_gateway",
       `${name} is not a v2 gateway: it has no VAULT binding.`,
       "A v1 gateway is never updated to v2. Install v2 as new Workers beside it with agw deployment setup and another --name, then move your apps.",
     );
-  const names: Names = { gateway: name, vault: vaultBinding.service, relay: workerNames(name).relay };
+  const names: Names = { gateway: name, vault: vaultName, relay: workerNames(name).relay };
   const vault = await bindingsOf(deps.cf, accountId, names.vault);
   const relay = await bindingsOf(deps.cf, accountId, names.relay);
   if (vault === null) fail("worker_not_found", `The vault Worker ${names.vault} that ${name} is bound to does not exist.`, "Deploy it first with v2's deploy script.");
-  if (relay === null || relay.find((binding) => binding.name === "MAIN")?.service !== name)
-    fail("relay_not_found", `There is no relay Worker ${names.relay} bound to ${name}.`, "An update needs the relay named after the gateway, <name>-relay. Deploy with v2's deploy script instead.");
+  if (relay === null) fail("relay_not_found", `There is no relay Worker ${names.relay}.`, "An update needs the relay named after the gateway, <name>-relay. Deploy with v2's deploy script instead.");
+  // The same identity a setup gives the three, read from them: no record is needed.
+  const id = varsOf(gateway).DEPLOYMENT_ID;
+  const ticketKey = varsOf(vault).RELAY_TICKET_PUBLIC_KEY;
+  const strangers =
+    typeof id !== "string" || id === "" || typeof ticketKey !== "string" || ticketKey === ""
+      ? [`${name} has no DEPLOYMENT_ID, or ${names.vault} no RELAY_TICKET_PUBLIC_KEY.`]
+      : identityProblems({ gateway, vault, relay }, names, { id, ticketKey });
+  if (strangers.length > 0)
+    fail(
+      "deployment_identity_mismatch",
+      `These three Workers are not one installation agw made: ${strangers.join(" ")}`,
+      "Nothing was deployed. Deploy them with v2's deploy script and your own profiles instead.",
+    );
   const database = gateway.find((binding) => binding.type === "d1" && binding.name === "DB");
   if (!database?.id) fail("deployment_binding_missing", `${name} has no D1 DB binding.`);
-  const conversations = gateway.find((binding) => binding.type === "r2_bucket" && binding.name === "CONVERSATIONS")?.bucket_name;
   const unsupported = [
-    ...unsupportedBindings(gateway, artifact.configs.gateway, ["CONVERSATIONS"]).map((binding) => `${names.gateway}: ${binding}`),
+    ...unsupportedBindings(gateway, artifact.configs.gateway, OPTIONAL_GATEWAY_BINDINGS).map((binding) => `${names.gateway}: ${binding}`),
     ...unsupportedBindings(vault, artifact.configs.vault).map((binding) => `${names.vault}: ${binding}`),
     ...unsupportedBindings(relay, artifact.configs.relay).map((binding) => `${names.relay}: ${binding}`),
   ];
   if (unsupported.length > 0)
-    fail("deployment_binding_unsupported", `An update would drop bindings this release does not declare: ${unsupported.join(", ")}.`, "Keep deploying this customized gateway with v2's deploy script and your own profile.");
+    fail("deployment_binding_unsupported", `An update would drop or change bindings this release does not declare: ${unsupported.join(", ")}.`, "Keep deploying this customized gateway with v2's deploy script and your own profile.");
   const current = { gateway: varsOf(gateway), vault: varsOf(vault), relay: varsOf(relay) };
   // A vault without a mode is in local mode; it gets the release's local settings.
   const vaultVars = current.vault.SECRET_VAULT_MODE === undefined ? { ...(artifact.configs.vault.vars ?? {}), ...current.vault } : current.vault;
@@ -603,28 +735,35 @@ export async function deploymentUpdate(ctx: Context, flags: Flags, deps: Deploym
   const consoleOrigin = typeof current.gateway.CONSOLE_ORIGIN === "string" && current.gateway.CONSOLE_ORIGIN !== "" ? current.gateway.CONSOLE_ORIGIN : undefined;
   const url = consoleOrigin ?? (subdomain ? `https://${name}.${subdomain}.workers.dev` : fail("gateway_unreachable", `${name} has no CONSOLE_ORIGIN and the account has no workers.dev subdomain.`));
   const relayUrl = typeof current.gateway.RELAY_URL === "string" ? current.gateway.RELAY_URL : fail("deployment_binding_missing", `${name} has no RELAY_URL.`, "Deploy it with v2's deploy script, which sets it.");
-  const fromVersion = (await json(deps, `${url}/v2/console/capabilities`))?.serverVersion;
-  if (typeof fromVersion !== "string") fail("gateway_unreachable", `The gateway at ${url} does not say which release it runs.`, "Check that it answers, then run the same command again.", 3);
-  if (!artifact.manifest.upgradeFrom.includes(fromVersion))
+  // A gateway that doesn't answer is still updated: that may be what repairs it.
+  const answered = (await json(deps, `${url}/v2/console/capabilities`))?.serverVersion;
+  const fromVersion = typeof answered === "string" ? answered : "unknown";
+  if (fromVersion !== "unknown" && !artifact.manifest.upgradeFrom.includes(fromVersion))
     fail("unsupported_upgrade", `Release ${toVersion} cannot update a gateway at release ${fromVersion}.`, "Install the agw release that can, first. Nothing was changed.");
   const plan: UpdateResult = { accountId, workers: names, url, fromVersion, toVersion, vaultMode: vaultVars.SECRET_VAULT_MODE === "kms" ? "kms" : "local" };
   const domains = await deps.cf.all<WorkerDomain>(`/accounts/${accountId}/workers/domains`);
   const domainsOf = (worker: string) => domains.filter((domain) => domain.service === worker).map((domain) => domain.hostname);
   const dbName = (await resultOf<D1Database>(deps.cf, `/accounts/${accountId}/d1/database/${encodeURIComponent(database.id)}`)).name;
-  // What the three Workers hold now: their variables, custom domains, database and bucket stay as they are.
+  // What the three Workers hold now: their variables, custom domains, addresses, database and optional bindings stay as they are.
   const target: Target = {
     accountId,
     names,
     database: { id: database.id, name: dbName },
     vars: { gateway: current.gateway, vault: vaultVars, relay: current.relay },
     domains: { gateway: domainsOf(names.gateway), vault: domainsOf(names.vault), relay: domainsOf(names.relay) },
-    ...(conversations === undefined ? {} : { conversations }),
+    exposure: {
+      gateway: await exposureOf(deps.cf, accountId, names.gateway),
+      vault: await exposureOf(deps.cf, accountId, names.vault),
+      relay: await exposureOf(deps.cf, accountId, names.relay),
+    },
+    optional: optionalBindings(gateway),
   };
   if (flags["dry-run"]) {
     checkConfigs(buildConfigs(artifact, target));
     return { dryRun: true, ...plan };
   }
-  await confirm(`Update ${names.gateway}, ${names.vault} and ${names.relay} from ${fromVersion} to ${toVersion}? Database migrations cannot be rolled back automatically.`, flags);
+  const from = fromVersion === "unknown" ? "a release it does not report (it may not be answering)" : fromVersion;
+  await confirm(`Update ${names.gateway}, ${names.vault} and ${names.relay} from ${from} to ${toVersion}? Database migrations cannot be rolled back automatically.`, flags);
   const dir = await writeConfigs(deps.home, artifact, target);
   ctx.say(`Deploying the vault, ${names.vault}.`);
   await deployWorker(deps.cf, dir, "vault");

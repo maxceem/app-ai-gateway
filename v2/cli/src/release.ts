@@ -116,7 +116,7 @@ async function cachedRelease(version: string, integrity: ReleaseIntegrity, sourc
   const directory = join(root, version);
   const cached = await readFile(join(directory, "manifest.json")).catch(() => null);
   if (cached && digest(cached) === integrity.manifest) return directory;
-  const supplied = source.archive ?? process.env["AGW_RELEASE_ARCHIVE"] ?? undefined;
+  const supplied = source.archive;
   const archive = supplied
     ? await readFile(supplied).catch(() =>
         fail("release_unavailable", `Cannot read the gateway release archive at ${supplied}.`, "Supply the gateway-<version>.tar.gz asset published with this CLI release.", 4),

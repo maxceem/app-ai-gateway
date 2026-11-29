@@ -23,20 +23,30 @@ The update needs nothing saved on your machine: it reads what it needs from the
 three Workers, so you can run it from any machine. It:
 
 - keeps each Worker's variables, including ones you changed in the dashboard,
-  and its custom domains, database and conversation bucket;
+  its custom domains, and whether it answers on `workers.dev` and on preview
+  addresses;
+- keeps the gateway's database and the optional bindings you may add in the
+  dashboard: `CONVERSATIONS`, `EMAIL`, `MANAGEMENT_ANALYTICS` and `ANALYTICS`;
 - keeps every secret where it is, and sends none;
 - applies the migrations, deploys the three Workers, and checks their secrets
   by name and their health checks.
 
 The dry run says which release it would move from and to, and changes nothing.
+If an update stops halfway, run it again: every step can run twice.
 
 It refuses, before changing anything:
 
-- a gateway at a release this `agw` can't update from;
-- a gateway or relay that holds a vault secret, or a `kms` vault that holds a
-  local one. The message names each secret and how to fix it;
-- a Worker with bindings this release doesn't declare, which an update would
-  drop. Keep deploying such a gateway [from a checkout](#checkout-deployments).
+- three Workers that are not one installation `agw` made: the gateway needs its
+  `DEPLOYMENT_ID`, the vault and the relay the same `RELAY_TICKET_PUBLIC_KEY`,
+  and the relay a `MAIN` binding to the gateway;
+- a gateway at a release this `agw` can't update from. A gateway that doesn't
+  say its release, for example because it is down, is updated anyway, and the
+  question before the update says so;
+- a gateway or relay that holds a vault secret, a relay that holds any secret,
+  or a vault that holds the other mode's secrets. The message names each secret
+  and how to fix it;
+- a Worker with any other binding, which an update would drop. Keep deploying
+  such a gateway [from a checkout](#checkout-deployments).
 
 ## Checkout deployments
 
@@ -81,7 +91,8 @@ database**, beside v1:
 
 1. Install v2 with `agw deployment setup` and a name no Worker has yet, or
    from a checkout with new Worker names in your profiles.
-2. Move your apps to it, then ship app updates that use the v2 Swift SDK.
+2. [Move your apps to it](/moving-from-v1), then ship app updates that use the
+   v2 Swift SDK.
 3. Delete v1 once no installed app calls it.
 
 `agw deployment update` refuses a v1 gateway, and `agw` 2 manages v2 gateways
@@ -90,20 +101,13 @@ only: keep agw 1.x for the v1 one until you delete it.
 **The vault key stays where it is.** v1 keeps its vault key
 (`SECRET_VAULT_*`) on its one Worker. v2 gets a new key of its own, on its vault
 Worker only. Nothing copies v1's key to v2's gateway, and the v2 deploy refuses
-a gateway Worker that holds one. Provider keys you move from v1 are opened with
-v1's key and sealed again with v2's on the way.
+a gateway Worker that holds one. Each provider key is sealed again with v2's own
+key when it reaches v2: v2's vault does that when you add the key in the v2
+console, and the migration does it when it copies your data from v1.
 
-If you deploy v2 under a name that already holds `SECRET_VAULT_*` secrets, the
-deploy stops and lists them. For a v1 gateway, choose another name. For a v2
-gateway from before the vault Worker, put the secrets on the vault and delete
-them from the gateway:
-
-```sh
-pnpm run secrets:upload -- -c vault/wrangler.prod.jsonc
-pnpm exec wrangler secret delete SECRET_VAULT_LOCAL_KEK_V1 -c wrangler.prod.jsonc
-```
-
-Then deploy again, and check that `/v2/healthz` answers `"vault": "ok"`.
+If you deploy v2 under a name that already holds `SECRET_VAULT_*` secrets,
+such as your v1 gateway's, the deploy stops and lists them. Choose another
+name.
 
 ## Checking a checkout
 

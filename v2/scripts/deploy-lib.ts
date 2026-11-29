@@ -180,20 +180,25 @@ export interface HeldSecrets {
  */
 export function secretProblems(held: HeldSecrets, vault: WorkerConfig): string[] {
   const problems: string[] = [];
-  for (const [label, names] of [["gateway", held.gateway], ["relay", held.relay]] as const) {
-    const leaked = names.filter((name) => name.startsWith("SECRET_VAULT_")).sort();
-    if (leaked.length === 0) continue;
+  const leaked = held.gateway.filter((name) => name.startsWith("SECRET_VAULT_")).sort();
+  if (leaked.length > 0) {
     problems.push(
-      `The ${label} Worker holds the vault's secrets ${leaked.join(", ")}; only the vault Worker may. ` +
+      `The gateway Worker holds the vault's secrets ${leaked.join(", ")}; only the vault Worker may. ` +
         "If this is a v1 gateway, install v2 as new Workers beside it. Otherwise put them on the vault with secrets:upload, " +
-        `then delete each from the ${label} Worker with wrangler secret delete <name>.`,
+        "then delete each from the gateway Worker with wrangler secret delete <name>.",
     );
   }
-  if (vault.vars?.SECRET_VAULT_MODE === "kms") {
-    const local = held.vault.filter((name) => name.startsWith("SECRET_VAULT_LOCAL_")).sort();
-    if (local.length > 0) {
-      problems.push(`A vault in kms mode must hold no local secret; delete ${local.join(", ")} from the vault Worker with wrangler secret delete <name>.`);
-    }
+  // The relay holds no secrets at all (plan section 5.1): its ticket key is a plain variable.
+  if (held.relay.length > 0) {
+    problems.push(`The relay Worker must hold no secrets; delete ${[...held.relay].sort().join(", ")} from it with wrangler secret delete <name>.`);
+  }
+  // A vault holds only its own mode's secrets, either way round.
+  const kms = vault.vars?.SECRET_VAULT_MODE === "kms";
+  const other = held.vault.filter((name) => name.startsWith(kms ? "SECRET_VAULT_LOCAL_" : "SECRET_VAULT_KMS_")).sort();
+  if (other.length > 0) {
+    problems.push(
+      `A vault in ${kms ? "kms" : "local"} mode must hold no ${kms ? "local" : "kms"} secret; delete ${other.join(", ")} from the vault Worker with wrangler secret delete <name>.`,
+    );
   }
   return problems;
 }

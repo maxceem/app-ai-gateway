@@ -476,7 +476,11 @@ test("a gateway or relay that holds a vault secret, or a kms vault that holds a 
   assert.deepEqual(secretProblems({ ...clean, vault: ["SECRET_VAULT_KMS_URL", "SECRET_VAULT_KMS_TOKEN"] }, kms), []);
   // A v1 gateway, or a v2 one from before the vault Worker: Wrangler would keep its vault key through the deploy.
   assert.match(secretProblems({ ...clean, gateway: [...clean.gateway, "SECRET_VAULT_LOCAL_KEK_V1"] }, vault).join("\n"), /gateway Worker holds the vault's secrets SECRET_VAULT_LOCAL_KEK_V1/u);
-  assert.match(secretProblems({ ...clean, relay: ["SECRET_VAULT_KMS_TOKEN"] }, vault).join("\n"), /relay Worker holds the vault's secrets SECRET_VAULT_KMS_TOKEN/u);
+  // The relay holds none at all, a stray ticket signing key included.
+  assert.match(secretProblems({ ...clean, relay: ["SECRET_VAULT_KMS_TOKEN"] }, vault).join("\n"), /relay Worker must hold no secrets; delete SECRET_VAULT_KMS_TOKEN/u);
+  assert.match(secretProblems({ ...clean, relay: ["RELAY_TICKET_PRIVATE_KEY"] }, vault).join("\n"), /relay Worker must hold no secrets; delete RELAY_TICKET_PRIVATE_KEY/u);
+  // A local vault left holding kms secrets, as a vault switched back to local mode would.
+  assert.match(secretProblems({ ...clean, vault: ["SECRET_VAULT_LOCAL_KEK_V1", "SECRET_VAULT_KMS_URL"] }, vault).join("\n"), /local mode must hold no kms secret; delete SECRET_VAULT_KMS_URL/u);
   assert.match(secretProblems({ ...clean, vault: ["SECRET_VAULT_KMS_TOKEN", "SECRET_VAULT_LOCAL_KEK_V1"] }, kms).join("\n"), /kms mode must hold no local secret; delete SECRET_VAULT_LOCAL_KEK_V1/u);
   assert.deepEqual(secretNamesFromList('[{"name":"A","type":"secret_text"},{"name":"B","type":"secret_text"}]'), ["A", "B"]);
 });

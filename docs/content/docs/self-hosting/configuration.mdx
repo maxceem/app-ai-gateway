@@ -22,9 +22,11 @@ You add them in the console, and the vault seals them.
 | `.dev.vars` and `vault/.dev.vars` | Secrets: the gateway's, and the vault's. `pnpm run secrets:upload` sends each to its own Worker. | A deploy from a checkout, and local development. |
 
 Set a secret with Wrangler's hidden prompt or from stdin, never as a command
-argument, and on the Worker it belongs to:
+argument, and on the Worker it belongs to. For a gateway installed with `agw`,
+name the Worker; from a checkout, name its profile:
 
 ```sh
+npx wrangler secret put SMTP_PASSWORD --name my-gateway
 pnpm exec wrangler secret put SMTP_PASSWORD -c wrangler.prod.jsonc
 ```
 
@@ -57,7 +59,8 @@ Deploy a cf-kms Worker for this gateway, on a custom domain, with its own
 give the vault Worker the cf-kms address and that token:
 
 - **With `agw`:** `agw deployment setup --vault-mode kms --kms-url <address>`.
-  The token comes from a hidden prompt, or stdin with `--key-stdin`.
+  The token comes from a hidden prompt, or stdin with `--key-stdin`; with a
+  pipe, add `--yes`, since there is no prompt to answer.
 - **From a checkout:** the vault's profile `vars` hold `SECRET_VAULT_MODE: "kms"`
   and no `SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION`. Put `SECRET_VAULT_KMS_URL` and
   `SECRET_VAULT_KMS_TOKEN` in a `.dev.vars` of a folder of its own, readable
@@ -110,11 +113,18 @@ own. It is not a secret. `agw deployment setup` sets it;
 
 Optional, unset by default. Where new live sessions start: one of `wnam`,
 `enam`, `sam`, `weur`, `eeur`, `apac`, `apac-ne`, `apac-se`, `oc`, `afr` or `me`.
-Unset, each session starts near the app that opened it. Set to the region of
-your gateway and its database, the relay's checks with the gateway get faster
-for far-away apps, while the app's own connection may take longer to open. See
-[The relay](/self-hosting/custom-domain#the-relay) for the numbers. The deploys
-refuse any other value.
+Cloudflare treats it as a preference, not a promise.
+
+- Leave it out, and each session starts near the app that opened it.
+- Set it to the region your gateway and its D1 database are in, and the relay's
+  checks with the gateway no longer cross the world for apps far from that
+  region. Measured from Asia, those checks became about 0.6 s faster, but the
+  app's own connection to the relay often took about 0.5 s longer to open. So
+  whether the total is faster depends on the provider. The session's audio
+  then also travels to that region.
+
+A session stays where it started, so a change applies to new sessions only.
+The deploys refuse any other value.
 
 ### `RELAY_URL`
 
@@ -207,7 +217,7 @@ cannot send email.
 
 ### SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`
 
-Works on the Workers Free plan, with any provider that offers SMTP sending.
+Works on Cloudflare's Workers Free plan, with any provider that offers SMTP sending.
 Set three plain variables and one secret on the gateway, plus `EMAIL_FROM`. Setting any one of
 them counts as choosing SMTP, so one left out is reported rather than ignored:
 
@@ -221,7 +231,7 @@ them counts as choosing SMTP, so one left out is reported rather than ignored:
 | `EMAIL_REPLY_TO` | Variable | Optional. Where replies go instead, such as a support inbox. |
 
 ```sh
-pnpm exec wrangler secret put SMTP_PASSWORD -c wrangler.prod.jsonc
+npx wrangler secret put SMTP_PASSWORD --name my-gateway
 ```
 
 The gateway only signs in over an encrypted connection: on a port other than
@@ -229,7 +239,7 @@ The gateway only signs in over an encrypted connection: on a port other than
 
 ### Cloudflare Email Service: `EMAIL`
 
-Needs the Workers Paid plan to send to anyone but yourself.
+Needs Cloudflare's Workers Paid plan to send to anyone but yourself.
 
 1. Onboard your domain to
    [Email Sending](https://developers.cloudflare.com/email-service/), in the
@@ -395,8 +405,7 @@ or for a gateway installed with `agw`, in the dashboard, which
 Records reach the bucket through a Durable Object per app, which batches them
 every few minutes, so each app writes a few files an hour rather than one per
 request. Nightly maintenance applies each app's retention; see
-[Operations](/self-hosting/operations#retention). R2 storage, writes and
-downloads are billed to your Cloudflare account at R2's rates.
+[Operations](/self-hosting/operations#retention).
 
 ## Management analytics
 

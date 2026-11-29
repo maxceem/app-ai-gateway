@@ -98,8 +98,7 @@ if (packed.status !== 0 || !packed.stdout?.length) throw new Error(`Packing the 
 const compressed = gzipSync(packed.stdout, { level: 9 });
 await writeFile(join(dist, `gateway-${version}.tar.gz`), compressed);
 
-// A fork publishing its own builds points this at its own releases.
-const base = process.env.AGW_RELEASE_URL_BASE ?? "https://github.com/maxceem/app-ai-gateway/releases/download";
+const base = "https://github.com/maxceem/app-ai-gateway/releases/download";
 await writeFile(
   join(dist, "release-integrity.json"),
   JSON.stringify({

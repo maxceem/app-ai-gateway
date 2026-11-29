@@ -31,8 +31,8 @@ logged, and one percent of the gateway's are traced. Open a Worker's **Logs**
 in the dashboard, or stream them:
 
 ```sh
-pnpm exec wrangler tail my-gateway
-pnpm exec wrangler tail my-gateway-relay
+npx wrangler tail my-gateway
+npx wrangler tail my-gateway-relay
 ```
 
 Every rejected request emits one structured `gateway_error` line carrying the
@@ -61,7 +61,7 @@ the dashboard:
 
 ```sh
 openssl rand -base64 32                                           # the new key, kept safe like the first
-pnpm exec wrangler secret put SECRET_VAULT_LOCAL_KEK_V2 --name my-gateway-vault   # paste it at the hidden prompt
+npx wrangler secret put SECRET_VAULT_LOCAL_KEK_V2 --name my-gateway-vault   # paste it at the hidden prompt
 ```
 
 Never put it on the gateway: the deploys refuse a gateway that holds a vault
@@ -82,13 +82,15 @@ nor its hash, and never chooses a database for you: you name `--local`, or
 `--remote` with the gateway's config.
 
 ```sh
-pnpm run recover-access -- --email owner@example.com --password-stdin --remote -c wrangler.prod.jsonc < /secure/password-file
+pnpm run recover-access -- --email owner@example.com --password-stdin --yes --remote -c wrangler.prod.jsonc < /secure/password-file
 ```
 
 For a gateway installed with `agw`, the config is `gateway.json` in its
 deployment folder, under `agw`'s state folder. The script shows what it will
-change and asks first; `--dry-run` stops there. It can also make an existing
-member an owner with `--promote-owner --account <id>`.
+change and asks first. With the password on stdin there is no prompt to
+answer, so add `--yes`, and run it with `--dry-run` first to see the change.
+It can also make an existing member an owner with
+`--promote-owner --account <id>`.
 
 ## Retention
 
@@ -108,8 +110,8 @@ A cron trigger runs every hour, at minute 17, for what D1 holds:
   everything of an app that no longer exists. A run that reaches its budget
   continues the next night.
 
-Usage history lives in one Durable Object per account. Each call's charge
-updates that account's daily totals as it is written. Each object keeps itself
+Usage history lives in one Durable Object per account. Each call's usage
+record updates that account's daily totals as it is written. Each object keeps itself
 in order on its own alarm:
 
 | Data | Rule |
@@ -130,18 +132,18 @@ A backlog larger than one night is continued the next one.
 The D1 database holds your settings and sign-ins: accounts, apps, keys,
 provider connections and app users. `wrangler d1 export` backs those up.
 
-Usage history is not in D1. Charges, usage totals, sessions and sign-in
+Usage history is not in D1. Usage records, usage totals, sessions and sign-in
 events live in one Durable Object per account, each with its own storage, so
 `wrangler d1 export` does not include them.
 
-Cloudflare limits how much Durable Objects may do each day on its Free plan,
+Cloudflare limits how much Durable Objects may do each day on its Workers Free plan,
 per kind of operation, such as rows read or rows written. Past a limit, until
 it resets, only the operations of that kind fail, and each part of the
 gateway answers on its own:
 
-- **Charges.** A call is still served. Its charge goes to the store kept for
-  failed writes, which retries it later. Only when that store fails too is
-  the charge written to the logs as `usage_record_failed`.
+- **Usage records.** A call is still served. Its usage record goes to the
+  store kept for failed writes, which retries it later. Only when that store
+  fails too is the record written to the logs as `usage_record_failed`.
 - **Per-user and per-app limits.** For an app with limits set, a limit check
   that fails or runs out of time lets the call through, and the call logs
   `app_limits_unchecked`.
