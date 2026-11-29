@@ -3,7 +3,9 @@
  * vault. Root-made tags written wherever a keyslot is made; more passkeys and
  * team members (registered, then approved with the root); removing a passkey
  * but never the last one that unlocks; the way back with an app key when
- * every passkey is lost; and the list of credentials a rotation re-seals to.
+ * every passkey is lost; the list of credentials a rotation re-seals to; and
+ * rotating the root, which keeps only credentials with a valid tag and
+ * removes the stored provider keys, to be entered again (owner, 2026-11-29).
  *
  * Each test acts in an account of its own. The ones that need a root run
  * while the account moves to split keys and once Finish has run, so both
@@ -20,8 +22,8 @@ import { hashApiKey } from "../src/client-auth/api-keys.ts";
 import { publicKeyOf } from "../vault/src/hpke.js";
 import { forgetOpenedKeys } from "../vault/src/keys.js";
 import { additionalData, secretContext } from "../vault/src/seal.js";
-import { newRoot, openRootWithCredential, toBase64Url } from "../vault/src/split.js";
-import { signingPublicKey, tagMatches } from "../vault/src/tag.js";
+import { credentialPublicKey, newRoot, openRootWithCredential, toBase64Url } from "../vault/src/split.js";
+import { rootSigningKey, signRotation, signingPublicKey, tagMatches } from "../vault/src/tag.js";
 import { clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedHuman, seedManagementKey } from "./helpers.ts";
 import { newAppKey, newShare, passkeyKeyPair, sealRoot, signTag, unlockWithPasskey } from "./split-keys-browser.ts";
 
@@ -410,5 +412,193 @@ describe.each(["migrating", "on"] as const)("passkeys, with split keys %s", (mod
     for (const entry of listed.body.credentials as { kind: string; id: string; public_key: string; tag: string }[]) {
       expect(await tagMatches(signing, entry.tag, accountId, entry.id, entry.kind, entry.public_key)).toBe(true);
     }
+  });
+});
+
+type Credential = { kind: "api_key" | "ios_share" | "passkey"; id: string; public_key: string; tag: string | null };
+
+/**
+ * A rotation as the browser makes it: a new root, sealed to every listed
+ * credential whose tag checks out with the old root's signing key, and the
+ * request signed with the old root. `keep` can override the tag check, to
+ * play a browser that keeps what it shouldn't.
+ */
+async function rotation(caller: Caller, accountId: string, root: Uint8Array, options: { keep?: (entry: Credential) => boolean; signWith?: Uint8Array; expiresAt?: number } = {}) {
+  const listed = await send(caller, "GET", "/v2/admin/split-keys/credentials");
+  expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+  const next = await newRoot();
+  const oldSigning = await rootSigningKey(root);
+  const newSigning = await rootSigningKey(next.privateKey);
+  const keyslots = [];
+  const dropped = [];
+  for (const entry of listed.body.credentials as Credential[]) {
+    const valid = await tagMatches(oldSigning.publicKey, entry.tag, accountId, entry.id, entry.kind, entry.public_key);
+    if (options.keep?.(entry) ?? valid) {
+      keyslots.push({
+        kind: entry.kind,
+        id: entry.id,
+        sealed_root: await sealRoot(next.privateKey, entry.public_key, accountId, entry.id, entry.kind),
+        tag: await signTag(next.privateKey, accountId, entry.id, entry.kind, entry.public_key),
+      });
+    } else dropped.push({ kind: entry.kind, id: entry.id });
+  }
+  const expiresAt = options.expiresAt ?? Date.now() + 5 * 60_000;
+  const signing = options.signWith === undefined ? oldSigning : await rootSigningKey(options.signWith);
+  const signed = { accountId, rootPublicKey: toBase64Url(await publicKeyOf(root)), newRootPublicKey: next.publicKey, newSigningPublicKey: newSigning.publicKey, expiresAt };
+  return {
+    next: next.privateKey,
+    body: {
+      root_public_key: signed.rootPublicKey,
+      new_root_public_key: next.publicKey,
+      new_signing_public_key: newSigning.publicKey,
+      expires_at: expiresAt,
+      signature: await signRotation(signing.privateKey, signed),
+      keyslots,
+      dropped,
+      remove_provider_keys: true,
+    },
+  };
+}
+
+async function chat(appId: string, slug: string, key: string) {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request(`${ORIGIN}/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-4o-mini", messages: [] }),
+    }),
+    env,
+    ctx,
+  );
+  const body = await response.text();
+  await waitOnExecutionContext(ctx);
+  return { status: response.status, body };
+}
+
+/** The same account's state, as rows: to show a refused rotation changed nothing. */
+async function rotationRows(accountId: string) {
+  const all = (sql: string) => env.DB.prepare(sql).bind(accountId).all().then(({ results }) => results);
+  return {
+    root: await all("SELECT public_key, signing_public_key, mode FROM account_key_root WHERE account_id = ?"),
+    slots: await all("SELECT credential_kind, credential_id, sealed_root, tag FROM key_slot WHERE account_id = ? ORDER BY credential_id"),
+    keys: await all("SELECT id, secret_blob, revision FROM provider_connection WHERE account_id = ? ORDER BY id"),
+  };
+}
+
+describe("rotating the root", () => {
+  it("is refused with split keys off, and while moving", async () => {
+    const human = await seedHuman();
+    const fake = (await newRoot()).privateKey;
+    const moving = await splitAccount("migrating");
+    const request = await rotation(moving.caller, moving.accountId, moving.root);
+    expect(await send(moving.caller, "POST", "/v2/admin/split-keys/rotate", request.body)).toMatchObject({
+      status: 409,
+      body: { error: { code: "conflict", message: expect.stringContaining("still moving") } },
+    });
+    const refusedOff = await send({ cookie: human.cookie }, "POST", "/v2/admin/split-keys/rotate", { ...request.body, root_public_key: toBase64Url(await publicKeyOf(fake)) });
+    expect(refusedOff).toMatchObject({ status: 409, body: { error: { code: "split_keys_off" } } });
+    const key: Caller = { key: await seedManagementKey({ accountId: moving.accountId, userId: moving.userId }) };
+    expect(await send(key, "POST", "/v2/admin/split-keys/rotate", request.body)).toMatchObject({ status: 403, body: { error: { code: "session_required" } } });
+  });
+
+  it("re-seals the new root only to credentials with a valid tag, removes every stored key, and serves again once the key is entered again", async () => {
+    const { accountId, caller, root, passkeyId, passkey } = await splitAccount("on");
+    const slug = `openai-${crypto.randomUUID().slice(0, 6)}`;
+    const connection = await send(caller, "POST", "/v2/admin/providers", { type: "openai", name: "OpenAI", slug, secret: SECRET });
+    expect(connection.status).toBe(201);
+    const appId = (await send(caller, "POST", "/v2/admin/apps", { name: "Rotating app", config: { ...apiKeyConfig, routing: { providers: { [slug]: { operations: ["openai.chat"] } } } }, without_first_key: true })).body.app
+      .id as string;
+    const tagged = await newAppKey(root, accountId);
+    const untagged = await newAppKey(root, accountId, { untagged: true });
+    for (const made of [tagged, untagged]) expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, made.body)).status).toBe(201);
+    // A key planted by someone who can write to the database: a real keyslot, but a tag no root made.
+    const plantedKey = `agw_${"p".repeat(48)}`;
+    const plantedId = "key_plantedplantedplan";
+    const plantedPublic = await credentialPublicKey(plantedKey);
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO app_key (id, app_id, name, key_hash, key_prefix, status, created_at) VALUES (?, ?, 'planted', ?, ?, 'active', ?)").bind(
+        plantedId,
+        appId,
+        await hashApiKey(plantedKey),
+        plantedKey.slice(0, 12),
+        Date.now(),
+      ),
+      env.DB.prepare("INSERT INTO key_slot (id, account_id, credential_kind, credential_id, public_key, sealed_root, tag, created_at) VALUES (?, ?, 'api_key', ?, ?, 'junk', ?, ?)").bind(
+        `slot_${plantedId}`,
+        accountId,
+        plantedId,
+        plantedPublic,
+        "A".repeat(86),
+        Date.now(),
+      ),
+    ]);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "chatcmpl-1", choices: [], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+    expect((await chat(appId, slug, tagged.key)).status).toBe(200);
+
+    const request = await rotation(caller, accountId, root);
+    expect(request.body.dropped.map((entry) => entry.id).sort()).toEqual([plantedId, untagged.body.id].sort());
+    // A browser that keeps the planted key anyway is refused: the server checks the stored tag too.
+    const greedy = await rotation(caller, accountId, root, { keep: (entry) => entry.id !== untagged.body.id });
+    expect(await send(caller, "POST", "/v2/admin/split-keys/rotate", greedy.body)).toMatchObject({ status: 400, body: { error: { message: expect.stringContaining("stored tag") } } });
+    const keepsUntagged = await rotation(caller, accountId, root, { keep: (entry) => entry.id !== plantedId });
+    expect(await send(caller, "POST", "/v2/admin/split-keys/rotate", keepsUntagged.body)).toMatchObject({ status: 400, body: { error: { message: expect.stringContaining("no tag") } } });
+
+    const rotated = await send(caller, "POST", "/v2/admin/split-keys/rotate", request.body);
+    expect(rotated.status, JSON.stringify(rotated.body)).toBe(200);
+    expect(rotated.body).toMatchObject({ root_public_key: request.body.new_root_public_key, provider_connections_without_key: [slug] });
+    expect(rotated.body.dropped_credentials.map((entry: { id: string }) => entry.id).sort()).toEqual([plantedId, untagged.body.id].sort());
+    expect(await first("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id IN (?, ?)", plantedId, untagged.body.id)).toEqual({ n: 0 });
+    const state = await send(caller, "GET", "/v2/admin/split-keys");
+    expect(state.body).toMatchObject({ mode: "on", root_public_key: request.body.new_root_public_key, signing_public_key: request.body.new_signing_public_key });
+    // The passkey now opens the new root; the old one is gone.
+    expect(await unlock(caller, accountId, passkeyId, passkey.prf)).toEqual(request.next);
+
+    // Every request through the connection fails until its key is entered again, with nothing sent.
+    clearCaches();
+    forgetOpenedKeys();
+    fetchSpy.mockClear();
+    expect((await chat(appId, slug, tagged.key)).status).toBe(502);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const current = await send(caller, "GET", `/v2/admin/providers/${connection.body.provider.id}`);
+    const saved = await send(caller, "PUT", `/v2/admin/providers/${connection.body.provider.id}`, { revision: current.body.provider.revision, secret: SECRET });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    clearCaches();
+    expect((await chat(appId, slug, tagged.key)).status).toBe(200);
+    expect(new Headers(fetchSpy.mock.calls.at(-1)![1]?.headers).get("authorization")).toBe(`Bearer ${SECRET}`);
+    // A key that lost its keyslot opens nothing any more.
+    expect((await chat(appId, slug, untagged.key)).status).toBe(502);
+
+    // The same request again is refused: its root is gone, so it can't be replayed.
+    expect(await send(caller, "POST", "/v2/admin/split-keys/rotate", request.body)).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+  });
+
+  it("is refused, changing nothing, without the old root, past its expiry, without a passkey, or when a credential appeared meanwhile", async () => {
+    const { accountId, caller, root } = await splitAccount("on");
+    const slug = `openai-${crypto.randomUUID().slice(0, 6)}`;
+    expect((await send(caller, "POST", "/v2/admin/providers", { type: "openai", name: "OpenAI", slug, secret: SECRET })).status).toBe(201);
+    const before = await rotationRows(accountId);
+
+    // A console sign-in without the root can only sign with a root of its own.
+    const stranger = await rotation(caller, accountId, root, { signWith: (await newRoot()).privateKey });
+    expect(await send(caller, "POST", "/v2/admin/split-keys/rotate", stranger.body)).toMatchObject({ status: 400, body: { error: { message: expect.stringContaining("signature") } } });
+    const lapsed = await rotation(caller, accountId, root, { expiresAt: Date.now() - 1 });
+    expect(await send(caller, "POST", "/v2/admin/split-keys/rotate", lapsed.body)).toMatchObject({ status: 400, body: { error: { message: expect.stringContaining("expires_at") } } });
+    const tooFar = await rotation(caller, accountId, root, { expiresAt: Date.now() + 60 * 60_000 });
+    expect((await send(caller, "POST", "/v2/admin/split-keys/rotate", tooFar.body)).status).toBe(400);
+    const noPasskey = await rotation(caller, accountId, root, { keep: (entry) => entry.kind !== "passkey" });
+    expect(await send(caller, "POST", "/v2/admin/split-keys/rotate", noPasskey.body)).toMatchObject({ status: 400, body: { error: { message: expect.stringContaining("passkey") } } });
+    const { remove_provider_keys: _confirm, ...unconfirmed } = (await rotation(caller, accountId, root)).body;
+    expect(await send(caller, "POST", "/v2/admin/split-keys/rotate", unconfirmed)).toMatchObject({ status: 400 });
+
+    // A key made after the browser listed the credentials: the rotation would drop it unseen.
+    const listedFirst = await rotation(caller, accountId, root);
+    const appId = await keylessApp(caller);
+    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, (await newAppKey(root, accountId)).body)).status).toBe(201);
+    const after = await rotationRows(accountId);
+    expect(await send(caller, "POST", "/v2/admin/split-keys/rotate", listedFirst.body)).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+    expect(await rotationRows(accountId)).toEqual(after);
+    expect(after.root).toEqual(before.root);
+    expect(after.keys).toEqual(before.keys);
   });
 });

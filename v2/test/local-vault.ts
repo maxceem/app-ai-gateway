@@ -10,7 +10,7 @@
 import { callProvider, holds, storeCopy } from "../vault/src/call.js";
 import { reseal, seal, vaultStatus } from "../vault/src/seal.js";
 import { credentialMatches } from "../vault/src/split.js";
-import { openAppKeySlot, openPasskeySlot, sealKeySlot } from "../vault/src/keys.js";
+import { openAppKeySlot, openPasskeySlot, rotateKeySlots, sealKeySlot } from "../vault/src/keys.js";
 import { enrollKey, newAccountRoot, sealToRoot } from "../vault/src/move.js";
 import { vaultAnswer, type VaultClient } from "../src/vault/client.ts";
 
@@ -33,6 +33,7 @@ export function localVault(_env: Env): VaultClient {
     sealKeySlot: (identity, inner, tagged) => sealKeySlot(vaultEnv, [...identity], inner, tagged),
     openPasskeySlot: (identity, blob) => openPasskeySlot(vaultEnv, [...identity], blob),
     openAppKeySlot: (identity, blob) => openAppKeySlot(vaultEnv, [...identity], blob),
+    rotateKeySlots: (rotation, slots) => rotateKeySlots(vaultEnv, rotation, [...slots]),
     newAccountRoot: (accountId, passkeyId, passkeyPublicKey) => newAccountRoot(vaultEnv, accountId, passkeyId, passkeyPublicKey),
     sealToRoot: (kind, identity, blob, rootPublicKey) => sealToRoot(vaultEnv, kind, [...identity], blob, rootPublicKey),
     enrollKey: (secret, slotIdentity, rootCopy, rootPublicKey) => enrollKey(vaultEnv, secret, [...slotIdentity], rootCopy, rootPublicKey),

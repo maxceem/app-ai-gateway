@@ -19,6 +19,15 @@
  *   keyslot without the KEK layer, for the browser to open with the passkey
  *   (split keys, phase 2); and `openAppKeySlot`: the same for an app key,
  *   for a browser that holds the key, when every passkey is lost (phase 5);
+ * - `rotateKeySlots`: the new root's keyslots, once the rotation request is
+ *   signed with the old root and each credential's tags check out (phase 5);
+ *
+ * No entrypoint ever gives back a provider key or Cloudflare token, sealed or
+ * not, inner or outer, to be passed on to a browser or any holder of a root:
+ * the only values that leave for the browser are a passkey's or app key's
+ * keyslot, still sealed to that credential (`./keys.js`). A root holder who
+ * could read the sealed values could open every provider key, and a console
+ * sign-in alone can become a root holder by turning split keys on.
  * - `newAccountRoot`, `sealToRoot` and `enrollKey`: moving an account to
  *   split keys (phase 4, `./move.js`), each giving back only sealed values;
  * - `status`: whether its settings let it seal and open, for the health check.
@@ -31,7 +40,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { callFromRequest, holds, storeCopy } from "./call.js";
 import { reseal, seal, vaultStatus } from "./seal.js";
 import { credentialMatches } from "./split.js";
-import { openAppKeySlot, openPasskeySlot, sealKeySlot } from "./keys.js";
+import { openAppKeySlot, openPasskeySlot, rotateKeySlots, sealKeySlot } from "./keys.js";
 import { enrollKey, newAccountRoot, sealToRoot } from "./move.js";
 import { sessionKey } from "./relay.js";
 
@@ -112,6 +121,14 @@ export default class Vault extends WorkerEntrypoint {
    */
   openAppKeySlot(identity, blob) {
     return openAppKeySlot(this.env, identity, blob);
+  }
+
+  /**
+   * @param {unknown} rotation
+   * @param {unknown[]} slots
+   */
+  rotateKeySlots(rotation, slots) {
+    return rotateKeySlots(this.env, rotation, slots);
   }
 
   /**

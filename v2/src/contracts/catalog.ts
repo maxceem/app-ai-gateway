@@ -137,6 +137,8 @@ import {
   PasskeyUnlockResponseSchema,
   SealedAppKeyCreateRequestSchema,
   SplitKeyCredentialsResponseSchema,
+  SplitKeysRotateRequestSchema,
+  SplitKeysRotateResponseSchema,
   SplitKeysFinishRequestSchema,
   SplitKeysFinishResponseSchema,
   SplitKeysResponseSchema,
@@ -605,6 +607,24 @@ export const CATALOG = {
       ...SPLIT_KEY_ERRORS,
       400: "After Finish, the body lacks `remove_provider_keys: true` (`invalid_request`).",
       409: "Split keys are off for this account (`split_keys_off`), or they changed meanwhile (`conflict`).",
+    },
+  },
+
+  rotateSplitKeyRoot: {
+    method: "POST",
+    path: "/v2/admin/split-keys/rotate",
+    tags: ["Admin split keys"],
+    summary: "Rotate the account's root",
+    description:
+      "After a suspected leak of the root or of a credential. Only once Finish has run; while moving, turn split keys off and on again instead. The browser unlocks the current root with a passkey, makes a new root, and lists the credentials (`listSplitKeyCredentials`). It checks each one's tag with the current root's signing key, seals the new root to every credential whose tag checks out, signs each a new tag, and signs the request with the current root. In one write, the server replaces the root, its signing key and every keyslot, and removes every stored provider key and Cloudflare token, as turning split keys off after Finish does: the new root can't open them, and no Worker ever sees a root or a provider key to re-seal them. So every request through each connection fails (`provider_unavailable`, the provider credential is missing) until its key is entered again, which seals it to the new root; another isolate may take up to a minute to use the new root. Credentials without a valid tag lose their keyslot and are listed in the answer. Rotate the old provider keys at each provider too, and enter the new ones: copies sealed to the old root stay in the gateway's restore points for up to 30 days.",
+    security: "session",
+    request: SplitKeysRotateRequestSchema,
+    response: SplitKeysRotateResponseSchema,
+    responseDescription: "The new root, the credentials that lost their keyslot, and the connections whose key must be entered again.",
+    errors: {
+      ...SPLIT_KEY_ERRORS,
+      400: "The request is invalid, has lapsed, isn't signed with the current root, a tag doesn't check out, or no passkey is kept (`invalid_request`).",
+      409: "Split keys are off for this account (`split_keys_off`); they are still moving, the current root is another one, a credential was added or removed meanwhile, or the root was made before tags existed (`conflict`).",
     },
   },
 

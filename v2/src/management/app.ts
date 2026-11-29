@@ -69,6 +69,7 @@ import {
   listSplitKeyCredentials,
   removePasskey,
   revokeAppKeyShare,
+  rotateSplitKeyRoot,
   turnOffSplitKeys,
   turnOnSplitKeys,
   unlockAppKey,
@@ -133,6 +134,7 @@ admin.post(path("approvePasskey"), approvePasskey);
 admin.delete(path("removePasskey"), removePasskey);
 admin.post(path("unlockAppKey"), unlockAppKey);
 admin.get(path("listSplitKeyCredentials"), listSplitKeyCredentials);
+admin.post(path("rotateSplitKeyRoot"), rotateSplitKeyRoot);
 // Split keys (phase 4): moving between modes.
 admin.post(path("turnOnSplitKeys"), turnOnSplitKeys);
 admin.post(path("finishSplitKeys"), finishSplitKeys);

@@ -2312,6 +2312,158 @@
         },
         "additionalProperties": false
       },
+      "SplitKeysRotateResponse": {
+        "type": "object",
+        "properties": {
+          "root_public_key": {
+            "type": "string",
+            "description": "The new root's public key."
+          },
+          "signing_public_key": {
+            "type": "string"
+          },
+          "dropped_credentials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SplitKeyCredentialRef"
+            },
+            "description": "The credentials that lost their keyslot: they open no provider key any more. Revoke them, or make new ones."
+          },
+          "provider_connections_without_key": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The slugs of the provider connections whose stored key or Cloudflare token was removed. Enter each again."
+          }
+        },
+        "required": [
+          "root_public_key",
+          "signing_public_key",
+          "dropped_credentials",
+          "provider_connections_without_key"
+        ]
+      },
+      "SplitKeyCredentialRef": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "api_key",
+              "ios_share",
+              "passkey"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "SplitKeysRotateRequest": {
+        "type": "object",
+        "properties": {
+          "root_public_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$/u",
+            "description": "The account's current root, which the browser unlocked and this rotation replaces."
+          },
+          "new_root_public_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$/u",
+            "description": "The new root's X25519 public key. The browser made the new root; it never reaches the server."
+          },
+          "new_signing_public_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$/u",
+            "description": "The Ed25519 public key of the signing key the new root gives (as `TagSchema` describes), which the new tags check out with."
+          },
+          "expires_at": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "When this request lapses, in epoch milliseconds: at most 10 minutes ahead. It is refused after that."
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{86}$/u",
+            "description": "An Ed25519 signature with the current root's signing key over JSON with sorted keys and no spaces: `accountId`, `rootPublicKey`, `newRootPublicKey`, `newSigningPublicKey`, `expiresAt` (as a string of digits), and `purpose` set to `agw root rotation v1`. Only a holder of the current root can make it."
+          },
+          "keyslots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SplitKeyRotatedSlot"
+            },
+            "maxItems": 10000,
+            "description": "The new root sealed to each credential the browser keeps, with its new tag. Keep only credentials whose stored tag (`listSplitKeyCredentials`) checks out with the current root's signing key; the server checks it again. At least one passkey must be kept."
+          },
+          "dropped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SplitKeyCredentialRef"
+            },
+            "maxItems": 10000,
+            "description": "The credentials `listSplitKeyCredentials` listed that the browser leaves out, because their tag doesn't check out. With `keyslots`, it must cover every credential that holds the root, or the rotation is refused, so a credential added meanwhile is never dropped unseen."
+          },
+          "remove_provider_keys": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "Confirms that the rotation removes every stored provider key and Cloudflare token, and that requests through those connections fail until each is entered again."
+          }
+        },
+        "required": [
+          "root_public_key",
+          "new_root_public_key",
+          "new_signing_public_key",
+          "expires_at",
+          "signature",
+          "keyslots",
+          "dropped",
+          "remove_provider_keys"
+        ],
+        "additionalProperties": false
+      },
+      "SplitKeyRotatedSlot": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "api_key",
+              "ios_share",
+              "passkey"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "sealed_root": {
+            "type": "string",
+            "pattern": "^agwsplit1\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{64}$/u",
+            "description": "The account's root key sealed to the credential's public key with HPKE (RFC 9180: X25519, HKDF-SHA256, AES-256-GCM, base mode), as `agwsplit1.<enc>.<ciphertext>` in base64url. Its HPKE info is `agw split key v1 keyslot`, and its additional data is the keyslot's context: the account id, the credential id and the credential kind (`api_key`, `ios_share` or `passkey`)."
+          },
+          "tag": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{86}$/u",
+            "description": "The credential's root-made tag: an Ed25519 signature with the signing key the account's root gives, over the credential's account, id, kind and public key. The signing key's seed is HKDF-SHA256 of the root, with an empty salt and the info `agw root signing key v1`; its public key is `signing_public_key` (`getSplitKeys`). The signed message is JSON with sorted keys and no spaces: `accountId`, `credentialId`, `credentialKind`, `publicKey`, and `purpose` set to `agw credential tag v1`. The server checks it before it stores the keyslot. Rotating the root re-seals the new root only to credentials whose tag checks out."
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "sealed_root",
+          "tag"
+        ],
+        "additionalProperties": false
+      },
       "EndUserListResponse": {
         "type": "object",
         "properties": {
@@ -11075,6 +11227,93 @@
           },
           "409": {
             "description": "Split keys are off for this account (`split_keys_off`), or they changed meanwhile (`conflict`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/split-keys/rotate": {
+      "post": {
+        "tags": [
+          "Admin split keys"
+        ],
+        "operationId": "rotateSplitKeyRoot",
+        "summary": "Rotate the account's root",
+        "description": "After a suspected leak of the root or of a credential. Only once Finish has run; while moving, turn split keys off and on again instead. The browser unlocks the current root with a passkey, makes a new root, and lists the credentials (`listSplitKeyCredentials`). It checks each one's tag with the current root's signing key, seals the new root to every credential whose tag checks out, signs each a new tag, and signs the request with the current root. In one write, the server replaces the root, its signing key and every keyslot, and removes every stored provider key and Cloudflare token, as turning split keys off after Finish does: the new root can't open them, and no Worker ever sees a root or a provider key to re-seal them. So every request through each connection fails (`provider_unavailable`, the provider credential is missing) until its key is entered again, which seals it to the new root; another isolate may take up to a minute to use the new root. Credentials without a valid tag lose their keyslot and are listed in the answer. Rotate the old provider keys at each provider too, and enter the new ones: copies sealed to the old root stay in the gateway's restore points for up to 30 days.",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitKeysRotateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new root, the credentials that lost their keyslot, and the connections whose key must be entered again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitKeysRotateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid, has lapsed, isn't signed with the current root, a tag doesn't check out, or no passkey is kept (`invalid_request`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid console sign-in is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a person signed in to the console can do this (`session_required`), only an owner or admin can (`forbidden`), or the tab names an account the person is not a member of (`account_forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Split keys are off for this account (`split_keys_off`); they are still moving, the current root is another one, a credential was added or removed meanwhile, or the root was made before tags existed (`conflict`).",
             "content": {
               "application/json": {
                 "schema": {

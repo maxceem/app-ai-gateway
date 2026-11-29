@@ -17,14 +17,19 @@
  *   the root it opened, so a key planted in the stored data never becomes a
  *   working one.
  *
+ * The same key signs a root rotation request: only a holder of the old root
+ * can replace it.
+ *
  * Every signed message names its purpose, so a tag is never read as another
- * kind of signature. Plain WebCrypto, so the console runs the same code.
+ * kind of signature, nor a rotation request as a tag. Plain WebCrypto, so the
+ * console runs the same code.
  */
 import { expand, extract } from "./hpke.js";
 import { SplitKeyError, fromBase64Url, readPublicKey, toBase64Url } from "./split.js";
 
 const SIGNING_INFO = "agw root signing key v1";
 const TAG_PURPOSE = "agw credential tag v1";
+const ROTATION_PURPOSE = "agw root rotation v1";
 const SIGNATURE_BYTES = 64;
 
 /** An Ed25519 private key's PKCS #8 wrapping, before its 32-byte seed (RFC 8410). */
@@ -117,6 +122,55 @@ export async function tagMatches(signingPublic, tag, accountId, credentialId, cr
     if (signature.length !== SIGNATURE_BYTES) return false;
     const key = await crypto.subtle.importKey("raw", readPublicKey(signingPublic), { name: "Ed25519" }, false, ["verify"]);
     return await crypto.subtle.verify({ name: "Ed25519" }, key, signature, message(tagFields(accountId, credentialId, credentialKind, publicKey)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A root rotation as its request is signed: the account, the root it
+ * replaces, the new root and its signing key, and when the request lapses.
+ * @typedef {{ accountId: string, rootPublicKey: string, newRootPublicKey: string, newSigningPublicKey: string, expiresAt: number }} Rotation
+ */
+
+/** @param {Rotation} rotation */
+function rotationFields(rotation) {
+  if (typeof rotation.accountId !== "string" || rotation.accountId === "") throw new SplitKeyError("a rotation names its account");
+  if (!Number.isSafeInteger(rotation.expiresAt) || rotation.expiresAt <= 0) throw new SplitKeyError("a rotation has an expiry");
+  return {
+    purpose: ROTATION_PURPOSE,
+    accountId: rotation.accountId,
+    rootPublicKey: toBase64Url(readPublicKey(rotation.rootPublicKey)),
+    newRootPublicKey: toBase64Url(readPublicKey(rotation.newRootPublicKey)),
+    newSigningPublicKey: toBase64Url(readPublicKey(rotation.newSigningPublicKey)),
+    expiresAt: String(rotation.expiresAt),
+  };
+}
+
+/**
+ * A rotation request's signature, with the old root's signing key.
+ * @param {CryptoKey} signingKey the old root's, from {@link rootSigningKey}
+ * @param {Rotation} rotation
+ */
+export async function signRotation(signingKey, rotation) {
+  return toBase64Url(new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, signingKey, message(rotationFields(rotation)))));
+}
+
+/**
+ * Whether a rotation request was signed by the root whose signing public key
+ * is given. Anything malformed is simply not a match.
+ * @param {unknown} signingPublic base64url
+ * @param {unknown} signature base64url
+ * @param {Rotation} rotation
+ * @returns {Promise<boolean>}
+ */
+export async function rotationMatches(signingPublic, signature, rotation) {
+  if (typeof signingPublic !== "string" || typeof signature !== "string") return false;
+  try {
+    const bytes = fromBase64Url(signature);
+    if (bytes.length !== SIGNATURE_BYTES) return false;
+    const key = await crypto.subtle.importKey("raw", readPublicKey(signingPublic), { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, bytes, message(rotationFields(rotation)));
   } catch {
     return false;
   }

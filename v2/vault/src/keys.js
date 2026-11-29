@@ -14,7 +14,7 @@
 import { VaultBlobError, additionalData, open, sealAs, secretContext } from "./seal.js";
 import { encap } from "./hpke.js";
 import { checkKeySlotValue, isSplit, openRootWithCredential, openSecretWithRoot, readPublicKey } from "./split.js";
-import { tagMatches } from "./tag.js";
+import { rotationMatches, tagMatches } from "./tag.js";
 
 /** @typedef {import("./seal.js").VaultEnv} VaultEnv */
 
@@ -224,4 +224,44 @@ export function openPasskeySlot(env, identity, blob) {
  */
 export function openAppKeySlot(env, identity, blob) {
   return slotForBrowser(env, "api_key", identity, blob);
+}
+
+/** How far ahead a rotation request may lapse: it is signed in the browser just before it is sent. */
+const ROTATION_WINDOW_MS = 10 * 60_000;
+
+/**
+ * Root rotation (split keys, phase 5): the keyslots of the new root, sealed
+ * with the KEK, for the credentials the browser kept.
+ *
+ * - The request must be signed with the old root's signing key, and not
+ *   have lapsed, so only a holder of the old root can replace it.
+ * - Each kept credential's stored tag must check out with the old root's
+ *   signing key, so a credential planted in the stored data is never given
+ *   the new root; and its new tag with the new root's, as for any keyslot.
+ *
+ * Nothing about provider keys passes here: rotation removes them, and the
+ * customer enters them again (owner, 2026-11-29).
+ * @param {VaultEnv} env
+ * @param {unknown} rotation the old root and its signing key, the new root and its signing key, the expiry and the signature
+ * @param {unknown} slots each kept credential: kind, id, stored public key, stored tag, new keyslot and new tag
+ * @returns {Promise<string[]>} the keyslots, in the order given
+ */
+export async function rotateKeySlots(env, rotation, slots) {
+  if (typeof rotation !== "object" || rotation === null || !Array.isArray(slots)) throw new VaultBlobError("not a rotation");
+  const { accountId, rootPublicKey, signingPublicKey, newRootPublicKey, newSigningPublicKey, expiresAt, signature } = /** @type {Record<string, any>} */ (rotation);
+  const now = Date.now();
+  if (typeof expiresAt !== "number" || !(expiresAt > now) || expiresAt > now + ROTATION_WINDOW_MS) throw new VaultBlobError("the rotation request has lapsed");
+  const signed = { accountId, rootPublicKey, newRootPublicKey, newSigningPublicKey, expiresAt };
+  if (!(await rotationMatches(signingPublicKey, signature, signed))) throw new VaultBlobError("the rotation request was not signed with the account's root");
+  /** @type {string[]} */
+  const sealed = [];
+  for (const slot of slots) {
+    if (typeof slot !== "object" || slot === null) throw new VaultBlobError("not a keyslot");
+    const { kind, id, publicKey, storedTag, inner, tag } = /** @type {Record<string, any>} */ (slot);
+    if (!(await tagMatches(signingPublicKey, storedTag, accountId, id, kind, publicKey))) {
+      throw new VaultBlobError(`the stored tag of ${typeof id === "string" ? id : "a credential"} was not made with the account's root`);
+    }
+    sealed.push(await sealKeySlot(env, [accountId, id, kind], inner, { publicKey, tag, signingPublicKey: newSigningPublicKey }));
+  }
+  return sealed;
 }

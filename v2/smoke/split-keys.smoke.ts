@@ -7,8 +7,8 @@
  * - the account reports no move, and a management key cannot start one
  *   (phase 4);
  * - the account reports no pending passkeys and no signing key, and a
- *   management key can't add, remove or recover a passkey, or list the
- *   credentials a rotation re-seals to (phase 5).
+ *   management key can't add, remove or recover a passkey, list the
+ *   credentials a rotation re-seals to, or rotate the root (phase 5).
  *
  *   V2_BASE_URL=https://gateway.example.com \
  *   V2_MANAGEMENT_KEY=agw_mgmt_… \
@@ -71,7 +71,7 @@ test("the account is not moving to split keys, and a management key cannot start
   same((await admin("GET", "/v2/admin/split-keys")).body?.mode, "off", "split keys moved for the account");
 });
 
-test("the account has no pending passkeys or signing key, and a management key cannot add, remove or recover a passkey", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+test("the account has no pending passkeys or signing key, and a management key cannot add, remove or recover a passkey, or rotate the root", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const state = await admin("GET", "/v2/admin/split-keys");
   expectStatus(state, 200, "the split-key state");
   same(state.body?.pending_passkeys, [], "the account reports pending passkeys while split keys are off");
@@ -90,6 +90,21 @@ test("the account has no pending passkeys or signing key, and a management key c
     ["DELETE", "/v2/admin/split-keys/passkeys/psk_aaaaaaaaaaaaaaaaaaaa", undefined, "a management key removing a passkey"],
     ["POST", "/v2/admin/split-keys/unlock-app-key", { key_hash: "0".repeat(64) }, "a management key unlocking with an app key"],
     ["GET", "/v2/admin/split-keys/credentials", undefined, "a management key listing the credentials"],
+    [
+      "POST",
+      "/v2/admin/split-keys/rotate",
+      {
+        root_public_key: "A".repeat(43),
+        new_root_public_key: "B".repeat(43),
+        new_signing_public_key: "C".repeat(43),
+        expires_at: Date.now() + 60_000,
+        signature: "A".repeat(86),
+        keyslots: [],
+        dropped: [],
+        remove_provider_keys: true,
+      },
+      "a management key rotating the root",
+    ],
   ] as const) {
     const refused = await admin(method, path, body);
     expectStatus(refused, 403, what);

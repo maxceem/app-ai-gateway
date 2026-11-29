@@ -107,6 +107,21 @@ describe.each([
     await expect(vaultClient.openAppKeySlot(["acct_bind", "key_other", "api_key"], blob)).rejects.toThrow();
   });
 
+  it("never gives a provider key or Cloudflare token back, sealed or not, through the entrypoints whose answers reach the browser", async () => {
+    // The hard rule (owner, 2026-11-29): a root holder who could read a sealed provider value could
+    // open it, and a console sign-in alone can become one by turning split keys on.
+    const vaultClient = client();
+    const root = await newRoot();
+    const kekOnly = await vaultClient.seal("providerKey", IDENTITY, KEY);
+    const toRoot = await vaultClient.seal("providerKey", IDENTITY, KEY, root.publicKey);
+    for (const blob of [kekOnly, toRoot]) {
+      for (const identity of [IDENTITY, ["acct_bind", "conn_bind", "passkey"], ["acct_bind", "conn_bind", "api_key"]]) {
+        await expect(vaultClient.openPasskeySlot(identity as never, blob)).rejects.toThrow();
+        await expect(vaultClient.openAppKeySlot(identity as never, blob)).rejects.toThrow();
+      }
+    }
+  });
+
   it("makes an account's root, seals keys to it and enrolls an app key, giving back only sealed values (split keys, phase 4)", async () => {
     const vaultClient = client();
     const prf = crypto.getRandomValues(new Uint8Array(32));

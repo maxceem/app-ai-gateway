@@ -291,3 +291,64 @@ export const SplitKeyCredentialsResponseSchema = z
     }),
   })
   .meta({ id: "SplitKeyCredentialsResponse" });
+
+const CredentialKindSchema = z.enum(["api_key", "ios_share", "passkey"]);
+
+const CredentialRefSchema = z
+  .object({ kind: CredentialKindSchema, id: z.string().max(64) })
+  .strict()
+  .meta({ id: "SplitKeyCredentialRef" });
+
+export const SplitKeysRotateRequestSchema = z
+  .object({
+    root_public_key: RootPublicKeySchema.meta({ description: "The account's current root, which the browser unlocked and this rotation replaces." }),
+    new_root_public_key: PublicKeySchema.meta({ description: "The new root's X25519 public key. The browser made the new root; it never reaches the server." }),
+    new_signing_public_key: PublicKeySchema.meta({
+      description: "The Ed25519 public key of the signing key the new root gives (as `TagSchema` describes), which the new tags check out with.",
+    }),
+    expires_at: z.number().int().positive().meta({
+      description: "When this request lapses, in epoch milliseconds: at most 10 minutes ahead. It is refused after that.",
+    }),
+    signature: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{86}$/u, { error: "must be an Ed25519 signature, 64 bytes in base64url" })
+      .meta({
+        description:
+          "An Ed25519 signature with the current root's signing key over JSON with sorted keys and no spaces: `accountId`, `rootPublicKey`, `newRootPublicKey`, `newSigningPublicKey`, `expiresAt` (as a string of digits), and `purpose` set to `agw root rotation v1`. Only a holder of the current root can make it.",
+      }),
+    keyslots: z
+      .array(
+        z
+          .object({ kind: CredentialKindSchema, id: z.string().max(64), sealed_root: SealedRootSchema, tag: TagSchema })
+          .strict()
+          .meta({ id: "SplitKeyRotatedSlot" }),
+      )
+      .max(10_000)
+      .meta({
+        description:
+          "The new root sealed to each credential the browser keeps, with its new tag. Keep only credentials whose stored tag (`listSplitKeyCredentials`) checks out with the current root's signing key; the server checks it again. At least one passkey must be kept.",
+      }),
+    dropped: z.array(CredentialRefSchema).max(10_000).meta({
+      description:
+        "The credentials `listSplitKeyCredentials` listed that the browser leaves out, because their tag doesn't check out. With `keyslots`, it must cover every credential that holds the root, or the rotation is refused, so a credential added meanwhile is never dropped unseen.",
+    }),
+    remove_provider_keys: z.literal(true).meta({
+      description:
+        "Confirms that the rotation removes every stored provider key and Cloudflare token, and that requests through those connections fail until each is entered again.",
+    }),
+  })
+  .strict()
+  .meta({ id: "SplitKeysRotateRequest" });
+
+export const SplitKeysRotateResponseSchema = z
+  .object({
+    root_public_key: z.string().meta({ description: "The new root's public key." }),
+    signing_public_key: z.string(),
+    dropped_credentials: z.array(CredentialRefSchema).meta({
+      description: "The credentials that lost their keyslot: they open no provider key any more. Revoke them, or make new ones.",
+    }),
+    provider_connections_without_key: z.array(z.string()).meta({
+      description: "The slugs of the provider connections whose stored key or Cloudflare token was removed. Enter each again.",
+    }),
+  })
+  .meta({ id: "SplitKeysRotateResponse" });
