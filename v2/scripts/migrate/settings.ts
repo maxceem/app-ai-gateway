@@ -6,8 +6,8 @@
  * rewrites and conversation storage; app keys, App Attest keys, and the ids
  * of deleted apps.
  *
- * Usage, events and stored conversations are the history half, built at
- * step 13 beside this one.
+ * End users, usage, events and stored conversations are the history half
+ * (`./history.ts`). The script that runs both is `../migrate.ts`.
  *
  * Nothing is dropped or changed silently. Every row left out, and every
  * setting v2 cannot hold as v1 held it, is a line in the report, saying what
@@ -74,12 +74,15 @@ import {
   V2_CAPS_OF_CLAMP,
   V2_STYLE_OF,
 } from "./v1-defaults.ts";
+import type { ReportCode } from "./codes.ts";
 import type { V1App, V1Gateway, V1Provider, V1Settings } from "./v1-rows.ts";
 
 /** One line of the report. */
 export interface ReportLine {
   /** `left_out`: not moved. `changed`: moved, but not as v1 held it. `check`: moved, but worth a look before release. */
   readonly kind: "left_out" | "changed" | "check";
+  /** Why, as a fixed name the printed report explains without naming any setting (`./codes.ts`). */
+  readonly code: ReportCode;
   /** What it is about, such as `app chat-a1b2` or `account org_1`. */
   readonly subject: string;
   readonly what: string;
@@ -87,6 +90,10 @@ export interface ReportLine {
   readonly first?: true;
   /** The whole list behind a line that names only an example, for `report.json`. */
   readonly details?: readonly string[];
+  /** The apps a line is about, by id, where its subject is a connection: safe to share, unlike `what`. */
+  readonly apps?: readonly string[];
+  /** How many rows or objects a line counts, where it counts some. */
+  readonly count?: number;
 }
 
 /** A v2 row: column name to value. */
@@ -307,7 +314,7 @@ type CloudflareGateways = readonly { readonly gateway: V1Gateway; readonly ids: 
 type Placement =
   | { readonly kind: "keep"; readonly baseUrl: string; readonly note?: string }
   | { readonly kind: "cloudflare"; readonly gateway: V1Gateway; readonly ids: { accountId: string; gatewayId: string } }
-  | { readonly kind: "problem"; readonly what: string };
+  | { readonly kind: "problem"; readonly code: ReportCode; readonly what: string };
 
 /** Whether v2 takes `baseUrl` for `description` as it is. */
 function accepted(description: ProviderDescription, baseUrl: string): string | null {
@@ -339,16 +346,16 @@ function placeBaseUrl(description: ProviderDescription, raw: string, cloudflare:
   try {
     url = new URL(raw);
   } catch {
-    return { kind: "problem", what: `its base URL ${raw} is not a URL` };
+    return { kind: "problem", code: "base_url_invalid", what: `its base URL ${raw} is not a URL` };
   }
   if (url.hostname.toLowerCase() === CLOUDFLARE_HOST) {
-    if (!plainHttps(url)) return { kind: "problem", what: `its base URL ${raw} goes to Cloudflare AI Gateway with a port, a query, a fragment or credentials, or without https, which v2's Cloudflare setting cannot carry` };
+    if (!plainHttps(url)) return { kind: "problem", code: "cloudflare_base_url_unplain", what: `its base URL ${raw} goes to Cloudflare AI Gateway with a port, a query, a fragment or credentials, or without https, which v2's Cloudflare setting cannot carry` };
     const [version, accountId, gatewayId, slug, ...rest] = url.pathname.split("/").filter((piece) => piece !== "");
     const own = description.cloudflareGateway?.slug;
-    if (own === undefined) return { kind: "problem", what: `its base URL ${raw} goes through Cloudflare AI Gateway, which v2 does not offer for ${description.label}` };
+    if (own === undefined) return { kind: "problem", code: "cloudflare_unoffered", what: `its base URL ${raw} goes through Cloudflare AI Gateway, which v2 does not offer for ${description.label}` };
     if (version !== "v1" || accountId === undefined || gatewayId === undefined || slug !== own || rest.length > 0) {
       return {
-        kind: "problem",
+        kind: "problem", code: "cloudflare_endpoint_other",
         what: `its base URL ${raw} goes to Cloudflare AI Gateway's ${slug ?? "unnamed"} endpoint${rest.length > 0 ? " with more path after it" : ""}, not the ${own} one v2's Cloudflare setting reaches for ${description.label}`,
       };
     }
@@ -359,12 +366,12 @@ function placeBaseUrl(description: ProviderDescription, raw: string, cloudflare:
       checkCloudflareIds(ids, null);
       checkDestination(description, null, ids);
     } catch (error) {
-      return { kind: "problem", what: `v2 does not take the Cloudflare AI Gateway its base URL ${raw} names (${reason(error)})` };
+      return { kind: "problem", code: "cloudflare_refused", what: `v2 does not take the Cloudflare AI Gateway its base URL ${raw} names (${reason(error)})` };
     }
     const match = cloudflare.find((one) => one.ids.accountId === ids.accountId && one.ids.gatewayId === ids.gatewayId);
     if (match === undefined) {
       return {
-        kind: "problem",
+        kind: "problem", code: "cloudflare_token_missing",
         what: `its base URL ${raw} goes through Cloudflare AI Gateway ${ids.gatewayId}. v2 goes through Cloudflare only with a Cloudflare token, and the account holds none for that gateway. Add the connection again with its Cloudflare AI Gateway setting and a token`,
       };
     }
@@ -384,9 +391,9 @@ function placeBaseUrl(description: ProviderDescription, raw: string, cloudflare:
   }
   const owner = knownHostOwner(raw);
   if (owner !== null && owner.type !== description.type) {
-    return { kind: "problem", what: `its base URL ${raw} is on ${owner.label}'s host. v2 does not send ${a(description.label)} connection's key there. Add it again as ${a(owner.label)} connection` };
+    return { kind: "problem", code: "base_url_other_provider", what: `its base URL ${raw} is on ${owner.label}'s host. v2 does not send ${a(description.label)} connection's key there. Add it again as ${a(owner.label)} connection` };
   }
-  return { kind: "problem", what: `v2 does not take its base URL ${raw} (${refused}), and its key is not sent anywhere else. Add the connection again in the console` };
+  return { kind: "problem", code: "base_url_refused", what: `v2 does not take its base URL ${raw} (${refused}), and its key is not sent anywhere else. Add the connection again in the console` };
 }
 
 /** A v1 gateway's Cloudflare ids, or null. */
@@ -412,7 +419,7 @@ function readRoute(provider: V1Provider, report: ReportLine[], subject: string):
       ...(Array.isArray(route.providerOnly) ? { providerOnly: route.providerOnly.filter((entry): entry is string => typeof entry === "string") } : {}),
     };
   } catch {
-    report.push({ kind: "changed", subject, what: "Its gateway route settings could not be read, and were left out." });
+    report.push({ kind: "changed", code: "route_unreadable", subject, what: "Its gateway route settings could not be read, and were left out." });
     return {};
   }
 }
@@ -428,7 +435,7 @@ function movedRates(provider: V1Provider, type: string, prefix: string | null, r
   try {
     pricing = JSON.parse(provider.pricing_json) as Record<string, unknown>;
   } catch {
-    report.push({ kind: "changed", subject, what: "Its own prices could not be read, and were left out. The price list applies instead." });
+    report.push({ kind: "changed", code: "prices_unreadable", subject, what: "Its own prices could not be read, and were left out. The price list applies instead." });
     return null;
   }
   const byName = new Map<string, string[]>();
@@ -439,7 +446,7 @@ function movedRates(provider: V1Provider, type: string, prefix: string | null, r
   const rates: Record<string, unknown> = {};
   for (const [model, sources] of byName) {
     if (sources.length > 1) {
-      report.push({ kind: "changed", subject, what: `Its own prices for ${list(sources.map((name) => JSON.stringify(name)))} all name ${JSON.stringify(model)} in v2, so none of them was kept. The price list applies to that model, if it lists it.`, first: true });
+      report.push({ kind: "changed", code: "prices_collide", subject, what: `Its own prices for ${list(sources.map((name) => JSON.stringify(name)))} all name ${JSON.stringify(model)} in v2, so none of them was kept. The price list applies to that model, if it lists it.`, first: true });
       continue;
     }
     const v1Model = sources[0]!;
@@ -448,7 +455,7 @@ function movedRates(provider: V1Provider, type: string, prefix: string | null, r
       if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "unreadable");
       Object.assign(rates, ratesFromPricing({ [model]: parsed.data }, type));
     } catch (error) {
-      report.push({ kind: "changed", subject, what: `Its own price for ${v1Model} was left out: ${reason(error)}. The price list applies to that model, if it lists it.` });
+      report.push({ kind: "changed", code: "price_refused", subject, what: `Its own price for ${v1Model} was left out: ${reason(error)}. The price list applies to that model, if it lists it.` });
     }
   }
   return Object.keys(rates).length > 0 ? JSON.stringify(rates) : null;
@@ -462,14 +469,14 @@ async function moveConnection(
   report: ReportLine[],
 ): Promise<MovedConnection | null> {
   const subject = `connection ${provider.slug} (${provider.id}) of account ${provider.organization_id}`;
-  const leaveOut = (what: string): null => {
-    report.push({ kind: "left_out", subject, what: `Not moved: ${what}. Each app that allowed ${provider.slug} loses it: see the app's own line.` });
+  const leaveOut = (code: ReportCode, what: string): null => {
+    report.push({ kind: "left_out", code, subject, what: `Not moved: ${what}. Each app that allowed ${provider.slug} loses it: see the app's own line.` });
     return null;
   };
   // What moved differently: said only once the connection is moved, never beside a line that leaves it out.
   const notes: ReportLine[] = [];
   const v1Description = builtInProvider(provider.type);
-  if (v1Description === null) return leaveOut(`its type ${provider.type} is not a v2 provider type`);
+  if (v1Description === null) return leaveOut("connection_type_unknown", `its type ${provider.type} is not a v2 provider type`);
   const route = readRoute(provider, notes, subject);
   const createdAt = v1TimeMs(provider.created_at) ?? options.now.getTime();
   const reseal = async (blob: string, from: V1Sealed, to: V2Sealed): Promise<string | null> => {
@@ -478,7 +485,7 @@ async function moveConnection(
     } catch (error) {
       // Anything but a blob that does not open stops the run: say which row it stopped on.
       if (!(error instanceof SecretDoesNotOpen)) throw new Error(`${subject}, ${from.kind === "providerKey" ? "its key" : `gateway ${from.identity[1]}'s token`}: ${(error as Error).message}`, { cause: error });
-      leaveOut(`its ${from.kind === "providerKey" ? "key" : "gateway token"} does not open with v1's vault (${error.message})`);
+      leaveOut("secret_unopened", `its ${from.kind === "providerKey" ? "key" : "gateway token"} does not open with v1's vault (${error.message})`);
       return null;
     }
   };
@@ -500,35 +507,35 @@ async function moveConnection(
 
   if (provider.provider_gateway_id !== null) {
     const gateway = gateways.get(provider.provider_gateway_id);
-    if (gateway === undefined) return leaveOut(`it went through a provider gateway (${provider.provider_gateway_id}) v1 no longer holds`);
+    if (gateway === undefined) return leaveOut("gateway_missing", `it went through a provider gateway (${provider.provider_gateway_id}) v1 no longer holds`);
     // v1 opened a gateway token under the calling account's context, so a row could never use another account's gateway.
-    if (gateway.organization_id !== provider.organization_id) return leaveOut(`it names provider gateway ${gateway.id} of another account (${gateway.organization_id}), which v1 could not open for it either`);
-    if (gateway.status !== "active") return leaveOut(`it went through a revoked provider gateway (${gateway.name})`);
+    if (gateway.organization_id !== provider.organization_id) return leaveOut("gateway_other_account", `it names provider gateway ${gateway.id} of another account (${gateway.organization_id}), which v1 could not open for it either`);
+    if (gateway.status !== "active") return leaveOut("gateway_revoked", `it went through a revoked provider gateway (${gateway.name})`);
     if (gateway.type === "cf_aig") {
       const v1Route = V1_CLOUDFLARE_ROUTES[provider.type];
-      if (v1Route === undefined) return leaveOut(`v1 could not send ${a(v1Description.label)} row through Cloudflare AI Gateway, so it served nothing`);
-      if (v1Description.cloudflareGateway === undefined) return leaveOut(`it went through Cloudflare AI Gateway, which v2 does not offer for ${v1Description.label}`);
+      if (v1Route === undefined) return leaveOut("cloudflare_route_unserved", `v1 could not send ${a(v1Description.label)} row through Cloudflare AI Gateway, so it served nothing`);
+      if (v1Description.cloudflareGateway === undefined) return leaveOut("cloudflare_unoffered", `it went through Cloudflare AI Gateway, which v2 does not offer for ${v1Description.label}`);
       ids = cloudflareIds(gateway);
-      if (ids === null) return leaveOut(`its Cloudflare AI Gateway ${gateway.name} names no account and gateway ids`);
+      if (ids === null) return leaveOut("cloudflare_ids_missing", `its Cloudflare AI Gateway ${gateway.name} names no account and gateway ids`);
       try {
         checkCloudflareIds(ids, null);
         checkDestination(v1Description, null, ids);
       } catch (error) {
-        return leaveOut(`v2 does not take its Cloudflare AI Gateway ${gateway.name} (${reason(error)})`);
+        return leaveOut("cloudflare_refused", `v2 does not take its Cloudflare AI Gateway ${gateway.name} (${reason(error)})`);
       }
       v1 = { kind: "cloudflare", ...ids, ...v1Route };
       cloudflareJson = await sealToken(gateway);
       if (cloudflareJson === null) return null;
       notes.push({
-        kind: "changed",
+        kind: "changed", code: "cloudflare_setting",
         subject,
         what: `Its Cloudflare AI Gateway ${gateway.name} is now the connection's own Cloudflare AI Gateway setting, with a copy of the gateway's token. As before, it uses the provider keys stored in Cloudflare. Rotating the token now means rotating it on each connection that went through ${gateway.name}.`,
       });
     } else if (gateway.type === "vercel") {
       modelPrefix = route.modelPrefix ?? V1_VERCEL_PREFIX[provider.type] ?? null;
-      if (modelPrefix === null) return leaveOut(`v1 could not send ${a(v1Description.label)} row through Vercel AI Gateway (it has no model namespace there), so it served nothing`);
+      if (modelPrefix === null) return leaveOut("vercel_route_unserved", `v1 could not send ${a(v1Description.label)} row through Vercel AI Gateway (it has no model namespace there), so it served nothing`);
       const vercel = builtInProvider("vercel");
-      if (vercel === null) return leaveOut("v2 has no Vercel AI Gateway type");
+      if (vercel === null) return leaveOut("vercel_missing", "v2 has no Vercel AI Gateway type");
       description = vercel;
       typeChanged = true;
       v1 = { kind: "vercel" };
@@ -538,35 +545,35 @@ async function moveConnection(
       secretHint = hint(gateway.secret_hint);
       if (route.providerOnly !== undefined && route.providerOnly.length > 0) servingProviders = JSON.stringify(route.providerOnly);
       notes.push({
-        kind: "changed",
+        kind: "changed", code: "vercel_connection",
         subject,
         what: `It was ${a(v1Description.label)} connection through Vercel AI Gateway (${gateway.name}). It is now a Vercel AI Gateway connection, with a copy of the gateway's token as its key. v1 put ${modelPrefix} before every model name on the way out. v2 sends the model name as the app sends it, so an installed app that sends names without ${modelPrefix} is refused until it sends ${modelPrefix}<model>. The connection's prices, its apps' model lists and rewrite targets, and its presets now use the full names. An app route with no model list is left out: v1's prefix kept it to ${modelPrefix} models, a limit v2 cannot hold.`,
         first: true,
       });
     } else {
-      return leaveOut(`it went through a ${gateway.type} gateway, which v2 does not have`);
+      return leaveOut("gateway_type_unknown", `it went through a ${gateway.type} gateway, which v2 does not have`);
     }
   } else {
     if (provider.base_url !== null && provider.base_url !== "") {
       // v1 stored its base URL canonical, ending in `/` (its origin guard), and joined it as stored.
       v1 = { kind: "direct", base: provider.base_url };
       const placed = placeBaseUrl(v1Description, provider.base_url, cloudflare);
-      if (placed.kind === "problem") return leaveOut(placed.what);
+      if (placed.kind === "problem") return leaveOut(placed.code, placed.what);
       if (placed.kind === "keep") {
         baseUrl = placed.baseUrl;
-        if (placed.note !== undefined) notes.push({ kind: "changed", subject, what: placed.note });
+        if (placed.note !== undefined) notes.push({ kind: "changed", code: "base_url_plain", subject, what: placed.note });
       } else {
         ids = placed.ids;
         cloudflareJson = await sealToken(placed.gateway);
         if (cloudflareJson === null) return null;
         notes.push({
-          kind: "changed",
+          kind: "changed", code: "cloudflare_base_url",
           subject,
           what: `Its base URL went through Cloudflare AI Gateway ${placed.ids.gatewayId}. It now goes through the same gateway with the connection's own Cloudflare AI Gateway setting: the same key, and a copy of the token of the account's gateway ${placed.gateway.name}. Only requests whose whole URL stays the same are allowed: see each app's line.`,
         });
       }
     }
-    if (provider.secret_blob === null) return leaveOut("it holds no key");
+    if (provider.secret_blob === null) return leaveOut("key_missing", "it holds no key");
     // Sealed for the address the Worker opens it for (`keyOrigin`): its base URL, or its Cloudflare gateway's.
     const blob = await reseal(
       provider.secret_blob,
@@ -577,7 +584,7 @@ async function moveConnection(
     secretBlob = blob;
     secretHint = hint(provider.secret_hint);
     if (route.modelPrefix !== undefined || route.providerOnly !== undefined) {
-      notes.push({ kind: "changed", subject, what: "Its gateway route settings applied only through a provider gateway, and were left out." });
+      notes.push({ kind: "changed", code: "route_ignored", subject, what: "Its gateway route settings applied only through a provider gateway, and were left out." });
     }
   }
 
@@ -621,7 +628,7 @@ async function moveConnection(
     if (!compared.some((where) => where.v2 !== null && where.v2 === where.v1)) {
       const example = compared[0];
       const remedy = ids !== null ? "To use it in v2, add the connection with its Cloudflare AI Gateway setting and allow it for its apps" : `To use this host in v2, add the connection with base URL ${new URL(baseUrl!).origin}/ and allow it for its apps`;
-      return leaveOut(
+      return leaveOut("base_url_moved",
         `v2 would send none of its requests to the URL v1 sent them to${example === undefined ? "" : ` (for example ${example.v1} in v1, ${example.v2 ?? "nowhere"} in v2)`}.${repeatsNote(compared.map((where) => where.v1))} ${remedy}`,
       );
     }
@@ -711,7 +718,7 @@ function exactModels(app: V1App, slug: string, policy: V1Policy, report: ReportL
   const changed = models.filter((model) => model.trim() !== model || model === "");
   if (changed.length > 0) {
     report.push({
-      kind: "left_out",
+      kind: "left_out", code: "model_spelling",
       subject: `app ${app.id}`,
       what: `On ${slug}, the route was not moved: v1 matched its model list exactly, and v2 trims each name, which would change ${list(changed.map((model) => JSON.stringify(model)))}. Allow ${slug} again with the names spelled as requests send them.`,
     });
@@ -724,7 +731,7 @@ function exactModels(app: V1App, slug: string, policy: V1Policy, report: ReportL
 function vercelWithoutModels(app: V1App, slug: string, connection: MovedConnection, policy: V1Policy, report: ReportLine[]): boolean {
   if (connection.modelPrefix === null || (policy.allowed_models ?? []).length > 0) return false;
   report.push({
-    kind: "left_out",
+    kind: "left_out", code: "vercel_without_models",
     subject: `app ${app.id}`,
     what: `On ${slug}, the app had no model list. v1 put ${connection.modelPrefix} before every model, which kept it to ${connection.modelPrefix} models; v2 cannot hold that limit, so the route was not moved. Allow ${slug} again with the models the app uses.`,
   });
@@ -749,14 +756,14 @@ function defaultRoute(app: V1App, slug: string, policy: V1Policy, connection: Mo
   }
   const label = (connection.v1Description ?? connection.description).label;
   report.push({
-    kind: "changed",
+    kind: "changed", code: "default_reach",
     subject,
     what: `On ${slug}, v1 allowed its default API styles and ${label}'s own endpoints. v2 names each: it now allows those ${moved.size} operations, and no passthrough path.${reach.sessions.length > 0 ? ` As in v1, not ${list(reach.sessions)}, which an app reached only by listing it.` : ""}`,
   });
   if (elsewhere.length > 0) {
     const [example] = elsewhere;
     report.push({
-      kind: "left_out",
+      kind: "left_out", code: "default_url_moved",
       subject,
       what: `On ${slug}, v2 would send these to another URL than v1 did, so they are not allowed: ${list(elsewhere.map((one) => one.name))}. For example, ${example!.name} went to ${example!.v1} in v1, and would go to ${example!.v2 ?? "nowhere"} in v2.${repeatsNote(elsewhere.map((one) => one.v1))} To allow them at v2's address, add these operations to the app's entry for ${slug} in the console.`,
       details: elsewhere.map((one) => `${one.name}: v1 ${one.v1}, v2 ${one.v2 ?? "none"}`),
@@ -764,10 +771,10 @@ function defaultRoute(app: V1App, slug: string, policy: V1Policy, connection: Mo
   }
   // v1 sent every style to the row's base URL; on the provider's own host, another provider's style never answered.
   if (connection.hadBaseUrl && reach.lostStyles.length > 0) {
-    report.push({ kind: "left_out", subject, what: `On ${slug}, v1 sent ${list(reach.lostStyles)} requests to the connection's base URL. v2 serves no such API on ${a(connection.description.label)} connection, so they are refused with path_not_allowed.` });
+    report.push({ kind: "left_out", code: "style_lost", subject, what: `On ${slug}, v1 sent ${list(reach.lostStyles)} requests to the connection's base URL. v2 serves no such API on ${a(connection.description.label)} connection, so they are refused with path_not_allowed.` });
   }
   if (reach.lostPaths.length > 0) {
-    report.push({ kind: "left_out", subject, what: `On ${slug}, v2 does not serve ${list(reach.lostPaths.map((path) => `POST ${path}`))}, which v1 allowed by default. Requests to them are refused.` });
+    report.push({ kind: "left_out", code: "default_path_lost", subject, what: `On ${slug}, v2 does not serve ${list(reach.lostPaths.map((path) => `POST ${path}`))}, which v1 allowed by default. Requests to them are refused.` });
   }
   // What the app really called, by v1's usage: anything v2 no longer serves for it at the same URL.
   const lost = usage.flatMap((route) => {
@@ -777,10 +784,10 @@ function defaultRoute(app: V1App, slug: string, policy: V1Policy, connection: Mo
     return where.operation !== null && moved.has(where.operation.name) && where.v2 === where.v1 ? [] : [path];
   });
   if (lost.length > 0) {
-    report.push({ kind: "left_out", subject, what: `On ${slug}, v1's usage shows the app called ${list(lost)}, which v2 does not serve for it at the same URL. Those calls are refused.` });
+    report.push({ kind: "left_out", code: "called_path_lost", subject, what: `On ${slug}, v1's usage shows the app called ${list(lost)}, which v2 does not serve for it at the same URL. Those calls are refused.` });
   }
   if (moved.size === 0) {
-    report.push({ kind: "left_out", subject, what: `On ${slug}, nothing v1 allowed can be served in v2, so the app no longer reaches ${slug}.` });
+    report.push({ kind: "left_out", code: "route_empty", subject, what: `On ${slug}, nothing v1 allowed can be served in v2, so the app no longer reaches ${slug}.` });
     return null;
   }
   return {
@@ -808,7 +815,7 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
   /** Operations a listed path left open to any model. */
   const open = new Set<string>();
   const passthrough: { method: HttpMethod; path: string }[] = [];
-  const notMoved = (what: string) => report.push({ kind: "left_out", subject, what: `On ${slug}, ${what}. Requests to it are refused with path_not_allowed.` });
+  const notMoved = (code: ReportCode, what: string) => report.push({ kind: "left_out", code, subject, what: `On ${slug}, ${what}. Requests to it are refused with path_not_allowed.` });
   // v1 compared each stored path with the request's path exactly, slashes included; v2 reads repeated slashes as one.
   const folded = (path: string) => path.split("/").filter((part) => part !== "").join("/");
   const entries = (policy.allowed_paths ?? []).map((entry) => (typeof entry === "string" ? entry : entry.path));
@@ -816,20 +823,20 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
     const path = typeof entry === "string" ? entry : entry.path;
     const methods: readonly HttpMethod[] = (typeof entry === "string" ? undefined : entry.methods) ?? ["POST"];
     if (path.trim() !== path || path.split("/").some((part) => part === "." || part === "..")) {
-      notMoved(`the path ${JSON.stringify(path)} was not moved: v1 matched it exactly as written, and v2 would read it otherwise (it trims spaces and refuses . and .. parts)`);
+      notMoved("path_spelling", `the path ${JSON.stringify(path)} was not moved: v1 matched it exactly as written, and v2 would read it otherwise (it trims spaces and refuses . and .. parts)`);
       continue;
     }
     if (path.split("/").some((part) => part === "")) {
-      notMoved(`the path ${JSON.stringify(path)} was not moved: v1 matched it only with exactly these slashes, and v2 reads repeated slashes as one, so it cannot keep it apart from ${folded(path)}`);
+      notMoved("path_slashes", `the path ${JSON.stringify(path)} was not moved: v1 matched it only with exactly these slashes, and v2 reads repeated slashes as one, so it cannot keep it apart from ${folded(path)}`);
       continue;
     }
     const twins = entries.filter((other) => other !== path && folded(other) === path);
     if (twins.length > 0) {
-      notMoved(`the path ${path} was not moved: the app's v1 list tells it apart from ${list(twins.map((twin) => JSON.stringify(twin)))}, and v2 reads repeated slashes as one, so it cannot`);
+      notMoved("path_slash_twin", `the path ${path} was not moved: the app's v1 list tells it apart from ${list(twins.map((twin) => JSON.stringify(twin)))}, and v2 reads repeated slashes as one, so it cannot`);
       continue;
     }
     if (LITERAL_PART.test(path)) {
-      notMoved(`the path ${path} was not moved: v1 matched its ${path.match(LITERAL_PART)![0]} as that literal text, never as an id, and v2 would read it as any id. List the exact path again if the app needs it`);
+      notMoved("path_literal_part", `the path ${path} was not moved: v1 matched its ${path.match(LITERAL_PART)![0]} as that literal text, never as an id, and v2 would read it as any id. List the exact path again if the app needs it`);
       continue;
     }
     const where = addresses(connection, samplePath(path));
@@ -837,11 +844,11 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
       const operation = where.operation;
       // A `{model}` part must be the whole model segment: `gemini-{model}` let v1 match only part of it.
       if (path.includes("{model}") && !(operation.model.in === "path" && where.parts[operation.model.part] === "sample")) {
-        notMoved(`the path ${path} was not moved: its {model} covers only part of the model name, a limit v2 cannot hold`);
+        notMoved("path_partial_model", `the path ${path} was not moved: its {model} covers only part of the model name, a limit v2 cannot hold`);
         continue;
       }
       if (where.v2 !== where.v1) {
-        notMoved(
+        notMoved("path_url_moved",
           `the path ${path} was not moved: v1 sent it to ${where.v1}, and v2 would send it ${where.v2 === null ? "nowhere" : `to ${where.v2}`}.${repeatsNote([where.v1])} To allow it at v2's address, add ${operation.name} to the app's entry for ${slug} in the console`,
         );
         continue;
@@ -849,7 +856,7 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
       const exactModel = operation.model.in === "path" && !path.includes("{model}") ? where.parts[operation.model.part] : undefined;
       // v1 rewrote only the body; v2 writes a rewritten model into the path too, so the exact path's URL would move.
       if (exactModel !== undefined && Object.hasOwn(rewrites, exactModel)) {
-        notMoved(`the path ${path} was not moved: the app rewrites ${exactModel} to ${rewrites[exactModel]}, which v1 wrote into the body only and v2 writes into the path, so the request would go to another URL`);
+        notMoved("path_rewrite_moves", `the path ${path} was not moved: the app rewrites ${exactModel} to ${rewrites[exactModel]}, which v1 wrote into the body only and v2 writes into the path, so the request would go to another URL`);
         continue;
       }
       operations.add(operation.name);
@@ -858,7 +865,7 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
       else open.add(operation.name);
       if (typeof entry !== "string" && entry.fixed_model !== undefined) {
         report.push({
-          kind: "changed",
+          kind: "changed", code: "fixed_model",
           subject,
           what: `On ${slug}, v1 used the model ${entry.fixed_model} for a request to ${path} that named none. v2 has no fixed model per path, and refuses a request that names no model.`,
           first: true,
@@ -869,7 +876,7 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
         const v2Cap = operation.policy?.outputCap;
         if (v2Cap === undefined ? v1Caps.length > 0 : !v1Caps.includes(v2Cap)) {
           report.push({
-            kind: "changed",
+            kind: "changed", code: "clamp",
             subject,
             what: `On ${slug}, v1 capped output on ${path} in its ${entry.clamp} field. v2 caps ${operation.name} ${v2Cap === undefined ? "nowhere: it has no output to cap" : `in its ${v2Cap} field`}.`,
           });
@@ -880,21 +887,21 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
     // Another provider's API on this connection: v2 serves each type's own operations only (plan 9.1).
     const other = [...MATCHERS].find(([type, matcher]) => type !== v1Type && type !== connection.description.type && matcher.match("POST", samplePath(path)).kind === "operation");
     if (other !== undefined) {
-      notMoved(`the path ${path} was not moved: it is ${BUILT_IN_PROVIDERS[other[0]]!.label}'s API, which v2 does not serve on ${a(connection.description.label)} connection`);
+      notMoved("path_other_provider", `the path ${path} was not moved: it is ${BUILT_IN_PROVIDERS[other[0]]!.label}'s API, which v2 does not serve on ${a(connection.description.label)} connection`);
       continue;
     }
     if (connection.v1Description !== null) {
-      notMoved(`the path ${path} was not moved: ${connection.description.label} serves no such operation, and v2 lists no passthrough path through it`);
+      notMoved("path_vercel_passthrough", `the path ${path} was not moved: ${connection.description.label} serves no such operation, and v2 lists no passthrough path through it`);
       continue;
     }
     // v2 decodes what a {…} part captures and encodes it again for the provider; v1 matched and sent the request's path as it came.
     if (path.includes("{")) {
-      notMoved(`the passthrough path ${path} was not moved: v2 decodes what its {…} part captures and encodes it again, so a request v1 refused could pass, or reach the provider spelled differently. List the exact paths the app calls`);
+      notMoved("path_template", `the passthrough path ${path} was not moved: v2 decodes what its {…} part captures and encodes it again, so a request v1 refused could pass, or reach the provider spelled differently. List the exact paths the app calls`);
       continue;
     }
     for (const method of methods) {
       const problem = passthroughProblem(connection, { method, path });
-      if (problem !== null) notMoved(`the passthrough path ${method} ${path} was not moved: ${problem}`);
+      if (problem !== null) notMoved("passthrough_refused", `the passthrough path ${method} ${path} was not moved: ${problem}`);
       else passthrough.push({ method, path });
     }
   }
@@ -911,7 +918,7 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
     models = chosen![0].split("\n");
     const narrowed = [...open].filter((name) => !pinned.has(name));
     if (narrowed.length > 0) {
-      report.push({ kind: "changed", subject, what: `On ${slug}, v1 let ${list(narrowed)} take any priced model. v2 has one model list per connection, which holds the models the app's exact paths named, so they now take only ${list(models)}.`, first: true });
+      report.push({ kind: "changed", code: "models_narrowed", subject, what: `On ${slug}, v1 let ${list(narrowed)} take any priced model. v2 has one model list per connection, which holds the models the app's exact paths named, so they now take only ${list(models)}.`, first: true });
     }
   }
   if (models !== undefined) {
@@ -920,7 +927,7 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
       if (more.length > 0 || open.has(name) || [...pins].some((model) => !models!.includes(model))) {
         operations.delete(name);
         report.push({
-          kind: "left_out",
+          kind: "left_out", code: "operation_models_widen",
           subject,
           what: `On ${slug}, ${name} was not moved: v1 let it take only ${list(pins)}${open.has(name) ? " through one path and any model through another" : ""}, and v2's one model list for ${slug} (${list(models)}) would change that. Add it again in the console if the wider list is right.`,
         });
@@ -929,7 +936,7 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
   }
   const unique = [...operations];
   if (unique.length === 0 && passthrough.length === 0) {
-    report.push({ kind: "left_out", subject, what: `On ${slug}, nothing v1 allowed can be served in v2, so the app no longer reaches ${slug}.` });
+    report.push({ kind: "left_out", code: "route_empty", subject, what: `On ${slug}, nothing v1 allowed can be served in v2, so the app no longer reaches ${slug}.` });
     return null;
   }
   return {
@@ -990,18 +997,18 @@ function presetsFor(app: V1App, endpoints: Record<string, V1Endpoint>, connectio
   for (const [slug, endpoint] of Object.entries(endpoints)) {
     const style = STYLE_OF_ENDPOINT[endpoint.api_style];
     if (style === undefined) {
-      report.push({ kind: "left_out", subject, what: `The endpoint ${slug} speaks ${endpoint.api_style}, which v2 presets do not, and was not moved. Calls to it are refused with preset_not_found.` });
+      report.push({ kind: "left_out", code: "preset_style", subject, what: `The endpoint ${slug} speaks ${endpoint.api_style}, which v2 presets do not, and was not moved. Calls to it are refused with preset_not_found.` });
       continue;
     }
     const main = presetTarget(connections, endpoint.provider, endpoint.api_style, style, endpoint.model);
     if (typeof main === "string") {
-      report.push({ kind: "left_out", subject, what: `The endpoint ${slug} was not moved: ${main}. Calls to it are refused with preset_not_found.` });
+      report.push({ kind: "left_out", code: "preset_target", subject, what: `The endpoint ${slug} was not moved: ${main}. Calls to it are refused with preset_not_found.` });
       continue;
     }
     const fallback = (endpoint.fallback ?? []).flatMap((one) => {
       const found = presetTarget(connections, one.provider, endpoint.api_style, style, one.model);
       if (typeof found === "string") {
-        report.push({ kind: "changed", subject, what: `The endpoint ${slug}'s fallback to ${one.provider} (${one.model}) was dropped: ${found}.`, first: true });
+        report.push({ kind: "changed", code: "fallback_dropped", subject, what: `The endpoint ${slug}'s fallback to ${one.provider} (${one.model}) was dropped: ${found}.`, first: true });
         return [];
       }
       return [{ provider: one.provider, operation: found.operation, model: found.model }];
@@ -1055,13 +1062,13 @@ function namesForV2(app: V1App, routes: ReadonlyMap<string, Route>, rewrites: Re
     const [only] = prefixes;
     if (prefixes.size === 1 && only !== null && only !== undefined) {
       moved[source] = `${only}${target}`;
-      report.push({ kind: "changed", subject, what: `Its rewrite of ${source} to ${target} now names ${only}${target}: only Vercel AI Gateway connections carry it, and v1 put ${only} before the name there.` });
+      report.push({ kind: "changed", code: "rewrite_prefixed", subject, what: `Its rewrite of ${source} to ${target} now names ${only}${target}: only Vercel AI Gateway connections carry it, and v1 put ${only} before the name there.` });
     } else {
       moved[source] = target;
       const vercel = carriers.filter((route) => route.connection.modelPrefix !== null).map((route) => route.connection.slug);
       if (vercel.length > 0) {
         report.push({
-          kind: "changed",
+          kind: "changed", code: "rewrite_mixed",
           subject,
           what: `Its rewrite of ${source} to ${target} is carried by Vercel AI Gateway (${list(vercel)}) and by other connections. One app-wide rewrite cannot name both, so it keeps ${target}: on ${list(vercel)}, where v1 sent ${carriers.find((route) => route.connection.modelPrefix !== null)!.connection.modelPrefix}${target}, Vercel now refuses it.`,
           first: true,
@@ -1078,14 +1085,14 @@ function namesForV2(app: V1App, routes: ReadonlyMap<string, Route>, rewrites: Re
       const v2Wire = moved[named] ?? named;
       if (v2Wire === v1Wire) return [named];
       report.push({
-        kind: "left_out",
+        kind: "left_out", code: "model_rewrite_moves",
         subject,
         what: `On ${slug}, the model ${model} was left out of the model list: v1 sent it to the provider as ${v1Wire}, and with the app's rewrites v2 would send ${v2Wire}.`,
       });
       return [];
     });
     if (models !== undefined && models.length === 0) {
-      report.push({ kind: "left_out", subject, what: `On ${slug}, no model of the app's list reaches the provider as it did in v1, so the app no longer reaches ${slug}.` });
+      report.push({ kind: "left_out", code: "route_empty", subject, what: `On ${slug}, no model of the app's list reaches the provider as it did in v1, so the app no longer reaches ${slug}.` });
       continue;
     }
     providers[slug] = {
@@ -1112,7 +1119,7 @@ function planApp(app: V1App, connections: ReadonlyMap<string, MovedConnection>, 
   try {
     v1 = JSON.parse(app.config_json) as Record<string, unknown>;
   } catch {
-    report.push({ kind: "left_out", subject, what: "Not moved: its settings could not be read. Its app keys stop working." });
+    report.push({ kind: "left_out", code: "app_unreadable", subject, what: "Not moved: its settings could not be read. Its app keys stop working." });
     return null;
   }
   const routing = (v1.routing ?? {}) as { providers?: { mode?: string; selected?: Record<string, V1Policy> }; model_rewrites?: Record<string, string> };
@@ -1130,7 +1137,7 @@ function planApp(app: V1App, connections: ReadonlyMap<string, MovedConnection>, 
       if (route !== null) routes.set(slug, route);
     }
     if (leftOut.size > 0) {
-      report.push({ kind: "left_out", subject, what: `It reached ${list(leftOut)} in v1, which ${leftOut.size === 1 ? "was" : "were"} not moved: see each connection's line. Adding a connection back does not allow it for the app: allow it again.` });
+      report.push({ kind: "left_out", code: "all_mode_lost", subject, what: `It reached ${list(leftOut)} in v1, which ${leftOut.size === 1 ? "was" : "were"} not moved: see each connection's line. Adding a connection back does not allow it for the app: allow it again.` });
     }
   } else {
     for (const [slug, policy] of Object.entries(routing.providers?.selected ?? {})) {
@@ -1138,8 +1145,8 @@ function planApp(app: V1App, connections: ReadonlyMap<string, MovedConnection>, 
       if (connection === undefined) {
         report.push(
           leftOut.has(slug)
-            ? { kind: "left_out", subject, what: `Its access to ${slug} was dropped with the connection: see the connection's line. Adding the connection back does not restore it: allow ${slug} for the app again.` }
-            : { kind: "changed", subject, what: `It allowed ${slug}, which no connection of its account has. That entry was left out.` },
+            ? { kind: "left_out", code: "connection_dropped", subject, what: `Its access to ${slug} was dropped with the connection: see the connection's line. Adding the connection back does not restore it: allow ${slug} for the app again.` }
+            : { kind: "changed", code: "provider_unknown", subject, what: `It allowed ${slug}, which no connection of its account has. That entry was left out.` },
         );
         continue;
       }
@@ -1153,7 +1160,7 @@ function planApp(app: V1App, connections: ReadonlyMap<string, MovedConnection>, 
     const carriers = [...routes].filter(([, route]) => route.operations.length > 0 && (route.models === undefined || route.models.includes(source) || route.models.includes(source.trim())));
     for (const [slug] of carriers) routes.delete(slug);
     report.push({
-      kind: "left_out",
+      kind: "left_out", code: "rewrite_spelling",
       subject,
       what: `Its rewrite of ${JSON.stringify(source)} to ${JSON.stringify(target)} was not moved: v1 matched and sent the names exactly as written, and v2 trims them, which would change what it rewrites.${carriers.length > 0 ? ` The routes that could carry it were left out with it: ${list(carriers.map(([slug]) => slug))}.` : ""}`,
     });
@@ -1161,7 +1168,7 @@ function planApp(app: V1App, connections: ReadonlyMap<string, MovedConnection>, 
   if (routing.providers?.mode === "all") {
     // Written last, so it names only the routes really kept: one left out has its own line.
     report.push({
-      kind: "changed",
+      kind: "changed", code: "all_mode",
       subject,
       what: `v1 let it reach every connection of its account. v2 names each one: it now allows ${routes.size === 0 ? "no connection" : list(routes.keys())}, each as v1's defaults reached it. A connection added later is not allowed until you allow it.`,
     });
@@ -1188,18 +1195,18 @@ function finishApp(plan: AppPlan, connections: ReadonlyMap<string, MovedConnecti
   const parsed = AppConfigSchema.safeParse(config);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    report.push({ kind: "left_out", subject, what: `Not moved: its settings do not fit v2 (${issue?.path.join(".") ?? ""}: ${issue?.message ?? "invalid"}). Its app keys stop working.` });
+    report.push({ kind: "left_out", code: "app_unfit", subject, what: `Not moved: its settings do not fit v2 (${issue?.path.join(".") ?? ""}: ${issue?.message ?? "invalid"}). Its app keys stop working.` });
     return null;
   }
   // The names v2 stores must be the names written here, spelled as v1 held them (checked above): said if v2 changed any.
   const stored = JSON.stringify([parsed.data.routing.model_rewrites ?? {}, Object.entries(parsed.data.routing.providers).map(([slug, route]) => [slug, route.models ?? null])]);
   const written = JSON.stringify([names.rewrites, Object.entries(names.providers).map(([slug, route]) => [slug, (route as { models?: string[] }).models ?? null])]);
   if (stored !== written) {
-    report.push({ kind: "check", subject, what: "v2 spells a model name or rewrite of this app differently from v1. Check its model lists and rewrites in the console.", first: true });
+    report.push({ kind: "check", code: "spelling_check", subject, what: "v2 spells a model name or rewrite of this app differently from v1. Check its model lists and rewrites in the console.", first: true });
   }
   const conversations = ConversationsConfigSchema.safeParse(v1.conversations ?? {});
   if (!conversations.success) {
-    report.push({ kind: "changed", subject, what: "Its conversation storage settings could not be read, so v2 does not store its conversations. Turn storage on again in the console." });
+    report.push({ kind: "changed", code: "conversations_unreadable", subject, what: "Its conversation storage settings could not be read, so v2 does not store its conversations. Turn storage on again in the console." });
     return parsed.data;
   }
   return conversationsAreDefault(conversations.data) ? parsed.data : { ...parsed.data, conversations: conversations.data };
@@ -1240,7 +1247,7 @@ function settlePassthrough(plans: readonly AppPlan[], report: ReportLine[]): voi
         listed.push(asked);
       } catch (error) {
         for (const user of homeUsers) {
-          report.push({ kind: "left_out", subject: `app ${user.plan.app.id}`, what: `On ${user.slug}, the passthrough path ${asked.method} ${asked.path} was not moved: ${reason(error)}. Requests to it are refused with path_not_allowed.` });
+          report.push({ kind: "left_out", code: "passthrough_refused", subject: `app ${user.plan.app.id}`, what: `On ${user.slug}, the passthrough path ${asked.method} ${asked.path} was not moved: ${reason(error)}. Requests to it are refused with path_not_allowed.` });
         }
       }
     }
@@ -1253,8 +1260,8 @@ function settlePassthrough(plans: readonly AppPlan[], report: ReportLine[]): voi
       const fields = alone.paths?.[0]?.set_fields ?? [];
       if (fields.length === 0) continue;
       report.push({
-        kind: "changed",
-        subject: `connection ${connection.slug} of account ${connection.accountId}`,
+        kind: "changed", code: "safe_defaults",
+        subject: `connection ${connection.slug} (${connection.id}) of account ${connection.accountId}`,
         what: `The listed path ${asked.method} ${asked.path} mints a short-lived secret, so it gets the safe defaults a new listing gets: ${fields.map((field) => `${field.name} = ${JSON.stringify(field.value)}`).join(", ")}. An app that asked for a longer-lived secret now gets one that expires sooner.`,
       });
     }
@@ -1262,13 +1269,13 @@ function settlePassthrough(plans: readonly AppPlan[], report: ReportLine[]): voi
       if (key === homeKey) continue;
       for (const user of group) {
         report.push({
-          kind: "left_out",
+          kind: "left_out", code: "passthrough_set_other",
           subject: `app ${user.plan.app.id}`,
           what: `On ${user.slug}, its passthrough paths (${key.split("\n").join(", ")}) were not moved. v2 lists passthrough paths per connection, and ${connection.slug} now lists the set ${list([...appIds])} used (${homeKey.split("\n").join(", ")}). A connection of its own would need another slug, which its installed copies do not call. To restore them, add a connection for these paths in the console and point the app's requests at it.`,
         });
         if (user.route.operations.length === 0) {
           user.plan.routes.delete(user.slug);
-          report.push({ kind: "left_out", subject: `app ${user.plan.app.id}`, what: `On ${user.slug}, nothing else v1 allowed is left, so the app no longer reaches ${user.slug}.` });
+          report.push({ kind: "left_out", code: "route_empty", subject: `app ${user.plan.app.id}`, what: `On ${user.slug}, nothing else v1 allowed is left, so the app no longer reaches ${user.slug}.` });
         }
       }
     }
@@ -1288,7 +1295,7 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
   const kept = new Set<string>();
   for (const account of v1.accounts) {
     if (account.expires_at !== null && account.expires_at !== "") {
-      report.push({ kind: "left_out", subject: `account ${account.id}`, what: `Not moved: it was never claimed (a temporary CLI account, ending ${account.expires_at}). Its apps and connections are not moved either.` });
+      report.push({ kind: "left_out", code: "account_unclaimed", subject: `account ${account.id}`, what: `Not moved: it was never claimed (a temporary CLI account, ending ${account.expires_at}). Its apps and connections are not moved either.` });
       continue;
     }
     kept.add(account.id);
@@ -1307,7 +1314,7 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
     }
     rows.mgmt_user.push({ id: user.id, name: user.name, email: user.email, kind: user.kind, email_verified: user.email_verified, image: user.image, created_at: user.created_at, updated_at: user.updated_at });
   }
-  if (unnamed > 0) report.push({ kind: "left_out", subject: "people", what: `${count(unnamed, "person or service identity belongs", "people and service identities belong")} to no moved account, and ${unnamed === 1 ? "was" : "were"} not moved.` });
+  if (unnamed > 0) report.push({ kind: "left_out", code: "people_unnamed", subject: "people", what: `${count(unnamed, "person or service identity belongs", "people and service identities belong")} to no moved account, and ${unnamed === 1 ? "was" : "were"} not moved.` });
   const users = new Set(rows.mgmt_user.map((user) => user.id as string));
   const known = (id: string | null) => (id !== null && users.has(id) ? id : null);
 
@@ -1337,7 +1344,7 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
       responded_by_user_id: null,
     });
   }
-  if (closed > 0) report.push({ kind: "left_out", subject: "invitations", what: `${count(closed, "invitation was", "invitations were")} answered or had ended, and ${closed === 1 ? "was" : "were"} not moved.` });
+  if (closed > 0) report.push({ kind: "left_out", code: "invitations_closed", subject: "invitations", what: `${count(closed, "invitation was", "invitations were")} answered or had ended, and ${closed === 1 ? "was" : "were"} not moved.` });
 
   let googleTokens = 0;
   for (const login of v1.logins) {
@@ -1360,7 +1367,7 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
       updated_at: login.updated_at,
     });
   }
-  if (googleTokens > 0) report.push({ kind: "changed", subject: "sign-ins", what: `${count(googleTokens, "Google sign-in was", "Google sign-ins were")} moved without Google's own tokens, which v2 does not use. Everyone signs in once more in any case: sessions do not move.` });
+  if (googleTokens > 0) report.push({ kind: "changed", code: "google_tokens", subject: "sign-ins", what: `${count(googleTokens, "Google sign-in was", "Google sign-ins were")} moved without Google's own tokens, which v2 does not use. Everyone signs in once more in any case: sessions do not move.` });
 
   // Management keys made in the console move. CLI sign-ins, the CLI's own keys and MCP connections sign in to v2 once more.
   const signIns = new Map<string, number>();
@@ -1391,7 +1398,7 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
     });
   }
   for (const [what, n] of signIns) {
-    report.push({ kind: "left_out", subject: "CLI and MCP sign-ins", what: `${n} ${what}${n === 1 ? " was" : "s were"} not moved: each signs in to v2 once more (agw 2.0 cannot use a v1 sign-in anyway).` });
+    report.push({ kind: "left_out", code: "sign_ins", subject: "CLI and MCP sign-ins", what: `${n} ${what}${n === 1 ? " was" : "s were"} not moved: each signs in to v2 once more (agw 2.0 cannot use a v1 sign-in anyway).` });
   }
 
   // Accounts v1 refused while email verification was on: none of their owners had a verified address, and no activation.
@@ -1404,7 +1411,7 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
   );
   if (unverified.length > 0) {
     report.push({
-      kind: "check",
+      kind: "check", code: "accounts_unverified",
       subject: "accounts",
       first: true,
       what: `${count(unverified.length, "account", "accounts")} v1 refused while email verification was on, because no owner had a verified address: ${list(unverified.sort())}. v2 has no activation step and does not mark imported accounts, so ${unverified.length === 1 ? "it serves" : "they serve"} in v2.`,
@@ -1459,10 +1466,6 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
     const config = finishApp(plan, connections.get(app.organization_id) ?? new Map(), report);
     if (config === null) continue;
     apps.set(app.id, { accountId: app.organization_id, config });
-    const blocked = v1.blockedUsers[app.id] ?? 0;
-    if (blocked > 0) {
-      report.push({ kind: "check", subject: `app ${app.id}`, first: true, what: `v1 blocked ${count(blocked, "user", "users")}: ${blocked === 1 ? "it is" : "they are"} not blocked in v2 until the history half of the migration runs, which brings v1's user records over.` });
-    }
     const createdAt = v1TimeMs(app.created_at) ?? now;
     rows.app.push({
       id: app.id,
@@ -1488,9 +1491,10 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
           const widened = allowing.filter((id) => !listedBy.has(id));
           if (widened.length === 0) continue;
           report.push({
-            kind: "check",
-            subject: `connection ${connection.slug} of account ${connection.accountId}`,
+            kind: "check", code: "passthrough_widened",
+            subject: `connection ${connection.slug} (${connection.id}) of account ${connection.accountId}`,
             what: `The path ${asked.method} ${asked.path}, listed in v1 by ${list(listedBy)}, can now be reached by ${list(widened)} too: v2 lists paths per connection, with one passthrough switch per app. To keep them apart, give those apps a connection of their own.`,
+            apps: widened,
             first: true,
           });
         }
@@ -1522,7 +1526,7 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
     const createdAt = v1TimeMs(key.created_at) ?? now;
     rows.app_attest_key.push({ app_id: key.app_id, key_id: key.key_id, public_key: key.public_key, environment: key.environment, user_id: key.user_id, created_at: createdAt, last_seen_at: v1TimeMs(key.last_seen_at) ?? createdAt });
   }
-  if (unknownEnvironment > 0) report.push({ kind: "left_out", subject: "App Attest keys", what: `${count(unknownEnvironment, "key names", "keys name")} an environment v2 does not know. Those installs attest again.` });
+  if (unknownEnvironment > 0) report.push({ kind: "left_out", code: "attest_environment", subject: "App Attest keys", what: `${count(unknownEnvironment, "key names", "keys name")} an environment v2 does not know. Those installs attest again.` });
 
   // Every app id v1 gave out that v2 does not hold, so v2 never gives it out again.
   const retired = new Set<string>([...v1.historyAppIds, ...v1.apps.map((app) => app.id)]);
