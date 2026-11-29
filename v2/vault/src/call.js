@@ -56,8 +56,29 @@ export const DEADLINE_HEADER = "x-agw-vault-deadline";
 /** How long before the caller's deadline the vault stops waiting on cf-kms. */
 const DEADLINE_MARGIN_MS = 500;
 
-/** Cloudflare AI Gateway's own origin. Only Cloudflare's: the vault takes no test stand-in. */
+/** Cloudflare AI Gateway's own origin. */
 const CLOUDFLARE_AI_GATEWAY_ORIGIN = "https://gateway.ai.cloudflare.com/";
+/**
+ * The vault setting that names a test deployment's stand-in for Cloudflare AI
+ * Gateway (the smoke mock), the same one its gateway is built with
+ * (`__TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN__`). This Worker has no build, so it is
+ * a variable in the test deployment's own gitignored config. The deploy
+ * refuses it in any other config (`scripts/deploy-lib.ts`).
+ */
+export const TEST_CLOUDFLARE_ORIGIN_SETTING = "TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN";
+
+/**
+ * Where Cloudflare AI Gateway is for this vault: Cloudflare's own origin, or
+ * only the test stand-in when the setting names one. With the stand-in set,
+ * Cloudflare itself is refused, so a test deployment never reaches it.
+ * @param {VaultEnv} env
+ * @returns {string}
+ */
+export function cloudflareOrigin(env) {
+  const moved = env[TEST_CLOUDFLARE_ORIGIN_SETTING];
+  if (typeof moved !== "string" || moved === "") return CLOUDFLARE_AI_GATEWAY_ORIGIN;
+  return moved.endsWith("/") ? moved : `${moved}/`;
+}
 const CLOUDFLARE_TOKEN_HEADER = "cf-aig-authorization";
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9a-z]{1,100}$/u;
 /** Headers the vault keeps for itself (`x-agw-vault`, `x-agw-vault-error`): never taken from a provider's answer. */
@@ -140,17 +161,20 @@ export function keyPlacement(identity, header, format) {
  * and gateway it is sealed for. With both, both must allow it.
  * @param {string} url
  * @param {SealedCredentials} credentials
+ * @param {string} [gatewayOrigin] where Cloudflare AI Gateway is (`cloudflareOrigin`)
  * @returns {string | null}
  */
-export function allowedUrl(url, credentials) {
+export function allowedUrl(url, credentials, gatewayOrigin = CLOUDFLARE_AI_GATEWAY_ORIGIN) {
   /** @type {string | null} */
   let target = null;
   const key = credentials.providerKey;
   const token = credentials.cloudflareToken;
   if (key === undefined && token === undefined) return null;
+  // A stand-in also serves direct connections (it is the smoke mock): only its gateway paths count as Cloudflare's.
+  const sealedForGateway = gatewayOrigin === CLOUDFLARE_AI_GATEWAY_ORIGIN ? gatewayOrigin : `${gatewayOrigin}v1/`;
   if (key !== undefined) {
     const [, , providerType = "", baseUrl = ""] = key.identity;
-    if (baseUrl.startsWith(CLOUDFLARE_AI_GATEWAY_ORIGIN)) {
+    if (baseUrl.startsWith(sealedForGateway)) {
       // Sealed for a Cloudflare AI Gateway: only under this provider's own path there.
       const slug = Object.hasOwn(CLOUDFLARE_SLUGS, providerType) ? CLOUDFLARE_SLUGS[/** @type {keyof typeof CLOUDFLARE_SLUGS} */ (providerType)] : undefined;
       target = slug === undefined ? null : under(url, `${baseUrl}${slug}/`);
@@ -168,7 +192,7 @@ export function allowedUrl(url, credentials) {
   if (token !== undefined) {
     const [, , gatewayAccountId = "", gatewayId = ""] = token.identity;
     if (gatewayAccountId === "" || gatewayId === "") return null;
-    const base = `${CLOUDFLARE_AI_GATEWAY_ORIGIN}v1/${encodeURIComponent(gatewayAccountId)}/${encodeURIComponent(gatewayId)}/`;
+    const base = `${gatewayOrigin}v1/${encodeURIComponent(gatewayAccountId)}/${encodeURIComponent(gatewayId)}/`;
     const gatewayTarget = under(url, base);
     if (gatewayTarget === null || (target !== null && gatewayTarget !== target)) return null;
     target = gatewayTarget;
@@ -249,7 +273,7 @@ function refuse(code) {
 export async function callProvider(env, call) {
   const credentials = readCredentials(call.credentials);
   if (credentials === null) return refuse("bad_request");
-  const target = allowedUrl(call.url, credentials);
+  const target = allowedUrl(call.url, credentials, cloudflareOrigin(env));
   if (target === null) return refuse("destination_refused");
   const headers = new Headers(call.headers);
   headers.delete(CALL_HEADER);

@@ -43,7 +43,30 @@ export interface WorkerConfig {
   base_dir?: unknown;
   no_bundle?: unknown;
   durable_objects?: { code_update_strategy?: { mode?: unknown; max_delay?: unknown } };
+  define?: Record<string, unknown>;
 }
+
+/**
+ * A test deployment's stand-in for Cloudflare AI Gateway (the smoke mock): the
+ * gateway's build-time name for it (`src/providers/destinations.ts`), and the
+ * vault's setting, a variable because the vault has no build (`vault/src/call.js`).
+ */
+const GATEWAY_CLOUDFLARE_STAND_IN = "__TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN__";
+export const VAULT_CLOUDFLARE_STAND_IN = "TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN";
+
+/** The address the gateway config builds in as Cloudflare's stand-in, or undefined. */
+function gatewayStandIn(main: WorkerConfig): string | undefined {
+  const value = main.define?.[GATEWAY_CLOUDFLARE_STAND_IN];
+  if (typeof value !== "string") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === "string" && parsed !== "" ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const withSlash = (origin: string): string => (origin.endsWith("/") ? origin : `${origin}/`);
 
 function serviceFor(config: WorkerConfig, binding: string): string | undefined {
   const found = config.services?.find((service) => service.binding === binding)?.service;
@@ -112,6 +135,17 @@ export function deployProblems(main: WorkerConfig, vault: WorkerConfig, relay: W
   if (!configuredUrl && relayUrlFromConfig(relay) === undefined && !hasWorkersDev(relay)) {
     problems.push("The relay has no custom domain and no workers.dev address; set RELAY_URL in the gateway config.");
   }
+  // Only beside the gateway's own stand-in, at the same address: so only in a config that builds a test gateway.
+  const vaultStandIn = vars[VAULT_CLOUDFLARE_STAND_IN];
+  if (vaultStandIn !== undefined) {
+    const built = gatewayStandIn(main);
+    if (typeof vaultStandIn !== "string" || built === undefined || withSlash(vaultStandIn) !== withSlash(built)) {
+      problems.push(
+        `The vault sets ${VAULT_CLOUDFLARE_STAND_IN}, a test deployment's stand-in for Cloudflare AI Gateway; ` +
+          `set it only together with the gateway's ${GATEWAY_CLOUDFLARE_STAND_IN} define, to the same address.`,
+      );
+    }
+  }
   for (const [label, config] of [["gateway", main], ["relay", relay]] as const) {
     const leaked = Object.keys(config.vars ?? {}).filter((name) => name.startsWith("SECRET_VAULT_"));
     if (leaked.length > 0) problems.push(`Only the vault holds the vault's settings; remove ${leaked.join(", ")} from the ${label} config.`);
@@ -157,6 +191,10 @@ export function prebuiltProblems(configs: Record<string, WorkerConfig>, gateway?
         problems.push(`The gateway config changes "${key}", but a prebuilt gateway is built from wrangler.jsonc alone; set it there or deploy without --prebuilt.`);
       }
     }
+  }
+  // A release never sends Cloudflare-routed calls to a test stand-in.
+  if (configs.vault?.vars?.[VAULT_CLOUDFLARE_STAND_IN] !== undefined) {
+    problems.push(`The vault config sets ${VAULT_CLOUDFLARE_STAND_IN}, a test deployment's setting; a prebuilt deploy never takes it.`);
   }
   for (const [label, config] of Object.entries(configs)) {
     if (config.build !== undefined) problems.push(`The ${label} config has a build command; a prebuilt deploy runs no build.`);

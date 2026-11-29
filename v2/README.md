@@ -117,6 +117,11 @@ Inside `v2/`:
   Wrangler config: where connections set to go through Cloudflare AI Gateway send their requests,
   instead of `https://gateway.ai.cloudflare.com/`, so no request reaches Cloudflare. It is compiled
   in at build time; no Worker variable can set it. Never add it to any other config.
+- `"TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN": "<mock URL>"` in the `vars` of the test deployment's own vault
+  config (`vault/wrangler.<profile>.jsonc`): the same stand-in for the vault, which sends those calls.
+  The vault has no build, so it is a variable. With it, the vault sends Cloudflare-routed calls only
+  there, never to Cloudflare. The deploy refuses it unless the gateway config sets the define above to
+  the same address, and a prebuilt deploy always refuses it.
 
 ## Sign-in settings
 

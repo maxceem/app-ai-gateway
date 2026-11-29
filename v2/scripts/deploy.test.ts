@@ -19,6 +19,7 @@ import {
   sourceProblems,
   relayUrlFromConfig,
   relayUrlFromDeployOutput,
+  VAULT_CLOUDFLARE_STAND_IN,
   type WorkerConfig,
 } from "./deploy-lib.ts";
 
@@ -366,6 +367,23 @@ test("a prebuilt deploy refuses a gateway profile that builds it differently fro
   assert.equal(run.status, 2);
   assert.match(run.stderr, /changes "define"/u);
   assert.ok(!existsSync(join(dir, "calls.jsonl")));
+});
+
+test("the vault takes a stand-in for Cloudflare AI Gateway only with the gateway's own, at the same address, and never in a prebuilt deploy", () => {
+  const { main, vault, relay } = tracked();
+  const mock = "https://mock.example.workers.dev/";
+  const gateway = { ...main, define: { __TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN__: JSON.stringify(mock) } };
+  const standIn = (origin: unknown) => ({ ...vault, vars: { ...vault.vars, [VAULT_CLOUDFLARE_STAND_IN]: origin } });
+  assert.deepEqual(deployProblems(gateway, standIn(mock), relay), []);
+  assert.deepEqual(deployProblems(gateway, standIn("https://mock.example.workers.dev"), relay), []);
+  // Without the gateway's, or at another address: refused.
+  assert.match(deployProblems(main, standIn(mock), relay).join("\n"), /TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN/u);
+  assert.match(deployProblems(gateway, standIn("https://elsewhere.example/"), relay).join("\n"), /same address/u);
+  // The gateway's alone stays as it was: its Cloudflare-routed calls are then refused by the vault.
+  assert.deepEqual(deployProblems(gateway, vault, relay), []);
+  // A release's prebuilt deploy never takes it, even beside a gateway built with it.
+  assert.match(prebuiltProblems({ gateway: main, vault: standIn(mock), relay }).join("\n"), /never takes it/u);
+  assert.deepEqual(prebuiltProblems({ gateway: main, vault, relay }), []);
 });
 
 test("the relay and the vault read tickets with the same file: the two Workers are uploaded apart and share none (step 9a)", () => {
