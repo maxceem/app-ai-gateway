@@ -103,7 +103,22 @@ function LinkedAccount({ accountId }: { accountId: string }) {
   const fresh = useQuery({ queryKey: ["linked-account", accountId], queryFn: () => call("getAdminSession"), staleTime: 0, gcTime: 0, retry: false });
   const select = useSelectAccount();
   if (fresh.isPending) return <Skeleton className="h-40 w-full" />;
-  const member = fresh.data?.session.accounts.find((entry) => entry.id === accountId);
+  // A failed read says nothing about membership: offer to read again, never "not a member".
+  if (fresh.isError) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle />
+        <AlertTitle>Could not check this link's account</AlertTitle>
+        <AlertDescription className="space-y-2">
+          <p>The console could not read your accounts. Try again.</p>
+          <Button size="sm" variant="outline" disabled={fresh.isFetching} onClick={() => void fresh.refetch()}>
+            Try again
+          </Button>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  const member = fresh.data.session.accounts.find((entry) => entry.id === accountId);
   if (member === undefined) {
     return (
       <Alert variant="destructive">
