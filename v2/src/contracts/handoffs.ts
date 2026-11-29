@@ -10,14 +10,13 @@
  *   without `handle` reserves it and creates nothing, one with the `handle`
  *   creates it, once. A key it creates is never in the answer: a person
  *   signed in to the console reveals it once, on the page `reveal_url` names.
- *   With split keys on, the server makes no key: the person makes it on that
- *   page, in their browser, with their passkey (plan step 8j).
  * - **Operations.** Where any of these stands, for any credential of the
  *   account, and the one place a created key is handed to a person.
  */
 import { z } from "zod";
 import {
   APP_STATUSES,
+  MakeKeyAtSchema,
   AppNameSchema,
   AppSchema,
   CreatedAppKeySchema,
@@ -71,6 +70,10 @@ export const ReservedAppRequestSchema = z
     name: AppNameSchema,
     config: z.unknown(),
     status: z.enum(APP_STATUSES).optional(),
+    without_first_key: z.literal(true).optional().meta({
+      description:
+        "For an app-key app of an account with split keys on: makes the app with no key, and the answer's `make_key_at` names its Keys page in the console, where a person makes the key with their passkey. Without it, such a create is refused with `split_keys_unsupported`. Ignored while the account moves to split keys and with them off, where the first key is made as always. Send it with both calls.",
+    }),
     /** Leave it out to reserve; send the answer's `handle` to create, once. */
     handle: ReservationHandleSchema.optional(),
   })
@@ -101,19 +104,6 @@ export const ReservationSchema = z
 /** A created key, without its value. */
 export const AppKeyMetadataSchema = CreatedAppKeySchema.omit({ key: true }).meta({ id: "AppKeyMetadata" });
 
-/**
- * With split keys on, the key a reserved create leaves for a person to make:
- * the server never makes one (plan step 8j). The person makes it on the page
- * `reveal_url` names, in their browser, with their passkey.
- */
-export const KeyToMakeSchema = z
-  .object({ name: z.string() })
-  .meta({
-    id: "KeyToMake",
-    description:
-      "Set when the account has split keys on: no key was made. The person makes it on the page `reveal_url` names, in their browser with their passkey, within 15 minutes, and copies it from there. Its name is this one.",
-  });
-
 export const ReservedAppResponseSchema = z
   .discriminatedUnion("state", [
     ReservationSchema,
@@ -124,12 +114,11 @@ export const ReservedAppResponseSchema = z
       /** True when this answer repeats the call that created it: nothing new was created. */
       replayed: z.boolean(),
       app: AppSchema,
-      /** The first key of an app-key app, without its value. Null for an App Attest app, and with split keys on. */
+      /** The first key of an app-key app, without its value. Null for an App Attest app. */
       api_key: AppKeyMetadataSchema.nullable(),
-      /** With split keys on: the first key, which a person makes on the page `reveal_url` names. */
-      key_to_make: KeyToMakeSchema.optional(),
       /** Where a person signed in as an owner or admin sees the key once, while it can still be revealed. */
       reveal_url: z.string().optional(),
+      make_key_at: MakeKeyAtSchema.optional(),
     }),
   ])
   .meta({ id: "ReservedAppResponse" });
@@ -142,9 +131,7 @@ export const ReservedAppKeyResponseSchema = z
       id: z.string(),
       replayed: z.boolean(),
       app_id: z.string(),
-      /** The key, without its value. Null with split keys on, where `key_to_make` is set instead. */
-      api_key: AppKeyMetadataSchema.nullable(),
-      key_to_make: KeyToMakeSchema.optional(),
+      api_key: AppKeyMetadataSchema,
       reveal_url: z.string().optional(),
     }),
   ])
@@ -156,7 +143,6 @@ export const OperationResultSchema = z
     app: AppSchema.optional(),
     app_id: z.string().optional(),
     api_key: AppKeyMetadataSchema.nullable().optional(),
-    key_to_make: KeyToMakeSchema.optional(),
     provider: ProviderSchema.optional(),
   })
   .meta({ id: "OperationResult" });
@@ -185,9 +171,7 @@ export const RevealedOperationResponseSchema = z
       app: AppSchema.optional(),
       app_id: z.string().optional(),
       /** The key, with its value, shown this once. */
-      api_key: CreatedAppKeySchema.optional(),
-      /** With split keys on, in place of `api_key`: the key the console makes now, in the browser. */
-      key_to_make: KeyToMakeSchema.optional(),
+      api_key: CreatedAppKeySchema,
     }),
   })
   .meta({ id: "RevealedOperationResponse" });

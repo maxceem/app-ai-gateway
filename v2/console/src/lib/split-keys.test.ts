@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { KeyShareCreateRequestSchema, PasskeyAddRequestSchema, SealedAppKeyCreateRequestSchema, SplitKeysRotateRequestSchema } from "@contracts/split-keys";
 import { keyForRequest, openPasskeySlot as vaultOpenPasskeySlot, rotateKeySlots, sealKeySlot } from "@vault/keys.js";
 import { newAccountRoot } from "@vault/move.js";
-import { additionalData, seal, secretContext } from "@vault/seal.js";
+import { additionalData, seal, sealAs, secretContext } from "@vault/seal.js";
 import { credentialMatches, newRoot, sealRootToCredential, toBase64Url } from "@vault/split.js";
 import { publicKeyOf } from "@vault/hpke.js";
 import { fakePasskeys } from "@/test/passkeys";
@@ -75,7 +75,7 @@ describe("credentials made in the browser, used in the vault", () => {
   }
 
   it("makes an app key whose keyslot opens a provider key in the vault, and sends only what the server checks", async () => {
-    const { root, rootPublicKey } = await unlockedRoot();
+    const { root, rootPublicKey, signingPublicKey } = await unlockedRoot();
     const { key, body } = await newAppKey(root, ACCOUNT, rootPublicKey, APP, "CI");
     expect(SealedAppKeyCreateRequestSchema.parse(body)).toEqual(body);
     expect(key).toMatch(/^agw_[0-9A-Za-z]{48}$/u);
@@ -85,20 +85,21 @@ describe("credentials made in the browser, used in the vault", () => {
     expect(await credentialMatches(key, body.public_key)).toBe(true);
 
     const slotIdentity = [ACCOUNT, body.id, "api_key"];
-    const slot = await sealKeySlot(VAULT_ENV, slotIdentity, body.sealed_root);
+    const slot = await sealKeySlot(VAULT_ENV, slotIdentity, body.sealed_root, { publicKey: body.public_key, tag: body.tag, signingPublicKey, appId: APP });
     const blob = await sealedProviderKey(rootPublicKey);
     await expect(keyForRequest(VAULT_ENV, "providerKey", providerIdentity, blob, { credential: { secret: key, slot, slotIdentity } })).resolves.toBe(PROVIDER_KEY);
     // Bound to its own id and kind: under another it opens nothing.
     const asShare = [ACCOUNT, body.id, "ios_share"];
     await expect(
       keyForRequest(VAULT_ENV, "providerKey", providerIdentity, blob, {
-        credential: { secret: key, slot: await sealKeySlot(VAULT_ENV, asShare, body.sealed_root), slotIdentity: asShare },
+        // Sealed with the KEK alone: the vault's tag check would already refuse it.
+        credential: { secret: key, slot: await sealAs(VAULT_ENV, "keySlot", asShare, body.sealed_root), slotIdentity: asShare },
       }),
     ).rejects.toThrow();
   });
 
   it("makes an iOS share whose keyslot opens a provider key in the vault", async () => {
-    const { root, rootPublicKey } = await unlockedRoot();
+    const { root, rootPublicKey, signingPublicKey } = await unlockedRoot();
     const { share, body } = await newShare(root, ACCOUNT, rootPublicKey, APP, "Release 1.0");
     expect(KeyShareCreateRequestSchema.parse(body)).toEqual(body);
     expect(share).toMatch(new RegExp(`^${body.id}\\.[A-Za-z0-9_-]{43}$`, "u"));
@@ -106,7 +107,7 @@ describe("credentials made in the browser, used in the vault", () => {
     expect(await credentialMatches(share, body.public_key)).toBe(true);
 
     const slotIdentity = [ACCOUNT, body.id, "ios_share"];
-    const slot = await sealKeySlot(VAULT_ENV, slotIdentity, body.sealed_root);
+    const slot = await sealKeySlot(VAULT_ENV, slotIdentity, body.sealed_root, { publicKey: body.public_key, tag: body.tag, signingPublicKey, appId: APP });
     await expect(
       keyForRequest(VAULT_ENV, "providerKey", providerIdentity, await sealedProviderKey(rootPublicKey), { credential: { secret: share, slot, slotIdentity } }),
     ).resolves.toBe(PROVIDER_KEY);

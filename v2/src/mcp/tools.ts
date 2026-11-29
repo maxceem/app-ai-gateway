@@ -350,7 +350,10 @@ function reservationNext(tool: string): Partial<Record<ErrorCode, string>> {
 }
 
 const REVEAL_NOTE = "Give reveal_url to the person: signed in to the console as an owner or admin, they see the key there once. Never ask them to paste it into this conversation.";
-const MAKE_NOTE = "Give reveal_url to the person. Never ask them to paste the key into this conversation.";
+
+/** With split keys on, the gateway makes no key (plan step 8j): the person makes it on the app's Keys page. */
+const MAKE_KEY_NOTE =
+  "The account has split keys on, so the gateway made no key. Send the person to the app's Keys page (make_key_at): signed in to the console, they make the key there with their passkey and see it once. Never ask them to paste it into this conversation.";
 
 /** The summary of a reserved create: what was reserved, or what was created. */
 function reservedSummary(tool: string, reserving: (input: Record<string, unknown>) => string, created: (result: Record<string, unknown>) => string) {
@@ -361,12 +364,11 @@ function reservedSummary(tool: string, reserving: (input: Record<string, unknown
       return `Reserved ${reserving(input)} as operation ${String(result.id)}; nothing is created yet. Call ${tool} again with the same arguments and handle "${String(result.handle)}" before ${String(result.expiresAt)} to create it.${notice}`;
     }
     const repeated = result.replayed === true ? " This repeats the answer of the call that created it; nothing new was created." : "";
-    const reveal = typeof result.reveal_url !== "string"
-      ? ""
-      : result.key_to_make !== undefined && result.key_to_make !== null
-        ? ` The account has split keys on, so no key was made: a person signed in as an owner or admin makes it at ${result.reveal_url} with their passkey, within 15 minutes, and sees it once there. ${MAKE_NOTE}`
-        : ` Its key is not shown here: a person signed in as an owner or admin reveals it once at ${result.reveal_url}. ${REVEAL_NOTE}`;
-    return `${created(result)}${repeated}${reveal}`;
+    const reveal = typeof result.reveal_url === "string"
+      ? ` Its key is not shown here: a person signed in as an owner or admin reveals it once at ${result.reveal_url}. ${REVEAL_NOTE}`
+      : "";
+    const make = typeof result.make_key_at === "string" ? ` It has no key yet: ${result.make_key_at}. ${MAKE_KEY_NOTE}` : "";
+    return `${created(result)}${repeated}${reveal}${make}`;
   };
 }
 
@@ -853,7 +855,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "add_app",
     title: "Create an app",
     description:
-      "Creates an app from a document {name, config, status?}, the same one validate_app judges: call validate_app first. Two calls: without handle it checks the document and reserves the creation, creating nothing; with the same document and the answer's handle it creates the app, once. Repeating that call answers the same app again rather than creating another. The gateway assigns the app's id. An app-key app's first key is never in the answer: reveal_url names the page where a person signed in as an owner or admin sees it once. With split keys on, no key is made: key_to_make is set, and the person makes the key on that page with their passkey.",
+      "Creates an app from a document {name, config, status?}, the same one validate_app judges: call validate_app first. Two calls: without handle it checks the document and reserves the creation, creating nothing; with the same document and the answer's handle it creates the app, once. Repeating that call answers the same app again rather than creating another. The gateway assigns the app's id. An app-key app's first key is never in the answer: reveal_url names the page where a person signed in as an owner or admin sees it once. With split keys on, no key is made: make_key_at names the app's Keys page, where the person makes it with their passkey.",
     operations: ["createReservedApp"],
     input: z.object({
       config: APP_DOCUMENT.meta({
@@ -866,8 +868,9 @@ export const MCP_TOOLS: readonly McpTool[] = [
     cli: { command: "app add", requires: ["reservation"] },
     next: reservationNext("add_app"),
     // The document is the app document `validateApp` takes, read strictly, so a
-    // `handle` inside it can never pass for the tool's own. Not `createApp`'s
-    // body: its console-only `without_first_key` is refused by the handoff.
+    // `handle` inside it can never pass for the tool's own. The tool adds
+    // `without_first_key` itself: with split keys on, the app is then made with
+    // no key and the person makes it on its Keys page; otherwise it is ignored.
     check: (input) => {
       const parsed = APP_DOCUMENT.safeParse(input.config);
       if (!parsed.success) {
@@ -878,7 +881,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     },
     request: (input) => ({
       operation: "createReservedApp",
-      body: { ...(input.config as object), ...(input.handle === undefined ? {} : { handle: input.handle }) },
+      body: { ...(input.config as object), without_first_key: true, ...(input.handle === undefined ? {} : { handle: input.handle }) },
     }),
     summary: reservedSummary(
       "add_app",
@@ -985,7 +988,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "add_app_key",
     title: "Create an app key",
     description:
-      "Creates another key for an app-key app. Two calls: without handle it reserves the key, creating nothing; with the same arguments and the answer's handle it creates it, once. Repeating that call answers the same key again rather than creating another. The key's value is never in the answer: reveal_url names the page where a person signed in as an owner or admin sees it once. With split keys on, no key is made: key_to_make is set, and the person makes the key on that page with their passkey.",
+      "Creates another key for an app-key app. Two calls: without handle it reserves the key, creating nothing; with the same arguments and the answer's handle it creates it, once. Repeating that call answers the same key again rather than creating another. The key's value is never in the answer: reveal_url names the page where a person signed in as an owner or admin sees it once. With split keys on, it is refused with split_keys_unsupported, whose make_key_at names the app's Keys page, where the person makes the key with their passkey.",
     operations: ["createReservedAppKey"],
     input: z.object({
       app: PATH_ARGUMENTS.app!,
@@ -995,15 +998,14 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: writes({ destructive: false, idempotent: true }),
     keyMetadataAt: [["api_key"]],
     cli: { command: "app key add", args: ["app"], requires: ["reservation"] },
-    next: reservationNext("add_app_key"),
+    next: { ...reservationNext("add_app_key"), split_keys_unsupported: MAKE_KEY_NOTE },
     request: ({ app, ...rest }) => ({ operation: "createReservedAppKey", params: { app: asText(app) }, body: withHandle(rest) }),
     summary: reservedSummary(
       "add_app_key",
       (input) => `a key named "${String(input.name)}" for ${String(input.app)}`,
       (result) => {
-        const key = result.api_key as { id?: string; name?: string } | null | undefined;
-        if (key === null || key === undefined) return `Asked for a key for ${String(result.app_id)}.`;
-        return `Created key "${key.name}" (${key.id}) for ${String(result.app_id)}.`;
+        const key = result.api_key as { id?: string; name?: string } | undefined;
+        return `Created key "${key?.name}" (${key?.id}) for ${String(result.app_id)}.`;
       },
     ),
   },

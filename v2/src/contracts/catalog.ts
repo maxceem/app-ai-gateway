@@ -980,7 +980,7 @@ export const CATALOG = {
     tags: ["Admin applications"],
     summary: "Create an app once, in two calls",
     description:
-      "For an agent, which may retry but must create once, and must never see a key. Without `handle`, the document is checked as `createApp` checks it and the creation is reserved: nothing is created. With the same document and the answer's `handle`, the app is created, once; repeating that call answers the same app again, with `replayed: true`. An app-key app's first key is never in the answer: `reveal_url` names the console page where a person signed in as an owner or admin sees it once, within 15 minutes. On an account with split keys on, the server makes no key: the app is created with none, the answer's `key_to_make` names the first key, and the person makes it on the page `reveal_url` names, in their browser with their passkey, within 15 minutes.",
+      "For an agent, which may retry but must create once, and must never see a key. Without `handle`, the document is checked as `createApp` checks it and the creation is reserved: nothing is created. With the same document and the answer's `handle`, the app is created, once; repeating that call answers the same app again, with `replayed: true`. An app-key app's first key is never in the answer: `reveal_url` names the console page where a person signed in as an owner or admin sees it once, within 15 minutes. On an account with split keys on, the server makes no key: an app-key app is refused with `split_keys_unsupported` unless the document has `without_first_key: true`. With it, the app is created with no key (`api_key` null), and `make_key_at` names the app's Keys page in the console, where a person makes the key with their passkey. While the account moves to split keys, and with them off, `without_first_key` is ignored and the first key is made as always.",
     security: "management",
     request: ReservedAppRequestSchema,
     response: ReservedAppResponseSchema,
@@ -995,7 +995,7 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Create an app key once, in two calls",
     description:
-      "As `createReservedApp`, for another key of an app-key app. The key's value is never in the answer: `reveal_url` names the page where a person sees it once. On an account with split keys on, nothing is created: `api_key` is null, `key_to_make` names the key, and the person makes it on that page, in their browser with their passkey, within 15 minutes.",
+      "As `createReservedApp`, for another key of an app-key app. The key's value is never in the answer: `reveal_url` names the page where a person sees it once. On an account with split keys on, it is refused with `split_keys_unsupported`, whose `make_key_at` names the app's Keys page in the console, where a person makes the key with their passkey.",
     security: "management",
     request: ReservedAppKeyRequestSchema,
     response: ReservedAppKeyResponseSchema,
@@ -1024,7 +1024,7 @@ export const CATALOG = {
     tags: ["Admin operations"],
     summary: "Reveal the key an operation created, once",
     description:
-      "Console sign-in only, from the console's own page, by an owner or admin of the operation's account. Answers the key a reserved create made, once, within 15 minutes of its creation: a second reveal is `409 already_revealed`, and one after the window, or for a key revoked since, is `410 operation_expired`. With split keys on, a reserved create made no key: this answers `key_to_make` instead, once, and the page then makes the key in the browser (`addSealedAppKey`).",
+      "Console sign-in only, from the console's own page, by an owner or admin of the operation's account. Answers the key a reserved create made, once, within 15 minutes of its creation: a second reveal is `409 already_revealed`, and one after the window, or for a key revoked since, is `410 operation_expired`.",
     security: "session",
     response: RevealedOperationResponseSchema,
     responseDescription: "The key, shown this once.",

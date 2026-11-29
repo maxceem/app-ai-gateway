@@ -437,7 +437,7 @@ export async function planRotation(root: Uint8Array, accountId: string, rootPubl
  */
 export async function withUnlockedRoot<T, Read = undefined>(
   split: SplitKeys,
-  make: (root: Uint8Array, rootPublicKey: string, fresh: { state: SplitKeys; read: Read }) => Promise<T>,
+  make: (root: Uint8Array, rootPublicKey: string, read: Read) => Promise<T>,
   options: {
     /** Only once Finish has run, as rotating needs. */
     onlyOn?: boolean;
@@ -472,7 +472,7 @@ export async function withUnlockedRoot<T, Read = undefined>(
     root = await openWithPasskeyKey(privateKey, unlocked.sealed_root, split.account_id, passkey.id);
     privateKey.fill(0);
     await checkRoot(root, current.root_public_key);
-    return await make(root, current.root_public_key!, { state: current, read });
+    return await make(root, current.root_public_key!, read);
   } finally {
     privateKey.fill(0);
     root?.fill(0);

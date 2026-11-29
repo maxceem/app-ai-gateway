@@ -12,6 +12,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { z } from "zod";
 import worker from "../src/index.ts";
 import { attestAuthentication, clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedHuman, seedManagementKey } from "./helpers.ts";
+import { enableSplitKeys } from "./split-keys.ts";
 
 beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
 
@@ -590,6 +591,28 @@ describe("the tools", () => {
     expect(refused.body.error.message).toContain("config");
     const apps = await env.DB.prepare("SELECT COUNT(*) AS n FROM app WHERE name = 'Flagged'").first<{ n: number }>();
     expect(apps!.n).toBe(0);
+  });
+
+  it("with split keys on, makes an app with no key and sends the person to its Keys page, and says a key can't be made here (phase 5b)", async () => {
+    const human = await person();
+    await enableSplitKeys(human.accountId);
+    const key = await seedManagementKey({ accountId: human.accountId, userId: human.userId });
+    const tool = (name: string, body: unknown) => send({ key }, "POST", `/v2/cli/tools/${name}`, body);
+    const reserved = await tool("add_app", { config: { name: "Split tool app", config: apiKeyConfig } });
+    const created = await tool("add_app", { config: { name: "Split tool app", config: apiKeyConfig }, handle: reserved.body.result.handle });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const appId = created.body.result.app.id as string;
+    const keysPage = `${CONSOLE}/v2/apps/${appId}/keys`;
+    expect(created.body.result).toMatchObject({ api_key: null, make_key_at: keysPage });
+    expect(created.body.summary).toContain(keysPage);
+    expect(created.body.summary).toContain("made no key");
+    expect(created.body.summary).not.toContain("reveal");
+
+    const refused = await tool("add_app_key", { app: appId, name: "Tool key" });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toMatchObject({ code: "split_keys_unsupported", message: expect.stringContaining(keysPage), data: { make_key_at: keysPage } });
+    const { MCP_TOOLS } = await import("../src/mcp/tools.ts");
+    expect(MCP_TOOLS.find((entry) => entry.name === "add_app_key")!.next?.split_keys_unsupported).toContain("Send the person to the app's Keys page");
   });
 
   it("answers an approval link from add_provider, and refuses a key as an argument", async () => {

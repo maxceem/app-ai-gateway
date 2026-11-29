@@ -491,7 +491,7 @@ export function useRemovePasskey() {
 export function usePlanRotation() {
   return useMutation({
     mutationFn: (split: SplitKeys) =>
-      withUnlockedRoot(split, (root, rootPublicKey, fresh) => planRotation(root, split.account_id, rootPublicKey, fresh.read.credentials), {
+      withUnlockedRoot(split, (root, rootPublicKey, read) => planRotation(root, split.account_id, rootPublicKey, read.credentials), {
         onlyOn: true,
         alsoRead: () => call("listSplitKeyCredentials"),
       }),

@@ -26,11 +26,6 @@ function keyLines(key: StoredKey, style: Style): string[] {
   ];
 }
 
-/** A key made in the console with the passkey, with split keys on. */
-function makeKeyLines(url: string, style: Style): string[] {
-  return [`${style.headline("Make the key at:")} ${clean(url)}`, style.dim("Split keys are on: the key is made there with your passkey, and shown only there, once.")];
-}
-
 function signedIn(result: LoginResult, style: Style): string[] {
   return [
     `${style.headline("Signed in")} to ${clean(result.url)}`,
@@ -87,14 +82,12 @@ export function humanResult(command: CommandName, result: CommandResult, _contex
       lines = [
         `${style.headline("Created app")} ${clean(out.app.name)} (${clean(out.app.id)})`,
         ...(out.key ? keyLines(out.key, style) : []),
-        ...(out.makeKeyAt ? makeKeyLines(out.makeKeyAt, style) : []),
+        ...(out.make_key_at ? [`${style.headline("Make its key at:")} ${clean(out.make_key_at)}`, style.dim("Split keys are on: you make the key there with your passkey.")] : []),
       ];
     }
   } else if (command === "app key add") {
     const out = result as AppKeyAddResult;
-    lines = out.key
-      ? [`${style.headline("Created a key")} for ${clean(out.app_id)}`, ...keyLines(out.key, style)]
-      : [`${style.headline("Asked for a key")} for ${clean(out.app_id)}`, ...makeKeyLines(out.makeKeyAt ?? "", style)];
+    lines = [`${style.headline("Created a key")} for ${clean(out.app_id)}`, ...keyLines(out.key, style)];
   } else if (command === "support send") {
     const out = result as SupportResult;
     lines = [

@@ -272,7 +272,7 @@ describe("root-made tags", () => {
       const untagged = await newAppKey(root, accountId);
       expect(await send(caller, "POST", `/v2/admin/apps/${keyApp}/keys/sealed`, untagged.body)).toMatchObject({
         status: 400,
-        body: { error: { code: "invalid_request", message: expect.stringContaining("tag") } },
+        body: { error: { code: "invalid_request", message: expect.stringMatching(/^tag: missing.*reload it and try again$/u) } },
       });
       const untaggedShare = await newShare(root, accountId);
       expect((await send(caller, "POST", `/v2/admin/apps/${iosApp}/key-shares`, untaggedShare.body)).status).toBe(400);

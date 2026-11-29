@@ -22,6 +22,7 @@ import {
   useAddPasskey,
   useFinishSplitKeys,
   usePlanRotation,
+  useReadSplitKeys,
   useRemovePasskey,
   useRotateSplitKeyRoot,
   useSplitKeys,
@@ -96,12 +97,12 @@ export function SplitKeysSection() {
             The gateway never sees them.
           </p>
         ) : null}
-        {data.mode !== "off" ? <Passkeys key={data.mode} split={data} /> : null}
+        {data.mode !== "off" ? <Passkeys key={`passkeys:${data.mode}`} split={data} /> : null}
         {rotated !== null ? <RotationDone rotated={rotated} onDismiss={() => setRotated(null)} /> : null}
         {/* Keyed by the mode and the root: a change unmounts a rotation built on the old state at once. */}
-        {data.mode === "on" ? <Rotate key={data.root_public_key ?? ""} split={data} onRotated={setRotated} /> : null}
+        {data.mode === "on" ? <Rotate key={`rotate:${data.root_public_key ?? ""}`} split={data} onRotated={setRotated} /> : null}
         {/* Keyed by the mode: a change unmounts an open confirmation at once, so its button can never act under the new mode. */}
-        {data.mode !== "off" ? <TurnOff key={data.mode} split={data} /> : null}
+        {data.mode !== "off" ? <TurnOff key={`turn-off:${data.mode}`} split={data} /> : null}
       </CardContent>
     </Card>
   );
@@ -678,70 +679,43 @@ function AddPasskey({ split, onClose }: { split: SplitKeys; onClose: () => void 
 // ---------------------------------------------------------------------------
 // Rotating the root (phase 5)
 
-type Rotated = OperationResponse<"rotateSplitKeyRoot"> & { droppedSeen: SplitKeyCredential[] };
+type Rotated = OperationResponse<"rotateSplitKeyRoot">;
 
 const KIND_LABELS: Record<SplitKeyCredential["kind"], string> = { api_key: "App key", ios_share: "iOS share", passkey: "Passkey" };
-
-function CredentialList({ credentials, split, label }: { credentials: readonly SplitKeyCredential[]; split: SplitKeys; label: string }) {
-  return (
-    <ul className="mt-1 list-[circle] pl-5" aria-label={label}>
-      {credentials.map((credential) => (
-        <li key={`${credential.kind}:${credential.id}`}>
-          {KIND_LABELS[credential.kind]}{" "}
-          {credential.kind === "passkey" ? (
-            (split.passkeys.find((passkey) => passkey.id === credential.id)?.name ?? <span className="font-mono text-xs">{credential.id}</span>)
-          ) : (
-            <>
-              <span className="font-mono text-xs">{credential.id}</span> (app {credential.app_id})
-            </>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 /**
  * Rotating the root, once Finish has run, in two steps:
  *
- * 1. The passkey unlocks the root, and this browser reads every credential
- *    that holds it, checks each one's tag, makes a new root and seals it to
- *    the ones that pass. Nothing is sent yet, and both roots are wiped.
+ * 1. The button asks for the passkey at once. It unlocks the root, and this
+ *    browser reads every credential that holds it, checks each one's tag,
+ *    makes a new root and seals it to the ones that pass. Nothing is sent
+ *    yet, and both roots are wiped.
  * 2. A destructive confirmation lists what the rotation removes and the
- *    credentials it leaves out. Only then is the request sent.
- *
- * The request is built on the state read in step 1. If anything changed
- * since, the server refuses it, and step 1 starts again.
+ *    credentials it leaves out. On confirm, the state is read once more: the
+ *    request is sent only if split keys are still on with the same root.
+ *    Otherwise it is dropped, and the section shows the new state.
  */
 function Rotate({ split, onRotated }: { split: SplitKeys; onRotated: (rotated: Rotated) => void }) {
   const supported = useSplitKeysSupport(true);
   const prepare = usePlanRotation();
   const rotate = useRotateSplitKeyRoot();
+  const readSplitKeys = useReadSplitKeys();
   const { working, run } = useOneAtATime();
-  const [explaining, setExplaining] = useState(false);
-  const [built, setBuilt] = useState<RotationPlan | null>(null);
-  // A request built for another root (the state was read again meanwhile) is never sent.
-  const plan = built !== null && built.body.root_public_key === split.root_public_key ? built : null;
+  const [plan, setPlan] = useState<RotationPlan | null>(null);
 
-  const unlock = () =>
-    run(async () => {
-      const prepared = await prepare.mutateAsync(split);
-      // Built on a newer state than this page shows: the page reads it again, and the person starts again.
-      if (prepared.body.root_public_key !== split.root_public_key) throw new Error("Your split keys changed meanwhile, so nothing was changed. Try again.");
-      setBuilt(prepared);
-      setExplaining(false);
-    }, "Could not prepare the rotation");
+  const unlock = () => run(async () => setPlan(await prepare.mutateAsync(split)), "Could not prepare the rotation");
 
   const confirm = () =>
     run(async () => {
       if (plan === null) return;
-      try {
-        const result = await rotate.mutateAsync(plan.body);
-        onRotated({ ...result, droppedSeen: plan.dropped });
-      } finally {
-        // Sent once: a refused request is built again from a fresh read, never sent twice.
-        setBuilt(null);
+      // Sent at most once: whatever happens, a new rotation is built from a fresh read.
+      setPlan(null);
+      // Reading the state also updates this page, which then shows the current root.
+      const current = await readSplitKeys().catch(() => null);
+      if (current?.mode !== "on" || current.root_public_key !== plan.body.root_public_key) {
+        throw new Error("Your split keys changed, or could not be read, since your passkey unlocked them. Nothing was changed. Try again.");
       }
+      onRotated(await rotate.mutateAsync(plan.body));
     }, "Could not rotate the root");
 
   return (
@@ -749,28 +723,13 @@ function Rotate({ split, onRotated }: { split: SplitKeys; onRotated: (rotated: R
       <p className="text-muted-foreground">
         Rotate if you think your keys or the gateway's data leaked. You then enter every provider key again.
       </p>
-      <GuardedButton size="sm" variant="outline" disabled={supported !== true} onClick={() => setExplaining(true)}>
+      <GuardedButton size="sm" variant="outline" disabled={supported !== true || working} onClick={() => void unlock()}>
         Rotate the root
       </GuardedButton>
 
-      <FormDialog
-        open={explaining}
-        onOpenChange={setExplaining}
-        title="Rotate your root"
-        submitLabel="Unlock with your passkey"
-        pending={working}
-        className="sm:max-w-lg"
-        onSubmit={() => void unlock()}
-      >
-        <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
-          <li>Your passkey unlocks your keys. This browser makes a new root and checks every credential that holds the old one.</li>
-          <li>Nothing changes yet. You see what the rotation removes, and confirm.</li>
-        </ul>
-      </FormDialog>
-
       <ConfirmDialog
         open={plan !== null}
-        onOpenChange={(open) => (open ? undefined : setBuilt(null))}
+        onOpenChange={(open) => (open ? undefined : setPlan(null))}
         title="Rotate your root"
         description={
           plan === null ? null : (
@@ -784,15 +743,30 @@ function Rotate({ split, onRotated }: { split: SplitKeys; onRotated: (rotated: R
                 </Link>{" "}
                 page.
               </p>
+              <p>
+                Every app key, iOS share and passkey your keys made keeps working. If one of them may have leaked, revoke or
+                remove it first, then rotate.
+              </p>
               {plan.dropped.length > 0 ? (
                 <div>
                   These credentials have no valid tag from your root, so they are left out. App keys and iOS shares are revoked,
                   and passkeys removed:
-                  <CredentialList credentials={plan.dropped} split={split} label="Credentials the rotation leaves out" />
+                  <ul className="mt-1 list-[circle] pl-5" aria-label="Credentials the rotation leaves out">
+                    {plan.dropped.map((credential) => (
+                      <li key={`${credential.kind}:${credential.id}`}>
+                        {KIND_LABELS[credential.kind]}{" "}
+                        {credential.kind === "passkey" ? (
+                          (split.passkeys.find((passkey) => passkey.id === credential.id)?.name ?? <span className="font-mono text-xs">{credential.id}</span>)
+                        ) : (
+                          <>
+                            <span className="font-mono text-xs">{credential.id}</span> (app {credential.app_id})
+                          </>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-              ) : (
-                <p>Every app key, iOS share and passkey keeps working.</p>
-              )}
+              ) : null}
             </>
           )
         }
@@ -806,8 +780,6 @@ function Rotate({ split, onRotated }: { split: SplitKeys; onRotated: (rotated: R
 }
 
 function RotationDone({ rotated, onDismiss }: { rotated: Rotated; onDismiss: () => void }) {
-  const droppedIds = new Set(rotated.dropped_credentials.map((credential) => `${credential.kind}:${credential.id}`));
-  const dropped = rotated.droppedSeen.filter((credential) => droppedIds.has(`${credential.kind}:${credential.id}`));
   return (
     <Alert role="status">
       <AlertTitle>Your root was rotated</AlertTitle>
@@ -830,20 +802,8 @@ function RotationDone({ rotated, onDismiss }: { rotated: Rotated; onDismiss: () 
         ) : (
           <p>No provider key was stored, so there is nothing to enter again.</p>
         )}
-        {dropped.length > 0 ? (
-          <div>
-            These credentials were left out, and no longer work:
-            <ul className="mt-1 list-[circle] pl-5" aria-label="Credentials left out">
-              {dropped.map((credential) => (
-                <li key={`${credential.kind}:${credential.id}`}>
-                  {KIND_LABELS[credential.kind]} <span className="font-mono text-xs">{credential.id}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
         <p>
-          If you think a provider key leaked, rotate it at the provider too: copies of the gateway's data from before now can
+          If you think a provider key leaked, rotate it at the provider too: a copy of the gateway's data from before now can
           still hold it.
         </p>
         <Button size="sm" variant="outline" onClick={onDismiss}>

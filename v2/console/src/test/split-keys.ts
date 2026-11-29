@@ -3,7 +3,6 @@ import { openPasskeySlot } from "@vault/keys.js";
 import { newAccountRoot } from "@vault/move.js";
 import { additionalData, secretContext } from "@vault/seal.js";
 import { newRoot, openRootWithCredential, sealRootToCredential, toBase64Url } from "@vault/split.js";
-import { tagMatches } from "@vault/tag.js";
 import { passkeyPublicKey, type SplitKeys } from "@/lib/split-keys";
 import type { fakePasskeys } from "./passkeys";
 
@@ -64,11 +63,6 @@ export async function splitAccount(
 export async function holdsRoot(secret: string, credentialId: string, kind: "api_key" | "ios_share", sealedRoot: string, rootPublicKey: string) {
   const root = await openRootWithCredential(secret, additionalData(secretContext("keySlot", [SPLIT_ACCOUNT, credentialId, kind])), sealedRoot);
   return toBase64Url(await publicKeyOf(root)) === rootPublicKey;
-}
-
-/** Whether a credential's tag was made with the account's root, as the vault checks it, for this credential and app. */
-export function tagged(signingPublicKey: string, body: { id: string; public_key: string; tag?: string }, kind: "api_key" | "ios_share" | "passkey", appId: string | null) {
-  return tagMatches(signingPublicKey, body.tag, SPLIT_ACCOUNT, body.id, kind, body.public_key, appId);
 }
 
 /** A split-key state with split keys off, as every account starts. */

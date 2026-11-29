@@ -37,8 +37,8 @@ export interface AppAddResult {
   app: OperationResponse<"createApp">["app"];
   /** The first key of a server app, in its file. Null for an iOS app, and with split keys on. */
   key: StoredKey | null;
-  /** With split keys on: the console page where the person makes the key with their passkey. */
-  makeKeyAt?: string;
+  /** With split keys on: the app's Keys page in the console, where the person makes its key with their passkey. */
+  make_key_at?: string;
 }
 
 export interface AppValidateResult {
@@ -48,10 +48,7 @@ export interface AppValidateResult {
 
 export interface AppKeyAddResult {
   app_id: string;
-  /** The new key, in its file. Null with split keys on, where the person makes it on `makeKeyAt`. */
-  key: StoredKey | null;
-  /** With split keys on: the console page where the person makes the key with their passkey. */
-  makeKeyAt?: string;
+  key: StoredKey;
 }
 
 export interface AppUpdateResult {
@@ -375,29 +372,6 @@ async function storeKey(output: KeyOutput, minted: CreatedKey, appId: string): P
   return { id: minted.id, name: minted.name, key_prefix: minted.key_prefix, created_at: minted.created_at, storagePath: output.path };
 }
 
-/** Whether the gateway refused to make a key because the account has split keys on. */
-const splitKeysOn = (error: unknown) => error instanceof CliError && error.code === "split_keys_unsupported";
-
-/**
- * With split keys on, the gateway never makes a key: the person makes it in
- * the console, in their browser, with their passkey. So agw reserves the
- * create as an agent does, and opens the console page where the person makes
- * the key and copies it. agw never sees the key. That page needs the person
- * signed in, so its link is safe to print.
- */
-async function keyInConsole(ctx: Context, created: { key_to_make?: unknown; reveal_url?: string }): Promise<string> {
-  if (created.key_to_make === undefined || created.reveal_url === undefined)
-    fail("invalid_response", "The gateway made no key and named no page to make it on.", "Make the key in the console, on the app's Keys tab.", 3);
-  const url = created.reveal_url;
-  assertOwnPage(ctx, url);
-  const shown = !ctx.flags["no-open"] && (await ctx.io.openBrowser(url));
-  ctx.say(
-    `This account has split keys on, so the key is made in the console with your passkey, and agw never sees it.\n` +
-      (shown ? "Make it in the browser window that opened, within 15 minutes, and copy it from there." : `Open ${url} within 15 minutes to make it, and copy it from there.`),
-  );
-  return url;
-}
-
 /** `agw app add`: an iOS or server app; a server app's first key goes to a private file. */
 export async function appAdd(ctx: Context, flags: Flags): Promise<AppAddResult | AppValidateResult> {
   const document = await appDocument(ctx, flags);
@@ -414,12 +388,14 @@ export async function appAdd(ctx: Context, flags: Flags): Promise<AppAddResult |
     const key = data.api_key && output ? await storeKey(output, data.api_key, data.app.id) : null;
     return { app: data.app, key };
   } catch (error) {
-    if (!isServer || !splitKeysOn(error)) throw error;
-    const { data: reservation } = await ctx.call("createReservedApp", { body: document as never });
-    if (reservation.state !== "reserved") fail("invalid_response", "The gateway did not reserve the app.", undefined, 3);
-    const { data } = await ctx.call("createReservedApp", { body: { ...(document as object), handle: reservation.handle } as never });
-    if (data.state !== "created") fail("invalid_response", "The gateway did not create the app.", undefined, 3);
-    return { app: data.app, key: null, makeKeyAt: await keyInConsole(ctx, data) };
+    // Split keys on: the gateway makes no key. Without a key file asked for, make the app with none, and
+    // the person makes its key on the app's Keys page. With one asked for, create nothing, so a rerun
+    // never makes a second app.
+    if (!(error instanceof CliError) || error.code !== "split_keys_unsupported" || !isServer) throw error;
+    if (flags["key-output"] !== undefined)
+      fail(error.code, error.message, `Run agw app add again without --key-output: the app is made with no key, and you make it in the console at ${ctx.url}/v2/apps.`, error.exitCode);
+    const { data } = await ctx.call("createApp", { body: { ...(document as object), without_first_key: true } as never });
+    return { app: data.app, key: null, ...(data.make_key_at === undefined ? {} : { make_key_at: data.make_key_at }) };
   } finally {
     await output?.cancel();
   }
@@ -433,13 +409,6 @@ export async function appKeyAdd(ctx: Context, app: string, flags: Flags): Promis
   try {
     const { data } = await ctx.call("createAppKey", { params: { app }, body: { name } });
     return { app_id: app, key: await storeKey(output, data, app) };
-  } catch (error) {
-    if (!splitKeysOn(error)) throw error;
-    const { data: reservation } = await ctx.call("createReservedAppKey", { params: { app }, body: { name } });
-    if (reservation.state !== "reserved") fail("invalid_response", "The gateway did not reserve the key.", undefined, 3);
-    const { data } = await ctx.call("createReservedAppKey", { params: { app }, body: { name, handle: reservation.handle } });
-    if (data.state !== "created") fail("invalid_response", "The gateway did not create the key.", undefined, 3);
-    return { app_id: app, key: null, makeKeyAt: await keyInConsole(ctx, data) };
   } finally {
     await output.cancel();
   }

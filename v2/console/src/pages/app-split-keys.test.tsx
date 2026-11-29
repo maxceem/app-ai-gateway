@@ -13,7 +13,7 @@ import { AppsPage } from "./apps";
 import { testApp } from "@/test/fixtures";
 import { fakePasskeys } from "@/test/passkeys";
 import { renderAuthenticated } from "@/test/render";
-import { holdsRoot, SPLIT_OFF, splitAccount, tagged } from "@/test/split-keys";
+import { holdsRoot, SPLIT_OFF, splitAccount } from "@/test/split-keys";
 
 const APP_URL = "/v2/admin/apps/my-app";
 const NO_KEYS = { body: { app_id: "my-app", keys: [] } };
@@ -91,8 +91,6 @@ describe("app keys", () => {
       const [body] = api.sent(`POST ${APP_URL}/keys/sealed`);
       expect(body).toMatchObject({ name: "CI", key_prefix: key.slice(0, 12), root_public_key: account.rootPublicKey });
       expect(await holdsRoot(key, body.id, "api_key", body.sealed_root, account.rootPublicKey)).toBe(true);
-      // Tagged with the root, for this app (phase 5).
-      expect(await tagged(account.signingPublicKey, body, "api_key", "my-app")).toBe(true);
       expect(api.sent(`POST ${APP_URL}/keys`)).toHaveLength(0);
       expect(api.leaked(key)).toBe(false);
     });
@@ -249,7 +247,6 @@ describe("iOS shares", () => {
     expect(share.startsWith(`${body.id}.`)).toBe(true);
     expect(body).toMatchObject({ name: "Release 2.0", root_public_key: account.rootPublicKey });
     expect(await holdsRoot(share, body.id, "ios_share", body.sealed_root, account.rootPublicKey)).toBe(true);
-  expect(await tagged(account.signingPublicKey, body, "ios_share", ATTEST_APP.id)).toBe(true);
     expect(api.leaked(share.slice(body.id.length + 1))).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: /saved this share/i }));
 

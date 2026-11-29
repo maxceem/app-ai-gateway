@@ -147,13 +147,13 @@ const SLOT_KINDS = new Set(["api_key", "ios_share", "passkey"]);
  * passkey unlocked the root there. The vault adds the KEK layer, as for every
  * keyslot. The root and the credential's secret never reach the server.
  *
- * With `tagged` (phase 5), the keyslot comes with its root-made tag
- * (`./tag.js`), which must check out with the account's signing public key
- * for exactly this credential and public key; otherwise nothing is sealed.
+ * `tagged` (phase 5) is the keyslot's root-made tag (`./tag.js`), which must
+ * check out with the account's signing public key for exactly this
+ * credential and public key; otherwise, or without one, nothing is sealed.
  * @param {VaultEnv} env
  * @param {unknown} identity the keyslot's: account, credential id, kind
  * @param {unknown} inner
- * @param {{ publicKey?: unknown, tag?: unknown, signingPublicKey?: unknown, appId?: unknown }} [tagged] `appId` for an app key or iOS share
+ * @param {{ publicKey?: unknown, tag?: unknown, signingPublicKey?: unknown, appId?: unknown } | undefined} tagged `appId` for an app key or iOS share
  * @returns {Promise<string>}
  */
 export async function sealKeySlot(env, identity, inner, tagged) {
@@ -164,24 +164,23 @@ export async function sealKeySlot(env, identity, inner, tagged) {
   } catch {
     throw new VaultBlobError("not a keyslot");
   }
-  if (tagged !== undefined && tagged !== null) {
-    // A point X25519 refuses, such as all zeros, would make a keyslot anyone could open.
-    try {
-      await usableX25519Key(tagged.publicKey);
-    } catch {
-      throw new VaultBlobError("not a usable public key");
-    }
-    const valid = await tagMatches(
-      tagged.signingPublicKey,
-      tagged.tag,
-      context.accountId ?? "",
-      context.credentialId ?? "",
-      context.credentialKind ?? "",
-      tagged.publicKey,
-      tagged.appId,
-    );
-    if (!valid) throw new VaultBlobError("the tag was not made with the account's root for this credential");
+  if (tagged === undefined || tagged === null) throw new VaultBlobError("the tag was not made with the account's root for this credential: there is none");
+  // A point X25519 refuses, such as all zeros, would make a keyslot anyone could open.
+  try {
+    await usableX25519Key(tagged.publicKey);
+  } catch {
+    throw new VaultBlobError("not a usable public key");
   }
+  const valid = await tagMatches(
+    tagged.signingPublicKey,
+    tagged.tag,
+    context.accountId ?? "",
+    context.credentialId ?? "",
+    context.credentialKind ?? "",
+    tagged.publicKey,
+    tagged.appId,
+  );
+  if (!valid) throw new VaultBlobError("the tag was not made with the account's root for this credential");
   return sealAs(env, "keySlot", identity, /** @type {string} */ (inner));
 }
 

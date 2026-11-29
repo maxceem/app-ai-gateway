@@ -358,83 +358,54 @@ describe("split keys on", () => {
   });
 
   describe("keys an agent or the CLI asks for (phase 5b)", () => {
-    const CONSOLE = "https://console.gateway.test";
-
-    /** The reveal page's call: from the console's own origin, signed in. */
-    async function fromRevealPage(caller: Caller, path: string) {
-      const headers = new Headers({ "content-type": "application/json", origin: CONSOLE, "x-console-request": "1" });
-      if ("cookie" in caller) headers.set("cookie", caller.cookie);
-      const ctx = createExecutionContext();
-      const response = await worker.fetch(new Request(`${CONSOLE}${path}`, { method: "POST", headers }), env, ctx);
-      const text = await response.text();
-      await waitOnExecutionContext(ctx);
-      return { status: response.status, body: (text ? JSON.parse(text) : null) as Record<string, any> };
-    }
+    const KEYS_PAGE = (appId: string) => `https://console.gateway.test/v2/apps/${appId}/keys`;
 
     /** Reserves, then executes, as an agent does. */
     async function reserved(caller: Caller, path: string, body: Record<string, unknown>) {
       const reservation = await send(caller, "POST", path, body);
-      expect(reservation.status, JSON.stringify(reservation.body)).toBe(200);
+      if (reservation.status !== 200) return reservation;
       return send(caller, "POST", path, { ...body, handle: reservation.body.handle });
     }
 
-    it("makes no key on the server: the person makes it on the reveal page, once, as any key the console makes", async () => {
+    it("refuses a key, direct or reserved, naming the app's Keys page, and makes nothing", async () => {
       const { accountId, userId, caller } = await person(true);
-      const management = await managementKeyFor(accountId, userId);
-      const connection = await openaiConnection(caller);
-      const appId = (await createApp(caller, apiKeyConfig(connection.slug))).body.app.id as string;
-
-      const created = await reserved(management, `/v2/admin/reserved/apps/${appId}/keys`, { name: "Agent key" });
-      expect(created).toMatchObject({
-        status: 200,
-        body: { state: "created", app_id: appId, api_key: null, key_to_make: { name: "Agent key" }, reveal_url: `${CONSOLE}/v2/reveal/${created.body.id}` },
-      });
-      expect(await rowCount("SELECT COUNT(*) AS n FROM app_key WHERE app_id = ?", appId)).toBe(0);
-      expect((await send(management, "GET", `/v2/admin/operations/${created.body.id}`)).body).toMatchObject({
-        state: "completed",
-        result: { app_id: appId, api_key: null, key_to_make: { name: "Agent key" } },
-        reveal_url: created.body.reveal_url,
-      });
-
-      // The page spends the operation once, and gets only what to make: no key exists anywhere yet.
-      const spent = await fromRevealPage(caller, `/v2/admin/operations/${created.body.id}/reveal`);
-      expect(spent).toMatchObject({ status: 200, body: { result: { app_id: appId, key_to_make: { name: "Agent key" } } } });
-      expect(spent.body.result).not.toHaveProperty("api_key");
-      expect((await fromRevealPage(caller, `/v2/admin/operations/${created.body.id}/reveal`)).status).toBe(409);
-      expect((await send(management, "GET", `/v2/admin/operations/${created.body.id}`)).body).not.toHaveProperty("reveal_url");
-
-      // Then it sends the key it made, tagged, as on the Keys tab; the key works.
-      const browserKey = await newAppKey(rootOf(accountId), accountId, { appId });
-      expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, { ...browserKey.body, name: "Agent key" })).status).toBe(201);
-      fetchSpy.mockResolvedValue(answered());
-      expect((await chat(appId, connection.slug, browserKey.key)).status).toBe(200);
-    });
-
-    it("makes a new app-key app with no first key, which the person makes on the reveal page", async () => {
-      const { accountId, userId, caller } = await person(true);
-      const management = await managementKeyFor(accountId, userId);
-      const created = await reserved(management, "/v2/admin/reserved/apps", { name: "Agent app", config: apiKeyConfig() });
-      expect(created).toMatchObject({ status: 200, body: { state: "created", api_key: null, key_to_make: { name: "Initial key" }, reveal_url: expect.any(String) } });
-      expect(await rowCount("SELECT COUNT(*) AS n FROM app_key WHERE app_id = ?", created.body.app.id)).toBe(0);
-      expect(await fromRevealPage(caller, `/v2/admin/operations/${created.body.id}/reveal`)).toMatchObject({
-        status: 200,
-        body: { result: { app: { id: created.body.app.id }, key_to_make: { name: "Initial key" } } },
-      });
-      // An App Attest app needs no key, as before.
-      const attest = await reserved(management, "/v2/admin/reserved/apps", { name: "Agent iOS app", config: attestConfig });
-      expect(attest.body).toMatchObject({ state: "created", api_key: null });
-      expect(attest.body).not.toHaveProperty("key_to_make");
-      expect(attest.body).not.toHaveProperty("reveal_url");
-    });
-
-    it("makes the key on the server as before with split keys off", async () => {
-      const { accountId, userId, caller } = await person(false);
       const management = await managementKeyFor(accountId, userId);
       const appId = (await createApp(caller, apiKeyConfig())).body.app.id as string;
-      const created = await reserved(management, `/v2/admin/reserved/apps/${appId}/keys`, { name: "Agent key" });
-      expect(created).toMatchObject({ status: 200, body: { state: "created", api_key: { name: "Agent key" }, reveal_url: expect.any(String) } });
-      expect(created.body).not.toHaveProperty("key_to_make");
-      expect(await rowCount("SELECT COUNT(*) AS n FROM app_key WHERE app_id = ?", appId)).toBe(2);
+      for (const path of [`/v2/admin/apps/${appId}/keys`, `/v2/admin/reserved/apps/${appId}/keys`]) {
+        expect(await send(management, "POST", path, { name: "Agent key" })).toMatchObject({
+          status: 409,
+          body: { error: { code: "split_keys_unsupported", message: expect.stringContaining(KEYS_PAGE(appId)), data: { make_key_at: KEYS_PAGE(appId) } } },
+        });
+      }
+      expect(await rowCount("SELECT COUNT(*) AS n FROM app_key WHERE app_id = ?", appId)).toBe(0);
+    });
+
+    it("makes a new app-key app with no key when asked for none, naming its Keys page, and refuses one that is not", async () => {
+      const { accountId, userId } = await person(true);
+      const management = await managementKeyFor(accountId, userId);
+      expect(await reserved(management, "/v2/admin/reserved/apps", { name: "Agent app", config: apiKeyConfig() })).toMatchObject({
+        status: 409,
+        body: { error: { code: "split_keys_unsupported" } },
+      });
+      const created = await reserved(management, "/v2/admin/reserved/apps", { name: "Agent app", config: apiKeyConfig(), without_first_key: true });
+      expect(created).toMatchObject({ status: 200, body: { state: "created", api_key: null, make_key_at: KEYS_PAGE(created.body.app.id) } });
+      expect(created.body).not.toHaveProperty("reveal_url");
+      expect(await rowCount("SELECT COUNT(*) AS n FROM app_key WHERE app_id = ?", created.body.app.id)).toBe(0);
+      // The direct create says the same.
+      const direct = await createApp(management, apiKeyConfig());
+      expect(direct).toMatchObject({ status: 201, body: { api_key: null, make_key_at: KEYS_PAGE(direct.body.app.id) } });
+      // An App Attest app has no key to make.
+      expect((await createApp(management, attestConfig)).body).not.toHaveProperty("make_key_at");
+    });
+
+    it("ignores the flag with split keys off: the key is made on the server as before", async () => {
+      const { accountId, userId, caller } = await person(false);
+      const management = await managementKeyFor(accountId, userId);
+      const created = await reserved(management, "/v2/admin/reserved/apps", { name: "Agent app", config: apiKeyConfig(), without_first_key: true });
+      expect(created).toMatchObject({ status: 200, body: { state: "created", api_key: { name: "Initial key" }, reveal_url: expect.any(String) } });
+      expect(created.body).not.toHaveProperty("make_key_at");
+      const appId = (await createApp(caller, apiKeyConfig())).body.app.id as string;
+      expect((await reserved(management, `/v2/admin/reserved/apps/${appId}/keys`, { name: "Agent key" })).body).toMatchObject({ state: "created", api_key: { name: "Agent key" } });
     });
   });
 

@@ -7,9 +7,7 @@ import { SplitKeysSection } from "./split-keys";
 import { passkeyPublicKey, type SplitKeys } from "@/lib/split-keys";
 import { fakePasskeys } from "@/test/passkeys";
 import { renderAuthenticated } from "@/test/render";
-import { SPLIT_ACCOUNT, SPLIT_OFF, SPLIT_PASSKEY, SPLIT_SALT, splitAccount } from "@/test/split-keys";
-import { sealKeySlot, openPasskeySlot as vaultOpenPasskeySlot } from "@vault/keys.js";
-import { openPasskeySlot, checkRoot } from "@/lib/split-keys";
+import { SPLIT_OFF, SPLIT_PASSKEY, SPLIT_SALT, splitAccount } from "@/test/split-keys";
 
 type Answer = { status?: number; body: unknown };
 type Route = Answer | ((body: any) => Answer);
@@ -284,13 +282,6 @@ describe("once split keys are on", () => {
   });
 });
 
-/** A local vault for checking what the page sends, as the vault itself would. */
-const CHECK_VAULT = {
-  SECRET_VAULT_MODE: "local",
-  SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION: "1",
-  SECRET_VAULT_LOCAL_KEK_V1: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),
-};
-
 describe("passkeys (phase 5)", () => {
   it("lists the passkeys, and never offers to remove the last one", async () => {
     gateway({ "GET /v2/admin/split-keys": { body: ON } });
@@ -301,10 +292,18 @@ describe("passkeys (phase 5)", () => {
     expect(screen.getByText(/last passkey can't be removed/u)).toBeTruthy();
   });
 
-  it("adds a passkey in two prompts: the new passkey, then one that unlocks, and the vault accepts its tag", async () => {
+  it("adds a passkey in two prompts, the new one and then one that unlocks, and lists it once", async () => {
     const passkeys = fakePasskeys();
     const account = await splitAccount(passkeys);
-    const api = gateway({ ...account.routes, "POST /v2/admin/split-keys/passkeys": { status: 201, body: account.state } });
+    let state = account.state;
+    const api = gateway({
+      ...account.routes,
+      "GET /v2/admin/split-keys": () => ({ body: state }),
+      "POST /v2/admin/split-keys/passkeys": (body: { id: string; name: string; credential_id: string }) => {
+        state = { ...state, passkeys: [...state.passkeys, { id: body.id, name: body.name, credential_id: body.credential_id, created_at: "2026-11-29T00:00:00.000Z" }] };
+        return { status: 201, body: state };
+      },
+    });
     renderSection();
     await userEvent.click(await screen.findByRole("button", { name: "Add a passkey" }));
     await userEvent.type(screen.getByLabelText("Name"), "Phone");
@@ -317,18 +316,19 @@ describe("passkeys (phase 5)", () => {
     expect(passkeys.create).toHaveBeenCalledOnce();
     expect(passkeys.get).toHaveBeenCalledOnce();
     // The unlock asks only for the passkeys that already unlock.
-    const allowed = passkeys.get.mock.calls[0]![0].publicKey!.allowCredentials!.map((entry) => entry.id);
-    expect(allowed).toHaveLength(1);
+    expect(passkeys.get.mock.calls[0]![0].publicKey!.allowCredentials).toHaveLength(1);
     const created = (await passkeys.create.mock.results[0]!.value) as { id: string };
     const newPrf = await passkeys.prfOf(created.id, SPLIT_SALT);
-    const [body] = api.sent("POST /v2/admin/split-keys/passkeys");
-    expect(body).toMatchObject({ credential_id: created.id, name: "Phone", public_key: await passkeyPublicKey(newPrf), root_public_key: account.rootPublicKey });
-    // The vault stores it only with a tag from the root, and the new passkey then opens the same root.
-    const slot = await sealKeySlot(CHECK_VAULT, [SPLIT_ACCOUNT, body.id, "passkey"], body.sealed_root, { publicKey: body.public_key, tag: body.tag, signingPublicKey: account.signingPublicKey });
-    const opened = await openPasskeySlot(newPrf, await vaultOpenPasskeySlot(CHECK_VAULT, [SPLIT_ACCOUNT, body.id, "passkey"], slot), SPLIT_ACCOUNT, body.id);
-    await expect(checkRoot(opened, account.rootPublicKey)).resolves.toBeUndefined();
-    // No PRF output and no root is ever sent.
-    expect(JSON.stringify(api.fetchMock.mock.calls)).not.toContain(Array.from(newPrf).join(","));
+    expect(api.sent("POST /v2/admin/split-keys/passkeys")[0]).toMatchObject({
+      credential_id: created.id,
+      name: "Phone",
+      public_key: await passkeyPublicKey(newPrf),
+      root_public_key: account.rootPublicKey,
+    });
+    // The list shows the new passkey, once (Sol and Fable, #284 round 1: two sections once shared a React key).
+    const table = await screen.findByRole("table", { name: "Passkeys" });
+    await waitFor(() => expect(within(table).getAllByText("Phone")).toHaveLength(1));
+    expect(screen.getAllByRole("table", { name: "Passkeys" })).toHaveLength(1);
   });
 
   it("removes a passkey after a confirmation, and shows the server's refusal as it is", async () => {
@@ -357,29 +357,29 @@ describe("rotating the root (phase 5)", () => {
     return { passkeys, account, planted, credentials };
   }
 
-  it("unlocks and builds the rotation first, lists what it leaves out, and sends once only after the destructive confirmation", async () => {
+  async function unlockForRotation() {
+    const open = await screen.findByRole("button", { name: "Rotate the root" });
+    await waitFor(() => expect(open.hasAttribute("disabled")).toBe(false));
+    await userEvent.click(open);
+    const confirm = await screen.findByRole("button", { name: "Remove provider keys and rotate" });
+    return { confirm, dialog: confirm.closest<HTMLElement>('[role="dialog"]')! };
+  }
+
+  it("asks for the passkey at once, lists what it leaves out, and sends once only after the destructive confirmation", async () => {
     const { passkeys, account, planted, credentials } = await rotating();
     let answer: (value: Response) => void = () => undefined;
-    const api = gateway({
-      ...account.routes,
-      "GET /v2/admin/split-keys/credentials": { body: { credentials } },
-    });
+    const api = gateway({ ...account.routes, "GET /v2/admin/split-keys/credentials": { body: { credentials } } });
     const send = vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)));
     const fetchMock = api.fetchMock.getMockImplementation()!;
     api.fetchMock.mockImplementation(async (input, init) => (`${init?.method} ${String(input)}` === "POST /v2/admin/split-keys/rotate" ? send() : fetchMock(input, init)));
     renderSection();
 
-    const open = await screen.findByRole("button", { name: "Rotate the root" });
-    await waitFor(() => expect(open.hasAttribute("disabled")).toBe(false));
-    await userEvent.click(open);
-    await userEvent.click(screen.getByRole("button", { name: "Unlock with your passkey" }));
-    const confirm = await screen.findByRole("button", { name: "Remove provider keys and rotate" });
-    const dialog = confirm.closest<HTMLElement>('[role="dialog"]')!;
+    const { confirm, dialog } = await unlockForRotation();
     expect(passkeys.get).toHaveBeenCalledOnce();
     expect(send).not.toHaveBeenCalled();
     expect(within(dialog).getByText("You must enter every provider key again.")).toBeTruthy();
-    const left = within(dialog).getByRole("list", { name: "Credentials the rotation leaves out" });
-    expect(within(left).getByText(planted.id)).toBeTruthy();
+    expect(within(dialog).getByText(/revoke or remove it first, then rotate/u)).toBeTruthy();
+    expect(within(within(dialog).getByRole("list", { name: "Credentials the rotation leaves out" })).getByText(planted.id)).toBeTruthy();
 
     // Two clicks send one request.
     await userEvent.dblClick(confirm);
@@ -400,8 +400,26 @@ describe("rotating the root (phase 5)", () => {
     expect(within(done).getByText("Your root was rotated")).toBeTruthy();
     expect(within(within(done).getByRole("list", { name: "Connections whose key must be entered again" })).getByText("openai-main")).toBeTruthy();
     expect(within(done).getByRole("link", { name: "Providers" }).getAttribute("href")).toBe("/providers");
-    expect(within(within(done).getByRole("list", { name: "Credentials left out" })).getByText(planted.id)).toBeTruthy();
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("drops the rotation, sending nothing, when the root changed after the unlock (Sol and Gemini Neon, #284 round 1)", async () => {
+    const error = vi.spyOn(toast, "error");
+    const { account, credentials } = await rotating();
+    let state = account.state;
+    const api = gateway({
+      ...account.routes,
+      "GET /v2/admin/split-keys": () => ({ body: state }),
+      "GET /v2/admin/split-keys/credentials": { body: { credentials } },
+    });
+    renderSection();
+    const { confirm } = await unlockForRotation();
+    // Another tab rotated meanwhile.
+    state = { ...state, root_public_key: "B".repeat(43) };
+    await userEvent.click(confirm);
+    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/changed, or could not be read/u)));
+    expect(api.sent("POST /v2/admin/split-keys/rotate")).toHaveLength(0);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove provider keys and rotate" })).toBeNull());
   });
 
   it("sends nothing when the prompt is closed, and a refused rotation is never sent again", async () => {
@@ -416,14 +434,13 @@ describe("rotating the root (phase 5)", () => {
     renderSection();
     const open = await screen.findByRole("button", { name: "Rotate the root" });
     await waitFor(() => expect(open.hasAttribute("disabled")).toBe(false));
-    await userEvent.click(open);
     passkeys.state.refuse = true;
-    await userEvent.click(screen.getByRole("button", { name: "Unlock with your passkey" }));
+    await userEvent.click(open);
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/closed or timed out/u)));
     expect(api.sent("GET /v2/admin/split-keys/credentials")).toHaveLength(0);
 
-    await userEvent.click(screen.getByRole("button", { name: "Unlock with your passkey" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Remove provider keys and rotate" }));
+    const { confirm } = await unlockForRotation();
+    await userEvent.click(confirm);
     await waitFor(() => expect(error).toHaveBeenCalledWith(message));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Remove provider keys and rotate" })).toBeNull());
     expect(api.sent("POST /v2/admin/split-keys/rotate")).toHaveLength(1);

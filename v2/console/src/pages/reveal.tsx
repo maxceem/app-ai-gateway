@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCircle2, KeyRound, Loader2 } from "lucide-react";
@@ -10,8 +10,6 @@ import { SecretRevealDialog } from "@/components/secret-reveal-dialog";
 import { AuthLayout } from "@/pages/auth-shell";
 import { ApiError, call } from "@/lib/api";
 import { DEFAULT_LANDING } from "@/lib/auth-redirect";
-import { useSplitKeys, useSplitKeysSupport } from "@/lib/queries";
-import { newAppKey, splitKeysActive, UNSUPPORTED_BROWSER, withUnlockedRoot } from "@/lib/split-keys";
 
 /**
  * Where a person sees, once, a key an agent created for them.
@@ -29,12 +27,6 @@ import { newAppKey, splitKeysActive, UNSUPPORTED_BROWSER, withUnlockedRoot } fro
  * the console's global handling of `401` sends them to sign in, and back here.
  * It is never framed by the console-wide rule in `v2/console/public/_headers`,
  * which covers it however it is reached, client-side navigation included.
- *
- * With split keys on, the agent's create made no key (plan step 8j): the
- * operation names only the key to make. The person makes it here, in this
- * browser, after their passkey unlocks the account's root, exactly as on an
- * app's Keys tab, and sees it once. The operation is spent before the key is
- * sent, so one request from the agent makes one key.
  */
 
 /** What a refused reveal means to the person, by the gateway's code. */
@@ -108,14 +100,6 @@ export function RevealPage() {
   const data = status.data;
   const { what, name } = data === undefined ? { what: "A key created for one of your accounts", name: null } : described(data);
 
-  if (data !== undefined && data.result?.key_to_make !== undefined && data.reveal_url !== undefined) {
-    return (
-      <RevealShell id={id} title="Make a key">
-        <MakeKeyHere id={id} status={data} />
-      </RevealShell>
-    );
-  }
-
   if (saved) {
     return (
       <RevealShell id={id}>
@@ -177,18 +161,8 @@ export function RevealPage() {
         </>
       )}
 
-      {revealed !== null && !revealed.result.api_key ? (
-        // The operation was in another of the person's accounts, and it named a key to make with split keys on.
-        <Alert role="status">
-          <AlertTitle>This key is made with your passkey</AlertTitle>
-          <AlertDescription>
-            The account it was asked in has split keys on, so the gateway made no key. Switch the console to that account and
-            make the key on the app's Keys tab.
-          </AlertDescription>
-        </Alert>
-      ) : null}
       <SecretRevealDialog
-        open={revealed !== null && Boolean(revealed.result.api_key)}
+        open={revealed !== null}
         title="Copy your new key now"
         description={
           <>
@@ -211,132 +185,13 @@ export function RevealPage() {
   );
 }
 
-/**
- * Makes the key an agent asked for, with split keys on: the passkey prompt
- * first, inside the click; then the root is unlocked and the key made and
- * sealed here, and the root wiped; then the operation is spent, so a second
- * try or another tab makes no second key; and only then is the key sent:
- * its hash, public key, keyslot and tag. The key is shown once.
- */
-function MakeKeyHere({ id, status }: { id: string; status: OperationResponse<"getOperation"> }) {
-  const split = useSplitKeys();
-  const supported = useSplitKeysSupport(true);
-  const toMake = status.result!.key_to_make!;
-  const appId = status.result?.app_id ?? status.result?.app?.id ?? "";
-  const running = useRef(false);
-  const [working, setWorking] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [key, setKey] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-
-  const make = async () => {
-    if (running.current || split.data === undefined) return;
-    running.current = true;
-    setWorking(true);
-    setProblem(null);
-    try {
-      const state = split.data;
-      const made = await withUnlockedRoot(state, (root, rootPublicKey) => newAppKey(root, state.account_id, rootPublicKey, appId, toMake.name));
-      try {
-        const spent = await call("revealOperation", { params: { id } });
-        if (spent.result.key_to_make === undefined) throw new Error("This link does not name a key to make.");
-      } catch (error) {
-        if (error instanceof ApiError && error.code === "already_revealed") throw new Error("A key was already made from this link. Ask for a new one if it was not saved.");
-        throw error;
-      }
-      try {
-        await call("addSealedAppKey", { params: { app: appId }, body: made.body });
-      } catch (error) {
-        const said = error instanceof Error && error.message ? error.message : "The key could not be added.";
-        throw new Error(`${said} This link is used up now: make the key on the app's Keys tab instead.`);
-      }
-      setKey(made.key);
-    } catch (error) {
-      setProblem(error instanceof ApiError ? (REFUSALS[error.code] ?? error.message) : error instanceof Error ? error.message : "The key could not be made.");
-    } finally {
-      running.current = false;
-      setWorking(false);
-    }
-  };
-
-  if (saved) {
-    return (
-      <Alert role="status">
-        <CheckCircle2 className="size-4" />
-        <AlertTitle>Key made</AlertTitle>
-        <AlertDescription>It was shown once and will not be shown again. You can close this tab.</AlertDescription>
-      </Alert>
-    );
-  }
-
-  const off = split.data !== undefined && !splitKeysActive(split.data);
-  return (
-    <>
-      <div className="space-y-1 text-sm">
-        <p className="font-medium">{status.kind.startsWith("app.key.add") ? "A new API key" : "The first key of a new app"}</p>
-        <p className="font-mono text-xs text-muted-foreground break-all">
-          {toMake.name} · {appId}
-        </p>
-      </div>
-      <p className="text-sm text-muted-foreground">
-        Your account has split keys on, so the gateway made no key. Make it here: your passkey unlocks your keys, this browser
-        makes the key, and the gateway never sees it. It is shown once.
-      </p>
-      {supported === false ? (
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>A supported browser is needed</AlertTitle>
-          <AlertDescription>{UNSUPPORTED_BROWSER}</AlertDescription>
-        </Alert>
-      ) : null}
-      {off ? (
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>Split keys are off now</AlertTitle>
-          <AlertDescription>They were turned off since this key was asked for. Make the key on the app's Keys tab instead.</AlertDescription>
-        </Alert>
-      ) : null}
-      {split.isError ? (
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>Could not read your split keys</AlertTitle>
-          <AlertDescription>Reload the page to try again.</AlertDescription>
-        </Alert>
-      ) : null}
-      {problem !== null ? (
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>The key was not made</AlertTitle>
-          <AlertDescription>{problem}</AlertDescription>
-        </Alert>
-      ) : null}
-      <Button className="w-full" disabled={working || supported !== true || split.data === undefined || off} onClick={() => void make()}>
-        {working ? <Loader2 className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
-        Make the key with your passkey
-      </Button>
-      <SecretRevealDialog
-        open={key !== null}
-        title="Copy your new key now"
-        description={
-          <>
-            This is the only time the plaintext of <span className="font-medium text-foreground">{toMake.name}</span> is
-            available — you will not see it again. The gateway stores only a hash.
-          </>
-        }
-        label="API key"
-        secret={key ?? ""}
-        onAcknowledge={() => {
-          setKey(null);
-          setSaved(true);
-        }}
-      />
-    </>
-  );
-}
-
-function RevealShell({ id, title = "Reveal a key", children }: { id: string; title?: string; children: React.ReactNode }) {
+function RevealShell({ id, children }: { id: string; children: React.ReactNode }) {
   return (
     <AuthLayout>
       <div className="w-full max-w-sm space-y-3">
         <Card className="w-full">
           <CardHeader className="grid-rows-[auto] gap-0">
-            <CardTitle>{title}</CardTitle>
+            <CardTitle>Reveal a key</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">{children}</CardContent>
         </Card>

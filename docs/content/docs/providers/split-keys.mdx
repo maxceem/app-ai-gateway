@@ -6,7 +6,8 @@ description: Lock your provider keys so that a stolen copy of the gateway's data
 With **split keys** on, your provider keys open only with a credential you
 hold: an app key, an iOS share inside your app, or your passkey in the console.
 The gateway's own data is not enough. Someone who steals a copy of it, with its
-backups and secrets, still can't use your provider keys.
+secrets, still can't use your provider keys. The two exceptions are listed under
+[What split keys protect](#what-split-keys-protect).
 
 Split keys are off until you turn them on. You find them under
 **Settings → Split keys** in the console.
@@ -14,7 +15,12 @@ Split keys are off until you turn them on. You find them under
 ## What split keys protect
 
 - **A stolen copy of the gateway's data.** This covers its database, its
-  backups and the gateway's own secrets. None of them opens a provider key.
+  backups and the gateway's own secrets. None of them opens a provider key,
+  with two exceptions:
+  - a backup made before you finished, which still opens the keys it holds;
+  - the short-lived copies of a key kept while work runs after a request, for
+    a fal job check or an ElevenLabs agent call lookup. Each is deleted when
+    that work ends, at most about an hour after it.
 - **Theft of many keys at once.** To use your keys, someone must also get one
   of your credentials, for example by taking an app key from your server or
   pulling an iOS share out of your published app. That is work against you
@@ -102,12 +108,11 @@ already makes new keys this way. Your passkey unlocks your keys, your
 browser makes the key, and the console shows it once. The gateway never sees
 the key itself.
 
-After Finish, when an agent, `agw app add` or `agw app key add` asks for a
-key, the gateway makes none.
-It answers a console link instead. Open it, signed in, and make the key there
-with your passkey within 15 minutes. The key is shown once, on that page. The
-agent and `agw` never see it. An older `agw` gets a message to create the key
-in the console.
+After Finish, an agent or `agw` can still create an app for you, with no key.
+It then sends you to the app's **Keys** page in the console, where you make the
+key with your passkey and copy it. The agent and `agw` never see the key. When
+an agent or `agw` asks for another key of an app, the gateway makes none and
+names that page instead.
 
 ## iOS shares
 
@@ -138,7 +143,9 @@ The **Passkeys** list shows each passkey that can unlock your keys.
   unlocks your keys, which adds the new one. For a team member, do this with
   them at your side: they make the passkey on their device, and you confirm.
 - **Remove** a passkey to stop it unlocking your keys. Your last passkey can't
-  be removed. Add another one first.
+  be removed. Add another one first. If the person whose passkey you removed
+  may have kept access, for example a copy of an app key, rotate your root
+  afterwards.
 
 A passkey saved in iCloud Keychain or Google Password Manager is on all your
 devices with that account, so one passkey is often enough.
@@ -148,7 +155,11 @@ devices with that account, so one passkey is often enough.
 Rotate if you think your keys or the gateway's data leaked. You can rotate only
 after Finish.
 
-1. Click **Rotate the root**, then **Unlock with your passkey**. Your browser
+Rotating keeps every app key, iOS share and passkey your keys made. So first
+revoke any app key or iOS share that may have leaked, and remove any passkey
+that may have, then rotate.
+
+1. Click **Rotate the root**, and confirm with your passkey. Your browser
    makes a new root, the secret your split keys hang on. It checks every app
    key, iOS share and passkey, and leaves out any that your own keys did not
    make. Nothing changes yet.
@@ -162,8 +173,8 @@ they are never re-sealed anywhere. Credentials that were left out stop working:
 make new ones where you need them.
 
 If a provider key may have leaked, also rotate it at the provider, and enter
-the new one. Copies of the gateway's data from before the rotation can still
-hold the old key for up to 30 days.
+the new one. A copy of the gateway's data from before the rotation can still
+hold the old key, and a stolen copy never expires.
 
 ## Moving a key to another address
 
