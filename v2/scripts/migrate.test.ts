@@ -355,7 +355,7 @@ test("a Cloudflare base URL keeps only the requests whose whole URL stays the sa
   const ios = config("ios-c3").routing.providers["openai-cfbase"];
   assert.ok(ios.operations.includes("openai.chat.bare") && !ios.operations.includes("openai.chat"));
   const line = said("app ios-c3", /On openai-cfbase, v2 would send these to another URL than v1 did, so they are not allowed: .*openai\.chat[,.]/u, "left_out");
-  // One example pair, and what to do (Fable round 3, items 3 and 4); every pair in report.json.
+  // One example pair, and what to do (Fable round 3, items 3 and 4); every pair in details.json.
   assert.match(line.what, /For example, \S+ went to https:\/\/gateway\.ai\.cloudflare\.com\/v1\/acc\/gw\/openai\/\S+ in v1/u);
   assert.match(line.what, /To allow them at v2's address, add these operations to the app's entry for openai-cfbase in the console\.$/u);
   assert.ok(line.what.length < 1500, `${line.what.length} characters`);
@@ -681,16 +681,22 @@ test("a v1 value with a NUL byte is read whole, on every Node node:sqlite runs o
   assert.equal(readV1Settings(db).apps.find((one) => one.id === "files-b2")!.name, "Odd\u0000name");
 });
 
-test("the report starts with what to read before applying (Fable 5)", () => {
-  const markdown = reportMarkdown(result.rows, result.report, NOW);
+test("the report starts with what to read before applying, with ids and fixed explanations only (Fable 5, Sol 6 on #289)", () => {
+  const markdown = reportMarkdown("Title", [["app", table("app").length]], result.report);
   const first = markdown.indexOf("## Read before applying");
-  assert.ok(first !== -1 && first < markdown.indexOf("## Rows written"));
-  const section = markdown.slice(first, markdown.indexOf("## Rows written"));
-  for (const pattern of [/its passthrough paths .* were not moved/u, /Not moved:/u, /put anthropic\/ before every model name/u]) assert.match(section, pattern);
+  assert.ok(first !== -1 && first < markdown.indexOf("## Rows"));
+  assert.match(markdown, /details\.json is private: do not share it/u);
+  const section = markdown.slice(first, markdown.indexOf("## Rows"));
+  for (const code of ["passthrough_set_other", "base_url_moved", "vercel_connection"]) assert.match(section, new RegExp(`\`${code}\``, "u"));
   // Lines that need no decision come last, under their own heading (Fable round 3).
   const routine = section.indexOf("### Routine, no action");
   assert.ok(routine > section.indexOf("### Not moved"));
-  for (const subject of ["invitations", "people", "CLI and MCP sign-ins", "App Attest keys"]) assert.ok(section.indexOf(`**${subject}:**`) > routine, subject);
+  for (const subject of ["invitations", "people", "CLI and MCP sign-ins", "App Attest keys"]) assert.ok(section.indexOf(subject, routine) > routine, subject);
+  // Never what a line is about: no connection name, URL, path or model.
+  for (const detail of ["openai-cfbase", "gateway.ai.cloudflare.com", "v1/files", "gpt-6.2-sol", "claude-vercel", "llm-proxy.example.com"]) assert.ok(!markdown.includes(detail), detail);
+  // A widening names the apps it reaches.
+  const widened = result.report.find((line) => line.code === "passthrough_widened");
+  if (widened !== undefined) assert.match(markdown, new RegExp(`apps ${widened.apps!.join(", ")}`, "u"));
 });
 
 test("the script reads an export and writes its files only its user can read, and says what to read first (Sol 6, Fable 5)", () => {
@@ -706,18 +712,25 @@ test("the script reads an export and writes its files only its user can read, an
   const temporary = mkdtempSync(join(tmpdir(), "agw-migrate-tmp-"));
   const run = spawnSync(
     process.execPath,
-    ["--experimental-strip-types", join(V2_DIR, "scripts", "migrate.ts"), "--from", "export.sql", "--out", "out", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars", "--now", NOW.toISOString()],
+    ["--experimental-strip-types", join(V2_DIR, "scripts", "migrate.ts"), "--from", "export.sql", "--out", "out", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars"],
     { cwd: folder, encoding: "utf8", env: { ...process.env, INIT_CWD: folder, TMPDIR: temporary } },
   );
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(readdirSync(temporary), [], "the copy of the export is deleted");
-  for (const name of ["settings.sql", "end-users.sql", "report.md", "report.json"]) assert.equal(statSync(join(out, name)).mode & 0o777, 0o600, name);
-  assert.deepEqual(readdirSync(out).sort(), ["end-users.sql", "report.json", "report.md", "settings.sql"], "no temporary file is left");
+  for (const name of ["settings.sql", "report.md", "report.json", "details.json"]) assert.equal(statSync(join(out, name)).mode & 0o777, 0o600, name);
+  assert.deepEqual(readdirSync(out).sort(), ["details.json", "report.json", "report.md", "settings.sql"], "no temporary file is left");
   const written = readFileSync(join(out, "settings.sql"), "utf8");
   assert.ok(written.includes("INSERT INTO app ") && written.includes("'chat-a1'"));
-  const report = JSON.parse(readFileSync(join(out, "report.json"), "utf8")) as { rows: Record<string, number>; report: { kind: string; read_first: boolean }[] };
+  const report = JSON.parse(readFileSync(join(out, "report.json"), "utf8")) as { rows: Record<string, number>; lines: { kind: string; read_first: boolean; explanation: string }[] };
   assert.equal(report.rows.app, table("app").length);
-  assert.match(run.stdout, new RegExp(`Read before applying: ${report.report.filter((line) => line.read_first).length} lines`, "u"));
+  assert.match(run.stdout, new RegExp(`Read before applying: ${report.lines.filter((line) => line.read_first).length} lines`, "u"));
+  // The shared report holds no detail; details.json, private, holds it for the owner.
+  assert.ok(!JSON.stringify(report).includes("llm-proxy.example.com"));
+  assert.ok(readFileSync(join(out, "details.json"), "utf8").includes("llm-proxy.example.com"));
+  // Settings and end users are one import that skips rows already there, behind the account guard.
+  assert.match(written, /^INSERT INTO retired_app_id .*guard/u);
+  assert.match(written, /INSERT INTO app_end_user /u);
+  assert.match(written, /ON CONFLICT DO NOTHING;\n/u);
   for (const output of [run.stdout, run.stderr, written, JSON.stringify(report)]) {
     for (const secret of [...Object.values(KEY), CF_TOKEN, VERCEL_TOKEN, V1_VAULT.SECRET_VAULT_LOCAL_KEK_V1, V2_VAULT.SECRET_VAULT_LOCAL_KEK_V9]) assert.ok(!output.includes(secret));
   }

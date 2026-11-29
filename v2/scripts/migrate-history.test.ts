@@ -30,16 +30,18 @@ import { secretVault } from "../src/vault/index.ts";
 import { VAULT_SERVICE } from "../src/vault/types.ts";
 import type { AppConfig } from "../src/contracts/app-config.ts";
 import type { LedgerImport } from "../src/ledger/import.ts";
-import { chargeOf, costNano, planHistory, V2_KEEPS_CHARGES_DAYS, type HistoryTarget, type Run } from "./migrate/history.ts";
-import { checkAgainstV2, emptyLedgerDatabase, emptyV2Database, endUserStatements, importLocally, insertStatements, printedReport, printedSubject } from "./migrate/output.ts";
+import { chargeOf, costNano, planHistory, V2_KEEPS_CHARGES_DAYS, type HistoryTarget } from "./migrate/history.ts";
+import { accountGuardStatement, checkAgainstV2, emptyLedgerDatabase, emptyV2Database, endUserStatements, GUARD_FAILURE, importLocally, insertStatements, printedReport, printedSubject, retireStatements } from "./migrate/output.ts";
+import { importWorkerName } from "./migrate/apply.ts";
 import { migrateSettings, type MigrationResult, type Row } from "./migrate/settings.ts";
 import { loadV1Export, readV1Settings, type V1UsageEvent } from "./migrate/v1-rows.ts";
-import { vaultResealer } from "./migrate/vault.ts";
+import { vaultFailure, vaultResealer } from "./migrate/vault.ts";
 
 const V2_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const V1_MIGRATIONS = join(V2_DIR, "..", "migrations");
 const V2_MIGRATIONS = join(V2_DIR, "migrations");
-const NOW = new Date("2026-12-01T00:00:00Z");
+/** The real time, as the script fixes it when it starts: its dry run here reads the same fixture. */
+const NOW = new Date();
 const DAY_MS = 86_400_000;
 const daysAgo = (days: number, at = NOW) => new Date(at.getTime() - days * DAY_MS).toISOString();
 
@@ -156,12 +158,14 @@ function fixture(seal: (secret: string, context: Record<string, string>) => Prom
     usage("ev_list", { app_id: "app1", organization_id: "org_1", user_id: "end-a", endpoint_slug: "think", app_version: "1.4.2 (45)" }),
     usage("ev_flex", { app_id: "app1", organization_id: "org_1", cost_source: "estimated", service_mode: "flex", cost_usd: 0.001 }),
     usage("ev_unresolved", { app_id: "app1", organization_id: "org_1", cost_source: "unresolved", cost_usd: 0 }),
+    // v1 counted this one in budgets: its cost stays.
+    usage("ev_unresolved_paid", { app_id: "app1", organization_id: "org_1", cost_source: "unresolved", cost_usd: 0.0005 }),
     usage("ev_pass", { app_id: "app2", organization_id: "org_1", install_id: "install-1", route: "openai/v1/files", model: "", cost_source: null, cost_usd: 0, input_tokens: 0, output_tokens: 0 }),
     usage("ev_aborted", { app_id: "app1", organization_id: "org_1", client_aborted: 1, app_version: "beta build" }),
     usage("ev_429", { app_id: "app1", organization_id: "org_1", status: "provider_error", error: "429 rate_limit_exceeded", cost_usd: 0, input_tokens: 0, output_tokens: 0 }),
     usage("ev_timeout", { app_id: "app1", organization_id: "org_1", status: "provider_error", error: "timeout", cost_usd: 0, input_tokens: 0, output_tokens: 0 }),
     usage("ev_tiny", { app_id: "app1", organization_id: "org_1", cost_usd: 0.000000000001 }),
-    usage("ev_cheap", { app_id: "app1", organization_id: "org_1", cost_usd: 0.0000004, created_at: "2026-11-27 23:59:59" }),
+    usage("ev_cheap", { app_id: "app1", organization_id: "org_1", cost_usd: 0.0000004, created_at: `${daysAgo(4).slice(0, 10)} 23:59:59` }),
     usage("ev_old", { app_id: "app1", organization_id: "org_1", created_at: daysAgo(85) }),
     usage("ev_router", { app_id: "app4", organization_id: "org_2", provider_type: "openrouter", provider_id: "p2_router", provider_slug: "openrouter", model: "openai/gpt-6.2-sol", route: "openrouter/v1/chat/completions", user_id: "issuer-1", cost_source: "reported" }),
     usage("ev_gemini", { app_id: "app5", organization_id: "org_3", provider_type: "gemini", provider_id: "p3_gemini", provider_slug: "gemini", model: "gemini-2.5-flash", route: "gemini/v1beta/models/gemini-2.5-flash:generateContent" }),
@@ -174,6 +178,8 @@ function fixture(seal: (secret: string, context: Record<string, string>) => Prom
     insert("app_rejection_event", { event_id: "rj_pasted", app_id: "app1", reason: "model_not_allowed", provider_slug: "openai", model: "sk-pasted-by-mistake", route: "openai/v1/responses", created_at: daysAgo(2) }),
     insert("app_rejection_event", { event_id: "rj_known", app_id: "app1", reason: "blocked_user", scope: "user", user_id: "end-b", provider_slug: "openai", model: "gpt-tuned", route: "openai/v1/responses", created_at: daysAgo(2) }),
     insert("app_rejection_event", { event_id: "rj_ghost", app_id: "app1", reason: "provider_not_configured", provider_slug: "my-secret-name", model: "gpt-6.2-sol", created_at: daysAgo(2) }),
+    // A name that is not an own preset, though every object has it.
+    insert("app_rejection_event", { event_id: "rj_proto", app_id: "app1", reason: "endpoint_not_found", provider_slug: "constructor", model: null, created_at: daysAgo(2) }),
     insert("app_rejection_event", { event_id: "rj_style", app_id: "app5", reason: "api_style_not_supported", provider_slug: "gemini", model: null, route: "gemini/v1/messages", created_at: daysAgo(2) }),
     insert("app_rejection_event", { event_id: "rj_gone", app_id: "gone", reason: "blocked_user", created_at: daysAgo(2) }),
     insert("app_auth_event", { event_id: "au_ok", app_id: "app2", user_id: "install-1", event: "token_exchange", auth_method: "attest", outcome: "ok", app_version: "2.0.0", client_sdk: "app-ai-gateway-swift/1.4.0", latency_ms: 40, created_at: daysAgo(1) }),
@@ -206,7 +212,7 @@ async function firstRun(exportSql: string, v1Vault: Record<string, string> = LOC
     apps: new Map([...result.apps].map(([id, app]) => [id, { accountId: app.accountId, config: app.config }])),
     connections: connectionsOf(result.rows.provider_connection),
   };
-  const history = planHistory(db, { v1Apps: v1.apps, v1Providers: v1.providers }, target, "first", NOW);
+  const history = planHistory(db, { v1Apps: v1.apps, v1Providers: v1.providers }, target, NOW);
   return { db, v1, result, history };
 }
 
@@ -217,11 +223,11 @@ function connectionsOf(rows: readonly Row[]): HistoryTarget["connections"] {
 }
 
 /** Imports a run's ledger batches into per-account ledgers, as the import Worker does into each account's object. */
-function importAll(ledgers: Map<string, DatabaseSync>, batches: Iterable<LedgerImport>, at: Date): Record<string, number> {
-  const written: Record<string, number> = { charge: 0, rejection: 0, auth_event: 0, day_total: 0, mark: 0 };
+function importAll(ledgers: Map<string, DatabaseSync>, batches: Iterable<LedgerImport>): Record<string, number> {
+  const written: Record<string, number> = { charge: 0, rejection: 0, auth_event: 0 };
   for (const batch of batches) {
     const db = ledgers.get(batch.accountId) ?? ledgers.set(batch.accountId, emptyLedgerDatabase()).get(batch.accountId)!;
-    for (const [kind, n] of Object.entries(importLocally(db, batch, at.getTime()))) written[kind]! += n;
+    for (const [kind, n] of Object.entries(importLocally(db, batch))) written[kind]! += n;
   }
   return written;
 }
@@ -238,7 +244,7 @@ let firstWritten: Record<string, number>;
 before(async () => {
   exportSql = await v1Export(sealLocal(LOCAL_V1));
   run1 = await firstRun(exportSql);
-  firstWritten = importAll(ledgers, run1.history.ledger(), NOW);
+  firstWritten = importAll(ledgers, run1.history.ledger());
 });
 
 // ---------------------------------------------------------------- the first run
@@ -247,23 +253,24 @@ test("a production-shaped first run fits v2's D1 and a fresh ledger, and moves e
   const judged = await checkAgainstV2(run1.result, [...insertStatements(run1.result.rows), ...endUserStatements(run1.history.endUsers)], V2_MIGRATIONS);
   assert.deepEqual(judged.filter((line) => line.code !== "app_save_refused"), []);
   assert.deepEqual([...run1.result.apps.keys()].sort(), ["app1", "app2", "app3", "app4", "app5", "app6"]);
-  assert.deepEqual(firstWritten, { charge: 16, rejection: 5, auth_event: 2, day_total: 1, mark: 4 });
+  assert.deepEqual(firstWritten, { charge: 17, rejection: 6, auth_event: 2 });
   assert.deepEqual([...ledgers.keys()].sort(), ["org_1", "org_2", "org_3", "org_4"]);
   // The unclaimed account's history has no owner in v2.
   const leftOut = run1.history.report().filter((line) => line.kind === "left_out").map((line) => `${line.code} ${line.subject}`).sort();
-  assert.deepEqual(leftOut, ["history_account_missing account org_tmp", "history_app_missing app app_tmp", "history_app_missing app gone", "rollup_month_left_out account org_1"]);
+  assert.deepEqual(leftOut, ["history_account_missing account org_tmp", "history_app_missing app app_tmp", "history_app_missing app gone", "rollup_left_out v1 day totals"]);
+  // v1's day totals are counted, not moved: they hold only usage older than the cutoff.
+  assert.match(run1.history.report().find((line) => line.code === "rollup_left_out")!.what, /\(2 rows\)/u);
+  for (const db of ledgers.values()) assert.equal((db.prepare("SELECT COUNT(*) AS n FROM usage_day WHERE day = '2026-08-20'").get() as { n: number }).n, 0);
 });
 
 test("each rollup equals the sum of its charges, and budget totals rebuild from them (table map 3.1, 3.3)", () => {
   for (const [account, db] of ledgers) {
     const fromCharges = db.prepare("SELECT COALESCE(SUM(cost_nano), 0) AS cost, COUNT(*) AS n FROM charge").get() as { cost: number; n: number };
-    const fromDays = db.prepare("SELECT COALESCE(SUM(cost_nano), 0) AS cost, COALESCE(SUM(charges), 0) AS n FROM usage_day WHERE unit != '' OR provider_connection_id != ''").get() as { cost: number; n: number };
+    const fromDays = db.prepare("SELECT COALESCE(SUM(cost_nano), 0) AS cost, COALESCE(SUM(charges), 0) AS n FROM usage_day").get() as { cost: number; n: number };
     assert.deepEqual({ ...fromDays }, { ...fromCharges }, account);
   }
   const user = ledgers.get("org_1")!.prepare("SELECT SUM(cost_nano) AS cost FROM budget_day WHERE scope = 'user' AND scope_id = 'end-a'").get() as { cost: number };
   assert.equal(user.cost, costNano(0.0021) * 2);
-  // v1's day total for a day with no events left is added as it is.
-  assert.deepEqual({ ...ledgers.get("org_1")!.prepare("SELECT charges, cost_nano FROM usage_day WHERE day = '2026-08-20'").get() }, { charges: 40, cost_nano: 84_000_000 });
 });
 
 test("usage keeps v1's labels as the table map says (section 3.2)", () => {
@@ -276,6 +283,8 @@ test("usage keeps v1's labels as the table map says (section 3.2)", () => {
   assert.deepEqual(labels("ev_custom"), { measured: "complete", price_source: "customer_rate", estimate: 0, cost: 300_000, status: "ok" });
   assert.deepEqual(labels("ev_list"), { measured: "complete", price_source: "list_rate", estimate: 0, cost: 2_100_000, status: "ok" });
   assert.deepEqual(labels("ev_unresolved"), { measured: "partial", price_source: "unresolved", estimate: 0, cost: null, status: "ok" });
+  // An unresolved charge v1 still counted in budgets keeps its cost (Fable 4 on #289).
+  assert.deepEqual(labels("ev_unresolved_paid"), { measured: "partial", price_source: "unresolved", estimate: 0, cost: 500_000, status: "ok" });
   assert.deepEqual(labels("ev_pass"), { measured: "complete", price_source: "not_priced", estimate: 0, cost: null, status: "ok" });
   assert.deepEqual(labels("ev_aborted"), { measured: "partial", price_source: "list_rate", estimate: 0, cost: 2_100_000, status: "client_aborted" });
   const failed = chargeRow(ledgers, "ev_429")!;
@@ -297,7 +306,7 @@ test("costs move once to nano-dollars, a paid one never free; ids, times and ide
   assert.equal(chargeRow(ledgers, "ev_tiny")!.cost_nano, 1);
   assert.equal(chargeRow(ledgers, "ev_cheap")!.cost_nano, 400);
   // SQLite's own time format reads as UTC: the day is v1's day.
-  assert.equal(chargeRow(ledgers, "ev_cheap")!.usage_day, "2026-11-27");
+  assert.equal(chargeRow(ledgers, "ev_cheap")!.usage_day, daysAgo(4).slice(0, 10));
   const list = chargeRow(ledgers, "ev_list")!;
   assert.deepEqual([list.owner_type, list.owner_id, list.preset, list.end_user_id, list.app_version, list.operation], ["call", "ev_list", "think", "end-a", "1.4.2 (45)", "openai.responses"]);
   assert.equal(list.written_at, list.used_at, "v1's one time is both the usage time and the write time");
@@ -315,6 +324,7 @@ test("refusals keep a model or provider only where v2 knows it, else unrecognize
   assert.equal(rejection("rj_known")!.model, "gpt-tuned", "a model with the connection's own price is known");
   assert.deepEqual([rejection("rj_ghost")!.provider_slug, rejection("rj_ghost")!.model], ["unrecognized", "unrecognized"]);
   assert.equal(rejection("rj_style")!.reason, "path_not_allowed");
+  assert.equal(rejection("rj_proto")!.provider_slug, "unrecognized", "an inherited name is no preset (Gemini Neon 6 on #289)");
   assert.equal(rejection("rj_gone"), undefined, "an app not in v2 has no owner for its diagnostics");
   const auth = ledgers.get("org_1")!.prepare("SELECT * FROM app_auth_event WHERE id = 'au_ok'").get() as Record<string, unknown>;
   assert.deepEqual([auth.account_id, auth.client_sdk, auth.app_version, auth.latency_ms], ["org_1", "app-ai-gateway-swift/1.4.0", "2.0.0", 40]);
@@ -373,36 +383,37 @@ test("the second run adds only what is new: ids are kept, nothing counts twice, 
   const run = (at: Date) => {
     const db = loadV1Export(shutdownExport);
     const v1 = readV1Settings(db);
-    return planHistory(db, { v1Apps: v1.apps, v1Providers: v1.providers }, targetOf(v2), "second" satisfies Run, at);
+    return planHistory(db, { v1Apps: v1.apps, v1Providers: v1.providers }, targetOf(v2), at);
   };
   const second = run(later);
   for (const statement of endUserStatements(second.endUsers)) v2.exec(statement.sql);
-  const written = importAll(ledgers, second.ledger(), later);
-  assert.deepEqual(written, { charge: 1, rejection: 0, auth_event: 0, day_total: 0, mark: 0 });
+  const written = importAll(ledgers, second.ledger());
+  assert.deepEqual(written, { charge: 1, rejection: 0, auth_event: 0 });
   // The status set in v2 stays; the new end user is added; the newer app name is untouched.
   assert.equal((v2.prepare("SELECT status FROM app_end_user WHERE id = 'end-b'").get() as { status: string }).status, "active");
   assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM app_end_user WHERE id = 'end-c'").get() as { n: number }).n, 1);
   assert.equal((v2.prepare("SELECT name FROM app WHERE id = 'app1'").get() as { name: string }).name, "Renamed in v2");
-  // Only the new charge was added to the rollups: v1's day total for ev_old's day is not added again.
+  // Only the new charge was added to the rollups: v1's new day total for ev_old's day is not added.
   const now = { ...ledgers.get("org_1")!.prepare("SELECT SUM(cost_nano) AS cost, SUM(charges) AS n FROM usage_day").get() } as { cost: number; n: number };
   const was = before.org_1 as { cost: number; n: number };
   assert.deepEqual(now, { cost: was.cost + costNano(0.0021), n: was.n + 1 });
-  // A charge older than v2 keeps charges is not copied again (the first run did): it is in the report.
-  const leftOut = second.report().filter((line) => line.kind === "left_out").map((line) => line.code);
-  assert.ok(leftOut.includes("second_run_too_old") === false, "nothing that old is in this export");
   // Run again: nothing more.
-  assert.deepEqual(importAll(ledgers, run(later).ledger(), later), { charge: 0, rejection: 0, auth_event: 0, day_total: 0, mark: 0 });
+  assert.deepEqual(importAll(ledgers, run(later).ledger()), { charge: 0, rejection: 0, auth_event: 0 });
   for (const account of ledgers.keys()) assert.equal(new Set(charges(ledgers, account).map((row) => row.id)).size, charges(ledgers, account).length);
 });
 
-test("the second run skips a charge v2 may have deleted since the first run copied it", () => {
-  const later = new Date(NOW.getTime() + (V2_KEEPS_CHARGES_DAYS - 5) * DAY_MS);
-  const db = loadV1Export(exportSql);
-  const v1 = readV1Settings(db);
-  const second = planHistory(db, { v1Apps: v1.apps, v1Providers: v1.providers }, targetOf(v2AfterFirstRun()), "second", later);
-  const ids = [...second.ledger()].flatMap((batch) => (batch.charges ?? []).map((row) => row.id));
-  assert.ok(!ids.includes("ev_old"), "ev_old is 85 + 85 days old by then");
-  assert.ok(second.report().some((line) => line.code === "second_run_too_old" && line.subject === "account org_1"));
+test("every run skips a charge older than 89 days, which v2 may delete during it, and counts it (Sol, Fable, Gemini Neon on #289)", () => {
+  const ids = (at: Date) => {
+    const db = loadV1Export(exportSql);
+    const v1 = readV1Settings(db);
+    const plan = planHistory(db, { v1Apps: v1.apps, v1Providers: v1.providers }, targetOf(v2AfterFirstRun()), at);
+    return { ids: [...plan.ledger()].flatMap((batch) => (batch.charges ?? []).map((row) => row.id)), report: plan.report() };
+  };
+  assert.ok(ids(NOW).ids.includes("ev_old"), "85 days old: copied");
+  const later = ids(new Date(NOW.getTime() + 5 * DAY_MS));
+  assert.ok(!later.ids.includes("ev_old"), "90 days old by then: skipped");
+  assert.ok(later.report.some((line) => line.code === "charge_too_old" && line.subject === "account org_1" && /\(1 row\)/u.test(line.what)));
+  assert.equal(V2_KEEPS_CHARGES_DAYS - 1, 89);
 });
 
 test("v2's charge retention agrees with the second run's cutoff", () => {
@@ -553,14 +564,14 @@ test("a dry run writes nothing and prints counts, reasons and ids only: no key, 
   const temporary = mkdtempSync(join(tmpdir(), "agw-migrate-tmp-"));
   const run = spawnSync(
     process.execPath,
-    ["--experimental-strip-types", join(V2_DIR, "scripts", "migrate.ts"), "--from", "export.sql", "--dry-run", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars", "--now", NOW.toISOString()],
+    ["--experimental-strip-types", join(V2_DIR, "scripts", "migrate.ts"), "--from", "export.sql", "--dry-run", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars"],
     { cwd: folder, encoding: "utf8", env: { ...process.env, INIT_CWD: folder, TMPDIR: temporary } },
   );
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(readdirSync(folder).sort(), ["export.sql", "v1.vars", "v2.vars"], "nothing was written");
   assert.deepEqual(readdirSync(temporary), [], "the copy of the export is deleted");
   assert.match(run.stdout, /Dry run: nothing was written/u);
-  assert.match(run.stdout, /charge\s+16\n/u);
+  assert.match(run.stdout, /charge\s+17\n/u);
   assert.match(run.stdout, /provider_connection\s+6\n/u);
   assert.match(run.stdout, /Needs your attention \(\d+\):/u);
   assert.match(run.stdout, /\[passthrough_set_other\]\n\s+app app3/u);
@@ -578,4 +589,83 @@ test("a printed subject names a connection by id, never by its name", () => {
   const printed = printedReport("Title", [["charge", 3]], [{ kind: "left_out", code: "base_url_refused", subject: "connection my-proxy (p_2) of account org_1", what: "v2 does not take https://secret.example.com/" }]);
   assert.ok(!printed.includes("my-proxy") && !printed.includes("secret.example.com"));
   assert.match(printed, /\[base_url_refused\]\n {4}connection p_2 of account org_1/u);
+});
+
+// ---------------------------------------------------------------- resuming, and the guard (review of #289)
+
+/** The first run's D1 import as the script writes it: the guard, settings and end users, each skipped where there. */
+const firstRunFile = (extraRetired: readonly string[] = []) => [
+  accountGuardStatement(run1.result.rows.mgmt_organization.map((row) => row.id as string)),
+  ...insertStatements(run1.result.rows, { skipExisting: true }),
+  ...endUserStatements(run1.history.endUsers),
+  ...retireStatements(extraRetired, NOW.getTime()),
+];
+/** Runs statements as one import, as `wrangler d1 execute --file` does: all or nothing. */
+function importFile(db: DatabaseSync, statements: readonly { sql: string }[]): void {
+  db.exec("BEGIN");
+  try {
+    for (const statement of statements) db.exec(statement.sql);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+test("a first run that stopped runs again from the same export: rows are skipped where there, a change made since stays", () => {
+  const v2 = emptyV2Database(V2_MIGRATIONS);
+  importFile(v2, firstRunFile());
+  // The end users went in with the apps, blocked ones blocked (Sol P1 on #289).
+  assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM app_end_user WHERE status = 'blocked'").get() as { n: number }).n, 1);
+  v2.exec("UPDATE app SET name = 'Renamed in v2' WHERE id = 'app1'");
+  v2.exec("UPDATE app_end_user SET status = 'active' WHERE id = 'end-b'");
+  importFile(v2, firstRunFile(["deleted-in-bucket"]));
+  assert.equal((v2.prepare("SELECT name FROM app WHERE id = 'app1'").get() as { name: string }).name, "Renamed in v2");
+  assert.equal((v2.prepare("SELECT status FROM app_end_user WHERE id = 'end-b'").get() as { status: string }).status, "active");
+  assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM app").get() as { n: number }).n, run1.result.rows.app.length);
+  // An app id only v1's bucket names is retired too (Sol 7, Fable 1 on #289).
+  assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM retired_app_id WHERE id = 'deleted-in-bucket'").get() as { n: number }).n, 1);
+});
+
+test("the guard aborts the whole first-run import when v2 holds an account this export does not move (Sol 5 on #289)", () => {
+  const v2 = emptyV2Database(V2_MIGRATIONS);
+  v2.exec("INSERT INTO mgmt_user (id, name, email, kind, email_verified, created_at, updated_at) VALUES ('u_new', 'New', 'new@example.test', 'human', 1, 1, 1)");
+  v2.exec("INSERT INTO mgmt_organization (id, name, created_by_user_id, created_at, updated_at) VALUES ('org_signed_up', 'New', 'u_new', '2026-12-01', '2026-12-01')");
+  assert.throws(() => importFile(v2, firstRunFile()), GUARD_FAILURE);
+  assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM app").get() as { n: number }).n, 0, "nothing of the import stayed");
+  assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM retired_app_id").get() as { n: number }).n, 0);
+});
+
+test("the import Worker is never named as the v2 Worker (Gemini Neon 4 on #289)", () => {
+  assert.equal(importWorkerName("agw-test-v2"), "agw-test-v2-import");
+  const long = `${"a".repeat(51)}-v2-x-`;
+  assert.equal(importWorkerName(long).length <= 63, true);
+  assert.ok(!importWorkerName(long).includes("--"));
+  // 63 characters ending in -import: cutting it and adding -import gives the same name back.
+  const clash = `${"b".repeat(56)}-import`;
+  assert.equal(clash.length, 63);
+  assert.throws(() => importWorkerName(clash), /would be the v2 Worker's own/u);
+});
+
+test("a vault failure is printed as fixed text: a cf-kms code only from the known list, never a service's own words (Sol 8 on #289)", () => {
+  assert.equal(vaultFailure(Object.assign(new Error("cf-kms: timeout"), { code: "timeout" })), "cf-kms answered timeout");
+  assert.equal(vaultFailure(Object.assign(new Error("x"), { code: "key sk-live-123 refused" })), "cf-kms answered an error");
+  assert.equal(vaultFailure(new TypeError("fetch failed: https://kms.example.test?token=abc")), "the cf-kms service could not be reached");
+  assert.equal(vaultFailure(new Error("upstream said: secret-value")), "an unexpected error");
+  const fixed = new Error("invalid local blob");
+  fixed.name = "SecretVaultBlobError";
+  assert.equal(vaultFailure(fixed), "invalid local blob");
+});
+
+test("--apply copies conversations only when told where they are, or told not to (Sol 7, Fable 1 on #289)", () => {
+  const folder = mkdtempSync(join(tmpdir(), "agw-migrate-apply-"));
+  const script = join(V2_DIR, "scripts", "migrate.ts");
+  const runIt = (extra: string[]) =>
+    spawnSync(process.execPath, ["--experimental-strip-types", script, "--from", "export.sql", "--out", "out", "--apply", "-c", "missing.jsonc", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars", ...extra], { cwd: folder, encoding: "utf8", env: { ...process.env, INIT_CWD: folder } });
+  for (const extra of [[], ["--v1-bucket", "b", "--no-conversations"]]) {
+    const run = runIt(extra);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /--apply needs --v1-bucket <name> to copy stored conversations, or --no-conversations/u);
+  }
+  assert.deepEqual(readdirSync(folder), [], "nothing was read or written");
 });

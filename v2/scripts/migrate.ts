@@ -6,8 +6,9 @@
  * inside the gateway.
  *
  *   node --experimental-strip-types scripts/migrate.ts --from <v1 export.sql> \
- *     [--run first|second] (--dry-run | --out <folder> [--apply]) \
- *     [--v1-vault <file> --v2-vault <file>] [-c <v2 config>] [--v1-bucket <name>] [--now <ISO time>]
+ *     [--run first|second] (--dry-run | --out <folder> [--apply [--yes]]) \
+ *     [--v1-vault <file> --v2-vault <file>] [-c <v2 config>] \
+ *     [--v1-bucket <name> | --no-conversations]
  *
  * - `--from` is what `wrangler d1 export` writes for v1's database: the
  *   input of both halves, so v1 is read once, as one snapshot, and the
@@ -18,26 +19,36 @@
  *   with that deployment's vault settings. Provider keys and gateway tokens
  *   are opened with v1's and sealed with v2's, in memory only. Neither file
  *   is printed or copied. Every moved account starts with split keys off.
- * - `--run second`, when v1 shuts down, adds only history: rows that keep
- *   their ids are skipped where v2 has them, and no setting is written, so
+ *   Every row it writes is skipped where v2 already has it, so a first run
+ *   that stopped is run again the same way, from the same export, as long
+ *   as every account in v2 is one this export moves.
+ * - `--run second`, when v1 shuts down, adds only history: rows keep their
+ *   ids and are skipped where v2 has them, and no setting is written, so
  *   nothing set in v2 since is overwritten. It reads v2's accounts, apps and
- *   connections (read only) with `-c`, even in a dry run. It also finishes a
- *   first run that stopped after its settings were applied.
+ *   connections (read only) with `-c`, even in a dry run.
+ * - Both runs skip charges older than 89 days, counted from when the script
+ *   starts: v2 deletes charges at 90 days, and one it deleted during the run
+ *   would be counted twice. They are counted in the report.
  * - `--dry-run` writes nothing anywhere. It prints the report: rows per
  *   table, what is left out or changed and why, and what needs a decision.
- *   The printed report names ids and counts only, never a setting, a key or
- *   other customer data.
- * - `--out` without `--apply` writes the run's files and nothing else:
- *   `settings.sql` (first run; it holds sealed keys, password hashes and key
- *   hashes), `end-users.sql`, and `report.md` and `report.json` in detail.
- *   Each is written to a new file only this user can read, then renamed into
- *   place.
- * - `--apply` writes the run into the v2 deployment `-c` names, after the
- *   same checks: `settings.sql` (first run, and only into a v2 that holds no
- *   account yet), `end-users.sql`, then the ledger history and the stored
- *   conversations through an import Worker it deploys beside the v2 Worker
- *   and deletes when it ends (`./migrate/import-worker.ts`). `--v1-bucket`
- *   names v1's conversation bucket; without it, no conversation is copied.
+ * - `--out` without `--apply` writes the run's files and nothing else, each
+ *   to a new file only this user can read, then renamed into place:
+ *   - `settings.sql` (first run: settings and end users, one import; it holds
+ *     sealed keys, password hashes and key hashes) or `end-users.sql`
+ *     (second run);
+ *   - `report.md` and `report.json`: ids, counts and fixed explanations only,
+ *     safe to share;
+ *   - `details.json`: what each line is about (connection names, URLs,
+ *     paths, models), for the owner to act on. It is private.
+ * - `--apply` writes the run into the v2 deployment `-c` names. It names the
+ *   Worker and the database first and asks; `--yes` answers for a run with
+ *   no terminal. It deploys an import Worker beside the v2 Worker for the
+ *   run (`./migrate/import-worker.ts`), then writes the D1 file as one
+ *   import, the ledger history and the stored conversations, and deletes the
+ *   import Worker whatever ends the run, an interrupt included. A delete it
+ *   cannot confirm fails the run. `--v1-bucket` names v1's conversation
+ *   bucket; `--no-conversations` copies none, on purpose. One of the two is
+ *   required.
  *
  * Before anything is written, every D1 row goes into a fresh v2 database
  * built from v2's migrations, and every ledger row into a fresh ledger, so a
@@ -45,7 +56,8 @@
  * open is its row's problem, and a line in the report; a vault that cannot
  * be reached stops the run, and nothing is written.
  *
- * Running it on production (the owner's call, rehearsed first on a copy):
+ * The terminal shows only the safe report. Running it on production (the
+ * owner's call, rehearsed first on a copy):
  *
  * 1. Export v1's database, from a v1 checkout:
  *
@@ -67,13 +79,13 @@
  *    In `kms` mode the script calls both cf-kms services, v1's to open and
  *    v2's to seal, once per key and token.
  * 3. Run it with `--dry-run`, then with `--out`, as often as needed.
- * 4. Read `report.md`, starting with "Read before applying": every row left
- *    out, every access that widens, and every change that makes an installed
- *    app fail. Fix what can be fixed in v1 first, and run it again.
+ * 4. Read `report.md`, starting with "Read before applying", and
+ *    `details.json` for what each line is about. Fix what can be fixed in v1
+ *    first, and run it again.
  * 5. Run it with `--out <folder> --apply -c <v2 config> --v1-bucket <name>`.
- *    The v2 database must hold v2's migrations and nothing else yet, no
- *    sign-up included. Each SQL file is one import: if a row fails, none of
- *    the file stays.
+ *    v2's database holds v2's migrations, and no account but ones this
+ *    export moves (none, the first time). If it stops, run the same command
+ *    again.
  * 6. When v1 shuts down, at least 5 minutes after its last request (v1
  *    writes stored conversations within 5 minutes), export again and run it
  *    with `--run second`, the same way.
@@ -84,26 +96,48 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { ImportedKind } from "../src/ledger/import.ts";
-import { applySqlFile, readV2Config, readV2Target, v2AccountCount, v2ConversationBucket, withImportWorker } from "./migrate/apply.ts";
+import { applySqlFile, Interrupted, readV2Config, readV2Target, targetNames, v2AccountIds, v2ConversationBucket, withImportWorker, type V2Config } from "./migrate/apply.ts";
 import { planHistory, type HistoryTarget, type Run } from "./migrate/history.ts";
-import { checkAgainstV2, emptyLedgerDatabase, endUserStatements, importLocally, insertStatements, printedReport, readFirst, reportMarkdown, type Statement, type TableCounts } from "./migrate/output.ts";
+import {
+  accountGuardStatement,
+  checkAgainstV2,
+  detailsJson,
+  emptyLedgerDatabase,
+  endUserStatements,
+  GUARD_FAILURE,
+  importLocally,
+  insertStatements,
+  printedReport,
+  readFirst,
+  reportJson,
+  reportMarkdown,
+  retireStatements,
+  type Statement,
+  type TableCounts,
+} from "./migrate/output.ts";
 import { migrateSettings, TABLE_ORDER, type MigrationResult, type ReportLine } from "./migrate/settings.ts";
 import { openV1Export, readV1Settings } from "./migrate/v1-rows.ts";
 import { readVaultFile, vaultResealer } from "./migrate/vault.ts";
 
-const USAGE = `usage: migrate.ts --from <v1 export.sql> [--run first|second] (--dry-run | --out <folder> [--apply])
-       [--v1-vault <file> --v2-vault <file>] [-c <v2 config>] [--v1-bucket <name>] [--now <ISO time>]`;
+const USAGE = `usage: migrate.ts --from <v1 export.sql> [--run first|second] (--dry-run | --out <folder> [--apply [--yes]])
+       [--v1-vault <file> --v2-vault <file>] [-c <v2 config>] [--v1-bucket <name> | --no-conversations]`;
 
 /** The v2 folder, where the migrations are. */
 const V2_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 /** The folder the command was run in (`pnpm run` moves to the package's own; `INIT_CWD` keeps the caller's). */
 const CALLER_DIR = process.env.INIT_CWD ?? process.cwd();
 
+/** A message as printed: a connection by its id, never its name. */
+function printable(message: string): string {
+  return message.replace(/connection \S+ \(([^()\s]+)\) of account /gu, "connection $1 of account ");
+}
+
 function stop(message: string): never {
-  console.error(message);
+  console.error(printable(message));
   process.exit(1);
 }
 
@@ -117,11 +151,12 @@ try {
       out: { type: "string" },
       "dry-run": { type: "boolean" },
       apply: { type: "boolean" },
+      yes: { type: "boolean" },
       "v1-vault": { type: "string" },
       "v2-vault": { type: "string" },
       config: { type: "string", short: "c" },
       "v1-bucket": { type: "string" },
-      now: { type: "string" },
+      "no-conversations": { type: "boolean" },
     },
     strict: true,
   }) as { values: Record<string, string | boolean | undefined> });
@@ -136,14 +171,16 @@ const dryRun = values["dry-run"] === true;
 const apply = values.apply === true;
 const configPath = text("config") === undefined ? undefined : path(text("config")!);
 const v1Bucket = text("v1-bucket") ?? null;
+const noConversations = values["no-conversations"] === true;
 const run = (text("run") ?? "first") as Run;
 if (from === undefined || (run !== "first" && run !== "second")) stop(USAGE);
 if (dryRun === (out !== undefined)) stop(`Give either --dry-run or --out.\n${USAGE}`);
 if (dryRun && apply) stop("--dry-run writes nothing, so it cannot --apply.");
 if ((apply || run === "second") && configPath === undefined) stop(`${apply ? "--apply" : "--run second"} needs -c, the v2 deployment's Wrangler config.`);
+if (apply && (v1Bucket === null) === !noConversations) stop("--apply needs --v1-bucket <name> to copy stored conversations, or --no-conversations to copy none on purpose (not both).");
 if (run === "first" && (text("v1-vault") === undefined || text("v2-vault") === undefined)) stop(`--run first moves provider keys: it needs --v1-vault and --v2-vault.\n${USAGE}`);
-const now = text("now") === undefined ? new Date() : new Date(text("now")!);
-if (Number.isNaN(now.getTime())) stop("--now: not a time");
+// One moment for the whole run, fixed now: the charge cutoff never moves during it.
+const now = new Date();
 
 let reseal;
 if (run === "first") {
@@ -156,16 +193,29 @@ if (run === "first") {
 }
 
 // The second run's owners: what v2 holds now. Read before the export is opened, so a v2 that cannot be read stops the run first.
+let v2Config: V2Config | undefined;
 let secondTarget: HistoryTarget | undefined;
-let conversationBucket: string | null = null;
 if (configPath !== undefined) {
   try {
-    conversationBucket = v2ConversationBucket(await readV2Config(configPath));
+    v2Config = await readV2Config(configPath);
     if (run === "second") secondTarget = readV2Target(configPath);
   } catch (error) {
     stop(`The v2 deployment cannot be read: ${(error as Error).message}`);
   }
 }
+const conversationBucket = v2Config === undefined ? null : v2ConversationBucket(v2Config);
+
+// From here every way out goes through the clean-up below: an interrupt only asks the run to stop.
+const stopping = new AbortController();
+const interrupted = () => {
+  if (!stopping.signal.aborted) console.error("Stopping: cleaning up first (the import Worker, the copy of the export). Wait for it.");
+  stopping.abort();
+};
+process.on("SIGINT", interrupted);
+process.on("SIGTERM", interrupted);
+const checkStop = () => {
+  if (stopping.signal.aborted) throw new Interrupted();
+};
 
 let exported;
 try {
@@ -173,7 +223,7 @@ try {
 } catch (error) {
   stop(`The v1 export does not load: ${(error as Error).message}`);
 }
-// The copy holds the export's secrets: it goes whatever ends the run (`openV1Export` handles an interrupt).
+// The copy holds the export's secrets: it goes whatever ends the run.
 const { close } = exported;
 
 /** Writes `body` to a new file only this user can read, then renames it over `name`, so no reader ever sees a part, or a wider mode. */
@@ -190,14 +240,30 @@ function writePrivately(folder: string, name: string, body: string): string {
   return target;
 }
 
+const zero = (): Record<ImportedKind, number> => ({ charge: 0, rejection: 0, auth_event: 0 });
 const sum = (counts: Record<ImportedKind, number>, into: Record<ImportedKind, number>) => {
   for (const kind of Object.keys(into) as ImportedKind[]) into[kind] += counts[kind];
 };
 
+/** Asks before writing, naming what is written into. */
+async function confirmed(config: V2Config): Promise<boolean> {
+  const target = targetNames(config);
+  console.log(`This writes the ${run} run into the v2 Worker ${target.worker} and its database ${target.database}, with your current Wrangler login.`);
+  if (values.yes === true) return true;
+  if (!process.stdin.isTTY) throw new Error("Nothing was written: there is no terminal to ask. Run it again with --yes once the target is right.");
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return /^y(es)?$/iu.test((await prompt.question("Write it? [y/N] ")).trim());
+  } finally {
+    prompt.close();
+  }
+}
+
+let exitCode = 0;
 try {
   let result: MigrationResult | null = null;
   let settingsStatements: Statement[] = [];
-  let report: ReportLine[] = [];
+  const report: ReportLine[] = [];
   let target: HistoryTarget;
   let v1;
   try {
@@ -221,31 +287,34 @@ try {
       target = secondTarget!;
     }
   } catch (error) {
+    if (error instanceof Interrupted) throw error;
     throw new Error(`Nothing was written: ${(error as Error).message}`, { cause: error });
   }
-  const history = planHistory(exported.db, { v1Apps: v1.apps, v1Providers: v1.providers }, target, run, now);
+  checkStop();
+  const history = planHistory(exported.db, { v1Apps: v1.apps, v1Providers: v1.providers }, target, now);
   const userStatements = endUserStatements(history.endUsers);
 
   // Every row is tried before anything is written: D1's in a fresh v2 database, the ledger's in a fresh ledger.
-  let tried: Record<ImportedKind, number>;
+  const tried = zero();
   try {
     report.push(...(await checkAgainstV2(result, [...settingsStatements, ...userStatements], join(V2_DIR, "migrations"))));
-    tried = { charge: 0, rejection: 0, auth_event: 0, day_total: 0, mark: 0 };
     const scratch = emptyLedgerDatabase();
     for (const batch of history.ledger()) {
-      sum(importLocally(scratch, batch, now.getTime()), tried);
+      sum(importLocally(scratch, batch), tried);
       // Only the checks matter here: rows are dropped once tried, so memory stays small.
-      scratch.exec("DELETE FROM charge; DELETE FROM app_rejection_event; DELETE FROM app_auth_event; DELETE FROM budget_day; DELETE FROM ledger_meta;");
+      scratch.exec("DELETE FROM charge; DELETE FROM app_rejection_event; DELETE FROM app_auth_event; DELETE FROM budget_day; DELETE FROM usage_day;");
     }
     scratch.close();
   } catch (error) {
     throw new Error(`Nothing was written: ${(error as Error).message}`, { cause: error });
   }
+  checkStop();
   report.push(...history.report());
-  const copyConversations = history.conversations.length > 0;
-  if (copyConversations && configPath !== undefined && conversationBucket === null) {
+  if (history.conversations.length > 0 && configPath !== undefined && conversationBucket === null) {
     report.push({ kind: "left_out", code: "conversations_no_bucket", subject: "stored conversations", what: "The v2 deployment has no CONVERSATIONS bucket, so no stored conversation is copied." });
   }
+  const copying = apply && !noConversations && conversationBucket !== null;
+  if (!copying) report.push({ kind: "left_out", code: "conversations_not_copied", subject: "stored conversations", what: apply ? "--no-conversations, or no v2 bucket" : "The run did not apply." });
 
   const tables: [string, number | string][] = [
     ...(result === null ? [] : TABLE_ORDER.map((table) => [table, result!.rows[table].length] as [string, number])),
@@ -253,7 +322,6 @@ try {
     ["charge", tried.charge],
     ["app_rejection_event", tried.rejection],
     ["app_auth_event", tried.auth_event],
-    ["usage_day (v1 day totals)", history.counts.dayTotals],
     ["stored conversations (apps)", history.conversations.length],
   ];
   const title = `v1 to v2 migration, ${run} run, at ${now.toISOString()}.`;
@@ -263,59 +331,94 @@ try {
   } else {
     const folder = path(out!);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const writeReport = (lines: readonly ReportLine[], counts: TableCounts) => {
-      const historyCounts = counts.filter(([table]) => !(TABLE_ORDER as readonly string[]).includes(table));
-      writePrivately(folder, "report.md", reportMarkdown(result?.rows ?? (Object.fromEntries(TABLE_ORDER.map((table) => [table, []])) as never), lines, now, historyCounts));
-      writePrivately(folder, "report.json", `${JSON.stringify({ ran_at: now.toISOString(), run, rows: Object.fromEntries(counts), report: lines.map((line) => ({ ...line, read_first: readFirst(line) })) }, null, 2)}\n`);
+    const writeReport = (heading: string, lines: readonly ReportLine[], counts: TableCounts) => {
+      writePrivately(folder, "report.md", reportMarkdown(heading, counts, lines));
+      writePrivately(folder, "report.json", reportJson(now, run, counts, lines));
+      writePrivately(folder, "details.json", detailsJson(now, lines));
     };
-    const settingsFile = run === "first" ? writePrivately(folder, "settings.sql", `${settingsStatements.map((statement) => statement.sql).join("\n")}\n`) : null;
-    const usersFile = writePrivately(folder, "end-users.sql", `${userStatements.map((statement) => statement.sql).join("\n")}\n`);
-    writeReport(report, tables);
-    console.log(`Wrote the run to ${folder}. Read before applying: ${report.filter(readFirst).length} lines, at the top of report.md.`);
+    // The first run's settings and end users are one import, so blocked users are blocked from the first request; it starts with the guard.
+    const d1Statements = (extra: readonly Statement[]) =>
+      run === "first"
+        ? [accountGuardStatement([...target.accounts]), ...insertStatements(result!.rows, { skipExisting: true }), ...userStatements, ...extra]
+        : [...userStatements, ...extra];
+    const d1Name = run === "first" ? "settings.sql" : "end-users.sql";
+    const writeD1 = (extra: readonly Statement[]) => writePrivately(folder, d1Name, `${d1Statements(extra).map((statement) => statement.sql).join("\n")}\n`);
+    writeD1([]);
+    writeReport(title, report, tables);
+    console.log(`Wrote the run to ${folder}. Read before applying: ${report.filter(readFirst).length} lines, at the top of report.md. details.json there is private.`);
 
     if (apply) {
-      if (settingsFile !== null) {
-        if (v2AccountCount(configPath!) > 0) throw new Error("v2 already holds accounts, so the settings were not written: they go only into an empty v2. To add only history, run --run second.");
-        applySqlFile(configPath!, settingsFile);
-        console.log(`Wrote ${settingsStatements.length} settings rows.`);
+      if (run === "first") {
+        const foreign = v2AccountIds(configPath!).filter((id) => !target.accounts.has(id));
+        if (foreign.length > 0) throw new Error(`Nothing was written: v2 holds ${foreign.length} account(s) this export does not move. A first run writes only into a v2 whose every account comes from this export.`);
       }
-      if (userStatements.length > 0) applySqlFile(configPath!, usersFile);
-      const written: Record<ImportedKind, number> = { charge: 0, rejection: 0, auth_event: 0, day_total: 0, mark: 0 };
-      const copied = { copied: 0, skipped: 0, split: 0, unreadable: 0, unexpected: 0 };
-      const conversationLines: ReportLine[] = [];
-      await withImportWorker(configPath!, conversationBucket === null ? null : v1Bucket, async (client) => {
-        for (const batch of history.ledger()) sum(await client.ledger(batch), written);
-        if (v1Bucket === null || conversationBucket === null) return;
+      if (!(await confirmed(v2Config!))) throw new Error("Nothing was written: not confirmed.");
+      checkStop();
+      const written = zero();
+      const totals = { copied: 0, skipped: 0, split: 0, unreadable: 0, unexpected: 0 };
+      const lines: ReportLine[] = [];
+      await withImportWorker(configPath!, copying ? v1Bucket : null, stopping.signal, async (client) => {
+        // Deleted apps' ids that only v1's bucket still names are retired too, in the same import.
+        let retire: string[] = [];
+        if (copying) {
+          const known = new Set([...target.apps.keys(), ...(result?.rows.retired_app_id.map((row) => row.id as string) ?? [])]);
+          retire = (await client.v1Apps()).filter((id) => !known.has(id)).sort();
+          if (retire.length > 0) lines.push({ kind: "changed", code: "retired_from_bucket", subject: "app ids in v1's bucket", what: `${retire.length}: ${retire.join(", ")}`, apps: retire });
+        }
+        checkStop();
+        const file = writeD1(retireStatements(retire, now.getTime()));
+        try {
+          applySqlFile(configPath!, file);
+        } catch (error) {
+          if (GUARD_FAILURE.test((error as Error).message)) throw new Error("Nothing was written to D1: v2 now holds an account this export does not move (a sign-up since the check?). The import stopped as one.");
+          throw error;
+        }
+        console.log(`Wrote ${d1Name} into v2's database.`);
+        for (const batch of history.ledger()) {
+          checkStop();
+          sum(await client.ledger(batch), written);
+        }
+        if (!copying) return;
         for (const { appId, accountId } of history.conversations) {
+          const app = { copied: 0, skipped: 0, split: 0, unreadable: 0, unexpected: 0 };
           let cursor: string | null = null;
           try {
             do {
+              checkStop();
               const answer = await client.conversations(appId, accountId, cursor);
-              for (const key of Object.keys(copied) as (keyof typeof copied)[]) copied[key] += answer[key];
-              if (answer.split > 0) conversationLines.push({ kind: "changed", code: "conversation_batch_split", subject: `app ${appId}`, what: `${answer.split} batches split by day.` });
-              if (answer.unreadable > 0) conversationLines.push({ kind: "left_out", code: "conversation_unreadable", subject: `app ${appId}`, what: `${answer.unreadable} batches could not be read.` });
+              for (const key of Object.keys(app) as (keyof typeof app)[]) app[key] += answer[key];
               cursor = answer.cursor;
             } while (cursor !== null);
           } catch (error) {
-            conversationLines.push({ kind: "left_out", code: "conversation_copy_failed", subject: `app ${appId}`, what: (error as Error).message });
+            if (error instanceof Interrupted) throw error;
+            lines.push({ kind: "left_out", code: "conversation_copy_failed", subject: `app ${appId}`, what: (error as Error).message });
           }
+          for (const key of Object.keys(totals) as (keyof typeof totals)[]) totals[key] += app[key];
+          const subject = `app ${appId}`;
+          if (app.split > 0) lines.push({ kind: "changed", code: "conversation_batch_split", subject, what: `${app.split} batches split by day.` });
+          if (app.unreadable > 0) lines.push({ kind: "left_out", code: "conversation_unreadable", subject, what: `${app.unreadable} batches could not be read.` });
+          if (app.unexpected > 0) lines.push({ kind: "check", code: "conversation_unexpected", subject, what: `${app.unexpected} objects left where they are.` });
         }
+        lines.push({ kind: "changed", code: "conversations_copied", subject: "stored conversations", what: `${totals.copied} copied, ${totals.skipped} already there.` });
       });
       const final: [string, number | string][] = [
         ...tables,
         ["charge, written now", written.charge],
         ["app_rejection_event, written now", written.rejection],
         ["app_auth_event, written now", written.auth_event],
-        ["usage_day (v1 day totals), added now", written.day_total],
-        ["stored conversation objects, copied / already there / split", `${copied.copied} / ${copied.skipped} / ${copied.split}`],
+        ...(copying
+          ? ([["stored conversation objects, copied / already there / split / unreadable / unexpected", `${totals.copied} / ${totals.skipped} / ${totals.split} / ${totals.unreadable} / ${totals.unexpected}`]] as [string, string][])
+          : []),
       ];
-      const lines = [...report, ...conversationLines];
-      writeReport(lines, final);
-      process.stdout.write(printedReport(`${title} Applied.`, final, lines));
+      const all = [...report, ...lines];
+      writeReport(`${title} Applied.`, all, final);
+      process.stdout.write(printedReport(`${title} Applied.`, final, all));
     }
   }
 } catch (error) {
+  exitCode = error instanceof Interrupted ? 130 : 1;
+  console.error(printable((error as Error).message));
+} finally {
   close();
-  stop((error as Error).message);
 }
-close();
+process.exit(exitCode);

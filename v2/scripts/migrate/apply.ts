@@ -30,6 +30,24 @@ export interface V2Config {
   readonly account_id?: string;
   readonly vars?: Record<string, unknown>;
   readonly r2_buckets?: readonly { readonly binding?: string; readonly bucket_name?: string }[];
+  readonly d1_databases?: readonly { readonly binding?: string; readonly database_name?: string; readonly database_id?: string }[];
+}
+
+/** What a run writes into, as the confirmation names it: the v2 Worker, and its database. */
+export function targetNames(config: V2Config): { worker: string; database: string } {
+  const db = config.d1_databases?.find((one) => one.binding === "DB");
+  return { worker: config.name, database: `${db?.database_name ?? "(unnamed)"}${db?.database_id === undefined ? "" : ` (${db.database_id})`}` };
+}
+
+/**
+ * The import Worker's name: the v2 Worker's, cut to leave room, with
+ * `-import` after it. Never the v2 Worker's own name, which a deploy would
+ * overwrite and the clean-up would then delete.
+ */
+export function importWorkerName(v2Name: string): string {
+  const name = `${v2Name.slice(0, 63 - "-import".length).replace(/-+$/u, "")}-import`;
+  if (name === v2Name) throw new Error("the import Worker's name would be the v2 Worker's own: rename one of them");
+  return name;
 }
 
 export async function readV2Config(path: string): Promise<V2Config> {
@@ -73,9 +91,9 @@ function query<T>(configPath: string, sql: string): T[] {
   return ((JSON.parse(out) as { results?: T[] }[])[0]?.results ?? []) as T[];
 }
 
-/** How many accounts v2 holds: settings go only into a v2 that holds none. */
-export function v2AccountCount(configPath: string): number {
-  return query<{ n: number }>(configPath, "SELECT COUNT(*) AS n FROM mgmt_organization")[0]?.n ?? 0;
+/** The accounts v2 holds: a first run writes only into a v2 whose every account is one it moves. */
+export function v2AccountIds(configPath: string): string[] {
+  return query<{ id: string }>(configPath, "SELECT id FROM mgmt_organization").map((row) => row.id);
 }
 
 /** What v2 holds now, for the second run: its accounts, apps and connections. Read only. */
@@ -107,21 +125,34 @@ export function applySqlFile(configPath: string, file: string): void {
 export interface ImportClient {
   ledger(batch: LedgerImport): Promise<Record<ImportedKind, number>>;
   conversations(appId: string, accountId: string, cursor: string | null): Promise<CopyAnswer>;
+  /** The app ids v1's bucket has a folder for. */
+  v1Apps(): Promise<string[]>;
 }
 
-async function call<T>(url: string, token: string, path: string, body: unknown): Promise<T> {
+/** The error an interrupt (Ctrl-C, SIGTERM) stops the run with. */
+export class Interrupted extends Error {
+  constructor() {
+    super("The run was interrupted.");
+    this.name = "Interrupted";
+  }
+}
+
+async function call<T>(url: string, token: string, path: string, body: unknown, signal: AbortSignal): Promise<T> {
   // Each call is safe to repeat: rows keep their ids, and objects already copied are skipped.
   let last: Error = new Error("the import Worker did not answer");
   for (let attempt = 0; attempt < 6; attempt += 1) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 2_000 * attempt));
+    if (signal.aborted) throw new Interrupted();
     let response: Response;
     try {
       response = await fetch(`${url}${path}`, {
         method: body === undefined ? "GET" : "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal,
       });
     } catch (error) {
+      if (signal.aborted) throw new Interrupted();
       last = error instanceof Error ? error : new Error(String(error));
       continue;
     }
@@ -134,14 +165,42 @@ async function call<T>(url: string, token: string, path: string, body: unknown):
   throw last;
 }
 
+/** Waits without the event loop, between two tries of a Wrangler command. */
+function pause(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Deletes the import Worker, trying three times. A Worker already gone counts
+ * as deleted. Throws, saying so plainly, when the delete cannot be confirmed.
+ */
+function deleteImportWorker(workerConfig: string, name: string): void {
+  let last = "";
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) pause(3_000);
+    try {
+      wrangler(["delete", "-c", workerConfig, "--force"], "Deleting the import Worker");
+      return;
+    } catch (error) {
+      last = (error as Error).message;
+      if (/does not exist|10007/u.test(last)) return;
+    }
+  }
+  throw new Error(
+    `The import Worker ${name} could not be confirmed deleted (${last}). It holds a token that writes history into any account of the v2 deployment: delete it now, with \`wrangler delete --name ${name}\` or in the Cloudflare dashboard.`,
+  );
+}
+
 /**
  * Deploys the import Worker beside the v2 Worker, runs `work` with it, and
- * deletes it, whatever `work` does. `v1Bucket` is v1's conversation bucket,
- * or null to copy none.
+ * deletes it, whatever ends `work`: an error, or `signal` (an interrupt).
+ * Its token file and config are deleted with it. A delete that cannot be
+ * confirmed fails the run. `v1Bucket` is v1's conversation bucket, or null
+ * to copy none.
  */
-export async function withImportWorker<T>(configPath: string, v1Bucket: string | null, work: (client: ImportClient) => Promise<T>): Promise<T> {
+export async function withImportWorker<T>(configPath: string, v1Bucket: string | null, signal: AbortSignal, work: (client: ImportClient) => Promise<T>): Promise<T> {
   const config = await readV2Config(configPath);
-  const name = `${config.name}-import`.slice(0, 63);
+  const name = importWorkerName(config.name);
   const v2Bucket = v2ConversationBucket(config);
   const token = randomBytes(32).toString("base64url");
   const folder = mkdtempSync(join(tmpdir(), "agw-v2-import-"));
@@ -167,7 +226,9 @@ export async function withImportWorker<T>(configPath: string, v1Bucket: string |
   );
   const secrets = join(folder, "secrets.json");
   let deployed = false;
+  let failure: unknown;
   try {
+    if (signal.aborted) throw new Interrupted();
     writeFileSync(secrets, JSON.stringify({ IMPORT_TOKEN: token }), { mode: 0o600, flag: "wx" });
     let output: string;
     try {
@@ -179,19 +240,34 @@ export async function withImportWorker<T>(configPath: string, v1Bucket: string |
     const url = relayUrlFromDeployOutput(output, name);
     if (url === undefined) throw new Error("Wrangler did not print the import Worker's workers.dev address");
     // A new workers.dev address can take a moment to answer.
-    await call<{ ok: boolean }>(url, token, "/health", undefined);
+    await call<{ ok: boolean }>(url, token, "/health", undefined, signal);
     return await work({
-      ledger: async (batch) => (await call<{ written: Record<ImportedKind, number> }>(url, token, "/ledger", batch)).written,
-      conversations: (appId, accountId, cursor) => call<CopyAnswer>(url, token, "/conversations", { appId, accountId, cursor }),
+      ledger: async (batch) => (await call<{ written: Record<ImportedKind, number> }>(url, token, "/ledger", batch, signal)).written,
+      conversations: (appId, accountId, cursor) => call<CopyAnswer>(url, token, "/conversations", { appId, accountId, cursor }, signal),
+      v1Apps: async () => {
+        const apps: string[] = [];
+        let cursor: string | null = null;
+        do {
+          const page: { apps: string[]; cursor: string | null } = await call(url, token, "/v1-apps", { cursor }, signal);
+          apps.push(...page.apps);
+          cursor = page.cursor;
+        } while (cursor !== null);
+        return apps;
+      },
     });
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    if (deployed) {
-      try {
-        wrangler(["delete", "-c", workerConfig, "--force"], "Deleting the import Worker");
-      } catch (error) {
-        console.error(`${(error as Error).message}. Delete the Worker ${name} by hand.`);
-      }
+    try {
+      if (deployed) deleteImportWorker(workerConfig, name);
+    } catch (error) {
+      // The Worker may still be up: that is the run's failure now, said with what stopped it before.
+      const before = failure === undefined ? "" : ` The run had already stopped: ${(failure as Error).message}`;
+      // eslint-disable-next-line no-unsafe-finally
+      throw new Error(`${(error as Error).message}${before}`, { cause: error });
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
     }
-    rmSync(folder, { recursive: true, force: true });
   }
 }

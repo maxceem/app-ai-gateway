@@ -2,9 +2,12 @@
  * What a migration run writes, and the checks it runs before writing it.
  *
  * - The rows as SQL INSERT statements, one per row, for
- *   `wrangler d1 execute --file`. Plain INSERTs: a row that already exists
- *   stops the import instead of being overwritten, so the target must be an
- *   empty v2 database. A text value holding a NUL byte is written as
+ *   `wrangler d1 execute --file`. What is written skips a row already there
+ *   (`ON CONFLICT DO NOTHING`), so a first run that stopped can run again
+ *   from the same export; what is checked is plain, so a row the run makes
+ *   twice stops it. The file starts with a guard that aborts the whole
+ *   import when v2 holds an account this export does not
+ *   (`accountGuardStatement`). A text value holding a NUL byte is written as
  *   `CAST(X'…' AS TEXT)`, which a quoted literal cannot carry.
  * - Before that, the rows go into a fresh database built from v2's own
  *   migrations, here in memory. A row the v2 tables refuse stops the run.
@@ -62,18 +65,46 @@ export function endUserStatements(rows: readonly Row[]): Statement[] {
   });
 }
 
-/** Every row as INSERT statements, table by table in `TABLE_ORDER`. */
-export function insertStatements(rows: V2Rows): Statement[] {
+/**
+ * Every row as INSERT statements, table by table in `TABLE_ORDER`. With
+ * `skipExisting`, as written for v2: a row already there (by its key) is
+ * skipped, never changed.
+ */
+export function insertStatements(rows: V2Rows, options: { readonly skipExisting?: boolean } = {}): Statement[] {
   return TABLE_ORDER.flatMap((table) =>
     rows[table].map((row) => {
       const columns = Object.keys(row);
       return {
         table,
         row: String(row.id ?? `${row.app_id} ${row.key_id}`),
-        sql: `INSERT INTO ${table} (${columns.map((column) => `"${column}"`).join(", ")}) VALUES (${columns.map((column) => literal(row[column]!)).join(", ")});`,
+        sql: `INSERT INTO ${table} (${columns.map((column) => `"${column}"`).join(", ")}) VALUES (${columns.map((column) => literal(row[column]!)).join(", ")})${options.skipExisting === true ? " ON CONFLICT DO NOTHING" : ""};`,
       };
     }),
   );
+}
+
+/** What the guard writes when it stops an import, so the script can name the reason. */
+export const GUARD_FAILURE = /NOT NULL constraint failed: retired_app_id\.retired_at/u;
+
+/**
+ * The first statement of a first run's import: it fails, and so aborts the
+ * whole import (one transaction), when v2 holds any account but `accountIds`,
+ * the accounts this export moves. So a sign-up between the script's own
+ * check and the import stops the import instead of mixing with it. It writes
+ * nothing when it passes.
+ */
+export function accountGuardStatement(accountIds: readonly string[]): Statement {
+  const others = accountIds.length === 0 ? "" : ` WHERE id NOT IN (${accountIds.map((id) => literal(id)).join(", ")})`;
+  return {
+    table: "mgmt_organization",
+    row: "guard",
+    sql: `INSERT INTO retired_app_id (id, retired_at) SELECT 'guard: v2 holds an account this export does not', NULL WHERE EXISTS (SELECT 1 FROM mgmt_organization${others});`,
+  };
+}
+
+/** Retires app ids, skipping one already retired. */
+export function retireStatements(ids: readonly string[], at: number): Statement[] {
+  return ids.map((id) => ({ table: "retired_app_id", row: id, sql: `INSERT INTO retired_app_id (id, retired_at) VALUES (${literal(id)}, ${at}) ON CONFLICT DO NOTHING;` }));
 }
 
 /** A fresh, empty v2 database, built from v2's migrations. */
@@ -148,40 +179,80 @@ export function readFirst(line: ReportLine): boolean {
   return line.kind === "left_out" || line.first === true;
 }
 
-/** The report as Markdown: what to read before applying first, then the counts, then each other line by kind and subject. */
-export function reportMarkdown(rows: V2Rows, report: readonly ReportLine[], moment: Date, history: TableCounts = []): string {
-  const sorted = (lines: readonly ReportLine[]) => [...lines].sort((a, b) => a.subject.localeCompare(b.subject));
-  const bullet = (line: ReportLine) => `- **${line.subject}:** ${line.what}`;
+/** A report line as it may be shared: its fixed explanation, ids and counts, never what it is about in detail. */
+export interface SafeLine {
+  readonly kind: ReportLine["kind"];
+  readonly code: ReportLine["code"];
+  readonly explanation: string;
+  readonly subject: string;
+  readonly read_first: boolean;
+  readonly apps?: readonly string[];
+}
+
+export function safeLine(line: ReportLine): SafeLine {
+  return {
+    kind: line.kind,
+    code: line.code,
+    explanation: explain(line.code),
+    subject: printedSubject(line.subject),
+    read_first: readFirst(line),
+    ...(line.apps === undefined ? {} : { apps: [...line.apps].sort() }),
+  };
+}
+
+/** Lines grouped by code, each code once with its explanation and the subjects it is about (apps added for a widening). */
+function byCode(lines: readonly ReportLine[]): { code: string; explanation: string; subjects: string[] }[] {
+  const groups = new Map<string, ReportLine[]>();
+  for (const line of lines) (groups.get(line.code) ?? groups.set(line.code, []).get(line.code)!).push(line);
+  return [...groups]
+    .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
+    .map(([code, group]) => ({
+      code,
+      explanation: explain(group[0]!.code),
+      subjects: [...new Set(group.map((line) => `${printedSubject(line.subject)}${line.apps === undefined ? "" : ` (apps ${[...line.apps].sort().join(", ")})`}`))].sort(),
+    }));
+}
+
+/** Where the detail behind the report is, and that it stays private. */
+export const DETAILS_NOTE =
+  "This report holds ids, counts and fixed explanations only, so it can be shared. What each line is about in detail (connection names, URLs, paths, models) is in details.json in the same folder. details.json is private: do not share it.";
+
+/**
+ * The report as Markdown, safe to share: what to read before applying first,
+ * then the counts, then each other line, by code. Built from the same parts
+ * as the printed report.
+ */
+export function reportMarkdown(title: string, tables: TableCounts, report: readonly ReportLine[]): string {
   const first = report.filter(readFirst);
-  const lines = [
-    "# v1 to v2 migration",
-    "",
-    `Run at ${moment.toISOString()}.`,
-    "",
-    `## Read before applying (${first.length})`,
-    "",
-    "Rows left out, access that widens, and changes that make an installed app fail. Decide on each before you apply the run.",
-    "",
-  ];
+  const bullets = (lines: readonly ReportLine[]) => byCode(lines).flatMap((group) => [`- ${group.explanation} \`${group.code}\``, `  - ${group.subjects.join(", ")}`]);
+  const lines = ["# v1 to v2 migration", "", title, "", DETAILS_NOTE, "", `## Read before applying (${first.length})`, "", "Rows left out, access that widens, and changes that make an installed app fail. Decide on each before you apply the run.", ""];
   if (first.length === 0) lines.push("Nothing.");
   const decisions = first.filter((line) => !ROUTINE.has(line.subject));
   for (const kind of ["left_out", "changed", "check"] as const) {
-    const matching = sorted(decisions.filter((line) => line.kind === kind));
-    if (matching.length === 0) continue;
-    lines.push(`### ${HEADINGS[kind]} (${matching.length})`, "", ...matching.map(bullet), "");
+    const matching = decisions.filter((line) => line.kind === kind);
+    if (matching.length > 0) lines.push(`### ${HEADINGS[kind]} (${matching.length})`, "", ...bullets(matching), "");
   }
-  const routine = sorted(first.filter((line) => ROUTINE.has(line.subject)));
-  if (routine.length > 0) lines.push(`### Routine, no action (${routine.length})`, "", ...routine.map(bullet), "");
-  lines.push("", "## Rows written", "", "| Table | Rows |", "| --- | --- |");
-  for (const table of TABLE_ORDER) lines.push(`| ${table} | ${rows[table].length} |`);
-  for (const [table, count] of history) lines.push(`| ${table} | ${count} |`);
+  const routine = first.filter((line) => ROUTINE.has(line.subject));
+  if (routine.length > 0) lines.push(`### Routine, no action (${routine.length})`, "", ...bullets(routine), "");
+  lines.push("", "## Rows", "", "| Table | Rows |", "| --- | --- |");
+  for (const [table, count] of tables) lines.push(`| ${table} | ${count} |`);
   for (const kind of ["changed", "check"] as const) {
-    const matching = sorted(report.filter((line) => line.kind === kind && !readFirst(line)));
+    const matching = report.filter((line) => line.kind === kind && !readFirst(line));
     lines.push("", `## ${HEADINGS[kind]} (${matching.length})`, "");
     if (matching.length === 0) lines.push("Nothing.");
-    lines.push(...matching.map(bullet));
+    lines.push(...bullets(matching));
   }
   return `${lines.join("\n")}\n`;
+}
+
+/** The report as JSON, safe to share. */
+export function reportJson(ranAt: Date, run: string, tables: TableCounts, report: readonly ReportLine[]): string {
+  return `${JSON.stringify({ ran_at: ranAt.toISOString(), run, rows: Object.fromEntries(tables), lines: report.map(safeLine) }, null, 2)}\n`;
+}
+
+/** The detail behind each line, for the owner to act on: private, never printed or shared. */
+export function detailsJson(ranAt: Date, report: readonly ReportLine[]): string {
+  return `${JSON.stringify({ ran_at: ranAt.toISOString(), private: true, lines: report.map((line) => ({ kind: line.kind, code: line.code, subject: line.subject, what: line.what, ...(line.details === undefined ? {} : { details: line.details }), ...(line.apps === undefined ? {} : { apps: line.apps }) })) }, null, 2)}\n`;
 }
 
 /**
@@ -202,8 +273,8 @@ export function emptyLedgerDatabase(): DatabaseSync {
  * of each kind were really written. Throws, writing nothing, on a row the
  * ledger refuses.
  */
-export function importLocally(db: DatabaseSync, batch: LedgerImport, now: number): Record<ImportedKind, number> {
-  const { statements, kinds } = importStatements(batch, now);
+export function importLocally(db: DatabaseSync, batch: LedgerImport): Record<ImportedKind, number> {
+  const { statements, kinds } = importStatements(batch);
   const changes: number[] = [];
   db.exec("BEGIN");
   try {
@@ -239,12 +310,7 @@ export function printedReport(title: string, tables: TableCounts, report: readon
   const section = (heading: string, matching: readonly ReportLine[]) => {
     lines.push("", `${heading} (${matching.length}):`);
     if (matching.length === 0) lines.push("  Nothing.");
-    const byCode = new Map<string, ReportLine[]>();
-    for (const line of matching) (byCode.get(line.code) ?? byCode.set(line.code, []).get(line.code)!).push(line);
-    for (const [code, group] of [...byCode].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) {
-      const subjects = [...new Set(group.map((line) => printedSubject(line.subject)))].sort();
-      lines.push(`  - ${explain(group[0]!.code)} [${code}]`, `    ${subjects.join(", ")}`);
-    }
+    for (const group of byCode(matching)) lines.push(`  - ${group.explanation} [${group.code}]`, `    ${group.subjects.join(", ")}`);
   };
   section("Needs your attention", first);
   section("Moved, but changed", report.filter((line) => !readFirst(line) && line.kind === "changed"));

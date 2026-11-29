@@ -184,23 +184,6 @@ export interface V1UsageEvent {
   created_at: Text;
 }
 
-/** One v1 day or month of usage older than its events (`app_usage_rollup`). */
-export interface V1Rollup {
-  grain: Text;
-  bucket: Text;
-  app_id: Text;
-  organization_id: Text;
-  model: Text;
-  provider_type: Text;
-  status: Text;
-  requests: number;
-  input_tokens: number;
-  cached_input_tokens: number;
-  cache_write_tokens: number;
-  output_tokens: number;
-  cost_usd: number;
-}
-
 /** One sampled v1 refusal (`app_rejection_event`). */
 export interface V1RejectionEvent {
   event_id: Text;
@@ -530,7 +513,8 @@ export function loadV1Export(sql: string): DatabaseSync {
 /**
  * A v1 export file, read a piece at a time into a database in a new private
  * temporary folder. `close` deletes the folder: the database holds the same
- * secrets as the export. Until then, SIGINT and SIGTERM delete it and exit.
+ * secrets as the export. While it loads, SIGINT and SIGTERM delete it and
+ * exit; once it is loaded, the caller handles them and calls `close`.
  */
 export async function openV1Export(path: string): Promise<{ db: DatabaseSync; close: () => void }> {
   // The handlers come first, so no moment exists where the folder holds the export's secrets and an interrupt would leave it.
@@ -554,6 +538,9 @@ export async function openV1Export(path: string): Promise<{ db: DatabaseSync; cl
     const loader = new ExportLoader(db!);
     for await (const chunk of createReadStream(path, { encoding: "utf8", highWaterMark: 1 << 20 })) loader.push(chunk as string);
     loader.finish();
+    // Loaded: from here the caller's own interrupt handling runs, and calls `close` when it ends.
+    process.off("SIGINT", interrupted);
+    process.off("SIGTERM", interrupted);
     return { db: db!, close };
   } catch (error) {
     close();

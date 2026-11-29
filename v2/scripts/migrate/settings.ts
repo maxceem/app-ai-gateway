@@ -90,6 +90,8 @@ export interface ReportLine {
   readonly first?: true;
   /** The whole list behind a line that names only an example, for `report.json`. */
   readonly details?: readonly string[];
+  /** The apps a line is about, by id, where its subject is a connection: safe to share, unlike `what`. */
+  readonly apps?: readonly string[];
 }
 
 /** A v2 row: column name to value. */
@@ -1490,6 +1492,7 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
             kind: "check", code: "passthrough_widened",
             subject: `connection ${connection.slug} (${connection.id}) of account ${connection.accountId}`,
             what: `The path ${asked.method} ${asked.path}, listed in v1 by ${list(listedBy)}, can now be reached by ${list(widened)} too: v2 lists paths per connection, with one passthrough switch per app. To keep them apart, give those apps a connection of their own.`,
+            apps: widened,
             first: true,
           });
         }

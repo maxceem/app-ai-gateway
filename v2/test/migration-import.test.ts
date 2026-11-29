@@ -9,7 +9,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { ledgerObject } from "../src/ledger/database.ts";
-import { CHARGE_IMPORT_COLUMNS, importStatements, ROLLUP_MARK, type ImportRow } from "../src/ledger/import.ts";
+import { CHARGE_IMPORT_COLUMNS, importStatements, type ImportRow } from "../src/ledger/import.ts";
 import { handleImport, OBJECTS_PER_CALL, type ImportEnv } from "../scripts/migrate/import-worker.ts";
 import { ledger } from "./helpers.ts";
 
@@ -49,15 +49,8 @@ function charge(accountId: string, id: string, usedAt: number, costNano: number)
   };
 }
 
-function dayTotal(accountId: string, day: string, costNano: number): ImportRow {
-  return {
-    account_id: accountId, app_id: "app_import", day, provider_type: "openai", provider_connection_id: "", model: "gpt-test", outcome: "ok", unit: "",
-    charges: 3, unpriced_charges: 0, cost_nano: costNano, input_tokens: 30, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 15, units: 0, session_ms: 0,
-  };
-}
-
 async function runImport(accountId: string, batch: Parameters<typeof importStatements>[0]): Promise<number[]> {
-  const { statements } = importStatements(batch, Date.now());
+  const { statements } = importStatements(batch);
   const results: { changes: number }[] = await ledgerObject(env, accountId).query(statements, true);
   return results.map((result) => result.changes);
 }
@@ -76,32 +69,9 @@ describe("the ledger's import", () => {
     expect(budget?.cost).toBe(1_500);
   });
 
-  it("adds v1's day totals once per account, ever, and writes the mark even with none", async () => {
-    const account = "acc_import_totals";
-    await runImport(account, { accountId: account, charges: [charge(account, "ev_t1", Date.UTC(2026, 5, 1, 12), 100)] });
-    await runImport(account, { accountId: account, dayTotals: [dayTotal(account, "2026-06-01", 900), dayTotal(account, "2026-05-31", 50)] });
-    // A second run sends v1's totals again: the mark keeps them out.
-    const again = await runImport(account, { accountId: account, dayTotals: [dayTotal(account, "2026-06-01", 900)] });
-    expect(again).toEqual([0, 0]);
-    const rows = (await ledger(account).prepare("SELECT day, SUM(charges) AS charges, SUM(cost_nano) AS cost_nano FROM usage_day GROUP BY day ORDER BY day").all()).results;
-    // The day with both a charge and a v1 total holds their sum: the two parts never overlap (table map 3.3).
-    expect(rows).toEqual([
-      { day: "2026-05-31", charges: 3, cost_nano: 50 },
-      { day: "2026-06-01", charges: 4, cost_nano: 1_000 },
-    ]);
-    const empty = "acc_import_no_totals";
-    await runImport(empty, { accountId: empty, dayTotals: [] });
-    expect(await ledger(empty).prepare("SELECT 1 AS one FROM usage_day").first()).toBeNull();
-    await runImport(empty, { accountId: empty, dayTotals: [dayTotal(empty, "2026-06-01", 900)] });
-    expect(await ledger(empty).prepare("SELECT 1 AS one FROM usage_day").first()).toBeNull();
-    await expect(
-      ledgerObject(env, empty).query([{ sql: "SELECT value FROM ledger_meta WHERE key = ?", params: [ROLLUP_MARK] }], false),
-    ).resolves.toHaveLength(1);
-  });
-
   it("refuses a row of another account, or a column the ledger lacks, before anything is sent", () => {
-    expect(() => importStatements({ accountId: "acc_a", charges: [charge("acc_b", "ev_x", Date.now(), 1)] }, Date.now())).toThrow(/another account/u);
-    expect(() => importStatements({ accountId: "acc_a", charges: [{ ...charge("acc_a", "ev_x", Date.now(), 1), cost_usd: 1 }] }, Date.now())).toThrow(/columns the ledger lacks: cost_usd/u);
+    expect(() => importStatements({ accountId: "acc_a", charges: [charge("acc_b", "ev_x", Date.now(), 1)] })).toThrow(/another account/u);
+    expect(() => importStatements({ accountId: "acc_a", charges: [{ ...charge("acc_a", "ev_x", Date.now(), 1), cost_usd: 1 }] })).toThrow(/columns the ledger lacks: cost_usd/u);
   });
 
   it("rolls the whole batch back when one row breaks a check", async () => {
@@ -134,11 +104,11 @@ describe("the import Worker", () => {
 
   it("writes an account's history into its ledger and says how many rows were new", async () => {
     const account = "acc_worker";
-    const body = { accountId: account, charges: [charge(account, "ev_w1", Date.now() - 40 * DAY_MS, 7)], dayTotals: [] };
+    const body = { accountId: account, charges: [charge(account, "ev_w1", Date.now() - 40 * DAY_MS, 7)] };
     const first = (await (await post("/ledger", body)).json()) as { written: Record<string, number> };
-    expect(first.written).toEqual({ charge: 1, rejection: 0, auth_event: 0, day_total: 0, mark: 1 });
+    expect(first.written).toEqual({ charge: 1, rejection: 0, auth_event: 0 });
     const second = (await (await post("/ledger", body)).json()) as { written: Record<string, number> };
-    expect(second.written).toEqual({ charge: 0, rejection: 0, auth_event: 0, day_total: 0, mark: 0 });
+    expect(second.written).toEqual({ charge: 0, rejection: 0, auth_event: 0 });
     expect((await post("/ledger", { accountId: account, charges: [charge("acc_other", "ev_w2", Date.now(), 1)] })).status).toBe(400);
   });
 
@@ -176,6 +146,15 @@ describe("the import Worker", () => {
     // A second run finds every name it would write.
     const again = (await (await post("/conversations", { appId: app, accountId: "acc_conv", cursor: null })).json()) as Record<string, unknown>;
     expect(again).toMatchObject({ copied: 0, skipped: 4, split: 1 });
+  });
+
+  it("lists the app ids v1's bucket has a folder for, so deleted apps' ids can be retired", async () => {
+    const bucket = conversations();
+    await bucket.put("conversations/app_deleted_1/2026-09-01/media/" + "c".repeat(64) + ".png", new Uint8Array([1]));
+    const answer = (await (await post("/v1-apps", { cursor: null })).json()) as { apps: string[]; cursor: string | null };
+    expect(answer.apps).toContain("app_deleted_1");
+    // v2's own folders (`<account>~<app>`) are never taken for a v1 app.
+    expect(answer.apps.some((id) => id.includes("~"))).toBe(false);
   });
 
   it("goes on page by page", async () => {

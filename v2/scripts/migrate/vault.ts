@@ -31,6 +31,28 @@ export function readVaultFile(path: string): Record<string, string> {
   return env;
 }
 
+/** cf-kms error codes the report may name. Any other code a service answers is shown as "an error". */
+const KMS_CODES: ReadonlySet<string> = new Set([
+  "timeout", "unauthorized", "forbidden", "not_found", "rate_limited", "busy", "invalid_response", "redirect_refused",
+  "request_failed", "insecure_url", "invalid_envelope", "decrypt_failed", "invalid_request", "internal_error",
+]);
+
+/** The vault errors whose messages are fixed text of this code base, never a service's answer. */
+const FIXED_MESSAGES: ReadonlySet<string> = new Set(["SecretVaultBlobError", "SecretVaultConfigurationError", "VaultBlobError", "VaultConfigurationError"]);
+
+/**
+ * Why a vault call failed, as fixed text: a cf-kms code only when it is one
+ * this script knows, a message only when this code base wrote it. A service's
+ * own answer is never printed.
+ */
+export function vaultFailure(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string") return `cf-kms answered ${KMS_CODES.has(code) ? code : "an error"}`;
+  if (error instanceof Error && FIXED_MESSAGES.has(error.name)) return error.message;
+  if (error instanceof TypeError) return "the cf-kms service could not be reached";
+  return "an unexpected error";
+}
+
 /** v1's contexts, as v1's `src/vault/secrets.ts` writes them. */
 function v1Context(sealed: V1Sealed): SecretVaultContext {
   const ids: Record<string, string> =
@@ -60,12 +82,12 @@ export function vaultResealer(v1Env: Record<string, string>, v2Env: Record<strin
     } catch (error) {
       // A version the v1 vault file lacks is the file's fault, not the row's.
       if (error instanceof SecretVaultBlobError && !error.message.includes("unavailable KEK version")) throw new SecretDoesNotOpen(error.message);
-      throw new Error(`v1's vault could not open a secret: ${(error as Error).message}`, { cause: error });
+      throw new Error(`v1's vault could not open a secret: ${vaultFailure(error)}`, { cause: error });
     }
     try {
       return await seal(v2Env, to.kind, [...to.identity], secret);
     } catch (error) {
-      throw new Error(`v2's vault could not seal a secret: ${(error as Error).message}`, { cause: error });
+      throw new Error(`v2's vault could not seal a secret: ${vaultFailure(error)}`, { cause: error });
     }
   };
 }

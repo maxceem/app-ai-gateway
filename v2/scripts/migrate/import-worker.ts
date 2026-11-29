@@ -9,6 +9,8 @@
  *   object, through the object's `query` with the ledger's import statements
  *   in one transaction (`../../src/ledger/import.ts`). It answers how many
  *   rows were really written: a row already there is skipped.
+ * - `POST /v1-apps`: the app ids v1's bucket holds a folder for, a page at
+ *   a time, so deleted apps' ids can be retired too.
  * - `POST /conversations`: copies a page of one app's stored conversations
  *   from v1's bucket into v2's, under `conversations/<account>~<app>/`, and
  *   answers where to go on. A batch that spans UTC midnight is split by day
@@ -74,7 +76,7 @@ async function importLedger(env: ImportEnv, batch: LedgerImport): Promise<Respon
   if (typeof batch?.accountId !== "string" || batch.accountId === "") return Response.json({ error: "accountId is required" }, { status: 400 });
   let built;
   try {
-    built = importStatements(batch, Date.now());
+    built = importStatements(batch);
   } catch (error) {
     return Response.json({ error: (error as Error).message }, { status: 400 });
   }
@@ -191,6 +193,14 @@ async function copyConversations(env: ImportEnv, input: { appId?: unknown; accou
   return Response.json(answer);
 }
 
+/** The app ids v1's bucket has a folder for, a page at a time. */
+async function v1Apps(env: ImportEnv, input: { cursor?: unknown }): Promise<Response> {
+  if (env.V1_CONVERSATIONS === undefined) return Response.json({ error: "no conversation buckets are bound" }, { status: 400 });
+  const listed = await env.V1_CONVERSATIONS.list({ prefix: "conversations/", delimiter: "/", limit: 1000, ...(typeof input.cursor === "string" ? { cursor: input.cursor } : {}) });
+  const apps = listed.delimitedPrefixes.map((prefix) => prefix.slice("conversations/".length, -1)).filter((id) => id !== "" && !id.includes("~"));
+  return Response.json({ apps, cursor: listed.truncated ? listed.cursor : null });
+}
+
 /** The Worker's one handler, exported for tests. */
 export async function handleImport(request: Request, env: ImportEnv): Promise<Response> {
   if (!(await authorized(request, env))) return Response.json({ error: "unauthorized" }, { status: 401 });
@@ -205,6 +215,7 @@ export async function handleImport(request: Request, env: ImportEnv): Promise<Re
   }
   if (pathname === "/ledger") return importLedger(env, body as LedgerImport);
   if (pathname === "/conversations") return copyConversations(env, body as Record<string, unknown>);
+  if (pathname === "/v1-apps") return v1Apps(env, body as Record<string, unknown>);
   return Response.json({ error: "not found" }, { status: 404 });
 }
 

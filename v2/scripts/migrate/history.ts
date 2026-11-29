@@ -1,7 +1,7 @@
 /**
  * The history half of the v1-to-v2 migration (plan section 9.1): end users,
- * usage, sign-in and rejection events, v1's day totals, and the list of
- * stored conversations to copy. Settings are the other half (`./settings.ts`).
+ * usage, sign-in and rejection events, and the list of stored
+ * conversations to copy. Settings are the other half (`./settings.ts`).
  *
  * It runs twice: at release with the settings (`first`), and once more when
  * v1 shuts down (`second`), which adds only what is new.
@@ -19,14 +19,14 @@
  *   nano-dollars, and a paid one never becomes free. v1's mark for a service
  *   mode priced at the closest known price is kept as v2 marks it
  *   (`price_is_estimate`, with the mode in the measures).
- * - **v1's day totals** cover days whose events v1 has already deleted. They
- *   are added to the day rollups once per account (the ledger's own mark),
- *   so the second run never counts them again. A month total (older than 400
- *   days) has nowhere to go: production is younger than that, so it is
- *   listed in the report, with no code to move it.
- * - **The second run** skips any charge dated before v2 still keeps charges:
- *   v2 may have deleted the first run's copy, and a second copy would count
- *   twice in the rollups. The first run copied it.
+ * - **v1's day totals** (`app_usage_rollup`) are not moved. v1 writes them
+ *   only for usage older than 90 days, which the cutoff below leaves out
+ *   anyway. A rollup row is counted in the report as left out.
+ * - **Both runs skip any charge older than 89 days**, one day short of v2's
+ *   charge retention, from a time fixed when the script starts. v2's nightly
+ *   retention may delete a charge that old during a run, and copying it again
+ *   would count it twice in the rollups. Skipped charges are counted in the
+ *   report.
  * - **Rejection events** keep a model only when v2 knows it on that
  *   connection, and a provider only when the account has that connection or
  *   the app that preset; anything else is stored as `unrecognized`, as v2's
@@ -50,7 +50,7 @@ import { STANDARD_MODE } from "../../src/usage/service-modes.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { explain, type ReportCode } from "./codes.ts";
 import { v1TimeMs, type ReportLine, type Row } from "./settings.ts";
-import { pages, type V1App, type V1AuthEvent, type V1EndUser, type V1Provider, type V1RejectionEvent, type V1Rollup, type V1UsageEvent } from "./v1-rows.ts";
+import { pages, rowCount, type V1App, type V1AuthEvent, type V1EndUser, type V1Provider, type V1RejectionEvent, type V1UsageEvent } from "./v1-rows.ts";
 
 export type Run = "first" | "second";
 
@@ -79,7 +79,6 @@ export interface HistoryCounts {
   charges: number;
   rejections: number;
   authEvents: number;
-  dayTotals: number;
   /** Rows left out, by report code, with the subjects they belong to. */
   leftOut: Map<string, Map<string, number>>;
   /** Rows moved with something changed, by report code. */
@@ -204,9 +203,10 @@ export function chargeOf(event: V1UsageEvent, customerRated: ReadonlyMap<string,
       break;
     case "unresolved":
       // It stays unresolved, with no open work: the sweep never prices old history again.
+      // A cost v1 still counted in budgets is kept, so budget totals rebuild as v1 had them.
       priceSource = "unresolved";
       measured = "partial";
-      cost = null;
+      cost = event.cost_usd > 0 ? costNano(event.cost_usd) : null;
       break;
     case null:
       priceSource = "not_priced";
@@ -276,8 +276,8 @@ const RENAMED_REASONS: Readonly<Record<string, string>> = { endpoint_not_found: 
 const AUTH_EVENTS: ReadonlySet<string> = new Set(["challenge", "register", "token_exchange"]);
 
 /** Builds the history plan from a v1 export, for the owners `target` names. */
-export function planHistory(db: DatabaseSync, context: HistoryContext, target: HistoryTarget, run: Run, now: Date): HistoryPlan {
-  const counts: HistoryCounts = { charges: 0, rejections: 0, authEvents: 0, dayTotals: 0, leftOut: new Map(), changed: new Map() };
+export function planHistory(db: DatabaseSync, context: HistoryContext, target: HistoryTarget, now: Date): HistoryPlan {
+  const counts: HistoryCounts = { charges: 0, rejections: 0, authEvents: 0, leftOut: new Map(), changed: new Map() };
   const v1Accounts = new Map(context.v1Apps.map((app) => [app.id, app.organization_id]));
   const customerRated = customerPriced(context.v1Providers);
   /** The v2 owner of a v1 app's history: its v1 account, when v2 holds the app under it. */
@@ -306,8 +306,8 @@ export function planHistory(db: DatabaseSync, context: HistoryContext, target: H
     }
   }
 
-  // The second run copies no charge v2 may already have deleted after the first copied it (`V2_KEEPS_CHARGES_DAYS`), with a day to spare.
-  const oldestDay = run === "second" ? utcDay(now.getTime() - (V2_KEEPS_CHARGES_DAYS - 1) * DAY_MS) : null;
+  // No run copies a charge v2 may delete during it (`V2_KEEPS_CHARGES_DAYS`), with a day to spare.
+  const oldestDay = utcDay(now.getTime() - (V2_KEEPS_CHARGES_DAYS - 1) * DAY_MS);
 
   // What the end users counted, so each run of `ledger()` starts from it.
   const usersLeftOut = counts.leftOut;
@@ -315,7 +315,7 @@ export function planHistory(db: DatabaseSync, context: HistoryContext, target: H
   const copy = (map: Map<string, Map<string, number>>) => new Map([...map].map(([code, bySubject]) => [code, new Map(bySubject)]));
 
   function* ledger(): Generator<LedgerImport> {
-    Object.assign(counts, { charges: 0, rejections: 0, authEvents: 0, dayTotals: 0, leftOut: copy(usersLeftOut), changed: copy(usersChanged) });
+    Object.assign(counts, { charges: 0, rejections: 0, authEvents: 0, leftOut: copy(usersLeftOut), changed: copy(usersChanged) });
     const grouped = <T>(rows: readonly T[], account: (row: T) => string): Map<string, T[]> => {
       const by = new Map<string, T[]>();
       for (const row of rows) (by.get(account(row)) ?? by.set(account(row), []).get(account(row))!).push(row);
@@ -334,8 +334,8 @@ export function planHistory(db: DatabaseSync, context: HistoryContext, target: H
           count(counts.leftOut, built.leftOut, subject);
           continue;
         }
-        if (oldestDay !== null && (built.charge.usage_day as string) < oldestDay) {
-          count(counts.leftOut, "second_run_too_old", subject);
+        if ((built.charge.usage_day as string) < oldestDay) {
+          count(counts.leftOut, "charge_too_old", subject);
           continue;
         }
         for (const code of built.codes) count(counts.changed, code, subject);
@@ -369,7 +369,7 @@ export function planHistory(db: DatabaseSync, context: HistoryContext, target: H
         if (reason !== event.reason) count(counts.changed, "rejection_reason_renamed", subject);
         const app = target.apps.get(event.app_id)!;
         const connection = event.provider_slug === null ? undefined : target.connections.get(accountId)?.get(event.provider_slug);
-        const preset = event.provider_slug !== null && app.config?.presets?.[event.provider_slug] !== undefined;
+        const preset = event.provider_slug !== null && app.config?.presets !== undefined && Object.hasOwn(app.config.presets, event.provider_slug);
         const providerSlug = event.provider_slug === null || connection !== undefined || preset ? event.provider_slug : UNRECOGNIZED;
         let model = event.model;
         if (model !== null && !(connection !== undefined && knownModel(app.config?.routing.providers[event.provider_slug!] ?? {}, app.config?.routing.model_rewrites, priceSources(connection), model))) {
@@ -438,46 +438,6 @@ export function planHistory(db: DatabaseSync, context: HistoryContext, target: H
       }
     }
 
-    // v1's day totals, all of an account's in one call that also writes the account's mark: added once, ever.
-    const totals = new Map<string, ImportRow[]>([...new Set(v1Accounts.values())].filter((id) => target.accounts.has(id)).map((id) => [id, []]));
-    for (const page of pages<V1Rollup>(db, "app_usage_rollup")) {
-      for (const rollup of page) {
-        const subject = `account ${rollup.organization_id}`;
-        const rows = totals.get(rollup.organization_id);
-        if (rows === undefined) {
-          count(counts.leftOut, "history_account_missing", subject);
-          continue;
-        }
-        if (rollup.grain !== "day" || !/^\d{4}-\d{2}-\d{2}$/u.test(rollup.bucket)) {
-          count(counts.leftOut, "rollup_month_left_out", subject);
-          continue;
-        }
-        rows.push({
-          account_id: rollup.organization_id,
-          app_id: rollup.app_id,
-          day: rollup.bucket,
-          provider_type: rollup.provider_type,
-          // v1 kept the type only, never the connection, and no billed unit besides tokens.
-          provider_connection_id: "",
-          model: rollup.model,
-          outcome: rollup.status === "ok" ? "ok" : "failed",
-          unit: "",
-          charges: rollup.requests,
-          unpriced_charges: 0,
-          cost_nano: costNano(rollup.cost_usd),
-          input_tokens: rollup.input_tokens,
-          cached_input_tokens: rollup.cached_input_tokens,
-          cache_write_tokens: rollup.cache_write_tokens,
-          output_tokens: rollup.output_tokens,
-          units: 0,
-          session_ms: 0,
-        });
-      }
-    }
-    for (const [accountId, rows] of totals) {
-      counts.dayTotals += rows.length;
-      yield { accountId, dayTotals: rows };
-    }
   }
 
   const conversations = context.v1Apps.flatMap((app) => {
@@ -485,8 +445,12 @@ export function planHistory(db: DatabaseSync, context: HistoryContext, target: H
     return accountId === null ? [] : [{ appId: app.id, accountId }];
   });
 
+  // v1's day totals hold only usage older than the cutoff: none moves, and the report counts them.
+  const rollups = rowCount(db, "app_usage_rollup");
+
   const report = (): ReportLine[] => {
     const lines: ReportLine[] = [];
+    if (rollups > 0) lines.push({ kind: "left_out", code: "rollup_left_out", subject: "v1 day totals", what: `${explain("rollup_left_out")} (${rollups} ${rollups === 1 ? "row" : "rows"})` });
     for (const [kind, map] of [["left_out", counts.leftOut], ["changed", counts.changed]] as const) {
       for (const [code, bySubject] of map) {
         for (const [subject, n] of bySubject) {
