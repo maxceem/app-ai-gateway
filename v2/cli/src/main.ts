@@ -11,6 +11,7 @@ import {
 } from "./catalog.ts";
 import { appAdd, appKeyAdd, appUpdate, providerAdd, providerRotateKey, waitFor } from "./commands.ts";
 import { conversationsCommand } from "./conversations.ts";
+import { deploymentSetup, deploymentUpdate } from "./deployment.ts";
 import { operationPath } from "../../src/contracts/catalog.ts";
 import { CLOUD, CliError, origin, VERSION } from "./common.ts";
 import { Context, noticeText, type ContextIo, type Notice } from "./context.ts";
@@ -111,6 +112,10 @@ export async function execute(parsed: ParsedCommand, ctx: Context, stdin: () => 
       return ctx.connect(flags.cloud ? CLOUD : origin(flags.url ?? CLOUD));
     case "deployment status":
       return deploymentStatus(ctx);
+    case "deployment setup":
+      return deploymentSetup(ctx, flags);
+    case "deployment update":
+      return deploymentUpdate(ctx, flags);
     case "account login":
       return ctx.login();
     case "account logout":

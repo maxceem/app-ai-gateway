@@ -481,6 +481,9 @@ importers:
 
   v2/cli:
     dependencies:
+      wrangler:
+        specifier: 4.156.2
+        version: 4.156.2(@cloudflare/workers-types@5.20261103.1)(@types/node@24.13.3)
       zod:
         specifier: ^4.0.0
         version: 4.6.7

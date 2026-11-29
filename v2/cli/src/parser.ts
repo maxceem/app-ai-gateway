@@ -28,6 +28,16 @@ export const commands = {
     summary: "Connect this CLI to a gateway and sign in",
   },
   "deployment status": { args: 0, flags: "", summary: "Show the connected gateway and who is signed in" },
+  "deployment setup": {
+    args: 0,
+    flags: "name cloudflare-account-id email vault-mode kms-url key-stdin! release-archive dry-run! yes!",
+    summary: "Install v2 on your Cloudflare account: the vault, the gateway and the relay",
+  },
+  "deployment update": {
+    args: 0,
+    flags: "name cloudflare-account-id release-archive dry-run! yes!",
+    summary: "Update a self-hosted v2 to this agw's release: the vault, the gateway and the relay",
+  },
   "account login": { args: 0, flags: signIn, summary: "Sign in through a browser, or with a code on another device" },
   "account logout": { args: 0, flags: "", summary: "End this CLI's sign-in and forget it" },
   "provider add": {
@@ -104,6 +114,10 @@ export interface Flags {
   to?: string;
   output?: string;
   media?: true;
+  email?: string;
+  "vault-mode"?: string;
+  "kms-url"?: string;
+  "release-archive"?: string;
 }
 
 export type ParseResult =
@@ -268,6 +282,7 @@ export function builtInHelp(command: CommandName): string {
 /** What every command shares, said once at the end of `agw --help`. */
 export const HELP_NOTES = `--json: one JSON document on stdout; --no-input: never prompt; --help, -h: help for any command.
 Sign-in: account login and deployment connect open a browser on this machine; --device, or a machine with no browser, shows a link and a short code to approve in any browser. The sign-in renews itself; account logout ends it.
+Self-hosting: deployment setup installs the vault, the gateway and the relay with Wrangler, which reuses an earlier wrangler login or CLOUDFLARE_API_TOKEN. The vault's secrets go only to the vault. In kms vault mode the KMS token comes from a hidden prompt or --key-stdin. deployment update installs this agw's release over them.
 Credentials: ${MANAGEMENT_KEY_ENV}, when set, is the management key for every command and overrides the saved sign-in. Use it in CI and scripts.
 Secrets: hidden prompt by default; --key-stdin reads one line; provider --browser has a person type the key in the console instead. Through Cloudflare AI Gateway (provider add --cloudflare-account-id and --cloudflare-gateway-id, with --browser), the person types the Cloudflare token there too.
 New app keys: written to a private file (--key-output, or one agw picks), never printed.

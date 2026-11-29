@@ -19,6 +19,8 @@ import {
   sourceProblems,
   relayUrlFromConfig,
   relayUrlFromDeployOutput,
+  secretNamesFromList,
+  secretProblems,
   VAULT_CLOUDFLARE_STAND_IN,
   type WorkerConfig,
 } from "./deploy-lib.ts";
@@ -130,6 +132,14 @@ if (args[0] === "versions" && args[1] === "view") {
   process.stdout.write(JSON.stringify({ resources: { bindings } }));
   process.exit(0);
 }
+if (args[0] === "secret" && args[1] === "list") {
+  // FAKE_SECRETS: the secret names each Worker holds, as JSON by worker; none by default.
+  const held = JSON.parse(process.env.FAKE_SECRETS || "{}")[worker];
+  if (held === "missing") { console.error('Worker "x" not found.'); process.exit(1); }
+  if (held === "offline") { console.error("fetch failed"); process.exit(1); }
+  process.stdout.write(JSON.stringify((held || []).map((name) => ({ name, type: "secret_text" }))));
+  process.exit(0);
+}
 if (args[0] === "deploy" && worker === "relay" && !process.env.FAKE_NO_RELAY_URL) console.log("  https://app-ai-gateway-v2-relay.team-1.workers.dev");
 `,
   );
@@ -164,6 +174,8 @@ function profileCopies(t: { after: (fn: () => void) => void }): { profile: strin
   ) as Record<keyof typeof files, string>;
   t.after(() => {
     for (const copy of Object.values(copies)) rmSync(copy, { force: true });
+    // What a prebuilt deploy writes beside the gateway's config.
+    rmSync(join(V2_DIR, `wrangler.${profile}.prebuilt.generated.jsonc`), { force: true });
   });
   for (const [worker, file] of Object.entries(files)) cpSync(join(V2_DIR, file), copies[worker as keyof typeof files]);
   const edit = (worker: keyof typeof files, change: (text: string) => string) => writeFileSync(copies[worker], change(readFileSync(copies[worker], "utf8")));
@@ -185,7 +197,7 @@ test("a deploy goes vault, migrations, gateway, relay, and gives the gateway the
   // Prebuilt, so the test doesn't build the console.
   const run = deploy(["--profile", profileCopies(t).profile, "--prebuilt", prebuiltDir(dir)], fake.bin);
   assert.equal(run.status, 0, run.stderr);
-  const deploys = fake.calls().filter((call) => !["deployments", "versions"].includes(call[0]!));
+  const deploys = fake.calls().filter((call) => !["deployments", "versions", "secret"].includes(call[0]!));
   assert.deepEqual(deploys.map(kind), ["deploy vault", "d1 migrations apply gateway", "deploy gateway", "deploy relay", "deploy gateway"]);
   // A first install: the gateway learns the relay's address once the relay exists.
   assert.ok(!deploys[2]!.includes("--var"));
@@ -454,4 +466,36 @@ test("the vault takes a stand-in for Cloudflare AI Gateway only with the gateway
 
 test("the relay and the vault read tickets with the same file: the two Workers are uploaded apart and share none (step 9a)", () => {
   assert.equal(readFileSync(join(V2_DIR, "vault", "src", "ticket.js"), "utf8"), readFileSync(join(V2_DIR, "relay", "src", "ticket.js"), "utf8"));
+});
+
+test("a gateway or relay that holds a vault secret, or a kms vault that holds a local one, is refused (step 13)", () => {
+  const { vault } = tracked();
+  const kms = { ...vault, vars: { SECRET_VAULT_MODE: "kms" } };
+  const clean = { gateway: ["JWT_SECRET", "BETTER_AUTH_SECRET", "RELAY_TICKET_PRIVATE_KEY"], vault: ["SECRET_VAULT_LOCAL_KEK_V1"], relay: [] };
+  assert.deepEqual(secretProblems(clean, vault), []);
+  assert.deepEqual(secretProblems({ ...clean, vault: ["SECRET_VAULT_KMS_URL", "SECRET_VAULT_KMS_TOKEN"] }, kms), []);
+  // A v1 gateway, or a v2 one from before the vault Worker: Wrangler would keep its vault key through the deploy.
+  assert.match(secretProblems({ ...clean, gateway: [...clean.gateway, "SECRET_VAULT_LOCAL_KEK_V1"] }, vault).join("\n"), /gateway Worker holds the vault's secrets SECRET_VAULT_LOCAL_KEK_V1/u);
+  assert.match(secretProblems({ ...clean, relay: ["SECRET_VAULT_KMS_TOKEN"] }, vault).join("\n"), /relay Worker holds the vault's secrets SECRET_VAULT_KMS_TOKEN/u);
+  assert.match(secretProblems({ ...clean, vault: ["SECRET_VAULT_KMS_TOKEN", "SECRET_VAULT_LOCAL_KEK_V1"] }, kms).join("\n"), /kms mode must hold no local secret; delete SECRET_VAULT_LOCAL_KEK_V1/u);
+  assert.deepEqual(secretNamesFromList('[{"name":"A","type":"secret_text"},{"name":"B","type":"secret_text"}]'), ["A", "B"]);
+});
+
+test("a deploy reads only the names of the Workers' secrets, and deploys nothing over a gateway holding a vault secret", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "agw-v2-deploy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fake = fakeWrangler(dir);
+  const refused = deploy(["--profile", profileCopies(t).profile, "--prebuilt", prebuiltDir(dir)], fake.bin, {
+    FAKE_SECRETS: JSON.stringify({ gateway: ["JWT_SECRET", "SECRET_VAULT_LOCAL_KEK_V1"] }),
+  });
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /Nothing was deployed:[\s\S]*SECRET_VAULT_LOCAL_KEK_V1/u);
+  assert.ok(fake.calls().every((call) => call[0] === "deployments" || call[0] === "secret"));
+  assert.ok(fake.calls().filter((call) => call[0] === "secret").every((call) => call[1] === "list"));
+  // Workers that don't exist yet hold nothing; a failed read stops the deploy.
+  const first = deploy(["--profile", profileCopies(t).profile, "--prebuilt", prebuiltDir(dir)], fake.bin, { FAKE_SECRETS: JSON.stringify({ vault: "missing", relay: "missing" }) });
+  assert.equal(first.status, 0, first.stderr);
+  const offline = deploy(["--profile", profileCopies(t).profile, "--prebuilt", prebuiltDir(dir)], fake.bin, { FAKE_SECRETS: JSON.stringify({ vault: "offline" }) });
+  assert.equal(offline.status, 1);
+  assert.match(offline.stderr, /Could not read the names of the Workers' secrets; nothing was deployed/u);
 });

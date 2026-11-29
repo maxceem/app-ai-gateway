@@ -35,6 +35,9 @@
  * more with it.
  *
  * Secrets are not handled here: `secrets:upload` puts them on each Worker.
+ * Wrangler keeps a Worker's secrets across deploys, so before deploying it
+ * reads the names (never the values) each Worker holds, and stops when the
+ * gateway or the relay holds a vault secret, or a kms vault a local one.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -47,6 +50,8 @@ import {
   latestVersionIds,
   prebuiltProblems,
   relayUrlFromConfig,
+  secretNamesFromList,
+  secretProblems,
   sourceProblems,
   relayUrlFromDeployOutput,
   type WorkerConfig,
@@ -202,6 +207,21 @@ function currentRelayUrl(mainConfig: string): string | undefined {
   }
 }
 
+/**
+ * The secret names a Worker holds now, never their values: none for a Worker
+ * that doesn't exist yet. Any other failure stops the deploy before anything
+ * is deployed.
+ */
+function heldSecrets(config: string): string[] {
+  try {
+    return secretNamesFromList(wrangler(["secret", "list", "--format", "json"], config, "quiet"));
+  } catch (error) {
+    if (error instanceof WranglerError && /\[code: 10007\]|Worker "[^"]*" not found/u.test(error.output)) return [];
+    if (error instanceof WranglerError) process.stderr.write(`${error.output.trim()}\n`);
+    throw new Error("Could not read the names of the Workers' secrets; nothing was deployed. Check Wrangler's sign-in and try again.");
+  }
+}
+
 try {
   const deploy = deployConfigs();
   if (dryRun) {
@@ -213,6 +233,8 @@ try {
     // Read before anything changes: a failure here stops the deploy with nothing deployed.
     const configured = typeof configs.main.vars?.RELAY_URL === "string" && configs.main.vars.RELAY_URL !== "" ? configs.main.vars.RELAY_URL : undefined;
     const known = configured ?? relayUrlFromConfig(configs.relay) ?? currentRelayUrl(paths.main) ?? "";
+    const misplaced = secretProblems({ gateway: heldSecrets(paths.main), vault: heldSecrets(paths.vault), relay: heldSecrets(paths.relay) }, configs.vault);
+    if (misplaced.length > 0) refuse(["Nothing was deployed:", ...misplaced.map((p) => `- ${p}`)].join("\n"));
     if (prebuilt === undefined) {
       const build = spawnSync("pnpm", ["--filter", "@app-ai-gateway/console-v2", "build"], { cwd: REPO_DIR, stdio: "inherit" });
       if (build.status !== 0) throw new Error("The console build failed");

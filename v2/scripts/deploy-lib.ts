@@ -163,6 +163,48 @@ export function deployProblems(main: WorkerConfig, vault: WorkerConfig, relay: W
   return problems;
 }
 
+/** The secret names each Worker holds now, never their values. */
+export interface HeldSecrets {
+  gateway: readonly string[];
+  vault: readonly string[];
+  relay: readonly string[];
+}
+
+/**
+ * Why the secrets the three Workers hold now don't fit the configs about to be
+ * deployed, or an empty list. Wrangler keeps a Worker's secrets across
+ * deploys, so a gateway that already holds a vault secret (a v1 gateway, or a
+ * v2 one from before step 8i) would keep it after a v2 deploy. Neither is
+ * moved here: v2 is installed as new Workers beside v1 (plan section 9.1),
+ * so the deploy stops and says what to do.
+ */
+export function secretProblems(held: HeldSecrets, vault: WorkerConfig): string[] {
+  const problems: string[] = [];
+  for (const [label, names] of [["gateway", held.gateway], ["relay", held.relay]] as const) {
+    const leaked = names.filter((name) => name.startsWith("SECRET_VAULT_")).sort();
+    if (leaked.length === 0) continue;
+    problems.push(
+      `The ${label} Worker holds the vault's secrets ${leaked.join(", ")}; only the vault Worker may. ` +
+        "If this is a v1 gateway, install v2 as new Workers beside it. Otherwise put them on the vault with secrets:upload, " +
+        `then delete each from the ${label} Worker with wrangler secret delete <name>.`,
+    );
+  }
+  if (vault.vars?.SECRET_VAULT_MODE === "kms") {
+    const local = held.vault.filter((name) => name.startsWith("SECRET_VAULT_LOCAL_")).sort();
+    if (local.length > 0) {
+      problems.push(`A vault in kms mode must hold no local secret; delete ${local.join(", ")} from the vault Worker with wrangler secret delete <name>.`);
+    }
+  }
+  return problems;
+}
+
+/** The names `wrangler secret list --format json` printed. */
+export function secretNamesFromList(output: string): string[] {
+  const list: unknown = JSON.parse(output.slice(output.indexOf("[")));
+  if (!Array.isArray(list)) throw new Error("Unexpected Wrangler secret list");
+  return list.map((entry: { name?: unknown }) => entry?.name).filter((name): name is string => typeof name === "string");
+}
+
 /** What decides whether the vault may run the test entry point (`testEntryProblems`). */
 export interface TestVaultContext {
   /** The gateway config deployed with it. */
