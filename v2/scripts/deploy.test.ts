@@ -348,9 +348,28 @@ test("the vault and the relay must run this checkout's vault/src and relay/src",
   assert.deepEqual(sourceProblems(V2_DIR, { ...workers("src/index.js", "src/index.js"), vault: { path: "/elsewhere/wrangler.jsonc", config: { ...vault, main: join(V2_DIR, "vault", "src", "index.js") } } }), []);
   assert.match(sourceProblems(V2_DIR, workers("src/index.js", "src/index.js", "/copy/v2")).join("\n"), /vault config's main/u);
   // The test vault's entry point: only for a test deploy, never for any other or a prebuilt one.
-  assert.deepEqual(sourceProblems(V2_DIR, workers("test-entry.js", "src/index.js"), { testVault: true }), []);
-  assert.match(sourceProblems(V2_DIR, workers("test-entry.js", "src/index.js")).join("\n"), /test entry point/u);
-  assert.match(sourceProblems(V2_DIR, workers("test-entry.js", "test-entry.js"), { testVault: true }).join("\n"), /relay config's main/u);
+  const mock = "https://mock.example.workers.dev/";
+  const testVault = (gatewayAt: string | undefined, prebuilt = false) => ({
+    gateway: gatewayAt === undefined ? {} : { define: { __TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN__: JSON.stringify(gatewayAt) } },
+    released: { name: vault.name },
+    prebuilt,
+  });
+  const entry = (vars: Record<string, unknown>, name = "agw-t-vault") => {
+    const both = workers("test-entry.js", "src/index.js");
+    return { ...both, vault: { ...both.vault, config: { ...both.vault.config, name, vars: { ...vault.vars, ...vars } } } };
+  };
+  const withStandIn = { [VAULT_CLOUDFLARE_STAND_IN]: mock };
+  assert.deepEqual(sourceProblems(V2_DIR, entry(withStandIn), testVault(mock)), []);
+  assert.match(sourceProblems(V2_DIR, entry(withStandIn)).join("\n"), /test entry point/u);
+  assert.match(sourceProblems(V2_DIR, entry(withStandIn), testVault(mock, true)).join("\n"), /prebuilt deploy never takes it/u);
+  // Without the gateway's stand-in, without its own, or at another address.
+  assert.match(sourceProblems(V2_DIR, entry(withStandIn), testVault(undefined)).join("\n"), /at the same address/u);
+  assert.match(sourceProblems(V2_DIR, entry({}), testVault(mock)).join("\n"), /at the same address/u);
+  assert.match(sourceProblems(V2_DIR, entry({ [VAULT_CLOUDFLARE_STAND_IN]: "https://elsewhere.example/" }), testVault(mock)).join("\n"), /at the same address/u);
+  // Under the released vault's name it would replace that vault.
+  assert.match(sourceProblems(V2_DIR, entry(withStandIn, String(vault.name)), testVault(mock)).join("\n"), /released vault's name \(app-ai-gateway-v2-vault\)/u);
+  const relayToo = { ...entry(withStandIn), relay: workers("src/index.js", "test-entry.js").relay };
+  assert.match(sourceProblems(V2_DIR, relayToo, testVault(mock)).join("\n"), /relay config's main/u);
 });
 
 test("a deploy takes the test vault's entry point only beside a test gateway, and a prebuilt deploy never", (t) => {
@@ -358,10 +377,14 @@ test("a deploy takes the test vault's entry point only beside a test gateway, an
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const fake = fakeWrangler(dir);
   const mock = "https://mock.example.workers.dev/";
-  const testVault = (copies: ReturnType<typeof profileCopies>) =>
-    copies.edit("vault", (text) => text.replace('"main": "src/index.js"', '"main": "test-entry.js"').replace('"vars": {', `"vars": { "${VAULT_CLOUDFLARE_STAND_IN}": "${mock}",`));
-  const testGateway = (copies: ReturnType<typeof profileCopies>) =>
-    copies.edit("main", (text) => text.replace('"compatibility_date": "2026-07-24"', `"compatibility_date": "2026-07-24", "define": { "__TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN__": ${JSON.stringify(JSON.stringify(mock))} }`));
+  // A test vault of its own name, bound by the gateway and the relay under that name.
+  const rename = (text: string) => text.replaceAll('"app-ai-gateway-v2-vault"', '"agw-t-vault"');
+  const testVault = (copies: ReturnType<typeof profileCopies>, name = rename) => {
+    copies.edit("vault", (text) => name(text.replace('"main": "src/index.js"', '"main": "test-entry.js"').replace('"vars": {', `"vars": { "${VAULT_CLOUDFLARE_STAND_IN}": "${mock}",`)));
+    copies.edit("relay", name);
+  };
+  const testGateway = (copies: ReturnType<typeof profileCopies>, name = rename) =>
+    copies.edit("main", (text) => name(text.replace('"compatibility_date": "2026-07-24"', `"compatibility_date": "2026-07-24", "define": { "__TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN__": ${JSON.stringify(JSON.stringify(mock))} }`)));
   const both = profileCopies(t);
   testVault(both);
   testGateway(both);
@@ -372,6 +395,13 @@ test("a deploy takes the test vault's entry point only beside a test gateway, an
   const refused = deploy(["--profile", alone.profile, "--dry-run"], fake.bin);
   assert.equal(refused.status, 2);
   assert.match(refused.stderr, /test entry point/u);
+  // Under the released vault's name: refused, so a test deploy never replaces that vault.
+  const released = profileCopies(t);
+  testVault(released, (text) => text);
+  testGateway(released, (text) => text);
+  const replacing = deploy(["--profile", released.profile, "--dry-run"], fake.bin);
+  assert.equal(replacing.status, 2);
+  assert.match(replacing.stderr, /released vault's name/u);
   const prebuilt = deploy(["--profile", both.profile, "--prebuilt", prebuiltDir(dir), "--dry-run"], fake.bin);
   assert.equal(prebuilt.status, 2);
   assert.match(prebuilt.stderr, /test entry point/u);

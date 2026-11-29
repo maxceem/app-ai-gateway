@@ -157,25 +157,59 @@ export function deployProblems(main: WorkerConfig, vault: WorkerConfig, relay: W
   return problems;
 }
 
+/** What decides whether the vault may run the test entry point (`testEntryProblems`). */
+export interface TestVaultContext {
+  /** The gateway config deployed with it. */
+  gateway: WorkerConfig;
+  /** The tracked vault config, which names the released vault. */
+  released: WorkerConfig;
+  prebuilt: boolean;
+}
+
+/**
+ * Why the vault can't run the test entry point (`vault/test-entry.js`), or an
+ * empty list: only in a source deploy, beside a gateway built with the
+ * stand-in, with the vault's own stand-in at the same address, and never under
+ * the released vault's name, which it would replace.
+ */
+export function testEntryProblems(vault: WorkerConfig, { gateway, released, prebuilt }: TestVaultContext): string[] {
+  const entry = `The vault config's main is the test entry point ${VAULT_TEST_ENTRY}`;
+  if (prebuilt) return [`${entry}; a prebuilt deploy never takes it.`];
+  const problems: string[] = [];
+  const built = gatewayStandIn(gateway);
+  const standIn = vault.vars?.[VAULT_CLOUDFLARE_STAND_IN];
+  if (built === undefined || typeof standIn !== "string" || withSlash(standIn) !== withSlash(built)) {
+    problems.push(
+      `${entry}; it needs the gateway's ${GATEWAY_CLOUDFLARE_STAND_IN} define and the vault's ${VAULT_CLOUDFLARE_STAND_IN}, at the same address.`,
+    );
+  }
+  if (typeof released.name === "string" && vault.name === released.name) {
+    problems.push(`${entry}; it must not run under the released vault's name (${released.name}). Give the test vault its own name.`);
+  }
+  return problems;
+}
+
 /**
  * Why the vault or the relay would upload files other than this checkout's
  * `vault/src/index.js` and `relay/src/index.js`: each config's `main`, read from
  * where the config file is, must point there. So their upload is the checked-out
  * source by construction, and `upload-local-secrets.ts` still recognises the vault.
- * With `testVault` (a test gateway, not prebuilt), the vault's `main` may instead
- * be `vault/test-entry.js`, which wraps `vault/src/index.js`.
+ * The vault's `main` may instead be `vault/test-entry.js`, which wraps
+ * `vault/src/index.js`, when `testEntryProblems` finds nothing against it; never
+ * without `testVault`.
  */
 export function sourceProblems(
   v2Dir: string,
   workers: Record<"vault" | "relay", { path: string; config: WorkerConfig }>,
-  { testVault = false }: { testVault?: boolean } = {},
+  testVault?: TestVaultContext,
 ): string[] {
   const problems: string[] = [];
   for (const [label, { path, config }] of Object.entries(workers)) {
     const expected = join(v2Dir, label, "src", "index.js");
     const main = typeof config.main === "string" ? resolve(dirname(path), config.main) : undefined;
     if (label === "vault" && main === join(v2Dir, "vault", VAULT_TEST_ENTRY)) {
-      if (!testVault) problems.push(`The vault config's main is the test entry point ${VAULT_TEST_ENTRY}; only a test deployment's vault takes it, never a prebuilt deploy.`);
+      if (testVault === undefined) problems.push(`The vault config's main is the test entry point ${VAULT_TEST_ENTRY}; only a test deployment's vault takes it.`);
+      else problems.push(...testEntryProblems(config, testVault));
       continue;
     }
     if (main !== expected) problems.push(`The ${label} config's main must be ${label}/src/index.js in this checkout.`);

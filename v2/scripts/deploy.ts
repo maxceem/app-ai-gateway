@@ -44,7 +44,6 @@ import { parseArgs } from "node:util";
 import {
   deployedVar,
   deployProblems,
-  gatewayStandIn,
   latestVersionIds,
   prebuiltProblems,
   relayUrlFromConfig,
@@ -103,8 +102,8 @@ const problems = [
   ...sourceProblems(
     V2_DIR,
     { vault: { path: paths.vault, config: configs.vault }, relay: { path: paths.relay, config: configs.relay } },
-    // The test vault's entry point, only beside a test gateway, and never in a release's prebuilt deploy.
-    { testVault: prebuilt === undefined && gatewayStandIn(configs.main) !== undefined },
+    // The test vault's entry point: what decides whether it may run (`testEntryProblems`).
+    { gateway: configs.main, released: readConfig(join(V2_DIR, "vault", "wrangler.jsonc")), prebuilt: prebuilt !== undefined },
   ),
 ];
 if (problems.length > 0) refuse(["Nothing was deployed:", ...problems.map((p) => `- ${p}`)].join("\n"));
