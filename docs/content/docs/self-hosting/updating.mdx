@@ -36,9 +36,9 @@ If an update stops halfway, run it again: every step can run twice.
 
 It refuses, before changing anything:
 
-- three Workers that are not one installation `agw` made: the gateway needs its
-  `DEPLOYMENT_ID`, the vault and the relay the same `RELAY_TICKET_PUBLIC_KEY`,
-  and the relay a `MAIN` binding to the gateway;
+- three Workers that are not one installation `agw` made: all three need the
+  same `DEPLOYMENT_ID`, the gateway's and the relay's `VAULT` bindings must name
+  `<name>-vault`, and the relay's `MAIN` binding must name the gateway;
 - a gateway at a release this `agw` can't update from. A gateway that doesn't
   say its release, for example because it is down, is updated anyway, and the
   question before the update says so;

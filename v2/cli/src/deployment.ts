@@ -26,10 +26,13 @@
  * to disk.
  *
  * Each Worker under one of the three names must be this installation's before
- * anything is deployed over it: the gateway's `DEPLOYMENT_ID` is the record's
- * id, the vault's and the relay's `RELAY_TICKET_PUBLIC_KEY` is the record's
- * key, and the relay's `MAIN` binding names the gateway. So a retry never
- * takes over a Worker someone else made under a name in between.
+ * anything is deployed over it, and again right before its secrets go on it:
+ * all three carry the installation's id as `DEPLOYMENT_ID`, and the gateway's
+ * and the relay's bindings name the expected vault and gateway. So a retry
+ * never takes over a Worker someone else made under a name in between. Two
+ * setups of the same names in one account at the same moment are not locked
+ * against each other: the second one's check before its secrets stops it, but
+ * not its deploys.
  *
  * Update needs no record: it reads what it needs from the three Workers, so it
  * works from any machine, and checks the same identity among them. A v1
@@ -41,8 +44,8 @@ import { copyFile, mkdir, open, readFile, readdir, rename, rm } from "node:fs/pr
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { deployProblems, prebuiltProblems, secretProblems, type WorkerConfig } from "../../scripts/deploy-lib.ts";
-import { Cloudflare, resultOf, type CloudflareClient, type D1Database, type WorkerBinding, type WorkerDomain } from "./cloudflare.ts";
-import { fail } from "./common.ts";
+import { Cloudflare, resultOf, type CloudflareClient, type D1Database, type WorkerBinding } from "./cloudflare.ts";
+import { CliError, fail } from "./common.ts";
 import type { Context } from "./context.ts";
 import { confirm, prompt, secret } from "./input.ts";
 import type { Flags } from "./parser.ts";
@@ -116,7 +119,6 @@ interface Target {
   names: Names;
   database: { id: string; name: string };
   vars: Record<WorkerName, Record<string, unknown>>;
-  domains: Record<WorkerName, string[]>;
   /** Each Worker's live workers.dev and preview settings, on an update; the release's on a setup. */
   exposure?: Record<WorkerName, Exposure>;
   optional?: OptionalBindings;
@@ -252,8 +254,6 @@ async function readVaultKey(home: string, id: string): Promise<string> {
 /** The three configs for `target`, from the release's. */
 export function buildConfigs(artifact: ReleaseArtifact, target: Target): Record<WorkerName, ReleaseConfig> {
   const { configs } = artifact;
-  const routes = (worker: WorkerName) =>
-    target.domains[worker].length ? { routes: target.domains[worker].map((pattern) => ({ pattern, custom_domain: true })) } : {};
   const rename = (config: ReleaseConfig) =>
     (config.services ?? []).map((service) =>
       service.binding === "VAULT" ? { ...service, service: target.names.vault } : service.binding === "MAIN" ? { ...service, service: target.names.gateway } : service,
@@ -264,7 +264,6 @@ export function buildConfigs(artifact: ReleaseArtifact, target: Target): Record<
     account_id: target.accountId,
     main,
     vars: target.vars[worker],
-    ...routes(worker),
     ...(target.exposure === undefined ? {} : target.exposure[worker]),
   });
   const { services: optionalServices = [], ...optional } = target.optional ?? {};
@@ -318,16 +317,34 @@ function wrangler(
   dir: string,
   worker: WorkerName,
   args: string[],
-  options: { input?: string; redact?: string[]; secretNames?: string[] } = {},
+  options: { input?: string; redact?: string[]; secretNames?: string[]; private?: boolean } = {},
 ): Promise<string> {
   return cf.run([...args, "--config", join(dir, `${worker}.json`), "--env", ""], { cwd: dir, ...options });
 }
 
-/** Deploys one Worker, then puts `secrets` on it through Wrangler's stdin, never in a file or an argument. */
-async function deployWorker(cf: CloudflareClient, dir: string, worker: WorkerName, secrets?: Record<string, string>): Promise<void> {
+/**
+ * Deploys one Worker, then puts `secrets` on it through Wrangler's stdin,
+ * never in a file or an argument, once `stillOurs` has checked again that the
+ * Worker under that name is this installation's.
+ */
+async function deployWorker(
+  cf: CloudflareClient,
+  dir: string,
+  worker: WorkerName,
+  secrets?: Record<string, string>,
+  stillOurs?: () => Promise<void>,
+): Promise<void> {
   await wrangler(cf, dir, worker, ["deploy"]);
   if (secrets === undefined) return;
-  await wrangler(cf, dir, worker, ["secret", "bulk"], { input: JSON.stringify(secrets), redact: Object.values(secrets), secretNames: Object.keys(secrets) });
+  await stillOurs?.();
+  try {
+    await wrangler(cf, dir, worker, ["secret", "bulk"], { input: JSON.stringify(secrets), redact: Object.values(secrets), secretNames: Object.keys(secrets), private: true });
+  } catch (error) {
+    if (!(error instanceof CliError) || error.code !== "wrangler_failed") throw error;
+    // The Worker's own name, from the config just deployed; Wrangler's output stays out of it.
+    const name = (JSON.parse(await readFile(join(dir, `${worker}.json`), "utf8")) as { name?: string }).name ?? worker;
+    fail("wrangler_failed", `Putting the secrets on ${name} failed: ${error.message}`, error.nextAction, 3);
+  }
 }
 
 /** A Worker's bindings, or null when there is no such Worker. */
@@ -438,19 +455,38 @@ const serviceOf = (bindings: readonly WorkerBinding[], name: string): string | u
 
 /**
  * Why the Workers that exist under the three names are not one installation's,
- * or an empty list: the gateway's `DEPLOYMENT_ID` is `id`, the vault's and the
- * relay's `RELAY_TICKET_PUBLIC_KEY` is `ticketKey`, and the relay's `MAIN`
- * binding names the gateway. A missing value counts as a different one.
+ * or an empty list: each carries `id` as its `DEPLOYMENT_ID`, the gateway's and
+ * the relay's `VAULT` bindings name the vault, and the relay's `MAIN` binding
+ * names the gateway. A missing value counts as a different one.
  */
-export function identityProblems(live: Live, names: Names, expected: { id: string; ticketKey: string }): string[] {
+export function identityProblems(live: Live, names: Names, id: string): string[] {
   const problems: string[] = [];
-  if (live.gateway !== null && varsOf(live.gateway).DEPLOYMENT_ID !== expected.id) problems.push(`${names.gateway} has another DEPLOYMENT_ID, or none.`);
-  for (const worker of ["vault", "relay"] as const) {
+  for (const worker of WORKERS) {
     const bindings = live[worker];
-    if (bindings !== null && varsOf(bindings).RELAY_TICKET_PUBLIC_KEY !== expected.ticketKey) problems.push(`${names[worker]} has another RELAY_TICKET_PUBLIC_KEY, or none.`);
+    if (bindings !== null && varsOf(bindings).DEPLOYMENT_ID !== id) problems.push(`${names[worker]} has another DEPLOYMENT_ID, or none.`);
+  }
+  for (const worker of ["gateway", "relay"] as const) {
+    const bindings = live[worker];
+    if (bindings !== null && serviceOf(bindings, "VAULT") !== names.vault) problems.push(`${names[worker]}'s VAULT binding does not name ${names.vault}.`);
   }
   if (live.relay !== null && serviceOf(live.relay, "MAIN") !== names.gateway) problems.push(`${names.relay} is not bound to ${names.gateway}.`);
   return problems;
+}
+
+/** Stops unless the Worker for `worker` is still this installation's, right before its secrets go on it. */
+function stillOurs(cf: CloudflareClient, accountId: string, names: Names, id: string, worker: WorkerName): () => Promise<void> {
+  return async () => {
+    const live: Live = { gateway: null, vault: null, relay: null };
+    live[worker] = (await bindingsOf(cf, accountId, names[worker])) ?? [];
+    const problems = identityProblems(live, names, id);
+    if (problems.length > 0)
+      fail(
+        "deployment_identity_mismatch",
+        `${names[worker]} stopped being this installation's while it was deployed: ${problems.join(" ")}`,
+        "Its secrets were not sent. Check who else deploys under these names, then choose another --name.",
+        3,
+      );
+  };
 }
 
 /** Whether a Worker answers on workers.dev and on previews, as it is now. */
@@ -499,7 +535,7 @@ export async function deploymentSetup(ctx: Context, flags: Flags, deps: Deployme
         `This machine's record of ${names.gateway} says ${missing.map((worker) => names[worker]).join(", ")} exist, but Cloudflare has no such Worker: they were deleted.`,
         `To install again from the start, delete the record, then run the same command:\n${recordPath(deps.home, recorded.id)}`,
       );
-    const strangers = identityProblems(live, names, { id: recorded.id, ticketKey: recorded.ticketPublicKey });
+    const strangers = identityProblems(live, names, recorded.id);
     if (strangers.length > 0)
       fail(
         "deployment_identity_mismatch",
@@ -510,6 +546,13 @@ export async function deploymentSetup(ctx: Context, flags: Flags, deps: Deployme
   const mode = recorded?.vaultMode ?? vaultModeOf(flags["vault-mode"]);
   if (recorded && flags["vault-mode"] !== undefined && flags["vault-mode"] !== recorded.vaultMode)
     fail("conflicting_flags", `This installation was started in ${recorded.vaultMode} vault mode.`, `Run the same command without --vault-mode, or with --vault-mode ${recorded.vaultMode}.`);
+  // A secret already on the wrong one of these Workers is refused before anything is written.
+  const misplaced = secretProblems(
+    { gateway: secretsOf(live.gateway ?? []), vault: secretsOf(live.vault ?? []), relay: secretsOf(live.relay ?? []) },
+    { vars: { SECRET_VAULT_MODE: mode } },
+  );
+  if (misplaced.length > 0)
+    fail("deployment_secrets", "The Workers' secrets are not where they belong; nothing was deployed.", "Fix what each line names, then run the same command again.", 3, { problems: misplaced.join("\n") });
   const result = (record: Installation): SetupResult => ({
     accountId,
     workers: names,
@@ -584,8 +627,13 @@ function setupTarget(artifact: ReleaseArtifact, record: Pick<Installation, "acco
   const releaseVault = artifact.configs.vault.vars ?? {};
   const vault =
     record.vaultMode === "local"
-      ? { ...releaseVault, RELAY_TICKET_PUBLIC_KEY: record.ticketPublicKey }
-      : { ...Object.fromEntries(Object.entries(releaseVault).filter(([name]) => !name.startsWith("SECRET_VAULT_LOCAL_"))), SECRET_VAULT_MODE: "kms", RELAY_TICKET_PUBLIC_KEY: record.ticketPublicKey };
+      ? { ...releaseVault, DEPLOYMENT_ID: record.id, RELAY_TICKET_PUBLIC_KEY: record.ticketPublicKey }
+      : {
+          ...Object.fromEntries(Object.entries(releaseVault).filter(([name]) => !name.startsWith("SECRET_VAULT_LOCAL_"))),
+          SECRET_VAULT_MODE: "kms",
+          DEPLOYMENT_ID: record.id,
+          RELAY_TICKET_PUBLIC_KEY: record.ticketPublicKey,
+        };
   return {
     accountId: record.accountId,
     names: record.names,
@@ -593,9 +641,8 @@ function setupTarget(artifact: ReleaseArtifact, record: Pick<Installation, "acco
     vars: {
       gateway: { CONSOLE_ORIGIN: record.url, DEPLOYMENT_ID: record.id, ALLOWED_REGISTRATION_EMAILS: record.allowedEmails, RELAY_URL: record.relayUrl },
       vault,
-      relay: { ...(artifact.configs.relay.vars ?? {}), RELAY_TICKET_PUBLIC_KEY: record.ticketPublicKey },
+      relay: { ...(artifact.configs.relay.vars ?? {}), DEPLOYMENT_ID: record.id, RELAY_TICKET_PUBLIC_KEY: record.ticketPublicKey },
     },
-    domains: { gateway: [], vault: [], relay: [] },
   };
 }
 
@@ -613,12 +660,12 @@ async function install(ctx: Context, deps: DeploymentDeps, artifact: ReleaseArti
   const vaultVars = target.vars.vault;
   const dir = await writeConfigs(home, artifact, target);
   ctx.say(`Deploying the vault, ${record.names.vault}.`);
-  await deployWorker(cf, dir, "vault", vaultSecrets);
+  await deployWorker(cf, dir, "vault", vaultSecrets, stillOurs(cf, record.accountId, record.names, record.id, "vault"));
   if (record.phase === "prepared") await advance(home, record, "vault");
   ctx.say("Applying the database migrations.");
   await wrangler(cf, dir, "gateway", ["d1", "migrations", "apply", "DB", "--remote"]);
   ctx.say(`Deploying the gateway, ${record.names.gateway}.`);
-  await deployWorker(cf, dir, "gateway", record.gatewaySecrets);
+  await deployWorker(cf, dir, "gateway", record.gatewaySecrets, stillOurs(cf, record.accountId, record.names, record.id, "gateway"));
   // The gateway holds them now: they leave this machine for good.
   await advance(home, record, "deployed", { gatewaySecrets: undefined });
   ctx.say(`Deploying the relay, ${record.names.relay}.`);
@@ -690,25 +737,20 @@ export async function deploymentUpdate(ctx: Context, flags: Flags, deps: Deploym
   const accountId = await deps.cf.account(flags);
   const gateway = await bindingsOf(deps.cf, accountId, name);
   if (gateway === null) fail("worker_not_found", `There is no Worker named ${name} in Cloudflare account ${accountId}.`, "Check --name and --cloudflare-account-id.");
-  const vaultName = serviceOf(gateway, "VAULT");
-  if (!vaultName)
+  if (serviceOf(gateway, "VAULT") === undefined)
     fail(
       "not_v2_gateway",
       `${name} is not a v2 gateway: it has no VAULT binding.`,
       "A v1 gateway is never updated to v2. Install v2 as new Workers beside it with agw deployment setup and another --name, then move your apps.",
     );
-  const names: Names = { gateway: name, vault: vaultName, relay: workerNames(name).relay };
+  const names = workerNames(name);
   const vault = await bindingsOf(deps.cf, accountId, names.vault);
   const relay = await bindingsOf(deps.cf, accountId, names.relay);
-  if (vault === null) fail("worker_not_found", `The vault Worker ${names.vault} that ${name} is bound to does not exist.`, "Deploy it first with v2's deploy script.");
+  if (vault === null) fail("worker_not_found", `There is no vault Worker ${names.vault}.`, "An update needs the vault named after the gateway, <name>-vault. Deploy with v2's deploy script instead.");
   if (relay === null) fail("relay_not_found", `There is no relay Worker ${names.relay}.`, "An update needs the relay named after the gateway, <name>-relay. Deploy with v2's deploy script instead.");
   // The same identity a setup gives the three, read from them: no record is needed.
   const id = varsOf(gateway).DEPLOYMENT_ID;
-  const ticketKey = varsOf(vault).RELAY_TICKET_PUBLIC_KEY;
-  const strangers =
-    typeof id !== "string" || id === "" || typeof ticketKey !== "string" || ticketKey === ""
-      ? [`${name} has no DEPLOYMENT_ID, or ${names.vault} no RELAY_TICKET_PUBLIC_KEY.`]
-      : identityProblems({ gateway, vault, relay }, names, { id, ticketKey });
+  const strangers = typeof id !== "string" || id === "" ? [`${name} has no DEPLOYMENT_ID.`] : identityProblems({ gateway, vault, relay }, names, id);
   if (strangers.length > 0)
     fail(
       "deployment_identity_mismatch",
@@ -741,16 +783,14 @@ export async function deploymentUpdate(ctx: Context, flags: Flags, deps: Deploym
   if (fromVersion !== "unknown" && !artifact.manifest.upgradeFrom.includes(fromVersion))
     fail("unsupported_upgrade", `Release ${toVersion} cannot update a gateway at release ${fromVersion}.`, "Install the agw release that can, first. Nothing was changed.");
   const plan: UpdateResult = { accountId, workers: names, url, fromVersion, toVersion, vaultMode: vaultVars.SECRET_VAULT_MODE === "kms" ? "kms" : "local" };
-  const domains = await deps.cf.all<WorkerDomain>(`/accounts/${accountId}/workers/domains`);
-  const domainsOf = (worker: string) => domains.filter((domain) => domain.service === worker).map((domain) => domain.hostname);
   const dbName = (await resultOf<D1Database>(deps.cf, `/accounts/${accountId}/d1/database/${encodeURIComponent(database.id)}`)).name;
-  // What the three Workers hold now: their variables, custom domains, addresses, database and optional bindings stay as they are.
+  // What the three Workers hold now: their variables, addresses, database and optional bindings stay as they are. The
+  // configs list no routes or custom domains, so Wrangler leaves those as they are too.
   const target: Target = {
     accountId,
     names,
     database: { id: database.id, name: dbName },
     vars: { gateway: current.gateway, vault: vaultVars, relay: current.relay },
-    domains: { gateway: domainsOf(names.gateway), vault: domainsOf(names.vault), relay: domainsOf(names.relay) },
     exposure: {
       gateway: await exposureOf(deps.cf, accountId, names.gateway),
       vault: await exposureOf(deps.cf, accountId, names.vault),

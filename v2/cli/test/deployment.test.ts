@@ -20,6 +20,7 @@ import type { Flags } from "../src/parser.ts";
 import { VERSION } from "../src/manifest.ts";
 import type { ReleaseArtifact, ReleaseConfig } from "../src/release.ts";
 import { hasCode } from "./helpers.ts";
+import { privateFailure, wranglerEnvironment } from "../src/cloudflare.ts";
 
 const V2_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ACCOUNT = "account-1";
@@ -248,7 +249,7 @@ test("setup never takes over a Worker it did not start, on a first run or a retr
   const before = cloud.runs.length;
   await assert.rejects(deploymentSetup(ctx, setupFlags(), d), (error: { code?: string; message?: string }) => {
     assert.equal(error.code, "deployment_identity_mismatch");
-    assert.match(error.message ?? "", /agw-t-relay has another RELAY_TICKET_PUBLIC_KEY, or none/u);
+    assert.match(error.message ?? "", /agw-t-relay has another DEPLOYMENT_ID, or none/u);
     return true;
   });
   assert.equal(cloud.runs.length, before);
@@ -345,7 +346,8 @@ test("an update deploys all three in order, with no secrets, keeping variables, 
     assert.deepEqual(cloud.runs.map(kind), UPDATE);
     assert.ok(cloud.runs.every((run) => run.secrets === undefined));
     const gateway = cloud.runs[2]!.config! as Record<string, any>;
-    assert.deepEqual(gateway.routes, [{ pattern: "ai.example.com", custom_domain: true }]);
+    // No routes or custom domains in the config: Wrangler then leaves the live ones, with their settings, as they are.
+    assert.equal(gateway.routes, undefined);
     // workers.dev stays off where it was turned off.
     assert.equal(gateway.workers_dev, false);
     assert.equal((cloud.runs[3]!.config as Record<string, any>).preview_urls, true);
@@ -388,12 +390,18 @@ test("an update never deploys over a v1 gateway, Workers agw did not make, or a 
   const v1 = fakeCloud({ "app-ai-gateway": [{ name: "DB", type: "d1", id: "db" }, { name: "SECRET_VAULT_LOCAL_KEK_V1", type: "secret_text" }] });
   await assert.rejects(deploymentUpdate(ctx, { name: "app-ai-gateway", yes: true }, await deps(t, v1.cf, await artifact(t))), hasCode("not_v2_gateway"));
   assert.equal(v1.runs.length, 0);
-  // A relay bound to another gateway, or a vault with another ticket key.
-  const mixed = await installed(t);
-  mixed["agw-t-relay"] = mixed["agw-t-relay"]!.map((b) => (b.name === "MAIN" ? { ...b, service: "other" } : b));
-  const foreign = fakeCloud(mixed);
-  await assert.rejects(deploymentUpdate(ctx, { name: "agw-t", yes: true }, await deps(t, foreign.cf, await artifact(t))), hasCode("deployment_identity_mismatch"));
-  assert.equal(foreign.runs.length, 0);
+  // A relay bound to another gateway or vault, or a vault of another installation.
+  for (const change of [
+    (w: Record<string, WorkerBinding[]>) => (w["agw-t-relay"] = w["agw-t-relay"]!.map((b) => (b.name === "MAIN" ? { ...b, service: "other" } : b))),
+    (w: Record<string, WorkerBinding[]>) => (w["agw-t-relay"] = w["agw-t-relay"]!.map((b) => (b.name === "VAULT" ? { ...b, service: "other-vault" } : b))),
+    (w: Record<string, WorkerBinding[]>) => (w["agw-t-vault"] = w["agw-t-vault"]!.map((b) => (b.name === "DEPLOYMENT_ID" ? { ...b, text: "another-install" } : b))),
+  ]) {
+    const mixed = await installed(t);
+    change(mixed);
+    const foreign = fakeCloud(mixed);
+    await assert.rejects(deploymentUpdate(ctx, { name: "agw-t", yes: true }, await deps(t, foreign.cf, await artifact(t))), hasCode("deployment_identity_mismatch"));
+    assert.equal(foreign.runs.length, 0);
+  }
   // A v2 gateway that holds one (from before the vault Worker): Wrangler would keep it through the deploy.
   const workers = await installed(t);
   workers["agw-t"]!.push({ name: "SECRET_VAULT_LOCAL_KEK_V1", type: "secret_text" });
@@ -452,7 +460,6 @@ test("dry runs check the configs and change nothing", async (t) => {
 });
 
 test("Wrangler runs without the shell's values for the secrets it is given, and without CLOUDFLARE_ENV", async (t) => {
-  const { wranglerEnvironment } = await import("../src/cloudflare.ts");
   process.env["JWT_SECRET"] = "from-the-shell";
   process.env["CLOUDFLARE_ENV"] = "staging";
   t.after(() => {
@@ -463,4 +470,77 @@ test("Wrangler runs without the shell's values for the secrets it is given, and 
   assert.equal(env["JWT_SECRET"], undefined);
   assert.equal(env["CLOUDFLARE_ENV"], undefined);
   assert.equal(env["WRANGLER_LOG_SANITIZE"], "true");
+});
+
+test("each Worker is checked again right before its secrets go on it, and a stranger gets none", async (t) => {
+  const cloud = fakeCloud();
+  // Right after the vault's deploy, someone else's vault takes the name.
+  const racing: CloudflareClient = {
+    ...cloud.cf,
+    run: async (args, options) => {
+      const out = await cloud.cf.run(args, options);
+      const config = JSON.parse(await readFile(args[args.indexOf("--config") + 1]!, "utf8")) as { name?: string };
+      if (args[0] === "deploy" && config.name === "agw-t-vault") cloud.workers.set("agw-t-vault", [{ name: "DEPLOYMENT_ID", type: "plain_text", text: "someone-else" }]);
+      return out;
+    },
+  };
+  await assert.rejects(deploymentSetup(ctx, setupFlags(), await deps(t, racing, await artifact(t))), hasCode("deployment_identity_mismatch"));
+  assert.ok(cloud.runs.every((run) => run.args[0] !== "secret"));
+});
+
+test("setup refuses a secret already on the wrong Worker before writing anything", async (t) => {
+  let fail = true;
+  const cloud = fakeCloud({}, { failOn: (run) => fail && run.args[0] === "deploy" && run.config?.name === "agw-t" });
+  const d = await deps(t, cloud.cf, await artifact(t));
+  await assert.rejects(deploymentSetup(ctx, setupFlags(), d));
+  fail = false;
+  cloud.workers.get("agw-t-vault")!.push({ name: "SECRET_VAULT_KMS_TOKEN", type: "secret_text" });
+  const done = cloud.runs.length;
+  await assert.rejects(deploymentSetup(ctx, setupFlags(), d), hasCode("deployment_secrets"));
+  assert.equal(cloud.runs.length, done);
+});
+
+test("a retry goes on when the ticket key was rotated: the installation is known by its id", async (t) => {
+  let fail = true;
+  const cloud = fakeCloud({}, { failOn: (run) => fail && run.args[0] === "deploy" && run.config?.name === "agw-t-relay" });
+  const d = await deps(t, cloud.cf, await artifact(t));
+  await assert.rejects(deploymentSetup(ctx, setupFlags(), d));
+  fail = false;
+  cloud.workers.set("agw-t-vault", cloud.workers.get("agw-t-vault")!.map((b) => (b.name === "RELAY_TICKET_PUBLIC_KEY" ? { ...b, text: "rotated" } : b)));
+  const resumed = await deploymentSetup(ctx, setupFlags(), d);
+  assert.equal(resumed.installed, true);
+});
+
+test("a failed secret upload names the Worker and its status, never Wrangler's output, and writes no Wrangler log", async (t) => {
+  const args = ["secret", "bulk", "--config", "/state/deployments/a/agw-t/vault.json", "--env", ""];
+  const failure = privateFailure(args, 1);
+  assert.equal(failure.code, "wrangler_failed");
+  assert.match(failure.message, /secret bulk for the vault exited with status 1/u);
+  assert.equal(failure.details, undefined);
+  const cloud = fakeCloud({}, { failOn: (run) => run.args[0] === "secret" });
+  const failing: CloudflareClient = {
+    ...cloud.cf,
+    run: async (runArgs, options) => {
+      try {
+        return await cloud.cf.run(runArgs, options);
+      } catch {
+        throw privateFailure(runArgs, 1);
+      }
+    },
+  };
+  await assert.rejects(deploymentSetup(ctx, setupFlags(), await deps(t, failing, await artifact(t))), (error: { message?: string; details?: unknown }) => {
+    assert.match(error.message ?? "", /Putting the secrets on agw-t-vault failed/u);
+    assert.equal(error.details, undefined);
+    return true;
+  });
+  assert.equal(wranglerEnvironment({ private: true })["WRANGLER_WRITE_LOGS"], "false");
+  process.env["CLOUDFLARE_API_BASE_URL"] = "https://elsewhere.example";
+  process.env["CF_API_BASE_URL"] = "https://elsewhere.example";
+  t.after(() => {
+    delete process.env["CLOUDFLARE_API_BASE_URL"];
+    delete process.env["CF_API_BASE_URL"];
+  });
+  const env = wranglerEnvironment();
+  assert.equal(env["CLOUDFLARE_API_BASE_URL"], undefined);
+  assert.equal(env["CF_API_BASE_URL"], undefined);
 });

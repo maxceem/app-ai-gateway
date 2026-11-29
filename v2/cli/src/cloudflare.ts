@@ -31,6 +31,11 @@ export interface WranglerOptions {
    * removed from the environment the run gets.
    */
   secretNames?: string[];
+  /**
+   * A run that carries secrets: Wrangler writes no log file for it, and a
+   * failure names the Worker and the exit status only, never Wrangler's output.
+   */
+  private?: boolean;
 }
 
 export type WranglerRunner = (args: string[], options?: WranglerOptions) => Promise<string>;
@@ -72,6 +77,21 @@ export function wranglerFailure(
 }
 
 /**
+ * A failed run that carried secrets, told without anything Wrangler printed:
+ * the command, the Worker's config and the exit status.
+ */
+export function privateFailure(args: string[], code: number | null): CliError {
+  const config = args[args.indexOf("--config") + 1];
+  const worker = config === undefined ? "the Worker" : (config.split(/[\\/]/u).pop() ?? "").replace(/\.json$/u, "");
+  return new CliError(
+    "wrangler_failed",
+    `wrangler ${args.slice(0, 2).join(" ")} for the ${worker} exited${code === null ? " on a signal" : ` with status ${code}`}. Its output is not shown, since it was sending secrets.`,
+    "Check Wrangler's sign-in and the network, then run the same command again.",
+    3,
+  );
+}
+
+/**
  * The environment a wrangler run is given.
  *
  * `WRANGLER_LOG` is set rather than inherited, so a caller's `debug` cannot
@@ -88,7 +108,8 @@ export function wranglerFailure(
 export function wranglerEnvironment({
   interactive = false,
   secretNames = [],
-}: Pick<WranglerOptions, "interactive" | "secretNames"> = {}): NodeJS.ProcessEnv {
+  private: privateRun = false,
+}: Pick<WranglerOptions, "interactive" | "secretNames" | "private"> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     WRANGLER_SEND_METRICS: "false",
@@ -99,18 +120,22 @@ export function wranglerEnvironment({
   };
   // The profiles are files, never Wrangler environments (`--env ""` on every deploy).
   delete env["CLOUDFLARE_ENV"];
+  // Wrangler talks to the same Cloudflare API this CLI checks identities on, never another endpoint.
+  delete env["CLOUDFLARE_API_BASE_URL"];
+  delete env["CF_API_BASE_URL"];
   for (const name of secretNames) delete env[name];
+  if (privateRun) env["WRANGLER_WRITE_LOGS"] = "false";
   return env;
 }
 
 export async function runWrangler(
   args: string[],
-  { cwd, input, interactive = false, redact, secretNames }: WranglerOptions = {},
+  { cwd, input, interactive = false, redact, secretNames, private: privateRun = false }: WranglerOptions = {},
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const child = spawn(process.execPath, [wranglerBin(), ...args], {
       ...(cwd === undefined ? {} : { cwd }),
-      env: wranglerEnvironment({ interactive, ...(secretNames === undefined ? {} : { secretNames }) }),
+      env: wranglerEnvironment({ interactive, private: privateRun, ...(secretNames === undefined ? {} : { secretNames }) }),
       stdio: [input ? "pipe" : interactive ? "inherit" : "ignore", "pipe", "pipe"],
     });
     let output = "";
@@ -135,7 +160,8 @@ export async function runWrangler(
       ),
     );
     child.once("close", (code) => {
-      if (code !== 0) reject(wranglerFailure(args, code, errors || output, redact));
+      if (code !== 0 && privateRun) reject(privateFailure(args, code));
+      else if (code !== 0) reject(wranglerFailure(args, code, errors || output, redact));
       else resolve(output);
     });
   });
