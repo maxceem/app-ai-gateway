@@ -36,13 +36,18 @@ import {
   useAppSeenUsers,
   useAppUsers,
   useCreateAppKey,
+  useCreateAppKeyInBrowser,
   useDeleteApp,
   useProviders,
   useRevokeAppKey,
+  useSplitKeys,
   useUserAction,
   useValidateApp,
 } from "@/lib/queries";
-import type { App, AppConfig, AppSnippetExample, CreatedAppKey, JobSummary } from "@/lib/types";
+import type { App, AppConfig, AppSnippetExample, JobSummary } from "@/lib/types";
+import { ApiError } from "@/lib/api";
+import { splitKeysActive, type SplitKeys } from "@/lib/split-keys";
+import { IosSharesTab } from "@/pages/app-shares";
 import { cn } from "@/lib/utils";
 import { appKind } from "@/pages/apps";
 import { SignInTab } from "@/pages/app-auth";
@@ -58,8 +63,8 @@ const UsageTab = lazy(async () => ({ default: (await import("@/pages/app-usage")
 interface Tab {
   slug: string;
   label: string;
-  /** Only for some apps: keys exist only for server apps. */
-  shown?: (app: App) => boolean;
+  /** Only for some apps: keys exist only for server apps, iOS shares only for iOS apps with split keys. */
+  shown?: (app: App, split: SplitKeys | undefined) => boolean;
 }
 
 const TABS: Tab[] = [
@@ -74,14 +79,19 @@ const TABS: Tab[] = [
   { slug: "users", label: "Users" },
   { slug: "jobs", label: "Jobs" },
   { slug: "keys", label: "Keys", shown: (app) => app.config.authentication.type === "api_key" },
+  { slug: "ios-shares", label: "iOS shares", shown: (app, split) => isAppAttest(app) && splitKeysActive(split) },
   { slug: "settings", label: "Settings" },
 ];
 
 export const DEFAULT_APP_TAB = "overview";
 
+const isAppAttest = (app: App) => app.config.authentication.type === "apple_app_attest";
+
 export function AppDetailPage() {
   const { appId = "", tab = DEFAULT_APP_TAB } = useParams();
   const app = useApp(appId);
+  // Only an iOS app's page asks: its iOS shares tab exists only with split keys on or moving.
+  const split = useSplitKeys(app.data !== undefined && isAppAttest(app.data.app));
 
   if (app.isPending) return <Skeleton className="h-40 w-full" />;
   if (app.isError || !app.data) {
@@ -94,7 +104,9 @@ export function AppDetailPage() {
     );
   }
   const data = app.data.app;
-  const tabs = TABS.filter((entry) => entry.shown?.(data) ?? true);
+  // A link straight to the iOS shares waits for the split-key state rather than leaving it.
+  if (tab === "ios-shares" && isAppAttest(data) && split.isPending) return <Skeleton className="h-40 w-full" />;
+  const tabs = TABS.filter((entry) => entry.shown?.(data, split.data) ?? true);
   const active = tabs.find((entry) => entry.slug === tab);
   if (!active) return <Navigate to={`/apps/${encodeURIComponent(appId)}/${DEFAULT_APP_TAB}`} replace />;
 
@@ -150,6 +162,7 @@ export function AppDetailPage() {
         {active.slug === "users" ? <UsersTab app={data} /> : null}
         {active.slug === "jobs" ? <JobsTab app={data} /> : null}
         {active.slug === "keys" ? <KeysTab app={data} /> : null}
+        {active.slug === "ios-shares" && splitKeysActive(split.data) ? <IosSharesTab app={data} split={split.data} /> : null}
         {active.slug === "settings" ? <SettingsTab app={data} /> : null}
       </Fragment>
     </div>
@@ -1030,19 +1043,30 @@ function JobsTab({ app }: { app: App }) {
 function KeysTab({ app }: { app: App }) {
   const keysList = useAppKeys(app.id);
   const create = useCreateAppKey(app.id);
+  // With split keys on or moving, the key is made in this browser after the passkey unlocks the account's keys.
+  const split = useSplitKeys();
+  const inBrowser = useCreateAppKeyInBrowser(app.id);
   const revoke = useRevokeAppKey(app.id);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
-  const [created, setCreated] = useState<CreatedAppKey | null>(null);
+  const [created, setCreated] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
   const list = keysList.data?.keys ?? [];
+  const browserMade = splitKeysActive(split.data);
 
   const submit = async () => {
     try {
-      setCreated(await create.mutateAsync(name.trim()));
+      const state = split.data;
+      setCreated(splitKeysActive(state) ? await inBrowser.mutateAsync({ split: state, name: name.trim() }) : (await create.mutateAsync(name.trim())).key);
       setNaming(false);
       setName("");
     } catch (error) {
+      if (error instanceof ApiError && error.code === "split_keys_unsupported") {
+        // Split keys were turned on since the page read them: the next try makes the key here.
+        void split.refetch();
+        toast.error("Split keys are on for this account now, so the key is made in this browser with your passkey. Try again.");
+        return;
+      }
       toast.error(error instanceof Error ? error.message : "Could not create the key");
     }
   };
@@ -1125,8 +1149,9 @@ function KeysTab({ app }: { app: App }) {
         open={naming}
         onOpenChange={setNaming}
         title="Create an app key"
+        description={browserMade ? "Your passkey unlocks your keys, and the key is made in this browser." : undefined}
         submitLabel="Create key"
-        pending={create.isPending}
+        pending={create.isPending || inBrowser.isPending || split.isPending}
         disabled={!name.trim()}
         onSubmit={() => void submit()}
       >
@@ -1138,12 +1163,19 @@ function KeysTab({ app }: { app: App }) {
       <SecretRevealDialog
         open={created !== null}
         title="Copy your app key now"
-        description={<>This is the only time the key is shown. The gateway stores only a hash.</>}
+        description={
+          browserMade ? (
+            <>This is the only time the key is shown. It was made in this browser, and the gateway never saw it.</>
+          ) : (
+            <>This is the only time the key is shown. The gateway stores only a hash.</>
+          )
+        }
         label="App key"
-        secret={created?.key ?? ""}
+        secret={created ?? ""}
         onAcknowledge={() => {
           setCreated(null);
           create.reset();
+          inBrowser.reset();
         }}
       />
 

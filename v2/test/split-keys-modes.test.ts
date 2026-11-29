@@ -483,6 +483,24 @@ describe("while moving to split keys", () => {
     fetchSpy.mockImplementation(() => Promise.resolve(answered()));
     expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
   });
+
+  it("makes an app with no first key when the console asks, so its first key is made in the browser with its keyslot", async () => {
+    const { accountId, caller } = await person();
+    const connection = await openaiConnection(caller);
+    const { root } = await turnOn(caller, accountId);
+    const created = await send(caller, "POST", "/v2/admin/apps", { name: "Console app", config: apiKeyConfig(connection.slug), without_first_key: true });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.api_key).toBeNull();
+    const appId = created.body.app.id as string;
+    expect(await count("SELECT COUNT(*) AS n FROM app_key WHERE app_id = ?", appId)).toBe(0);
+
+    const browserKey = await newAppKey(root, accountId);
+    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, browserKey.body)).status).toBe(201);
+    const state = await send(caller, "GET", "/v2/admin/split-keys");
+    expect(state.body.migration.unenrolled_api_keys).toEqual([]);
+    fetchSpy.mockImplementation(() => Promise.resolve(answered()));
+    expect((await chat(appId, connection.slug, browserKey.key)).status).toBe(200);
+  });
 });
 
 describe("Finish", () => {

@@ -1,0 +1,246 @@
+/**
+ * App keys and iOS shares with split keys on or moving (plan step 8j): made
+ * in this browser after the passkey unlocks the account's root, shown once,
+ * and never sent anywhere. With split keys off, nothing changes.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Route, Routes } from "react-router-dom";
+import { toast } from "sonner";
+import { AppDetailPage } from "./app-detail";
+import { AppsPage } from "./apps";
+import { testApp } from "@/test/fixtures";
+import { fakePasskeys } from "@/test/passkeys";
+import { renderAuthenticated } from "@/test/render";
+import { holdsRoot, SPLIT_OFF, splitAccount } from "@/test/split-keys";
+
+const APP_URL = "/v2/admin/apps/my-app";
+const NO_KEYS = { body: { app_id: "my-app", keys: [] } };
+const ATTEST_APP = testApp({
+  config: {
+    ...testApp().config,
+    authentication: { type: "apple_app_attest", end_user: { source: "app_install" }, app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.app", environments: ["production"], verify_on: "every_request" } },
+  },
+});
+
+type Answer = { status?: number; body: unknown };
+const NO_USAGE = { charges: 0, failed: 0, unpriced: 0, cost_nano: 0, cost_usd: 0, input_tokens: 0, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 0, session_ms: 0 };
+
+/** Routes by `METHOD path`; any other read is the app itself, as in the app page's own tests. */
+function stub(routes: Record<string, Answer>, app = testApp()) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const answer =
+      routes[`${init?.method ?? "GET"} ${url}`] ??
+      (url === `${APP_URL}/snippet`
+        ? { body: { app_id: "my-app", base_url: "https://gateway.test", examples: [], notes: [] } }
+        : url === `${APP_URL}/check`
+          ? { body: { app_id: "my-app", ready: true, providers: [], limitations: [] } }
+          : url === "/v2/admin/providers"
+            ? { body: { providers: [] } }
+            : url.startsWith(`${APP_URL}/charges`)
+              ? { body: { app_id: "my-app", limit: 1, next_before: null, charges: [] } }
+              : url.startsWith(`${APP_URL}/usage`)
+                ? { body: { app_id: "my-app", month: "2026-11", ...NO_USAGE, first_usage_day: null } }
+                : { body: { app } });
+    return Response.json(answer.body, { status: answer.status ?? 200 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const calls = () => fetchMock.mock.calls.map(([input, init]) => ({ route: `${init?.method ?? "GET"} ${String(input)}`, body: init?.body === undefined ? "" : String(init.body) }));
+  return {
+    fetchMock,
+    calls,
+    sent: (route: string) => calls().filter((call) => call.route === route).map((call) => JSON.parse(call.body)),
+    /** Whether a value left the page: in any request's address or body. */
+    leaked: (value: string) => calls().some((call) => call.route.includes(value) || call.body.includes(value)),
+  };
+}
+
+function renderTab(tab: string) {
+  return renderAuthenticated(
+    <Routes>
+      <Route path="/apps/:appId/:tab" element={<AppDetailPage />} />
+    </Routes>,
+    { route: `/apps/my-app/${tab}` },
+  );
+}
+
+async function createKey() {
+  await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
+  await userEvent.type(screen.getByLabelText(/key name/i), "CI");
+  await userEvent.click(screen.getByRole("button", { name: /create key/i }));
+}
+
+const SEALED_KEY_ANSWER = { status: 201, body: { id: "key_x", name: "CI", key_prefix: "agw_xxxxxxxx", status: "active", created_at: "2026-11-29T00:00:00.000Z", last_used_at: null } };
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("app keys", () => {
+  for (const mode of ["on", "migrating"] as const) {
+    it(`are made in the browser with split keys ${mode === "on" ? "on" : "moving"}, and only the hash, public key and keyslot are sent`, async () => {
+      const passkeys = fakePasskeys();
+      const account = await splitAccount(passkeys, { mode });
+      const api = stub({ ...account.routes, [`GET ${APP_URL}/keys`]: NO_KEYS, [`POST ${APP_URL}/keys/sealed`]: SEALED_KEY_ANSWER });
+      renderTab("keys");
+      await createKey();
+
+      const key = ((await screen.findByLabelText("App key")) as HTMLInputElement).value;
+      expect(key).toMatch(/^agw_[0-9A-Za-z]{48}$/u);
+      expect(passkeys.get).toHaveBeenCalledOnce();
+      const [body] = api.sent(`POST ${APP_URL}/keys/sealed`);
+      expect(body).toMatchObject({ name: "CI", key_prefix: key.slice(0, 12), root_public_key: account.rootPublicKey });
+      expect(await holdsRoot(key, body.id, "api_key", body.sealed_root, account.rootPublicKey)).toBe(true);
+      expect(api.sent(`POST ${APP_URL}/keys`)).toHaveLength(0);
+      expect(api.leaked(key)).toBe(false);
+    });
+  }
+
+  it("refuses a keyslot that holds another root, and makes no key", async () => {
+    const error = vi.spyOn(toast, "error");
+    const passkeys = fakePasskeys();
+    const account = await splitAccount(passkeys, { planted: true });
+    const api = stub({ ...account.routes, [`GET ${APP_URL}/keys`]: NO_KEYS, [`POST ${APP_URL}/keys/sealed`]: SEALED_KEY_ANSWER });
+    renderTab("keys");
+    await createKey();
+    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/not your account's/u)));
+    expect(api.sent(`POST ${APP_URL}/keys/sealed`)).toHaveLength(0);
+    expect(screen.queryByLabelText("App key")).toBeNull();
+  });
+
+  it("shows the server's 409 as it is", async () => {
+    const error = vi.spyOn(toast, "error");
+    const account = await splitAccount(fakePasskeys());
+    const message = "The account's root is not the one this keyslot was sealed to; unlock again and make the credential again";
+    stub({ ...account.routes, [`GET ${APP_URL}/keys`]: NO_KEYS, [`POST ${APP_URL}/keys/sealed`]: { status: 409, body: { error: { code: "conflict", message } } } });
+    renderTab("keys");
+    await createKey();
+    await waitFor(() => expect(error).toHaveBeenCalledWith(message));
+  });
+
+  it("are made on the server as before with split keys off, with no passkey prompt", async () => {
+    const passkeys = fakePasskeys();
+    const api = stub({
+      "GET /v2/admin/split-keys": { body: SPLIT_OFF },
+      [`GET ${APP_URL}/keys`]: NO_KEYS,
+      [`POST ${APP_URL}/keys`]: { body: { id: "k2", name: "CI", key: "agw_app_new", key_prefix: "agw_app_", created_at: "2026-11-01T00:00:00.000Z" } },
+    });
+    renderTab("keys");
+    await createKey();
+    expect(await screen.findByDisplayValue("agw_app_new")).toBeTruthy();
+    expect(passkeys.get).not.toHaveBeenCalled();
+    expect(api.sent(`POST ${APP_URL}/keys`)).toEqual([{ name: "CI" }]);
+    // The state read is the only new request.
+    expect(api.calls().filter((call) => call.route.includes("split-keys")).map((call) => call.route)).toEqual(["GET /v2/admin/split-keys"]);
+  });
+});
+
+describe("iOS shares", () => {
+  it("have no tab with split keys off, and are never asked for", async () => {
+    const api = stub({ "GET /v2/admin/split-keys": { body: SPLIT_OFF } }, ATTEST_APP);
+    renderTab("overview");
+    expect(await screen.findByRole("link", { name: "Providers" })).toBeTruthy();
+    await waitFor(() => expect(api.calls().some((call) => call.route === "GET /v2/admin/split-keys")).toBe(true));
+    expect(screen.queryByRole("link", { name: "iOS shares" })).toBeNull();
+    expect(api.calls().some((call) => call.route.includes("key-shares"))).toBe(false);
+  });
+
+  it("are not asked about for an app-key app", async () => {
+    const api = stub({});
+    renderTab("overview");
+    expect(await screen.findByRole("link", { name: "Keys" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "iOS shares" })).toBeNull();
+    expect(api.calls().some((call) => call.route.includes("split-keys") || call.route.includes("key-shares"))).toBe(false);
+  });
+
+  it("are listed with when each was made and last used, made in the browser, shown once, and revoked", async () => {
+    const passkeys = fakePasskeys();
+    const account = await splitAccount(passkeys);
+    const SHARES = {
+      app_id: "my-app",
+      shares: [
+        { id: "shr_aaaaaaaaaaaaaaaaaaaa", name: "Release 1.0", status: "active", created_at: "2026-11-21T00:00:00.000Z", last_used_at: "2026-11-28T00:00:00.000Z" },
+        { id: "shr_bbbbbbbbbbbbbbbbbbbb", name: "Beta", status: "revoked", created_at: "2026-11-20T00:00:00.000Z", last_used_at: null },
+      ],
+    };
+    const api = stub(
+      {
+        ...account.routes,
+        [`GET ${APP_URL}/key-shares`]: { body: SHARES },
+        [`POST ${APP_URL}/key-shares`]: { status: 201, body: { id: "shr_new", name: "Release 2.0", status: "active", created_at: "2026-11-29T00:00:00.000Z", last_used_at: null } },
+        [`POST ${APP_URL}/key-shares/shr_aaaaaaaaaaaaaaaaaaaa/revoke`]: { body: { app_id: "my-app", share: { ...SHARES.shares[0], status: "revoked" } } },
+      },
+      ATTEST_APP,
+    );
+    renderTab("ios-shares");
+    const row = (await screen.findByText("Release 1.0")).closest("tr")!;
+    expect(within(row).getAllByRole("time")).toHaveLength(2);
+    expect(within(screen.getByText("Beta").closest("tr")!).getByText("Never")).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: /new share/i }));
+    await userEvent.type(screen.getByLabelText(/share name/i), "Release 2.0");
+    await userEvent.click(screen.getByRole("button", { name: "Make share" }));
+    const share = ((await screen.findByLabelText("iOS share")) as HTMLInputElement).value;
+    const [body] = api.sent(`POST ${APP_URL}/key-shares`);
+    expect(share.startsWith(`${body.id}.`)).toBe(true);
+    expect(body).toMatchObject({ name: "Release 2.0", root_public_key: account.rootPublicKey });
+    expect(await holdsRoot(share, body.id, "ios_share", body.sealed_root, account.rootPublicKey)).toBe(true);
+    expect(api.leaked(share.slice(body.id.length + 1))).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: /saved this share/i }));
+
+    await userEvent.click(within(screen.getByText("Release 1.0").closest("tr")!).getByRole("button"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /revoke share/i }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Revoke share" }));
+    await waitFor(() => expect(api.calls().some((call) => call.route === `POST ${APP_URL}/key-shares/shr_aaaaaaaaaaaaaaaaaaaa/revoke`)).toBe(true));
+  });
+});
+
+describe("creating a server app", () => {
+  async function createServerApp() {
+    await userEvent.click(await screen.findByRole("button", { name: /new app/i }));
+    await userEvent.click(screen.getByLabelText(/^name$/i));
+    await userEvent.paste("Backend");
+    await userEvent.click(screen.getByRole("radio", { name: /server/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    await userEvent.click(screen.getByRole("radio", { name: /No end users/ }));
+    await userEvent.click(screen.getByRole("button", { name: /create app/i }));
+  }
+
+  it("asks for no first key with split keys on, then makes it in the browser and shows it once", async () => {
+    const passkeys = fakePasskeys();
+    const account = await splitAccount(passkeys);
+    const api = stub({
+      ...account.routes,
+      "GET /v2/admin/apps": { body: { apps: [] } },
+      "POST /v2/admin/apps": { status: 201, body: { app: testApp({ id: "new-app" }), api_key: null } },
+      "POST /v2/admin/apps/new-app/keys/sealed": SEALED_KEY_ANSWER,
+    });
+    const { router } = renderAuthenticated(<AppsPage />);
+    await createServerApp();
+
+    const key = ((await screen.findByLabelText("App key")) as HTMLInputElement).value;
+    expect(api.sent("POST /v2/admin/apps")).toEqual([
+      { name: "Backend", config: { authentication: { type: "api_key", end_user: { source: "none" } } }, without_first_key: true },
+    ]);
+    // The passkey comes first, so a closed prompt creates nothing.
+    expect(passkeys.get.mock.invocationCallOrder[0]).toBeLessThan(
+      api.fetchMock.mock.invocationCallOrder[api.calls().findIndex((call) => call.route === "POST /v2/admin/apps")]!,
+    );
+    const [body] = api.sent("POST /v2/admin/apps/new-app/keys/sealed");
+    expect(await holdsRoot(key, body.id, "api_key", body.sealed_root, account.rootPublicKey)).toBe(true);
+    expect(api.leaked(key)).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: /saved this key/i }));
+    await waitFor(() => expect(router.location.pathname).toBe("/apps/new-app"));
+  });
+
+  it("creates nothing when the passkey prompt is closed", async () => {
+    const passkeys = fakePasskeys();
+    passkeys.state.refuse = true;
+    const account = await splitAccount(passkeys);
+    const api = stub({ ...account.routes, "GET /v2/admin/apps": { body: { apps: [] } } });
+    renderAuthenticated(<AppsPage />);
+    await createServerApp();
+    await waitFor(() => expect(passkeys.get).toHaveBeenCalled());
+    expect(api.sent("POST /v2/admin/apps")).toHaveLength(0);
+  });
+});
