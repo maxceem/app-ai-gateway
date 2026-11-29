@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -30,7 +30,8 @@ import { SecretRevealDialog } from "@/components/secret-reveal-dialog";
 import { MonthPicker } from "@/components/pickers";
 import { StatCard } from "@/components/stat-card";
 import { currentMonth, formatCompact, formatCost, formatNumber, totalTokens } from "@/lib/format";
-import { useAccountUsage, useApps, useCreateApp } from "@/lib/queries";
+import { useAccountUsage, useApps, useCreateApp, useReadSplitKeys } from "@/lib/queries";
+import { splitKeysActive } from "@/lib/split-keys";
 import type { App, CreatedApp } from "@/lib/types";
 import type { AuthenticationConfig } from "@contracts/app-config";
 
@@ -230,6 +231,7 @@ function stepDone(step: StepId, name: string, draft: SignInDraft, issues: AuthIs
 function NewAppDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
   const create = useCreateApp();
+  const readSplitKeys = useReadSplitKeys();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<Kind>("ios");
   // The sign-in answers; who may call has no default answer, as v1 asked it.
@@ -251,19 +253,51 @@ function NewAppDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
     setStepIndex(0);
   };
 
-  const open_ = (app: CreatedApp) => void navigate(`/apps/${encodeURIComponent(app.app.id)}`);
+  const open_ = (app: CreatedApp, tab = "") => void navigate(`/apps/${encodeURIComponent(app.app.id)}${tab === "" ? "" : `/${tab}`}`);
+
+  // One attempt at a time, locked before the state is read, so a second click can't start another.
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
 
   const submit = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
     try {
-      const result = await create.mutateAsync({ name: name.trim(), config: { authentication: signInConfig(draft) } });
+      // A server app's first key: the split-key state is read right before, and not knowing is never
+      // taken as off, since the server would make a key it sees. With split keys on or moving, the app
+      // is made with no key, and its Keys tab makes the first one in this browser with the passkey.
+      let browserKeys = false;
+      if (kind === "server") {
+        // Only an answer that says off, on or moving in so many words is used.
+        const split = await readSplitKeys().catch(() => undefined);
+        if (split?.mode !== "off" && !splitKeysActive(split)) {
+          toast.error("Could not read whether split keys are on for this account, so the app was not created. Try again.");
+          return;
+        }
+        browserKeys = splitKeysActive(split);
+      }
+      const result = await create.mutateAsync({
+        name: name.trim(),
+        config: { authentication: signInConfig(draft) },
+        ...(browserKeys ? { without_first_key: true } : {}),
+      });
       reset();
       onOpenChange(false);
+      if (browserKeys && !result.api_key) {
+        toast.success("App created. Create its first key here: it is made in this browser with your passkey.");
+        open_(result, "keys");
+        return;
+      }
       toast.success("App created");
       // A server app's first key is in the answer, shown once before moving on.
       if (result.api_key) setCreated(result);
       else open_(result);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not create the app");
+    } finally {
+      submitting.current = false;
+      setBusy(false);
     }
   };
 
@@ -278,7 +312,7 @@ function NewAppDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
         title="Create an app"
         description={`Step ${stepIndex + 1} of ${steps.length}: ${STEP_TITLES[step]}`}
         submitLabel={last ? "Create app" : "Next"}
-        pending={create.isPending}
+        pending={busy || create.isPending}
         disabled={!done}
         className="sm:max-w-lg"
         secondaryAction={

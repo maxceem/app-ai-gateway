@@ -23,8 +23,11 @@
     "paths": {
       "@/*": ["./src/*"],
       "@contracts/*": ["../src/contracts/*"],
-      "@providers/*": ["../src/providers/*"]
-    }
+      "@providers/*": ["../src/providers/*"],
+      "@vault/*": ["../vault/src/*"]
+    },
+    // The vault's crypto is plain JavaScript checked with JSDoc (`@vault`).
+    "allowJs": true
   },
   "include": ["src", "vite.config.ts", "../src/contracts"]
 }

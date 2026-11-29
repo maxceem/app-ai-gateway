@@ -78,7 +78,7 @@ export const AppCreateRequestSchema = z
     status: z.enum(APP_STATUSES).optional(),
     without_first_key: z.boolean().optional().meta({
       description:
-        "For an app-key app of an account with split keys on: `true` makes the app with no first key, because the console makes its keys in the browser (`addSealedAppKey`). Without it, such a create is refused with `split_keys_unsupported`. Ignored with split keys off, where the first key is made as always.",
+        "For an app-key app of an account with split keys on, or moving to them: `true` makes the app with no first key, because the console makes its keys in the browser (`addSealedAppKey`). Without it, such a create is refused with `split_keys_unsupported` once split keys are on, and gets a server-made first key while the account moves. Ignored with split keys off, where the first key is made as always.",
     }),
   })
   .strict()

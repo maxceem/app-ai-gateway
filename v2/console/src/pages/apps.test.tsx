@@ -60,10 +60,13 @@ describe("AppsPage", () => {
 
   it("creates a server app and shows its first key once", async () => {
     const created = { app: testApp({ id: "new-app" }), api_key: { id: "k1", name: "Default", key: "agw_app_secret", key_prefix: "agw_app_", created_at: "2026-11-01T00:00:00.000Z" } };
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+    // The server makes the first key only once the state says split keys are off.
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
       init?.method === "POST"
         ? new Response(JSON.stringify(created), { status: 201 })
-        : new Response(JSON.stringify({ apps: [] })),
+        : String(input) === "/v2/admin/split-keys"
+          ? Response.json({ account_id: "acct-1", mode: "off", root_public_key: null, prf_salt: "s", passkeys: [] })
+          : new Response(JSON.stringify({ apps: [] })),
     );
     vi.stubGlobal("fetch", fetchMock);
     const { router } = renderAuthenticated(<AppsPage />);

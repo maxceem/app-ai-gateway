@@ -19,6 +19,7 @@ import { ROLE_LABELS } from "@/lib/permissions";
 import { useChangePassword } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { CONSOLE_VERSION } from "@/lib/version";
+import { SplitKeysSection } from "@/pages/split-keys";
 
 const MIN_PASSWORD_LENGTH = 8;
 
@@ -36,6 +37,7 @@ interface SettingsSection {
 const SECTIONS: SettingsSection[] = [
   { slug: "account", label: "Account", Component: AccountSection },
   { slug: "password", label: "Change password", Component: ChangePasswordSection },
+  { slug: "split-keys", label: "Split keys", Component: SplitKeysSection },
 ];
 
 export const DEFAULT_SETTINGS_SECTION = SECTIONS[0]!.slug;

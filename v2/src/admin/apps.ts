@@ -743,10 +743,13 @@ export async function createApp(c: AdminContext): Promise<Response> {
   }
   // With split keys on, the server makes no key (plan step 8j). Only a create that asks for no first key
   // (the console, which makes keys in the browser) goes on; an older client is told to use the console.
+  // While the account moves to split keys, the console asks for no first key too, so the key it makes has
+  // its keyslot from the start; a create that does not ask gets a server-made key, as before the move.
   let firstKey = config.authentication.type === "api_key";
-  if (firstKey && (await splitKeyMode(c.env, actor.accountId)) === "on") {
-    if (body.without_first_key !== true) throw serverKeyRefused();
-    firstKey = false;
+  if (firstKey) {
+    const mode = await splitKeyMode(c.env, actor.accountId);
+    if (mode !== "off" && body.without_first_key === true) firstKey = false;
+    else if (mode === "on") throw serverKeyRefused();
   }
   const now = Date.now();
   const id = await freshAppId(c.env.DB, body.name);

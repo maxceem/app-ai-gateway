@@ -42,6 +42,10 @@ export default defineConfig({
       // The built-in provider descriptions, for their operation names. The
       // contracts already import them, so the bundle gains nothing new.
       "@providers": path.resolve(import.meta.dirname, "../src/providers"),
+      // The vault's own HPKE and keyslot code (plain WebCrypto, no Worker
+      // code), so a keyslot the browser seals or opens is made exactly as the
+      // vault makes and opens it (split keys, plan step 8j).
+      "@vault": path.resolve(import.meta.dirname, "../vault/src"),
     },
   },
   server: {
