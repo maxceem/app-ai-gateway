@@ -473,7 +473,7 @@ test("allowed paths become operations, or passthrough paths judged by the consol
   assert.deepEqual(listed.map((one) => `${one.method} ${one.path}`).sort(), ["GET v1/files", "POST v1/files", "POST v1/realtime/client_secrets"]);
   // A live-session token mint gets the safe defaults a new listing gets.
   assert.ok(listed.find((one) => one.path === "v1/realtime/client_secrets")!.set_fields!.length > 0);
-  said("connection openai of account org_a", /v1\/realtime\/client_secrets mints a short-lived secret/u, "changed");
+  said("connection openai (p_direct) of account org_a", /v1\/realtime\/client_secrets mints a short-lived secret/u, "changed");
 });
 
 test("a path with other slashes than the request's matched only those slashes in v1, so it is left out (Sol round 3, item 3; round 4, item 2)", () => {
@@ -625,9 +625,9 @@ test("budgets become nano-dollars, one above zero staying above zero; default sc
   assert.equal(config("ios-c3").limits.per_user.spending.scope, undefined);
 });
 
-test("users v1 blocked, and accounts v1 refused, are read before applying (Fable 3, 4)", () => {
-  assert.ok(readFirst(said("app chat-a1", /v1 blocked 2 users: they are not blocked in v2 until the history half/u, "check")));
+test("accounts v1 refused are read before applying; blocked users move with the history, so need no line (Fable 3, 4)", () => {
   assert.ok(readFirst(said("accounts", /v1 refused while email verification was on/u, "check")));
+  assert.equal(lines("app chat-a1").filter((line) => /blocked/u.test(line.what)).length, 0);
 });
 
 test("app keys and App Attest keys move with their times; an unknown environment is reported", () => {
@@ -693,7 +693,7 @@ test("the report starts with what to read before applying (Fable 5)", () => {
   for (const subject of ["invitations", "people", "CLI and MCP sign-ins", "App Attest keys"]) assert.ok(section.indexOf(`**${subject}:**`) > routine, subject);
 });
 
-test("the script reads an export and writes three files only its user can read, and says what to read first (Sol 6, Fable 5)", () => {
+test("the script reads an export and writes its files only its user can read, and says what to read first (Sol 6, Fable 5)", () => {
   const folder = mkdtempSync(join(tmpdir(), "agw-migrate-"));
   const vars = (env: Record<string, string>) => Object.entries(env).map(([name, value]) => `${name}=${value}`).join("\n");
   writeFileSync(join(folder, "v1.vars"), vars(V1_VAULT), { mode: 0o600 });
@@ -706,13 +706,13 @@ test("the script reads an export and writes three files only its user can read, 
   const temporary = mkdtempSync(join(tmpdir(), "agw-migrate-tmp-"));
   const run = spawnSync(
     process.execPath,
-    ["--experimental-strip-types", join(V2_DIR, "scripts", "migrate-settings.ts"), "--from", "export.sql", "--out", "out", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars", "--now", NOW.toISOString()],
+    ["--experimental-strip-types", join(V2_DIR, "scripts", "migrate.ts"), "--from", "export.sql", "--out", "out", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars", "--now", NOW.toISOString()],
     { cwd: folder, encoding: "utf8", env: { ...process.env, INIT_CWD: folder, TMPDIR: temporary } },
   );
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(readdirSync(temporary), [], "the copy of the export is deleted");
-  for (const name of ["settings.sql", "report.md", "report.json"]) assert.equal(statSync(join(out, name)).mode & 0o777, 0o600, name);
-  assert.deepEqual(readdirSync(out).sort(), ["report.json", "report.md", "settings.sql"], "no temporary file is left");
+  for (const name of ["settings.sql", "end-users.sql", "report.md", "report.json"]) assert.equal(statSync(join(out, name)).mode & 0o777, 0o600, name);
+  assert.deepEqual(readdirSync(out).sort(), ["end-users.sql", "report.json", "report.md", "settings.sql"], "no temporary file is left");
   const written = readFileSync(join(out, "settings.sql"), "utf8");
   assert.ok(written.includes("INSERT INTO app ") && written.includes("'chat-a1'"));
   const report = JSON.parse(readFileSync(join(out, "report.json"), "utf8")) as { rows: Record<string, number>; report: { kind: string; read_first: boolean }[] };
@@ -729,7 +729,7 @@ test("a vault file that does not work stops the script before it reads anything"
   writeFileSync(join(folder, "v2.vars"), "SECRET_VAULT_MODE=local\n");
   const run = spawnSync(
     process.execPath,
-    ["--experimental-strip-types", join(V2_DIR, "scripts", "migrate-settings.ts"), "--from", "missing.sql", "--out", "out", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars"],
+    ["--experimental-strip-types", join(V2_DIR, "scripts", "migrate.ts"), "--from", "missing.sql", "--out", "out", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars"],
     { cwd: folder, encoding: "utf8", env: { ...process.env, INIT_CWD: folder } },
   );
   assert.equal(run.status, 1);
@@ -779,7 +779,7 @@ test("a run that stops deletes its copy of the export, and a missing core table 
   const temporary = mkdtempSync(join(tmpdir(), "agw-migrate-tmp-"));
   const run = spawnSync(
     process.execPath,
-    ["--experimental-strip-types", join(V2_DIR, "scripts", "migrate-settings.ts"), "--from", "export.sql", "--out", "out", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars"],
+    ["--experimental-strip-types", join(V2_DIR, "scripts", "migrate.ts"), "--from", "export.sql", "--out", "out", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars"],
     { cwd: folder, encoding: "utf8", env: { ...process.env, INIT_CWD: folder, TMPDIR: temporary } },
   );
   assert.equal(run.status, 1);
@@ -816,7 +816,7 @@ test("the splitter keeps a trigger whole, and reads bracket names and comments w
 });
 
 test("the header says what the export holds in plain text (Fable 5)", () => {
-  const header = readFileSync(join(V2_DIR, "scripts", "migrate-settings.ts"), "utf8");
+  const header = readFileSync(join(V2_DIR, "scripts", "migrate.ts"), "utf8");
   assert.match(header, /console session\s+\*\s+tokens and Google's sign-in tokens are in plain text/u);
 });
 

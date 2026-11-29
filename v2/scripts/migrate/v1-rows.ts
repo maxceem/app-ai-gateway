@@ -1,6 +1,7 @@
 /**
- * The v1 rows the settings half of the migration reads, as a v1 database
- * export holds them, and the one place they are read from that export.
+ * The v1 rows the migration reads, as a v1 database export holds them, and
+ * the one place they are read from that export: settings whole, history a
+ * page at a time (`pages`).
  *
  * A v1 export is what `wrangler d1 export` writes: SQL that creates every table
  * and inserts every row. It is read a piece at a time into a SQLite database
@@ -149,6 +150,104 @@ export interface V1Gateway {
   status: Text;
 }
 
+/** One v1 usage event: one upstream attempt (`app_usage_event`). */
+export interface V1UsageEvent {
+  event_id: Text;
+  app_id: Text;
+  organization_id: Text;
+  user_id: Nullable<Text>;
+  api_key_id: Nullable<Text>;
+  install_id: Nullable<Text>;
+  apple_account_id: Nullable<Text>;
+  provider_type: Text;
+  provider_id: Nullable<Text>;
+  provider_slug: Nullable<Text>;
+  model: Text;
+  route: Text;
+  endpoint_slug: Nullable<Text>;
+  input_tokens: number;
+  cached_input_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  modality_tokens: Nullable<Text>;
+  token_variants: Nullable<Text>;
+  service_mode: Nullable<Text>;
+  cost_usd: number;
+  cost_source: Nullable<Text>;
+  app_version: Nullable<Text>;
+  auth_method: Nullable<Text>;
+  status: Text;
+  error: Nullable<Text>;
+  client_aborted: Nullable<number>;
+  latency_ms: Nullable<number>;
+  client_trace_id: Nullable<Text>;
+  created_at: Text;
+}
+
+/** One v1 day or month of usage older than its events (`app_usage_rollup`). */
+export interface V1Rollup {
+  grain: Text;
+  bucket: Text;
+  app_id: Text;
+  organization_id: Text;
+  model: Text;
+  provider_type: Text;
+  status: Text;
+  requests: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+}
+
+/** One sampled v1 refusal (`app_rejection_event`). */
+export interface V1RejectionEvent {
+  event_id: Text;
+  app_id: Text;
+  user_id: Nullable<Text>;
+  api_key_id: Nullable<Text>;
+  install_id: Nullable<Text>;
+  reason: Text;
+  scope: Nullable<Text>;
+  provider_slug: Nullable<Text>;
+  model: Nullable<Text>;
+  route: Nullable<Text>;
+  endpoint_slug: Nullable<Text>;
+  app_version: Nullable<Text>;
+  auth_method: Nullable<Text>;
+  latency_ms: Nullable<number>;
+  created_at: Text;
+}
+
+/** One v1 sign-in attempt (`app_auth_event`). */
+export interface V1AuthEvent {
+  event_id: Text;
+  app_id: Text;
+  user_id: Nullable<Text>;
+  event: Text;
+  auth_method: Nullable<Text>;
+  outcome: Text;
+  reason: Nullable<Text>;
+  app_version: Nullable<Text>;
+  client_sdk: Nullable<Text>;
+  network_asn: Nullable<number>;
+  network_name: Nullable<Text>;
+  latency_ms: Nullable<number>;
+  claim_delay_ms: Nullable<number>;
+  created_at: Text;
+}
+
+/** One v1 end user of an app (`app_user`). */
+export interface V1EndUser {
+  app_id: Text;
+  id: Text;
+  status: Text;
+  created_at: Text;
+  last_seen_at: Nullable<Text>;
+  claim_pending_since: Nullable<Text>;
+}
+
 /** Everything the settings half moves, read from one v1 export. */
 export interface V1Settings {
   users: V1User[];
@@ -166,8 +265,6 @@ export interface V1Settings {
   historyAppIds: string[];
   /** Accounts v1 marked activated (`account_activation`), whatever their owners' addresses. */
   activatedAccountIds: string[];
-  /** Per app, how many of its end users v1 blocked (`app_user.status`). */
-  blockedUsers: Record<string, number>;
   /** Per app, the `slug/path` routes its usage shows it called, as v1 recorded them. */
   usageRoutes: Record<string, string[]>;
 }
@@ -209,19 +306,49 @@ export const OPTIONAL_TABLES = ["app_usage_rollup", "app_rejection_event", "app_
  * is read as hex as well, and decoded here.
  */
 function rows<T>(db: DatabaseSync, table: string): T[] {
+  return selectRows<T>(db, table, "", []);
+}
+
+/** The rows of a table that `tail` (a WHERE, ORDER and LIMIT, or nothing) picks, read as `rows` reads them. */
+function selectRows<T>(db: DatabaseSync, table: string, tail: string, params: readonly (string | number)[]): T[] {
   if (!tableExists(db, table)) return [];
   const columns = (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map((column) => column.name);
   const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
   const withNul = (name: string) => `CASE WHEN typeof(${quoted(name)}) = 'text' AND instr(CAST(${quoted(name)} AS BLOB), X'00') > 0 THEN hex(${quoted(name)}) END`;
-  const read = db.prepare(`SELECT ${columns.map((name, index) => `${quoted(name)}, ${withNul(name)} AS "nul_hex_${index}"`).join(", ")} FROM ${quoted(table)}`).all() as Record<string, unknown>[];
+  const read = db
+    .prepare(`SELECT rowid AS "row_key", ${columns.map((name, index) => `${quoted(name)}, ${withNul(name)} AS "nul_hex_${index}"`).join(", ")} FROM ${quoted(table)} ${tail}`)
+    .all(...params) as Record<string, unknown>[];
   return read.map((raw) => {
     const row: Record<string, unknown> = {};
     columns.forEach((name, index) => {
       const hex = raw[`nul_hex_${index}`];
       row[name] = typeof hex === "string" ? Buffer.from(hex, "hex").toString("utf8") : raw[name];
     });
+    // The read position, for `pages`; not a column of the table.
+    Object.defineProperty(row, ROW_KEY, { value: raw.row_key, enumerable: false });
     return row as T;
   });
+}
+
+const ROW_KEY = Symbol("rowid");
+
+/**
+ * Every row of a table, a page at a time, in the order SQLite stored them:
+ * history tables can be larger than memory. A table the export lacks has none.
+ */
+export function* pages<T>(db: DatabaseSync, table: string, size = 2_000): Generator<T[]> {
+  let after = -Infinity;
+  for (;;) {
+    const page = selectRows<T>(db, table, "WHERE rowid > ? ORDER BY rowid LIMIT ?", [after === -Infinity ? Number.MIN_SAFE_INTEGER : after, size]);
+    if (page.length === 0) return;
+    yield page;
+    after = (page.at(-1) as Record<symbol, number>)[ROW_KEY]!;
+  }
+}
+
+/** How many rows a table holds; 0 when the export lacks it. */
+export function rowCount(db: DatabaseSync, table: string): number {
+  return tableExists(db, table) ? (db.prepare(`SELECT COUNT(*) AS n FROM "${table}"`).get() as { n: number }).n : 0;
 }
 
 /** Reads every settings row from a v1 database. Throws when a required table is missing. */
@@ -234,10 +361,6 @@ export function readV1Settings(db: DatabaseSync): V1Settings {
     for (const row of db.prepare(`SELECT DISTINCT app_id FROM ${table}`).all() as { app_id: string | null }[]) {
       if (typeof row.app_id === "string" && row.app_id !== "") historyAppIds.add(row.app_id);
     }
-  }
-  const blockedUsers: Record<string, number> = {};
-  for (const row of db.prepare("SELECT app_id, COUNT(*) AS n FROM app_user WHERE status = 'blocked' GROUP BY app_id").all() as { app_id: string; n: number }[]) {
-    blockedUsers[row.app_id] = row.n;
   }
   const usageRoutes: Record<string, string[]> = {};
   for (const row of db.prepare("SELECT DISTINCT app_id, route FROM app_usage_event WHERE route IS NOT NULL ORDER BY route").all() as { app_id: string; route: string | null }[]) {
@@ -257,7 +380,6 @@ export function readV1Settings(db: DatabaseSync): V1Settings {
     gateways: rows(db, "provider_gateway"),
     historyAppIds: [...historyAppIds].sort(),
     activatedAccountIds: rows<{ organization_id: string }>(db, "account_activation").map((row) => row.organization_id),
-    blockedUsers,
     usageRoutes,
   };
 }
