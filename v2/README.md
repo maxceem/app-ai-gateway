@@ -246,14 +246,16 @@ known. The address the gateway has now is read before anything is deployed; if i
 for a gateway that exists, nothing is deployed.
 
 `RELAY_LOCATION_HINT`, in the relay profile's `vars`, is optional. It says where new live sessions
-start: one of `wnam`, `enam`, `sam`, `weur`, `eeur`, `apac`, `oc`, `afr` or `me` (Cloudflare's
-Durable Object location hints).
+start: one of `wnam`, `enam`, `sam`, `weur`, `eeur`, `apac`, `apac-ne`, `apac-se`, `oc`, `afr`
+or `me` (Cloudflare's Durable Object location hints). Cloudflare treats a hint as a preference, not
+a promise.
 
 - Leave it out, and each session starts near the app that opened it, as before.
-- Set it to the region the gateway is placed in, next to your D1 database, and sessions start
-  faster for apps far from that region: the relay's checks with the gateway and its connection to a
-  provider in that region no longer cross the world. The app's own link to the relay is then a
-  little slower to open, and its frames travel to that region.
+- Set it to the region the gateway is placed in, next to your D1 database, and the relay's checks
+  with the gateway no longer cross the world for apps far from that region. In our measurements
+  from Asia, the gateway checks at the start became about 0.6 s faster, but the app's own link to
+  the relay often took about 0.5 s longer to open, so the total depends on the provider. Its
+  frames then travel to that region too.
 
 A session stays where it started, so a change applies only to new sessions.
 
