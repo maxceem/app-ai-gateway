@@ -630,27 +630,31 @@ test("a first run whose settings landed skips them when run again: an app delete
   assert.throws(() => importFile(v2, firstRunFile()), GUARD_FAILURE);
 });
 
-test("settings imported alone are not taken for a finished first run: end users go in first (Sol P1 on #289, round 3)", () => {
+test("a first run whose settings landed writes its end users again, each skipped where v2 has one (Sol P1 on #289, rounds 3 and 4)", () => {
   const v2 = emptyV2Database(V2_MIGRATIONS);
-  // What the step 8 script wrote: the settings, and no end users.
+  // What the step 8 script wrote: the settings, and no end users. Then an end user signed in to v2.
   importFile(v2, [accountGuardStatement([]), ...insertStatements(run1.result.rows)]);
-  const sampleFound = () => {
-    const sample = run1.history.endUsers.slice(0, 50);
-    return sample.filter((user) => v2.prepare("SELECT 1 FROM app_end_user WHERE app_id = ? AND id = ?").get(user.app_id as string, user.id as string) !== undefined).length;
-  };
-  const state = () => firstRunSettings(accountsIn(v2), moved(), { inExport: run1.history.endUsers.length, inV2: sampleFound() });
-  assert.equal(state(), "end_users_missing");
-  // What --end-users-only writes: the first run's end users, each skipped where there; run twice, the same.
-  importFile(v2, endUserStatements(run1.history.endUsers));
-  importFile(v2, endUserStatements(run1.history.endUsers));
-  assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM app_end_user WHERE status = 'blocked'").get() as { n: number }).n, 1);
-  assert.equal(state(), "done");
+  v2.exec("INSERT INTO app_end_user (app_id, id, status, created_at, last_seen_at) VALUES ('app1', 'end-a', 'active', 1, 42)");
+  v2.exec("DELETE FROM app_key WHERE app_id = 'app4'; DELETE FROM app WHERE id = 'app4'");
+  assert.equal(firstRunSettings(accountsIn(v2), moved()), "done");
+  // What the script writes then: the end users of apps v2 still holds, each skipped where there.
+  const apps = new Set(v2.prepare("SELECT id FROM app").all().map((row) => row.id as string));
+  importFile(v2, endUserStatements(run1.history.endUsers.filter((user) => apps.has(user.app_id as string))));
+  const user = (id: string) => v2.prepare("SELECT status, last_seen_at FROM app_end_user WHERE id = ?").get(id) as { status: string; last_seen_at: number } | undefined;
+  assert.equal(user("end-b")!.status, "blocked", "a blocked v1 user missing from v2 is blocked now");
+  assert.deepEqual({ ...user("end-a") }, { status: "active", last_seen_at: 42 }, "the user already in v2 keeps v2's row");
+  assert.equal(user("issuer-1"), undefined, "no end user of an app deleted in v2");
 });
 
 test("the v2 config must name its DB binding's database and id before anything remote", () => {
   assert.throws(() => v2Database({ name: "agw-t" }), /no DB binding with a database name and id/u);
   assert.throws(() => v2Database({ name: "agw-t", d1_databases: [{ binding: "DB", database_name: "x" }] }), /no DB binding/u);
   assert.deepEqual(v2Database({ name: "agw-t", d1_databases: [{ binding: "DB", database_name: "x", database_id: "id-1" }] }), { name: "x", id: "id-1" });
+  // `wrangler d1 execute DB` takes the first entry whose binding or name is DB: two of them is refused (Sol P2 on #289, round 4).
+  assert.throws(
+    () => v2Database({ name: "agw-t", d1_databases: [{ binding: "OTHER", database_name: "DB", database_id: "id-2" }, { binding: "DB", database_name: "x", database_id: "id-1" }] }),
+    /more than one database whose binding or name is DB/u,
+  );
 });
 
 test("bad arguments and missing files are named in fixed words, never echoed (Sol P3 on #289, round 3)", () => {

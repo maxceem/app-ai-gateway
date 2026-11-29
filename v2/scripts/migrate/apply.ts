@@ -44,6 +44,9 @@ export function targetNames(config: V2Config): { worker: string; database: strin
  * read and write goes to it, so a config without one is refused before any.
  */
 export function v2Database(config: V2Config): { name: string; id: string } {
+  // `wrangler d1 execute DB` takes the first entry whose binding or database name is DB: only one may be.
+  const matching = (config.d1_databases ?? []).filter((one) => one.binding === "DB" || one.database_name === "DB");
+  if (matching.length > 1) throw new Error("the v2 config has more than one database whose binding or name is DB: keep one, so every read and write goes to it");
   const db = config.d1_databases?.find((one) => one.binding === "DB");
   if (typeof db?.database_id !== "string" || db.database_id === "" || typeof db.database_name !== "string" || db.database_name === "") {
     throw new Error("the v2 config has no DB binding with a database name and id: name the database explicitly");
@@ -135,16 +138,9 @@ export function v2AccountIds(configPath: string): string[] {
   return query<{ id: string }>(configPath, "SELECT id FROM mgmt_organization").map((row) => row.id);
 }
 
-/**
- * How many of `sample` (end users, by app and id) v2 holds. The first run
- * writes its end users in the same import as the settings, so one of them
- * there means all of them landed. Read only.
- */
-export function v2EndUsersFound(configPath: string, sample: readonly Readonly<Record<string, unknown>>[]): number {
-  if (sample.length === 0) return 0;
-  const text = (value: unknown) => `'${String(value).replaceAll("'", "''")}'`;
-  const pairs = sample.map((user) => `(${text(user.app_id)}, ${text(user.id)})`).join(", ");
-  return query<{ n: number }>(configPath, `SELECT COUNT(*) AS n FROM app_end_user WHERE (app_id, id) IN (VALUES ${pairs})`)[0]?.n ?? 0;
+/** The apps v2 holds, by id. Read only. */
+export function v2AppIds(configPath: string): string[] {
+  return query<{ id: string }>(configPath, "SELECT id FROM app").map((row) => row.id);
 }
 
 /** What v2 holds now, for the second run: its accounts, apps and connections. Read only. */

@@ -141,6 +141,8 @@ describe("the import Worker", () => {
     const { statements: inTime } = importStatements({ accountId: account, charges: [charge(account, "ev_before", Date.now(), 1)] }, Date.now() + DAY_MS);
     await ledgerObject(env, account).query(inTime, true);
     expect(await ledger(account).prepare("SELECT COUNT(*) AS n FROM charge").first("n")).toBe(1);
+    // The check is the batch's last statement too, so a batch that crosses the deadline rolls back whole.
+    expect(statements.at(-1)!.sql).toBe(statements[0]!.sql);
   });
 
   it("copies an app's conversations under its account, splits a batch that spans UTC midnight, and skips what is there", async () => {

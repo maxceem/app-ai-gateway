@@ -13,8 +13,9 @@
  *   fires only for a row really inserted.
  * - A row of another account is refused: an object holds one account's
  *   history only.
- * - With a deadline, the transaction starts by checking SQLite's clock
- *   against it, and writes nothing once it has passed.
+ * - With a deadline, the transaction checks SQLite's clock against it first
+ *   and last, and writes nothing once it has passed, a batch that crosses it
+ *   included.
  */
 import type { LedgerStatement } from "./database.ts";
 
@@ -101,6 +102,8 @@ export function importStatements(batch: LedgerImport, deadline?: number): { stat
   for (const row of batch.charges ?? []) add("charge", INSERT_CHARGE, values(row, CHARGE_IMPORT_COLUMNS, batch.accountId, "charge"));
   for (const row of batch.rejections ?? []) add("rejection", INSERT_REJECTION, values(row, REJECTION_IMPORT_COLUMNS, batch.accountId, "rejection event"));
   for (const row of batch.authEvents ?? []) add("auth_event", INSERT_AUTH_EVENT, values(row, AUTH_EVENT_IMPORT_COLUMNS, batch.accountId, "sign-in event"));
+  // Again last, so a batch that crosses the deadline rolls back whole.
+  if (deadline !== undefined) add("deadline", PAST_DEADLINE, [deadline]);
   return { statements, kinds };
 }
 

@@ -93,23 +93,17 @@ export function sqliteCode(error: unknown): string {
  * - v2 holds every one of them, and nothing else: they are done. Skip them
  *   (and the end users that go with them), so nothing deleted in v2 since
  *   comes back, and go on with history.
+ *   The end users are then written again, each skipped where v2 has one: an
+ *   import of settings alone (the step 8 script wrote no end users) gets its
+ *   blocked users that way.
  * - Anything else is refused.
- * - Settings in v2 without the export's end users: an import of settings
- *   alone (the step 8 script wrote no end users). Refused with
- *   "end_users_missing", so the blocked users are written first
- *   (`--end-users-only`). `endUsers` says how many the export has, and how
- *   many of a sample of them v2 holds.
  */
-export function firstRunSettings(
-  v2Accounts: readonly string[],
-  movedAccounts: ReadonlySet<string>,
-  endUsers: { readonly inExport: number; readonly inV2: number } = { inExport: 0, inV2: 0 },
-): "write" | "done" | "end_users_missing" | { refused: string } {
+export function firstRunSettings(v2Accounts: readonly string[], movedAccounts: ReadonlySet<string>): "write" | "done" | { refused: string } {
   const foreign = v2Accounts.filter((id) => !movedAccounts.has(id)).length;
   const held = v2Accounts.filter((id) => movedAccounts.has(id)).length;
   if (foreign > 0) return { refused: `v2 holds ${foreign} account(s) this export does not move` };
   if (held === 0) return "write";
-  if (held === movedAccounts.size) return endUsers.inExport > 0 && endUsers.inV2 === 0 ? "end_users_missing" : "done";
+  if (held === movedAccounts.size) return "done";
   return { refused: `v2 holds ${held} of the ${movedAccounts.size} accounts this export moves, which one settings import never leaves` };
 }
 

@@ -23,8 +23,10 @@
  *   holds no account. A first run that stopped is run again the same way,
  *   from the same export: when v2 already holds every account this export
  *   moves, the settings landed whole, so they are skipped (nothing deleted
- *   in v2 since comes back) and the history goes on. Anything in between is
- *   refused.
+ *   in v2 since comes back). Its end users are written again, each skipped
+ *   where v2 has one, for the apps v2 still holds, so a v2 whose settings
+ *   were imported alone gets its blocked users too. Then the history goes
+ *   on. Anything in between is refused.
  * - `--run second`, when v1 shuts down, adds only history: rows keep their
  *   ids and are skipped where v2 has them, and no setting is written, so
  *   nothing set in v2 since is overwritten. It reads v2's accounts, apps and
@@ -56,10 +58,6 @@
  *   charge cutoff. Every Wrangler call runs with `--env ""`, and writes no
  *   log or output file. The v2 config must name its `DB` binding's database
  *   and id.
- * - `--end-users-only`, with a first run's `--apply`: writes only the first
- *   run's end users, each skipped where v2 has it. For a v2 whose settings
- *   were imported alone (the step 8 script wrote no end users), which the
- *   first run refuses to finish until its end users are there.
  *
  * Before anything is written, every D1 row goes into a fresh v2 database
  * built from v2's migrations, and every ledger row into a fresh ledger, so a
@@ -110,7 +108,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { ImportedKind } from "../src/ledger/import.ts";
-import { applySqlFile, CutoffExpired, Interrupted, readV2Config, readV2Target, targetNames, v2AccountIds, v2EndUsersFound, v2ConversationBucket, withImportWorker, type V2Config } from "./migrate/apply.ts";
+import { applySqlFile, CutoffExpired, Interrupted, readV2Config, readV2Target, targetNames, v2AccountIds, v2AppIds, v2ConversationBucket, withImportWorker, type V2Config } from "./migrate/apply.ts";
 import { cutoffSafeUntil, planHistory, type HistoryTarget, type Run } from "./migrate/history.ts";
 import {
   accountGuardStatement,
@@ -183,7 +181,6 @@ try {
       config: { type: "string", short: "c" },
       "v1-bucket": { type: "string" },
       "no-conversations": { type: "boolean" },
-      "end-users-only": { type: "boolean" },
     },
     strict: true,
   }) as { values: Record<string, string | boolean | undefined> });
@@ -200,14 +197,12 @@ const apply = values.apply === true;
 const configPath = text("config") === undefined ? undefined : path(text("config")!);
 const v1Bucket = text("v1-bucket") ?? null;
 const noConversations = values["no-conversations"] === true;
-const endUsersOnly = values["end-users-only"] === true;
 const run = (text("run") ?? "first") as Run;
 if (from === undefined || (run !== "first" && run !== "second")) stop(USAGE);
 if (dryRun === (out !== undefined)) stop(`Give either --dry-run or --out.\n${USAGE}`);
 if (dryRun && apply) stop("--dry-run writes nothing, so it cannot --apply.");
 if ((apply || run === "second") && configPath === undefined) stop(`${apply ? "--apply" : "--run second"} needs -c, the v2 deployment's Wrangler config.`);
-if (endUsersOnly && (!apply || text("run") === "second")) stop("--end-users-only writes a first run's end users into v2: it goes with --apply, and not with --run second.");
-if (apply && !endUsersOnly && (v1Bucket === null) === !noConversations) stop("--apply needs --v1-bucket <name> to copy stored conversations, or --no-conversations to copy none on purpose (not both).");
+if (apply && (v1Bucket === null) === !noConversations) stop("--apply needs --v1-bucket <name> to copy stored conversations, or --no-conversations to copy none on purpose (not both).");
 if (run === "first" && (text("v1-vault") === undefined || text("v2-vault") === undefined)) stop(`--run first moves provider keys: it needs --v1-vault and --v2-vault.\n${USAGE}`);
 // One moment for the whole run, fixed now: the charge cutoff never moves during it.
 const now = new Date();
@@ -276,9 +271,6 @@ const zero = (): Record<ImportedKind, number> => ({ charge: 0, rejection: 0, aut
 const sum = (counts: Record<ImportedKind, number>, into: Record<ImportedKind, number>) => {
   for (const kind of Object.keys(into) as ImportedKind[]) into[kind] += counts[kind];
 };
-
-/** A run that did all it was asked to before the end of the main path (`--end-users-only`). */
-class Finished extends Error {}
 
 /** Asks before writing, naming what is written into. */
 async function confirmed(config: V2Config): Promise<boolean> {
@@ -373,35 +365,28 @@ try {
     };
     // The first run's settings and end users are one import, so blocked users are blocked from the first request; it starts with the guard.
     // A first run whose settings already landed writes none of it again (`firstRunSettings`): only the retired ids from v1's bucket.
-    const d1Statements = (extra: readonly Statement[], settingsDone: boolean) =>
-      run === "first" && !settingsDone ? [accountGuardStatement([]), ...insertStatements(result!.rows), ...userStatements, ...extra] : [...(run === "first" ? [] : userStatements), ...extra];
+    // Settings that landed already: only the end users of apps v2 still holds, each skipped where there, and the retired ids.
+    const d1Statements = (extra: readonly Statement[], resumedApps: ReadonlySet<string> | null) =>
+      run === "first" && resumedApps === null
+        ? [accountGuardStatement([]), ...insertStatements(result!.rows), ...userStatements, ...extra]
+        : [...endUserStatements(resumedApps === null ? history.endUsers : history.endUsers.filter((user) => resumedApps.has(user.app_id as string))), ...extra];
     const d1Name = run === "first" ? "settings.sql" : "end-users.sql";
-    const writeD1 = (extra: readonly Statement[], settingsDone = false) =>
-      writePrivately(folder, settingsDone ? "retired.sql" : d1Name, `${d1Statements(extra, settingsDone).map((statement) => statement.sql).join("\n")}\n`);
+    const writeD1 = (extra: readonly Statement[], resumedApps: ReadonlySet<string> | null = null) =>
+      writePrivately(folder, resumedApps !== null ? "resume.sql" : d1Name, `${d1Statements(extra, resumedApps).map((statement) => statement.sql).join("\n")}\n`);
     writeD1([]);
     writeReport(title, report, tables);
     console.log(`Wrote the run to ${folder}. Read before applying: ${report.filter(readFirst).length} lines, at the top of report.md. details.json there is private.`);
 
     if (apply) {
-      let settingsDone = false;
+      /** On a first run whose settings landed: the apps v2 still holds, whose end users are written again. */
+      let resumedApps: ReadonlySet<string> | null = null;
       if (run === "first") {
-        const accounts = v2AccountIds(configPath!);
-        const sample = history.endUsers.slice(0, 50);
-        const found = accounts.length > 0 && sample.length > 0 ? v2EndUsersFound(configPath!, sample) : 0;
-        const state = firstRunSettings(accounts, target.accounts, { inExport: history.endUsers.length, inV2: found });
+        const state = firstRunSettings(v2AccountIds(configPath!), target.accounts);
         if (typeof state === "object") throw new Error(`Nothing was written: ${state.refused}. A first run writes into a v2 with no account, or finishes one whose settings it already wrote.`);
-        if (endUsersOnly) {
-          if (state === "write") throw new Error("Nothing was written: v2 holds none of this export's accounts, so there are no settings to add end users to. Run without --end-users-only.");
-          if (!(await confirmed(v2Config!))) throw new Error("Nothing was written: not confirmed.");
-          applySqlFile(configPath!, writePrivately(folder, "end-users.sql", `${userStatements.map((statement) => statement.sql).join("\n")}\n`), GUARD_FAILURE);
-          console.log(`Wrote the first run's ${userStatements.length} end users into v2's database, each skipped where v2 has it. Now run the same command without --end-users-only.`);
-          throw new Finished();
+        if (state === "done") {
+          resumedApps = new Set(v2AppIds(configPath!));
+          console.log("v2 already holds every account of this export: its settings landed in an earlier run, so they are not written again. Its end users are written where missing, then the history goes on.");
         }
-        if (state === "end_users_missing") {
-          throw new Error("Nothing was written: the settings are in v2 but the end users are not (settings imported alone). Run the same command with --end-users-only first, then run it again without.");
-        }
-        settingsDone = state === "done";
-        if (settingsDone) console.log("v2 already holds every account of this export: its settings landed in an earlier run, so they are not written again. Going on with history.");
       }
       if (!(await confirmed(v2Config!))) throw new Error("Nothing was written: not confirmed.");
       checkStop();
@@ -421,10 +406,10 @@ try {
           if (found.other > 0) lines.push({ kind: "check", code: "bucket_folder_unexpected", subject: "v1's conversation bucket", what: `${found.other} folders`, count: found.other });
         }
         checkStop();
-        const statements = d1Statements(retireStatements(retire, now.getTime()), settingsDone);
+        const statements = d1Statements(retireStatements(retire, now.getTime()), resumedApps);
         if (statements.length > 0) {
-          applySqlFile(configPath!, writeD1(retireStatements(retire, now.getTime()), settingsDone), GUARD_FAILURE);
-          console.log(`Wrote ${settingsDone ? "retired.sql" : d1Name} into v2's database.`);
+          applySqlFile(configPath!, writeD1(retireStatements(retire, now.getTime()), resumedApps), GUARD_FAILURE);
+          console.log(`Wrote ${resumedApps !== null ? "resume.sql" : d1Name} into v2's database.`);
         }
         for (const batch of history.ledger()) {
           checkStop();
@@ -469,10 +454,8 @@ try {
     }
   }
 } catch (error) {
-  if (!(error instanceof Finished)) {
-    exitCode = error instanceof Interrupted ? 130 : 1;
-    console.error(fixedMessage(error));
-  }
+  exitCode = error instanceof Interrupted ? 130 : 1;
+  console.error(fixedMessage(error));
 } finally {
   close();
 }
