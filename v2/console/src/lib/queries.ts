@@ -3,7 +3,7 @@ import type { OperationQuery, OperationRequest } from "@contracts/catalog";
 import { ApiError, call } from "./api";
 import { currentSearch, setTabAccount, switchTabAccount, tabAccount } from "./tab-account";
 import { stopPaymentConfirmation } from "./checkout-return";
-import { checkoutReturnAccount } from "./auth-redirect";
+import { checkoutReturnAccount, linkedAccount } from "./auth-redirect";
 import type { Session } from "./types";
 import { browserSupportsSplitKeys, newAppKey, newPasskeySlot, newShare, planRotation, withUnlockedRoot, type SplitKeys } from "./split-keys";
 import {
@@ -90,6 +90,14 @@ export const readSession = async (signal?: AbortSignal): Promise<Session | null>
     // session selects, reloading once.
     if (error instanceof ApiError && error.code === "account_forbidden" && named !== null) return reloading;
     throw error;
+  }
+  // A link that names its account (a Keys page link with split keys on) opens there, for a member of it. The
+  // address keeps naming it, so the page loaded again on that account takes no second switch.
+  const linked = linkedAccount(currentSearch());
+  if (linked !== null && linked !== session.account.id && session.accounts.some((entry) => entry.id === linked)) {
+    await call("selectAccount", { body: { accountId: linked }, ...(signal === undefined ? {} : { signal }) });
+    switchTabAccount(linked);
+    return reloading;
   }
   if (named !== null) return session;
   // A tab with no saved account. A checkout return (or the sign-in page

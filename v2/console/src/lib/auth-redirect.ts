@@ -164,6 +164,17 @@ export function checkoutReturnAccount(search: string): string | null {
   return checkoutSucceeded(query) ? checkoutAccountFrom(query) : null;
 }
 
+/**
+ * The account a link names (`?account_id=`), such as the Keys page link an
+ * agent or `agw` gives with split keys on: a candidate only, taken when the
+ * person is an active member of it. Not a checkout return's `account`, which
+ * never replaces a tab's saved account.
+ */
+export function linkedAccount(search: string): string | null {
+  const named = new URLSearchParams(search).get("account_id");
+  return isAccountId(named) ? named : null;
+}
+
 /** True when this load is the return leg of a completed checkout. */
 export function checkoutSucceeded(search: string): boolean {
   return new URLSearchParams(search).get(CHECKOUT_PARAM) === CHECKOUT_SUCCESS;

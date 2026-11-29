@@ -358,7 +358,9 @@ describe("split keys on", () => {
   });
 
   describe("keys an agent or the CLI asks for (phase 5b)", () => {
-    const KEYS_PAGE = (appId: string) => `https://console.gateway.test/v2/apps/${appId}/keys`;
+    // It names the app's account, so the console opens it there (Sol, #284 round 2).
+    let account = "";
+    const KEYS_PAGE = (appId: string) => `https://console.gateway.test/v2/apps/${appId}/keys?account_id=${account}`;
 
     /** Reserves, then executes, as an agent does. */
     async function reserved(caller: Caller, path: string, body: Record<string, unknown>) {
@@ -369,12 +371,13 @@ describe("split keys on", () => {
 
     it("refuses a key, direct or reserved, naming the app's Keys page, and makes nothing", async () => {
       const { accountId, userId, caller } = await person(true);
+      account = accountId;
       const management = await managementKeyFor(accountId, userId);
       const appId = (await createApp(caller, apiKeyConfig())).body.app.id as string;
       for (const path of [`/v2/admin/apps/${appId}/keys`, `/v2/admin/reserved/apps/${appId}/keys`]) {
         expect(await send(management, "POST", path, { name: "Agent key" })).toMatchObject({
           status: 409,
-          body: { error: { code: "split_keys_unsupported", message: expect.stringContaining(KEYS_PAGE(appId)), data: { make_key_at: KEYS_PAGE(appId) } } },
+          body: { error: { code: "split_keys_unsupported", message: expect.stringContaining(KEYS_PAGE(appId)), data: { reason: "app_key", make_key_at: KEYS_PAGE(appId) } } },
         });
       }
       expect(await rowCount("SELECT COUNT(*) AS n FROM app_key WHERE app_id = ?", appId)).toBe(0);
@@ -382,10 +385,11 @@ describe("split keys on", () => {
 
     it("makes a new app-key app with no key when asked for none, naming its Keys page, and refuses one that is not", async () => {
       const { accountId, userId } = await person(true);
+      account = accountId;
       const management = await managementKeyFor(accountId, userId);
       expect(await reserved(management, "/v2/admin/reserved/apps", { name: "Agent app", config: apiKeyConfig() })).toMatchObject({
         status: 409,
-        body: { error: { code: "split_keys_unsupported" } },
+        body: { error: { code: "split_keys_unsupported", data: { reason: "first_key" } } },
       });
       const created = await reserved(management, "/v2/admin/reserved/apps", { name: "Agent app", config: apiKeyConfig(), without_first_key: true });
       expect(created).toMatchObject({ status: 200, body: { state: "created", api_key: null, make_key_at: KEYS_PAGE(created.body.app.id) } });

@@ -729,12 +729,13 @@ async function createKey(
 
 /**
  * An app's Keys page in the console, where a person makes its keys in the
- * browser while split keys are on (plan step 8j). Null where no console
- * address is set.
+ * browser while split keys are on (plan step 8j). It names the app's account,
+ * so the console opens it there for a member of several accounts. Null where
+ * no console address is set.
  */
-export function keysPage(env: Env, appId: string): string | null {
+export function keysPage(env: Env, accountId: string, appId: string): string | null {
   const origin = consoleOrigin(env);
-  return origin === null ? null : `${origin}${V2_PATH}/apps/${encodeURIComponent(appId)}/keys`;
+  return origin === null ? null : `${origin}${V2_PATH}/apps/${encodeURIComponent(appId)}/keys?account_id=${encodeURIComponent(accountId)}`;
 }
 
 export async function createApp(c: AdminContext): Promise<Response> {
@@ -780,7 +781,7 @@ export async function createApp(c: AdminContext): Promise<Response> {
   }
   const row = await appRow(c.env.DB, actor.accountId, id);
   // An app-key app made with no key: where a person makes it.
-  const makeKeyAt = key === null && config.authentication.type === "api_key" ? keysPage(c.env, id) : null;
+  const makeKeyAt = key === null && config.authentication.type === "api_key" ? keysPage(c.env, actor.accountId, id) : null;
   return c.json(
     { app: appView(row), api_key: key?.created ?? null, ...(makeKeyAt === null ? {} : { make_key_at: makeKeyAt }) } satisfies OperationResponse<"createApp">,
     201,
@@ -1033,7 +1034,7 @@ export async function createAppKey(c: AdminContext): Promise<Response> {
   const appId = c.req.param("app")!;
   const body = await parseBody(c, AppKeyCreateRequestSchema);
   requireApiKeyApp(await appRow(c.env.DB, actor.accountId, appId));
-  if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused(keysPage(c.env, appId));
+  if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused(keysPage(c.env, actor.accountId, appId));
   const cap = await planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
   // Written only while split keys are not on, so Finish can't land between the check and the write.
   const serverKey = serverKeyWrite(actor.accountId);
@@ -1043,7 +1044,7 @@ export async function createAppKey(c: AdminContext): Promise<Response> {
   });
   const result = await key.statement.run();
   if (result.meta.changes !== 1) {
-    if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused(keysPage(c.env, appId));
+    if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused(keysPage(c.env, actor.accountId, appId));
     await cap.assertNotReached();
     throw new GatewayError(404, "app_not_found", "App is not registered");
   }

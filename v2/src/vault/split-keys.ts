@@ -31,9 +31,13 @@ export async function splitKeyMode(env: Env, accountId: string): Promise<SplitKe
  */
 export function serverKeyRefused(makeKeyAt: string | null = null): GatewayError {
   const refusal = "This account has split keys on, so its app keys are made in the console, where a passkey unlocks them.";
-  if (makeKeyAt === null) return new GatewayError(409, "split_keys_unsupported", `${refusal} Create the key in the console.`);
+  // `reason` tells this refusal apart from the other `split_keys_unsupported` ones (an ElevenLabs agent check):
+  // `first_key` for a new app's first key, which `without_first_key` avoids, `app_key` for another key.
+  if (makeKeyAt === null) {
+    return new GatewayError(409, "split_keys_unsupported", `${refusal} Create the key in the console.`, undefined, { data: { reason: "first_key" } });
+  }
   return new GatewayError(409, "split_keys_unsupported", `${refusal} Make the key on the app's Keys page: ${makeKeyAt}`, undefined, {
-    data: { make_key_at: makeKeyAt },
+    data: { reason: "app_key", make_key_at: makeKeyAt },
   });
 }
 

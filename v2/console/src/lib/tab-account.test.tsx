@@ -172,6 +172,27 @@ describe("a console tab's account", () => {
     expect(sessionReads()).toEqual([null, "acct-2"]);
   });
 
+  it("opens a Keys page link on the account it names, for a member, even from a tab saved on another (Sol, #284 round 2)", async () => {
+    const gateway = { selected: "acct-1", signedIn: true };
+    const { sessionReads } = stubGateway(gateway);
+    setTabAccount("acct-1");
+    window.history.replaceState(null, "", "/v2/apps/backend/keys?account_id=acct-2");
+    await reloadsInstead(readSession());
+    expect(tabAccount()).toBe("acct-2");
+
+    reloadPage("/v2/apps/backend/keys?account_id=acct-2");
+    expect((await readSession())?.account.id).toBe("acct-2");
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(sessionReads()).toEqual(["acct-1", "acct-2"]);
+  });
+
+  it("never switches to an account a Keys page link names when the person is not a member of it", async () => {
+    stubGateway({ selected: "acct-1", signedIn: true });
+    window.history.replaceState(null, "", "/v2/apps/backend/keys?account_id=acct-9");
+    expect((await readSession())?.account.id).toBe("acct-1");
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   it("ignores an account id of the wrong shape from the address or from storage, and keeps working (Sol 7b-8)", async () => {
     const { sent } = stubGateway({ selected: "acct-1", signedIn: true });
     window.history.replaceState(null, "", "/v2/apps?checkout=success&plan=pro&account=bad%0Aid");

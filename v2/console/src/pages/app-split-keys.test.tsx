@@ -321,3 +321,17 @@ describe("creating a server app", () => {
     );
   });
 });
+
+describe("a Keys page link for another account (Sol, #284 round 2)", () => {
+  it("says plainly that the link is for an account the person is not a member of, and shows none of its keys", async () => {
+    const api = stub({});
+    window.history.replaceState(null, "", "/v2/apps/my-app/keys?account_id=acct-9");
+    try {
+      renderTab("keys");
+      expect(await screen.findByText("This link is for another account")).toBeTruthy();
+      expect(api.sent(`GET ${APP_URL}/keys`)).toHaveLength(0);
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+});

@@ -771,7 +771,7 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
   );
   // An app-key app made with no key (split keys on): where a person makes it.
   const app = executed.record.app as { id?: unknown } | undefined;
-  const makeKeyAt = apiKeyApp && executed.record.api_key === null && typeof app?.id === "string" ? keysPage(c.env, app.id) : null;
+  const makeKeyAt = apiKeyApp && executed.record.api_key === null && typeof app?.id === "string" ? keysPage(c.env, actor.accountId, app.id) : null;
   return c.json({
     state: "created",
     id: executed.id,
@@ -794,7 +794,7 @@ export async function createReservedAppKey(c: AdminContext): Promise<Response> {
     consoleAt(c.env);
     requireApiKeyApp(await appRow(c.env.DB, actor.accountId, appId));
     // With split keys on, the server never makes a key (plan step 8j): a person makes it on the app's Keys page.
-    if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused(keysPage(c.env, appId));
+    if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused(keysPage(c.env, actor.accountId, appId));
     return planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
   };
 
@@ -831,7 +831,7 @@ export async function createReservedAppKey(c: AdminContext): Promise<Response> {
       return { statements: [statement], outcome: { app_id: appId, api_key: key }, record: { app_id: appId, api_key: KEY_METADATA(key) } };
     },
     async (error) => {
-      if (engineRefused(error, "conflict") && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused(keysPage(c.env, appId));
+      if (engineRefused(error, "conflict") && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused(keysPage(c.env, actor.accountId, appId));
       if (engineRefused(error, "conflict") && cap !== undefined) await cap.assertNotReached();
     },
   );

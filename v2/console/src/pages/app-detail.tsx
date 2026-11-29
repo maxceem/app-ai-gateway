@@ -21,6 +21,8 @@ import { RelativeTime } from "@/components/relative-time";
 import { RowAction, RowActions } from "@/components/row-actions";
 import { SecretRevealDialog } from "@/components/secret-reveal-dialog";
 import { useConsoleSession } from "@/lib/console-session";
+import { linkedAccount } from "@/lib/auth-redirect";
+import { currentSearch } from "@/lib/tab-account";
 import { useSaveApp } from "@/lib/save-app";
 import { formatCost, formatNumber } from "@/lib/format";
 import { dollarsToNano, nanoToDollarText, nanoToDollars } from "@/lib/money";
@@ -94,7 +96,22 @@ export function AppDetailPage() {
   const app = useApp(appId);
   // Only an iOS app's page asks: its iOS shares tab exists only with split keys on or moving.
   const split = useSplitKeys(app.data !== undefined && isAppAttest(app.data.app));
+  const { account } = useConsoleSession();
+  // A link for another account opens there for a member (`readSession`); anyone else is told so.
+  const linked = linkedAccount(currentSearch());
 
+  if (linked !== null && linked !== account.id) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle />
+        <AlertTitle>This link is for another account</AlertTitle>
+        <AlertDescription>
+          The app belongs to an account you are not a member of. Sign in as a member of that account, or ask one of its owners
+          or admins to make the key.
+        </AlertDescription>
+      </Alert>
+    );
+  }
   if (app.isPending) return <Skeleton className="h-40 w-full" />;
   if (app.isError || !app.data) {
     return (

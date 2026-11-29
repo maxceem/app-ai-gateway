@@ -602,11 +602,14 @@ describe("the tools", () => {
     const created = await tool("add_app", { config: { name: "Split tool app", config: apiKeyConfig }, handle: reserved.body.result.handle });
     expect(created.status, JSON.stringify(created.body)).toBe(200);
     const appId = created.body.result.app.id as string;
-    const keysPage = `${CONSOLE}/v2/apps/${appId}/keys`;
+    const keysPage = `${CONSOLE}/v2/apps/${appId}/keys?account_id=${human.accountId}`;
     expect(created.body.result).toMatchObject({ api_key: null, make_key_at: keysPage });
     expect(created.body.summary).toContain(keysPage);
     expect(created.body.summary).toContain("made no key");
     expect(created.body.summary).not.toContain("reveal");
+    // A repeat says the create it repeats made no key, never that the app has none now (Sol, #284 round 2).
+    const repeated = await tool("add_app", { config: { name: "Split tool app", config: apiKeyConfig }, handle: reserved.body.result.handle });
+    expect(repeated.body.summary).toContain("The create this repeats made no key");
 
     const refused = await tool("add_app_key", { app: appId, name: "Tool key" });
     expect(refused.status).toBe(409);
