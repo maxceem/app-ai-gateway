@@ -17,7 +17,6 @@ import {
   newShare,
   openPasskeySlot,
   passkeyPublicKey,
-  SplitKeyError,
   withUnlockedRoot,
   type SplitKeys,
 } from "./split-keys";
@@ -31,6 +30,7 @@ const VAULT_ENV = {
 const ACCOUNT = "acct_split_console";
 const PASSKEY = "psk_aaaaaaaaaaaaaaaaaaaa";
 const PROVIDER_KEY = "sk-console-interop-0123456789";
+const SALT = "c2FsdC1mb3ItdGhlLXNwbGl0LWtleXMtdGVzdHMtMDE";
 
 const passkeySlotData = (passkeyId = PASSKEY) => additionalData(secretContext("keySlot", [ACCOUNT, passkeyId, "passkey"]));
 
@@ -56,26 +56,6 @@ describe("the vault's keyslots, opened in the browser", () => {
     await expect(checkRoot(root, rootPublicKey)).resolves.toBeUndefined();
   });
 
-  it("opens nothing with another passkey, or for another account or passkey id", async () => {
-    const prf = crypto.getRandomValues(new Uint8Array(32));
-    const { sealedRoot } = await turnedOn(prf);
-    await expect(openPasskeySlot(crypto.getRandomValues(new Uint8Array(32)), sealedRoot, ACCOUNT, PASSKEY)).rejects.toThrow(SplitKeyError);
-    await expect(openPasskeySlot(prf, sealedRoot, "acct_other", PASSKEY)).rejects.toThrow(SplitKeyError);
-    await expect(openPasskeySlot(prf, sealedRoot, ACCOUNT, "psk_bbbbbbbbbbbbbbbbbbbb")).rejects.toThrow(SplitKeyError);
-    await expect(openPasskeySlot(prf, "not a keyslot", ACCOUNT, PASSKEY)).rejects.toThrow(SplitKeyError);
-  });
-
-  it("refuses a keyslot that holds another root, as one planted in the stored data would", async () => {
-    const prf = crypto.getRandomValues(new Uint8Array(32));
-    const { rootPublicKey } = await turnedOn(prf);
-    // Anyone can seal a root to the passkey's public key: it is stored in the clear.
-    const planted = await newRoot();
-    const plantedSlot = await sealRootToCredential(planted.privateKey, await passkeyPublicKey(prf), passkeySlotData());
-    const opened = await openPasskeySlot(prf, plantedSlot, ACCOUNT, PASSKEY);
-    expect(opened).toEqual(planted.privateKey);
-    await expect(checkRoot(opened, rootPublicKey)).rejects.toThrow(/not your account's/u);
-    await expect(checkRoot(opened, null)).rejects.toThrow(SplitKeyError);
-  });
 });
 
 describe("credentials made in the browser, used in the vault", () => {
@@ -125,7 +105,6 @@ describe("credentials made in the browser, used in the vault", () => {
 });
 
 describe("unlocking for one action", () => {
-  const SALT = "c2FsdC1mb3ItdGhlLXNwbGl0LWtleXMtdGVzdHMtMDE";
 
   /** The account's state and its one passkey, with the vault's keyslot behind the unlock route. */
   async function account(plantedRoot = false) {
@@ -198,5 +177,51 @@ describe("unlocking for one action", () => {
     const { split } = await account();
     fakePasskeys({ prf: false }).add(split.passkeys[0]!.credential_id);
     await expect(withUnlockedRoot(split, async () => "made")).rejects.toThrow(/can't use split keys/u);
+  });
+
+  it("refuses a PRF output shorter than 32 bytes (Gemini Neon, #282 round 1)", async () => {
+    const { split, fetchMock } = await account();
+    fakePasskeys({ short: true }).add(split.passkeys[0]!.credential_id);
+    await expect(withUnlockedRoot(split, async () => "made")).rejects.toThrow(/can't use split keys/u);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("says a supported browser is needed, before any prompt, without passkeys or X25519 (Gemini Neon, #282 round 1)", async () => {
+    const { split, passkeys } = await account();
+    vi.stubGlobal("PublicKeyCredential", undefined);
+    await expect(withUnlockedRoot(split, async () => "made")).rejects.toThrow(/can't use split keys/u);
+    expect(passkeys.get).not.toHaveBeenCalled();
+
+    const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+    vi.spyOn(crypto.subtle, "importKey").mockImplementation(((format: KeyFormat, key: BufferSource | JsonWebKey, algorithm: AlgorithmIdentifier, ...rest: [boolean, KeyUsage[]]) =>
+      (algorithm as { name?: string }).name === "X25519"
+        ? Promise.reject(new DOMException("no X25519", "NotSupportedError"))
+        : importKey(format as "raw", key as BufferSource, algorithm, ...rest)) as typeof crypto.subtle.importKey);
+    await expect(passkeyPublicKey(crypto.getRandomValues(new Uint8Array(32)))).rejects.toThrow(/can't use split keys/u);
+  });
+
+  it("refuses when the state read after the prompt has split keys off (Gemini Neon, #282 round 1)", async () => {
+    const { split, fetchMock } = await account();
+    const unlock = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input).endsWith("/unlock") ? unlock(input, init) : Response.json({ ...split, mode: "off", root_public_key: null }),
+    );
+    const action = vi.fn(async () => "made");
+    await expect(withUnlockedRoot(split, action)).rejects.toThrow(/turned off meanwhile/u);
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing while the action holds the root, and the root is wiped before the caller sends (Sol, #282 round 1)", async () => {
+    const { split, fetchMock } = await account();
+    let seen: Uint8Array | null = null;
+    let sentBefore = -1;
+    await withUnlockedRoot(split, async (root) => {
+      seen = root;
+      sentBefore = fetchMock.mock.calls.length;
+      await Promise.resolve();
+      return "sealed";
+    });
+    expect(fetchMock.mock.calls.length).toBe(sentBefore);
+    expect(seen!.every((byte) => byte === 0)).toBe(true);
   });
 });

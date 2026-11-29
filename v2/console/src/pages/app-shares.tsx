@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { KeyRound, Plus } from "lucide-react";
+import { AlertCircle, KeyRound, Plus } from "lucide-react";
 import { toast } from "sonner";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,8 +13,8 @@ import { GuardedButton } from "@/components/guarded-button";
 import { RelativeTime } from "@/components/relative-time";
 import { RowAction, RowActions } from "@/components/row-actions";
 import { SecretRevealDialog } from "@/components/secret-reveal-dialog";
-import { useCreateKeyShare, useKeyShares, useRevokeKeyShare } from "@/lib/queries";
-import type { SplitKeys } from "@/lib/split-keys";
+import { useCreateKeyShare, useKeyShares, useRevokeKeyShare, useSplitKeysSupport } from "@/lib/queries";
+import { UNSUPPORTED_BROWSER, type SplitKeys } from "@/lib/split-keys";
 import type { App } from "@/lib/types";
 
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
@@ -28,6 +29,8 @@ export function IosSharesTab({ app, split }: { app: App; split: SplitKeys }) {
   const shares = useKeyShares(app.id);
   const create = useCreateKeyShare(app.id);
   const revoke = useRevokeKeyShare(app.id);
+  const supported = useSplitKeysSupport(true);
+  const unsupported = supported === false;
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
   const [created, setCreated] = useState<string | null>(null);
@@ -62,11 +65,18 @@ export function IosSharesTab({ app, split }: { app: App; split: SplitKeys }) {
           Your app sends an iOS share when it gets a token, so the gateway can open your provider keys for its requests. To
           rotate a share, ship a version with a new one, then revoke the old one.
         </p>
-        <GuardedButton size="sm" className="shrink-0" onClick={() => setNaming(true)}>
+        <GuardedButton size="sm" className="shrink-0" reason={unsupported ? "This browser can't use split keys." : undefined} onClick={() => setNaming(true)}>
           <Plus className="size-4" />
           New share
         </GuardedButton>
       </div>
+      {unsupported ? (
+        <Alert variant="destructive">
+          <AlertCircle />
+          <AlertTitle>A supported browser is needed</AlertTitle>
+          <AlertDescription>{UNSUPPORTED_BROWSER}</AlertDescription>
+        </Alert>
+      ) : null}
       <Card className="overflow-hidden py-0">
         <Table>
           <TableHeader>
@@ -125,8 +135,8 @@ export function IosSharesTab({ app, split }: { app: App; split: SplitKeys }) {
         title="Make an iOS share"
         description="Your passkey unlocks your keys, and the share is made in this browser."
         submitLabel="Make share"
-        pending={create.isPending}
-        disabled={!name.trim()}
+        pending={create.isPending || supported === undefined}
+        disabled={!name.trim() || unsupported}
         onSubmit={() => void submit()}
       >
         <Field label="Share name" htmlFor="share-name" hint="For example, the app version that ships it.">

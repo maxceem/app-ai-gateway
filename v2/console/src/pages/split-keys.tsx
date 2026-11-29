@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { AlertCircle, AlertTriangle, Loader2, RefreshCw } from "lucide-react";
+import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -8,19 +8,16 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { Field } from "@/components/field";
 import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
 import { RelativeTime } from "@/components/relative-time";
 import { useConsoleSession } from "@/lib/console-session";
-import { useFinishSplitKeys, useSplitKeys, useTurnOffSplitKeys, useTurnOnSplitKeys } from "@/lib/queries";
+import { useFinishSplitKeys, useSplitKeys, useSplitKeysSupport, useTurnOffSplitKeys, useTurnOnSplitKeys } from "@/lib/queries";
 import {
-  browserSupportsSplitKeys,
   createPasskey,
   evaluatePasskey,
   passkeyPublicKey,
@@ -78,7 +75,6 @@ export function SplitKeysSection() {
             The gateway never sees them.
           </p>
         ) : null}
-        {data.mode !== "off" ? <Passkeys split={data} /> : null}
         {data.mode !== "off" ? <TurnOff split={data} /> : null}
       </CardContent>
     </Card>
@@ -97,28 +93,13 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 // ---------------------------------------------------------------------------
 // Turning on
 
-/** Whether this browser can use split keys: undefined while it is being checked. */
-function useBrowserSupport(): boolean | undefined {
-  const [supported, setSupported] = useState<boolean | undefined>(undefined);
-  useEffect(() => {
-    let current = true;
-    void browserSupportsSplitKeys().then((answer) => {
-      if (current) setSupported(answer);
-    });
-    return () => {
-      current = false;
-    };
-  }, []);
-  return supported;
-}
-
 function TurnOn({ split }: { split: SplitKeys }) {
   const { session, account } = useConsoleSession();
-  const supported = useBrowserSupport();
+  const supported = useSplitKeysSupport(true);
   const turnOn = useTurnOnSplitKeys();
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState("Passkey");
-  // A passkey that was made, but gives its key only when it is used: one more prompt finishes.
+  // A passkey made here but not yet sent: when the authenticator gives its key only on use, or when
+  // turning on failed. A retry confirms with it, so a second passkey is never made.
   const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
 
@@ -129,7 +110,8 @@ function TurnOn({ split }: { split: SplitKeys }) {
     } finally {
       prf.fill(0);
     }
-    await turnOn.mutateAsync({ passkey: { credential_id: credentialId, name: name.trim(), public_key: publicKey } });
+    // One passkey until more come in a later step, so its name is fixed.
+    await turnOn.mutateAsync({ passkey: { credential_id: credentialId, name: "Passkey", public_key: publicKey } });
     setOpen(false);
     setUnconfirmed(null);
     toast.success("Split keys are turning on. Your account is now moving to them.");
@@ -150,8 +132,8 @@ function TurnOn({ split }: { split: SplitKeys }) {
     run(async () => {
       const person = session.user.email ?? session.user.name;
       const made = await createPasskey(split.prf_salt, { name: `${person} (${account.name})`, displayName: `${account.name}` });
-      if (made.prf === null) setUnconfirmed(made.credentialId);
-      else await finish(made.credentialId, made.prf);
+      setUnconfirmed(made.credentialId);
+      if (made.prf !== null) await finish(made.credentialId, made.prf);
     });
 
   const confirm = () =>
@@ -175,41 +157,32 @@ function TurnOn({ split }: { split: SplitKeys }) {
 
       <FormDialog
         open={open}
-        onOpenChange={(next) => {
-          if (!next) setUnconfirmed(null);
-          setOpen(next);
-        }}
+        onOpenChange={setOpen}
         title="Turn on split keys"
         submitLabel={unconfirmed === null ? "Make a passkey and turn on" : "Confirm with the passkey"}
         pending={working}
-        disabled={!name.trim()}
         className="sm:max-w-lg"
         onSubmit={() => void (unconfirmed === null ? submit() : confirm())}
       >
         {unconfirmed === null ? (
-          <>
-            <Field label="Passkey name" htmlFor="passkey-name" hint="So you can tell it apart later.">
-              <Input id="passkey-name" value={name} maxLength={100} autoComplete="off" onChange={(event) => setName(event.target.value)} />
-            </Field>
-            <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
-              <li>Your browser asks you to make a passkey. It unlocks your keys in this console. It isn't a way to sign in.</li>
-              <li>
-                Nothing stops working while your account moves. Each app key moves the first time it is used, within{" "}
-                {ROOT_COPY_DAYS} days. iOS apps need a version that sends an iOS share.
-              </li>
-              <li>
-                The passkey belongs to this console's address, <span className="font-mono">{window.location.host}</span>. If
-                the console moves to another domain, the passkey can no longer unlock your keys.
-              </li>
-              <li>
-                Split keys don't protect against code running inside the gateway, or against a compromised browser or
-                passkey. Keep spend limits on your provider keys.
-              </li>
-            </ul>
-          </>
+          <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
+            <li>Your browser asks you to make a passkey. It unlocks your keys in this console. It isn't a way to sign in.</li>
+            <li>
+              Nothing stops working while your account moves. Each app key moves the first time it is used, within{" "}
+              {ROOT_COPY_DAYS} days. iOS apps need a version that sends an iOS share.
+            </li>
+            <li>
+              The passkey belongs to this console's address, <span className="font-mono">{window.location.host}</span>. If
+              the console moves to another domain, the passkey can no longer unlock your keys.
+            </li>
+            <li>
+              Split keys don't protect against code running inside the gateway, or against a compromised browser or
+              passkey. Keep spend limits on your provider keys.
+            </li>
+          </ul>
         ) : (
           <p className="text-sm text-muted-foreground">
-            The passkey was made. Confirm once more with the same passkey, so this browser can read the key it gives.
+            The passkey was made. Confirm with the same passkey to finish turning split keys on.
           </p>
         )}
       </FormDialog>
@@ -333,7 +306,11 @@ function FinishDialog({
   noShare: Move["ios_apps"];
 }) {
   const finish = useFinishSplitKeys();
-  const [understood, setUnderstood] = useState(false);
+  // The tick holds for the list it was given against: a list read again with any change needs a new tick.
+  const shown = JSON.stringify([migration.unenrolled_api_keys.map((key) => key.id), noShare.map((app) => app.app_id)]);
+  const [understoodFor, setUnderstoodFor] = useState<string | null>(null);
+  const understood = understoodFor === shown;
+  const setUnderstood = (value: boolean) => setUnderstoodFor(value ? shown : null);
   const close = (next: boolean) => {
     if (!next) setUnderstood(false);
     onOpenChange(next);
@@ -412,41 +389,17 @@ function FinishDialog({
 }
 
 // ---------------------------------------------------------------------------
-// Passkeys and turning off
-
-function Passkeys({ split }: { split: SplitKeys }) {
-  return (
-    <Section title="Passkeys">
-      {split.passkeys.length === 0 ? (
-        <p className="text-muted-foreground">No passkey.</p>
-      ) : (
-        <ul className="space-y-1">
-          {split.passkeys.map((passkey) => (
-            <li key={passkey.id}>
-              {passkey.name} <span className="text-muted-foreground">· made <RelativeTime value={passkey.created_at} /></span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Section>
-  );
-}
+// Turning off
 
 function TurnOff({ split }: { split: SplitKeys }) {
   const turnOff = useTurnOffSplitKeys();
   const [open, setOpen] = useState(false);
-  const [understood, setUnderstood] = useState(false);
   const finished = split.mode === "on";
-
-  const close = (next: boolean) => {
-    if (!next) setUnderstood(false);
-    setOpen(next);
-  };
 
   const confirm = async () => {
     try {
       await turnOff.mutateAsync(finished ? { remove_provider_keys: true } : {});
-      close(false);
+      setOpen(false);
       toast.success(finished ? "Split keys are off. Enter your provider keys again on the Providers page." : "Split keys are off.");
     } catch (error) {
       toast.error(messageOf(error, "Could not turn split keys off"));
@@ -458,62 +411,36 @@ function TurnOff({ split }: { split: SplitKeys }) {
       <GuardedButton size="sm" variant="outline" onClick={() => setOpen(true)}>
         Turn off split keys
       </GuardedButton>
-
-      {finished ? (
-        <Dialog open={open} onOpenChange={close}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Turn off split keys</DialogTitle>
-            </DialogHeader>
-            <DialogBody className="space-y-4 text-sm">
-              <Alert variant="destructive">
-                <AlertTriangle />
-                <AlertTitle>Every provider key is removed</AlertTitle>
-                <AlertDescription>
-                  Your stored provider keys and Cloudflare tokens open only with your root, so turning off removes them.
-                  Requests through those connections fail until you enter each key again on the{" "}
-                  <Link className="underline underline-offset-4" to="/providers">
-                    Providers
-                  </Link>{" "}
-                  page.
-                </AlertDescription>
-              </Alert>
-              <p className="text-muted-foreground">
-                The passkey and the iOS shares are deleted too. App keys keep working. Use this if you lost your passkey.
+      <ConfirmDialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Turn off split keys"
+        description={
+          finished ? (
+            <>
+              <p className="font-medium text-foreground">You must enter every provider key again.</p>
+              <p>
+                Your stored provider keys and Cloudflare tokens open only with your root, so turning off removes them.
+                Requests through those connections fail until you enter each key again on the{" "}
+                <Link className="underline underline-offset-4" to="/providers">
+                  Providers
+                </Link>{" "}
+                page.
               </p>
-              <div className="flex items-start gap-2">
-                <Checkbox id="turn-off-understood" checked={understood} onCheckedChange={(value) => setUnderstood(value === true)} />
-                <Label htmlFor="turn-off-understood" className="text-sm leading-snug font-normal">
-                  I understand that I must enter every provider key again.
-                </Label>
-              </div>
-            </DialogBody>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => close(false)}>
-                Cancel
-              </Button>
-              <Button variant="destructive" disabled={!understood || turnOff.isPending} onClick={() => void confirm()}>
-                Remove provider keys and turn off
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      ) : (
-        <ConfirmDialog
-          open={open}
-          onOpenChange={close}
-          title="Turn off split keys"
-          description={
+              <p>The passkey and the iOS shares are deleted too. App keys keep working. Use this if you lost your passkey.</p>
+            </>
+          ) : (
             <>
               <p>Your account goes back to how it was before. Every key keeps working, and nothing needs to be entered again.</p>
               <p>The passkey and the iOS shares are deleted. iOS app versions that send a share keep working.</p>
             </>
-          }
-          confirmLabel="Turn off"
-          pending={turnOff.isPending}
-          onConfirm={() => void confirm()}
-        />
-      )}
+          )
+        }
+        confirmLabel={finished ? "Remove provider keys and turn off" : "Turn off"}
+        destructive={finished}
+        pending={turnOff.isPending}
+        onConfirm={() => void confirm()}
+      />
     </div>
   );
 }

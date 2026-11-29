@@ -10,15 +10,17 @@ import { fromBase64Url, toBase64Url } from "@vault/split.js";
  * - `prfAtCreate: false` plays an authenticator that gives its output only
  *   when the passkey is used (`enabled: true`, no `results`).
  * - `prf: false` plays one without PRF at all (`enabled: false`).
+ * - `short: true` plays one whose PRF output is shorter than 32 bytes.
  * - `refuse` makes the next prompt fail as a closed one does.
  */
-export function fakePasskeys(options: { prfAtCreate?: boolean; prf?: boolean } = {}) {
+export function fakePasskeys(options: { prfAtCreate?: boolean; prf?: boolean; short?: boolean } = {}) {
   const secrets = new Map<string, Uint8Array>();
   const state = { refuse: false, pick: null as string | null };
 
   async function prfFor(credentialId: string, salt: BufferSource): Promise<ArrayBuffer> {
     const key = await crypto.subtle.importKey("raw", Uint8Array.from(secrets.get(credentialId)!), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    return crypto.subtle.sign("HMAC", key, salt);
+    const output = await crypto.subtle.sign("HMAC", key, salt);
+    return options.short ? output.slice(0, 16) : output;
   }
 
   const answer = (credentialId: string, prf: AuthenticationExtensionsPRFOutputs) => ({

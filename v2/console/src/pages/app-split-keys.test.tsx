@@ -96,18 +96,6 @@ describe("app keys", () => {
     });
   }
 
-  it("refuses a keyslot that holds another root, and makes no key", async () => {
-    const error = vi.spyOn(toast, "error");
-    const passkeys = fakePasskeys();
-    const account = await splitAccount(passkeys, { planted: true });
-    const api = stub({ ...account.routes, [`GET ${APP_URL}/keys`]: NO_KEYS, [`POST ${APP_URL}/keys/sealed`]: SEALED_KEY_ANSWER });
-    renderTab("keys");
-    await createKey();
-    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/not your account's/u)));
-    expect(api.sent(`POST ${APP_URL}/keys/sealed`)).toHaveLength(0);
-    expect(screen.queryByLabelText("App key")).toBeNull();
-  });
-
   it("shows the server's 409 as it is", async () => {
     const error = vi.spyOn(toast, "error");
     const account = await splitAccount(fakePasskeys());
@@ -130,8 +118,62 @@ describe("app keys", () => {
     expect(await screen.findByDisplayValue("agw_app_new")).toBeTruthy();
     expect(passkeys.get).not.toHaveBeenCalled();
     expect(api.sent(`POST ${APP_URL}/keys`)).toEqual([{ name: "CI" }]);
-    // The state read is the only new request.
-    expect(api.calls().filter((call) => call.route.includes("split-keys")).map((call) => call.route)).toEqual(["GET /v2/admin/split-keys"]);
+    // The state reads are the only new requests: on opening the tab, and again right before the server makes the key.
+    expect(api.calls().filter((call) => call.route.includes("split-keys")).map((call) => call.route)).toEqual(["GET /v2/admin/split-keys", "GET /v2/admin/split-keys"]);
+  });
+
+  it("are not made on the server when another tab turned split keys on meanwhile (Sol, #282 round 1)", async () => {
+    const error = vi.spyOn(toast, "error");
+    const passkeys = fakePasskeys();
+    const account = await splitAccount(passkeys);
+    let state = SPLIT_OFF;
+    const api = stub({ [`GET ${APP_URL}/keys`]: NO_KEYS });
+    const route = api.fetchMock.getMockImplementation()!;
+    api.fetchMock.mockImplementation(async (input, init) =>
+      String(input) === "/v2/admin/split-keys" ? Response.json(state) : route(input, init),
+    );
+    renderTab("keys");
+    await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
+    state = account.state;
+    await userEvent.type(screen.getByLabelText(/key name/i), "CI");
+    await userEvent.click(screen.getByRole("button", { name: /create key/i }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Split keys are on for this account now/u)));
+    expect(api.calls().some((call) => call.route === `POST ${APP_URL}/keys`)).toBe(false);
+    expect(passkeys.get).not.toHaveBeenCalled();
+    // The tab now knows: the dialog says the key is made in this browser.
+    expect(await screen.findByText(/the key is made in this browser/u)).toBeTruthy();
+  });
+
+  it("are never made on the server when the split-key state can't be read (Gemini Neon, #282 round 1)", async () => {
+    const error = vi.spyOn(toast, "error");
+    const failing = { status: 503, body: { error: { code: "service_unavailable", message: "D1 is down" } } };
+    let reads = 0;
+    const api = stub({ [`GET ${APP_URL}/keys`]: NO_KEYS });
+    const route = api.fetchMock.getMockImplementation()!;
+    // First the page's read fails; then the page's read works but the read again before the create fails.
+    for (const failFirst of [true, false]) {
+      reads = 0;
+      api.fetchMock.mockImplementation(async (input, init) => {
+        if (String(input) !== "/v2/admin/split-keys") return route(input, init);
+        reads += 1;
+        return failFirst || reads > 1 ? Response.json(failing.body, { status: failing.status }) : Response.json(SPLIT_OFF);
+      });
+      const view = renderTab("keys");
+      await createKey();
+      await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Could not read whether split keys are on/u)));
+      expect(api.calls().some((call) => call.route === `POST ${APP_URL}/keys`)).toBe(false);
+      error.mockClear();
+      view.unmount();
+    }
+  });
+
+  it("say a supported browser is needed, and can't be made, in a browser without passkeys (Sol, #282 round 1)", async () => {
+    const account = await splitAccount(fakePasskeys());
+    vi.stubGlobal("PublicKeyCredential", undefined);
+    stub({ ...account.routes, [`GET ${APP_URL}/keys`]: NO_KEYS });
+    renderTab("keys");
+    expect(await screen.findByText("A supported browser is needed")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /new key/i }).hasAttribute("disabled")).toBe(true);
   });
 });
 
@@ -206,41 +248,47 @@ describe("creating a server app", () => {
     await userEvent.click(screen.getByRole("button", { name: /create app/i }));
   }
 
-  it("asks for no first key with split keys on, then makes it in the browser and shows it once", async () => {
+  it("creates nothing when the split-key state can't be read (Gemini Neon, #282 round 1)", async () => {
+    const error = vi.spyOn(toast, "error");
+    const api = stub({
+      "GET /v2/admin/apps": { body: { apps: [] } },
+      "GET /v2/admin/split-keys": { status: 503, body: { error: { code: "service_unavailable", message: "D1 is down" } } },
+    });
+    renderAuthenticated(<AppsPage />);
+    await createServerApp();
+    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Could not read whether split keys are on/u)));
+    expect(api.sent("POST /v2/admin/apps")).toHaveLength(0);
+  });
+
+  it("with split keys on, creates the app with no first key and opens its Keys tab, with no prompt (Fable, #282 round 1)", async () => {
     const passkeys = fakePasskeys();
     const account = await splitAccount(passkeys);
     const api = stub({
       ...account.routes,
       "GET /v2/admin/apps": { body: { apps: [] } },
       "POST /v2/admin/apps": { status: 201, body: { app: testApp({ id: "new-app" }), api_key: null } },
-      "POST /v2/admin/apps/new-app/keys/sealed": SEALED_KEY_ANSWER,
     });
     const { router } = renderAuthenticated(<AppsPage />);
     await createServerApp();
-
-    const key = ((await screen.findByLabelText("App key")) as HTMLInputElement).value;
+    await waitFor(() => expect(router.location.pathname).toBe("/apps/new-app/keys"));
     expect(api.sent("POST /v2/admin/apps")).toEqual([
       { name: "Backend", config: { authentication: { type: "api_key", end_user: { source: "none" } } }, without_first_key: true },
     ]);
-    // The passkey comes first, so a closed prompt creates nothing.
-    expect(passkeys.get.mock.invocationCallOrder[0]).toBeLessThan(
-      api.fetchMock.mock.invocationCallOrder[api.calls().findIndex((call) => call.route === "POST /v2/admin/apps")]!,
-    );
-    const [body] = api.sent("POST /v2/admin/apps/new-app/keys/sealed");
-    expect(await holdsRoot(key, body.id, "api_key", body.sealed_root, account.rootPublicKey)).toBe(true);
-    expect(api.leaked(key)).toBe(false);
-    await userEvent.click(screen.getByRole("button", { name: /saved this key/i }));
-    await waitFor(() => expect(router.location.pathname).toBe("/apps/new-app"));
+    expect(passkeys.get).not.toHaveBeenCalled();
   });
 
-  it("creates nothing when the passkey prompt is closed", async () => {
-    const passkeys = fakePasskeys();
-    passkeys.state.refuse = true;
-    const account = await splitAccount(passkeys);
-    const api = stub({ ...account.routes, "GET /v2/admin/apps": { body: { apps: [] } } });
+  it("asks for a first key as before with split keys off, after reading the state right before", async () => {
+    const api = stub({
+      "GET /v2/admin/split-keys": { body: SPLIT_OFF },
+      "GET /v2/admin/apps": { body: { apps: [] } },
+      "POST /v2/admin/apps": { status: 201, body: { app: testApp({ id: "new-app" }), api_key: { id: "k1", name: "Initial key", key: "agw_app_secret", key_prefix: "agw_app_", created_at: "2026-11-29T00:00:00.000Z" } } },
+    });
     renderAuthenticated(<AppsPage />);
     await createServerApp();
-    await waitFor(() => expect(passkeys.get).toHaveBeenCalled());
-    expect(api.sent("POST /v2/admin/apps")).toHaveLength(0);
+    expect(await screen.findByDisplayValue("agw_app_secret")).toBeTruthy();
+    expect(api.sent("POST /v2/admin/apps")[0]).not.toHaveProperty("without_first_key");
+    expect(api.fetchMock.mock.invocationCallOrder[api.calls().findIndex((call) => call.route === "GET /v2/admin/split-keys")]!).toBeLessThan(
+      api.fetchMock.mock.invocationCallOrder[api.calls().findIndex((call) => call.route === "POST /v2/admin/apps")]!,
+    );
   });
 });

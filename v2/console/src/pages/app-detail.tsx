@@ -40,13 +40,15 @@ import {
   useDeleteApp,
   useProviders,
   useRevokeAppKey,
+  useReadSplitKeys,
   useSplitKeys,
+  useSplitKeysSupport,
   useUserAction,
   useValidateApp,
 } from "@/lib/queries";
 import type { App, AppConfig, AppSnippetExample, JobSummary } from "@/lib/types";
 import { ApiError } from "@/lib/api";
-import { splitKeysActive, type SplitKeys } from "@/lib/split-keys";
+import { splitKeysActive, UNSUPPORTED_BROWSER, type SplitKeys } from "@/lib/split-keys";
 import { IosSharesTab } from "@/pages/app-shares";
 import { cn } from "@/lib/utils";
 import { appKind } from "@/pages/apps";
@@ -1053,18 +1055,39 @@ function KeysTab({ app }: { app: App }) {
   const [revoking, setRevoking] = useState<string | null>(null);
   const list = keysList.data?.keys ?? [];
   const browserMade = splitKeysActive(split.data);
+  const supported = useSplitKeysSupport(browserMade);
+  const readSplitKeys = useReadSplitKeys();
+  const unsupported = browserMade && supported === false;
+  const switched = "Split keys are on for this account now, so the key is made in this browser with your passkey. Try again.";
+  const unknown = "Could not read whether split keys are on for this account, so no key was made. Try again.";
 
   const submit = async () => {
     try {
       const state = split.data;
-      setCreated(splitKeysActive(state) ? await inBrowser.mutateAsync({ split: state, name: name.trim() }) : (await create.mutateAsync(name.trim())).key);
+      // Not knowing is never taken as off: the server would make a key it sees.
+      if (state === undefined) {
+        void split.refetch();
+        toast.error(unknown);
+        return;
+      }
+      if (splitKeysActive(state)) {
+        setCreated(await inBrowser.mutateAsync({ split: state, name: name.trim() }));
+      } else {
+        // Read again first: another tab may have turned split keys on, and the server would then make a key it sees.
+        const fresh = await readSplitKeys().catch(() => undefined);
+        if (fresh === undefined || splitKeysActive(fresh)) {
+          toast.error(fresh === undefined ? unknown : switched);
+          return;
+        }
+        setCreated((await create.mutateAsync(name.trim())).key);
+      }
       setNaming(false);
       setName("");
     } catch (error) {
       if (error instanceof ApiError && error.code === "split_keys_unsupported") {
         // Split keys were turned on since the page read them: the next try makes the key here.
         void split.refetch();
-        toast.error("Split keys are on for this account now, so the key is made in this browser with your passkey. Try again.");
+        toast.error(switched);
         return;
       }
       toast.error(error instanceof Error ? error.message : "Could not create the key");
@@ -1086,11 +1109,18 @@ function KeysTab({ app }: { app: App }) {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">Your server sends one of these keys with every call.</p>
-        <GuardedButton size="sm" onClick={() => setNaming(true)}>
+        <GuardedButton size="sm" reason={unsupported ? "This browser can't use split keys." : undefined} onClick={() => setNaming(true)}>
           <Plus className="size-4" />
           New key
         </GuardedButton>
       </div>
+      {unsupported ? (
+        <Alert variant="destructive">
+          <AlertCircle />
+          <AlertTitle>A supported browser is needed</AlertTitle>
+          <AlertDescription>{UNSUPPORTED_BROWSER}</AlertDescription>
+        </Alert>
+      ) : null}
       <Card className="overflow-hidden py-0">
         <Table>
           <TableHeader>
@@ -1151,8 +1181,8 @@ function KeysTab({ app }: { app: App }) {
         title="Create an app key"
         description={browserMade ? "Your passkey unlocks your keys, and the key is made in this browser." : undefined}
         submitLabel="Create key"
-        pending={create.isPending || inBrowser.isPending || split.isPending}
-        disabled={!name.trim()}
+        pending={create.isPending || inBrowser.isPending || split.isPending || (browserMade && supported === undefined)}
+        disabled={!name.trim() || unsupported}
         onSubmit={() => void submit()}
       >
         <Field label="Key name" htmlFor="app-key-name">

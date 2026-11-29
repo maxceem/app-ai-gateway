@@ -5,7 +5,7 @@ import { currentSearch, setTabAccount, switchTabAccount, tabAccount } from "./ta
 import { stopPaymentConfirmation } from "./checkout-return";
 import { checkoutReturnAccount } from "./auth-redirect";
 import type { Session } from "./types";
-import { newAppKey, newShare, withUnlockedRoot, type SplitKeys } from "./split-keys";
+import { browserSupportsSplitKeys, newAppKey, newShare, withUnlockedRoot, type SplitKeys } from "./split-keys";
 import {
   changePassword,
   plainlySignedOut,
@@ -363,57 +363,45 @@ export function useSplitKeys(enabled = true) {
   return useQuery({ queryKey: keys.splitKeys, queryFn: () => call("getSplitKeys"), enabled });
 }
 
+/**
+ * The split-key state read again now, for a key the server is about to make:
+ * a tab open since before another tab turned split keys on must not take the
+ * server-made path. Reading it also updates every screen that shows it.
+ */
+export function useReadSplitKeys() {
+  const client = useQueryClient();
+  return () => client.fetchQuery({ queryKey: keys.splitKeys, queryFn: () => call("getSplitKeys"), staleTime: 0 });
+}
+
+/**
+ * Whether this browser can use split keys (undefined while it is checked),
+ * known before the click, so an unsupported browser gets the message instead
+ * of a prompt. Asked only where a prompt can follow.
+ */
+export function useSplitKeysSupport(enabled: boolean): boolean | undefined {
+  return useQuery({ queryKey: ["split-keys-browser"], queryFn: browserSupportsSplitKeys, staleTime: Number.POSITIVE_INFINITY, enabled }).data;
+}
+
+interface InBrowser {
+  split: SplitKeys;
+  name: string;
+}
+
 /** Makes an app key in this browser and sends the server only its hash, public key and keyslot. */
 export function useCreateAppKeyInBrowser(appId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ split, name }: { split: SplitKeys; name: string }) =>
-      withUnlockedRoot(split, async (root, rootPublicKey) => {
-        const made = await newAppKey(root, split.account_id, rootPublicKey, name);
-        await call("addSealedAppKey", { params: { app: appId }, body: made.body });
-        return made.key;
-      }),
+    mutationFn: async ({ split, name }: InBrowser) => {
+      // Sealed while the root is unlocked; the root is wiped before anything is sent.
+      const made = await withUnlockedRoot(split, (root, rootPublicKey) => newAppKey(root, split.account_id, rootPublicKey, name));
+      await call("addSealedAppKey", { params: { app: appId }, body: made.body });
+      return made.key;
+    },
     gcTime: 0,
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: keys.appKeys(appId) });
       void client.invalidateQueries({ queryKey: keys.splitKeys });
     },
-  });
-}
-
-/** The app was made, but its first key could not be added: the person adds one on the app's Keys tab. */
-export class FirstKeyMissing extends Error {
-  constructor(
-    readonly appId: string,
-    cause: unknown,
-  ) {
-    super(cause instanceof Error && cause.message ? cause.message : "The first key could not be added");
-    this.name = "FirstKeyMissing";
-  }
-}
-
-/**
- * Creates an app-key app with its first key made in this browser: the passkey
- * first, then the app with no server-made key, then the key. Should the
- * server still make one (split keys turned off meanwhile), that one is shown.
- */
-export function useCreateAppInBrowser() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ split, body }: { split: SplitKeys; body: OperationRequest<"createApp"> }) =>
-      withUnlockedRoot(split, async (root, rootPublicKey) => {
-        const result = await call("createApp", { body: { ...body, without_first_key: true } });
-        if (result.api_key) return { appId: result.app.id, key: result.api_key.key };
-        const made = await newAppKey(root, split.account_id, rootPublicKey, "Initial key");
-        try {
-          await call("addSealedAppKey", { params: { app: result.app.id }, body: made.body });
-        } catch (error) {
-          throw new FirstKeyMissing(result.app.id, error);
-        }
-        return { appId: result.app.id, key: made.key };
-      }),
-    gcTime: 0,
-    onSettled: () => void client.invalidateQueries({ queryKey: keys.apps }),
   });
 }
 
@@ -425,12 +413,11 @@ export function useKeyShares(appId: string) {
 export function useCreateKeyShare(appId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ split, name }: { split: SplitKeys; name: string }) =>
-      withUnlockedRoot(split, async (root, rootPublicKey) => {
-        const made = await newShare(root, split.account_id, rootPublicKey, name);
-        await call("createAppKeyShare", { params: { app: appId }, body: made.body });
-        return made.share;
-      }),
+    mutationFn: async ({ split, name }: InBrowser) => {
+      const made = await withUnlockedRoot(split, (root, rootPublicKey) => newShare(root, split.account_id, rootPublicKey, name));
+      await call("createAppKeyShare", { params: { app: appId }, body: made.body });
+      return made.share;
+    },
     gcTime: 0,
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: keys.keyShares(appId) });

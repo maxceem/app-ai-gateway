@@ -30,10 +30,9 @@ import { SecretRevealDialog } from "@/components/secret-reveal-dialog";
 import { MonthPicker } from "@/components/pickers";
 import { StatCard } from "@/components/stat-card";
 import { currentMonth, formatCompact, formatCost, formatNumber, totalTokens } from "@/lib/format";
-import { FirstKeyMissing, useAccountUsage, useApps, useCreateApp, useCreateAppInBrowser, useSplitKeys } from "@/lib/queries";
-import { ApiError } from "@/lib/api";
+import { useAccountUsage, useApps, useCreateApp, useReadSplitKeys } from "@/lib/queries";
 import { splitKeysActive } from "@/lib/split-keys";
-import type { App } from "@/lib/types";
+import type { App, CreatedApp } from "@/lib/types";
 import type { AuthenticationConfig } from "@contracts/app-config";
 
 /** What kind of app it is, as a person reads it. */
@@ -232,15 +231,13 @@ function stepDone(step: StepId, name: string, draft: SignInDraft, issues: AuthIs
 function NewAppDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
   const create = useCreateApp();
-  // With split keys on or moving, a server app's first key is made in this browser after the passkey prompt.
-  const split = useSplitKeys(open);
-  const inBrowser = useCreateAppInBrowser();
+  const readSplitKeys = useReadSplitKeys();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<Kind>("ios");
   // The sign-in answers; who may call has no default answer, as v1 asked it.
   const [draft, setDraft] = useState<SignInDraft>(() => startingDraft("ios"));
   const [stepIndex, setStepIndex] = useState(0);
-  const [created, setCreated] = useState<{ appId: string; key: string } | null>(null);
+  const [created, setCreated] = useState<CreatedApp | null>(null);
 
   const issuer = draft.source === "issuer";
   const steps: StepId[] = ["basics", ...(kind === "ios" ? (["identity"] as const) : []), "users", ...(issuer ? (["provider", "paid"] as const) : [])];
@@ -256,37 +253,39 @@ function NewAppDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
     setStepIndex(0);
   };
 
-  const open_ = (appId: string, tab = "") => void navigate(`/apps/${encodeURIComponent(appId)}${tab === "" ? "" : `/${tab}`}`);
-  const browserKey = kind === "server" && splitKeysActive(split.data);
+  const open_ = (app: CreatedApp, tab = "") => void navigate(`/apps/${encodeURIComponent(app.app.id)}${tab === "" ? "" : `/${tab}`}`);
 
   const submit = async () => {
-    const body = { name: name.trim(), config: { authentication: signInConfig(draft) } };
-    const state = split.data;
     try {
-      const made =
-        kind === "server" && splitKeysActive(state)
-          ? await inBrowser.mutateAsync({ split: state, body })
-          : await create.mutateAsync(body).then((result) => ({ appId: result.app.id, key: result.api_key?.key ?? null }));
+      // A server app's first key: the split-key state is read right before, and not knowing is never
+      // taken as off, since the server would make a key it sees. With split keys on or moving, the app
+      // is made with no key, and its Keys tab makes the first one in this browser with the passkey.
+      let browserKeys = false;
+      if (kind === "server") {
+        const split = await readSplitKeys().catch(() => undefined);
+        if (split === undefined) {
+          toast.error("Could not read whether split keys are on for this account, so the app was not created. Try again.");
+          return;
+        }
+        browserKeys = splitKeysActive(split);
+      }
+      const result = await create.mutateAsync({
+        name: name.trim(),
+        config: { authentication: signInConfig(draft) },
+        ...(browserKeys ? { without_first_key: true } : {}),
+      });
       reset();
       onOpenChange(false);
+      if (browserKeys && !result.api_key) {
+        toast.success("App created. Create its first key here: it is made in this browser with your passkey.");
+        open_(result, "keys");
+        return;
+      }
       toast.success("App created");
-      // A server app's first key is shown once before moving on.
-      if (made.key !== null) setCreated({ appId: made.appId, key: made.key });
-      else open_(made.appId);
+      // A server app's first key is in the answer, shown once before moving on.
+      if (result.api_key) setCreated(result);
+      else open_(result);
     } catch (error) {
-      if (error instanceof FirstKeyMissing) {
-        reset();
-        onOpenChange(false);
-        toast.error(`The app was created, but its first key could not be added: ${error.message.replace(/\.?$/u, ".")} Add a key on its Keys tab.`);
-        open_(error.appId, "keys");
-        return;
-      }
-      if (error instanceof ApiError && error.code === "split_keys_unsupported") {
-        // Split keys were turned on since the dialog read them: the next try makes the key here.
-        void split.refetch();
-        toast.error("Split keys are on for this account now, so the first key is made in this browser with your passkey. Try again.");
-        return;
-      }
       toast.error(error instanceof Error ? error.message : "Could not create the app");
     }
   };
@@ -302,7 +301,7 @@ function NewAppDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
         title="Create an app"
         description={`Step ${stepIndex + 1} of ${steps.length}: ${STEP_TITLES[step]}`}
         submitLabel={last ? "Create app" : "Next"}
-        pending={create.isPending || inBrowser.isPending || (last && kind === "server" && split.isPending)}
+        pending={create.isPending}
         disabled={!done}
         className="sm:max-w-lg"
         secondaryAction={
@@ -341,9 +340,6 @@ function NewAppDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
         {step === "users" ? <UserSourceFields draft={draft} issues={issues} onChange={setDraft} /> : null}
         {step === "provider" ? <IdentityProviderFields form={draft.issuer} issues={issues} onChange={(form) => setDraft({ ...draft, issuer: form })} /> : null}
         {step === "paid" ? <SubscriptionFields form={draft.issuer} issues={issues} onChange={(form) => setDraft({ ...draft, issuer: form })} /> : null}
-        {last && browserKey ? (
-          <p className="text-xs text-muted-foreground">Your passkey unlocks your keys, and the app's first key is made in this browser.</p>
-        ) : null}
       </FormDialog>
 
       <SecretRevealDialog
@@ -356,13 +352,12 @@ function NewAppDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
           </>
         }
         label="App key"
-        secret={created?.key ?? ""}
+        secret={created?.api_key?.key ?? ""}
         onAcknowledge={() => {
           const app = created;
           setCreated(null);
           create.reset();
-          inBrowser.reset();
-          if (app) open_(app.appId);
+          if (app) open_(app);
         }}
       />
     </>

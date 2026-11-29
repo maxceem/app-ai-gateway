@@ -8,6 +8,10 @@
  * - the account's root, for one action, then wiped;
  * - a new app key or iOS share, until the person has copied it.
  *
+ * Wiping is best effort: JavaScript can't wipe every copy (the vault's HPKE
+ * code copies its inputs, and the browser keeps its own), so it only shortens
+ * how long a value stays in this page's memory.
+ *
  * None of them is logged, stored, put in a URL or sent anywhere. The server
  * gets public keys, a key's hash and prefix, and keyslots: the root sealed to
  * a credential's public key.
@@ -94,14 +98,23 @@ function promptProblem(error: unknown): Error {
 
 type PrfOutputs = AuthenticationExtensionsPRFOutputs | undefined;
 
-/** The PRF output, copied out, with the browser's own copy wiped. */
+/** The PRF output, copied out, with the browser's own copy wiped. One shorter than 32 bytes is refused. */
 function prfOutput(outputs: PrfOutputs): Uint8Array | null {
   const first = outputs?.results?.first;
   if (first === undefined) return null;
   const view = first instanceof ArrayBuffer ? new Uint8Array(first) : new Uint8Array(first.buffer, first.byteOffset, first.byteLength);
   const copy = Uint8Array.from(view);
   view.fill(0);
+  if (copy.length < 32) {
+    copy.fill(0);
+    throw new SplitKeyError(UNSUPPORTED_BROWSER);
+  }
   return copy;
+}
+
+/** Refuses at once, before any await, a browser with no passkeys at all. */
+function requirePasskeys(): void {
+  if (typeof PublicKeyCredential === "undefined" || !navigator.credentials) throw new SplitKeyError(UNSUPPORTED_BROWSER);
 }
 
 function prfInput(salt: string): AuthenticationExtensionsClientInputs {
@@ -119,6 +132,7 @@ function asPasskey(credential: Credential | null): PublicKeyCredential {
  * is used, not when it is made: then {@link evaluatePasskey} asks once more.
  */
 export async function createPasskey(salt: string, person: { name: string; displayName: string }): Promise<{ credentialId: string; prf: Uint8Array | null }> {
+  requirePasskeys();
   let credential: PublicKeyCredential;
   try {
     credential = asPasskey(
@@ -152,6 +166,7 @@ export async function createPasskey(salt: string, person: { name: string; displa
 
 /** Asks for one of these passkeys, and gives the PRF output for the account's salt. */
 export async function evaluatePasskey(salt: string, credentialIds: readonly string[]): Promise<{ credentialId: string; prf: Uint8Array }> {
+  requirePasskeys();
   let credential: PublicKeyCredential;
   try {
     credential = asPasskey(
@@ -176,9 +191,18 @@ export async function evaluatePasskey(salt: string, credentialIds: readonly stri
 // ---------------------------------------------------------------------------
 // Keys
 
-/** A passkey's X25519 key pair from its PRF output, as the catalog describes (`turnOnSplitKeys`). */
+/**
+ * A passkey's X25519 key pair from its PRF output, as the catalog describes
+ * (`turnOnSplitKeys`). A browser without X25519 in WebCrypto gets the plain
+ * message, not WebCrypto's own error.
+ */
 async function passkeyKeyPair(prf: Uint8Array) {
-  return deriveKeyPair(await expand(await extract(new Uint8Array(0), prf), encoder.encode(PASSKEY_INFO), 32));
+  try {
+    return await deriveKeyPair(await expand(await extract(new Uint8Array(0), prf), encoder.encode(PASSKEY_INFO), 32));
+  } catch (error) {
+    if (error instanceof Error && error.name === "NotSupportedError") throw new SplitKeyError(UNSUPPORTED_BROWSER);
+    throw error;
+  }
 }
 
 /** The public key turning split keys on sends. The private key is wiped at once. */
@@ -190,13 +214,22 @@ export async function passkeyPublicKey(prf: Uint8Array): Promise<string> {
 
 /** The root a passkey's keyslot holds (`unlockPasskey`), opened with the passkey's PRF output. */
 export async function openPasskeySlot(prf: Uint8Array, sealedRoot: string, accountId: string, passkeyId: string): Promise<Uint8Array> {
+  const { privateKey } = await passkeyKeyPair(prf);
+  try {
+    return await openWithPasskeyKey(privateKey, sealedRoot, accountId, passkeyId);
+  } finally {
+    privateKey.fill(0);
+  }
+}
+
+/** The same, with the passkey's private key already made from its PRF output. */
+async function openWithPasskeyKey(privateKey: Uint8Array, sealedRoot: string, accountId: string, passkeyId: string): Promise<Uint8Array> {
   const parts = sealedRoot.startsWith(SPLIT_PREFIX) ? sealedRoot.slice(SPLIT_PREFIX.length).split(".") : [];
-  const pair = await passkeyKeyPair(prf);
   let root: Uint8Array | null = null;
   try {
     if (parts.length !== 2) throw new Error("not a keyslot");
     root = await openBase({
-      privateKey: pair.privateKey,
+      privateKey,
       enc: fromBase64Url(parts[0]!),
       info: encoder.encode(KEYSLOT_INFO),
       aad: slotData(accountId, passkeyId, "passkey"),
@@ -207,15 +240,15 @@ export async function openPasskeySlot(prf: Uint8Array, sealedRoot: string, accou
   } catch {
     root?.fill(0);
     throw new SplitKeyError("This passkey did not unlock your keys. Use the passkey that turned split keys on.");
-  } finally {
-    pair.privateKey.fill(0);
   }
 }
 
 /**
- * Refuses a root that is not the account's (#280): a keyslot planted in the
+ * Refuses a root that is not the account's (#280): a keyslot changed in the
  * stored data could hold another root, and anything sealed with it would
- * belong to whoever planted it.
+ * belong to whoever changed it. `root_public_key` is stored next to the
+ * keyslot, so this catches a changed keyslot on its own, not someone who can
+ * change both; phase 5's root-made tag is the real anchor.
  */
 export async function checkRoot(root: Uint8Array, rootPublicKey: string | null): Promise<void> {
   if (rootPublicKey !== null && toBase64Url(await publicKeyOf(root)) === rootPublicKey) return;
@@ -280,14 +313,18 @@ export async function newShare(root: Uint8Array, accountId: string, rootPublicKe
 // Unlocking, for one action
 
 /**
- * Unlocks the account's root with one of its passkeys, gives it to `use`, and
- * wipes it afterwards, however `use` ends. The passkey prompt is the first
- * thing that happens, so it stays inside the click that asked for it.
+ * Unlocks the account's root with one of its passkeys, and gives it to
+ * `make`, which seals what the action needs with it, here and with no
+ * request. The root is wiped (best effort) as soon as `make` ends, so it is
+ * not held while anything is sent: the caller sends what `make` returned.
  *
- * The root is checked against the account's `root_public_key`, read again
- * after the prompt, before anything is made with it.
+ * The passkey prompt is the first thing that happens, so it stays inside the
+ * click that asked for it. The PRF output is wiped once the passkey's key is
+ * made from it. The state is read again after the prompt: it must still have
+ * split keys on or moving, and the root is checked against its
+ * `root_public_key` before `make` sees it.
  */
-export async function withUnlockedRoot<T>(split: SplitKeys, use: (root: Uint8Array, rootPublicKey: string) => Promise<T>): Promise<T> {
+export async function withUnlockedRoot<T>(split: SplitKeys, make: (root: Uint8Array, rootPublicKey: string) => Promise<T>): Promise<T> {
   if (!splitKeysActive(split) || split.passkeys.length === 0) {
     throw new SplitKeyError("Split keys are off for this account, so there is nothing to unlock. Reload the page.");
   }
@@ -295,6 +332,12 @@ export async function withUnlockedRoot<T>(split: SplitKeys, use: (root: Uint8Arr
     split.prf_salt,
     split.passkeys.map((passkey) => passkey.credential_id),
   );
+  let privateKey: Uint8Array;
+  try {
+    privateKey = (await passkeyKeyPair(prf)).privateKey;
+  } finally {
+    prf.fill(0);
+  }
   let root: Uint8Array | null = null;
   try {
     const passkey = split.passkeys.find((entry) => entry.credential_id === credentialId);
@@ -303,11 +346,13 @@ export async function withUnlockedRoot<T>(split: SplitKeys, use: (root: Uint8Arr
       call("unlockPasskey", { params: { passkey: passkey.id } }),
       call("getSplitKeys"),
     ]);
-    root = await openPasskeySlot(prf, unlocked.sealed_root, split.account_id, passkey.id);
+    if (!splitKeysActive(current)) throw new SplitKeyError("Split keys were turned off meanwhile, so nothing was made. Reload the page.");
+    root = await openWithPasskeyKey(privateKey, unlocked.sealed_root, split.account_id, passkey.id);
+    privateKey.fill(0);
     await checkRoot(root, current.root_public_key);
-    return await use(root, current.root_public_key!);
+    return await make(root, current.root_public_key!);
   } finally {
-    prf.fill(0);
+    privateKey.fill(0);
     root?.fill(0);
   }
 }
