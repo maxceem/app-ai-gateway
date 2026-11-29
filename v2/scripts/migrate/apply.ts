@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AppConfig } from "../../src/contracts/app-config.ts";
 import type { ImportedKind, LedgerImport } from "../../src/ledger/import.ts";
-import { relayUrlFromDeployOutput } from "../deploy-lib.ts";
+import { deployedVar, latestVersionIds, relayUrlFromDeployOutput } from "../deploy-lib.ts";
 import type { HistoryTarget, TargetConnection } from "./history.ts";
 import type { CopyAnswer } from "./import-worker.ts";
 
@@ -35,8 +35,20 @@ export interface V2Config {
 
 /** What a run writes into, as the confirmation names it: the v2 Worker, and its database. */
 export function targetNames(config: V2Config): { worker: string; database: string } {
+  const db = v2Database(config);
+  return { worker: config.name, database: `${db.name} (${db.id})` };
+}
+
+/**
+ * The v2 config's `DB` binding, named and with its database id: every remote
+ * read and write goes to it, so a config without one is refused before any.
+ */
+export function v2Database(config: V2Config): { name: string; id: string } {
   const db = config.d1_databases?.find((one) => one.binding === "DB");
-  return { worker: config.name, database: `${db?.database_name ?? "(unnamed)"}${db?.database_id === undefined ? "" : ` (${db.database_id})`}` };
+  if (typeof db?.database_id !== "string" || db.database_id === "" || typeof db.database_name !== "string" || db.database_name === "") {
+    throw new Error("the v2 config has no DB binding with a database name and id: name the database explicitly");
+  }
+  return { name: db.database_name, id: db.database_id };
 }
 
 /**
@@ -55,8 +67,15 @@ export function importWorkerName(v2Name: string, suffix = randomBytes(4).toStrin
 
 export async function readV2Config(path: string): Promise<V2Config> {
   const { experimental_readRawConfig } = await import("wrangler");
-  const config = (experimental_readRawConfig({ config: path }) as { rawConfig: V2Config }).rawConfig;
+  let config: V2Config;
+  try {
+    config = (experimental_readRawConfig({ config: path }) as { rawConfig: V2Config }).rawConfig;
+  } catch {
+    // Wrangler's own words can quote the file: a fixed message instead.
+    throw new Error("the v2 Wrangler config cannot be read");
+  }
   if (typeof config.name !== "string" || config.name === "") throw new Error("the v2 config names no Worker");
+  v2Database(config);
   return config;
 }
 
@@ -76,7 +95,8 @@ function wranglerBin(): string {
 /** The environment Wrangler runs with: the shell's, without CLOUDFLARE_ENV, its logs sanitized. */
 function wranglerEnv(): NodeJS.ProcessEnv {
   const { CLOUDFLARE_ENV: _ignored, ...shell } = process.env;
-  return { ...shell, WRANGLER_LOG_SANITIZE: "true" };
+  // No log on disk, and no output file, which would keep what Wrangler printed (as the release's deploy runs it).
+  return { ...shell, WRANGLER_LOG_SANITIZE: "true", WRANGLER_WRITE_LOGS: "false", WRANGLER_OUTPUT_FILE_PATH: "", WRANGLER_OUTPUT_FILE_DIRECTORY: "" };
 }
 
 /**
@@ -115,6 +135,18 @@ export function v2AccountIds(configPath: string): string[] {
   return query<{ id: string }>(configPath, "SELECT id FROM mgmt_organization").map((row) => row.id);
 }
 
+/**
+ * How many of `sample` (end users, by app and id) v2 holds. The first run
+ * writes its end users in the same import as the settings, so one of them
+ * there means all of them landed. Read only.
+ */
+export function v2EndUsersFound(configPath: string, sample: readonly Readonly<Record<string, unknown>>[]): number {
+  if (sample.length === 0) return 0;
+  const text = (value: unknown) => `'${String(value).replaceAll("'", "''")}'`;
+  const pairs = sample.map((user) => `(${text(user.app_id)}, ${text(user.id)})`).join(", ");
+  return query<{ n: number }>(configPath, `SELECT COUNT(*) AS n FROM app_end_user WHERE (app_id, id) IN (VALUES ${pairs})`)[0]?.n ?? 0;
+}
+
 /** What v2 holds now, for the second run: its accounts, apps and connections. Read only. */
 export function readV2Target(configPath: string): HistoryTarget {
   const accounts = new Set(query<{ id: string }>(configPath, "SELECT id FROM mgmt_organization").map((row) => row.id));
@@ -149,8 +181,8 @@ export function applySqlFile(configPath: string, file: string, guard: RegExp): v
 
 /** The import Worker, while it is deployed. */
 export interface ImportClient {
-  /** Refused once `safeUntil` (epoch ms) has passed: the run's charge cutoff is no longer safe. */
-  ledger(batch: LedgerImport, safeUntil: number): Promise<Record<ImportedKind, number>>;
+  /** Refused once the deadline the Worker was deployed with has passed: the run's charge cutoff is no longer safe. */
+  ledger(batch: LedgerImport): Promise<Record<ImportedKind, number>>;
   conversations(appId: string, accountId: string, cursor: string | null): Promise<CopyAnswer>;
   /** The app ids v1's bucket has a folder for. */
   v1Apps(): Promise<{ apps: string[]; other: number }>;
@@ -224,6 +256,35 @@ function workerExists(workerConfig: string, name: string): boolean | null {
   }
 }
 
+/** The run mark (`IMPORT_RUN_ID`) the Worker's live version carries, or null when it cannot be read. */
+function runMarker(workerConfig: string, name: string): string | null {
+  try {
+    const versions = latestVersionIds(wrangler(["deployments", "list", "-c", workerConfig, "--name", name, "--json"], "Looking up the import Worker"));
+    if (versions.length !== 1) return null;
+    return deployedVar(wrangler(["versions", "view", versions[0]!, "-c", workerConfig, "--name", name, "--json"], "Reading the import Worker's version"), "IMPORT_RUN_ID") ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * For a Worker this run is not sure it made: deletes it only when its live
+ * version carries this run's mark. Otherwise says so and leaves it.
+ */
+export function deleteIfOurs(workerConfig: string, name: string, runId: string): "absent" | "deleted" | "left" {
+  const found = workerExists(workerConfig, name);
+  if (found === false) return "absent";
+  const mark = runMarker(workerConfig, name);
+  if (mark === runId) {
+    deleteImportWorker(workerConfig, name);
+    return "deleted";
+  }
+  console.error(
+    `A Worker named ${name} ${found === true ? "exists" : "may exist"}, and this run cannot confirm it made it (its run mark ${mark === null ? "could not be read" : "is another run's"}). It was left as it is: check it in the Cloudflare dashboard.`,
+  );
+  return "left";
+}
+
 /** Cloudflare's code for a Worker that does not exist. */
 const NO_SUCH_WORKER = 10007;
 
@@ -253,11 +314,13 @@ function deleteImportWorker(workerConfig: string, name: string): void {
  * confirmed fails the run. `v1Bucket` is v1's conversation bucket, or null
  * to copy none.
  */
-export async function withImportWorker<T>(configPath: string, v1Bucket: string | null, signal: AbortSignal, work: (client: ImportClient) => Promise<T>): Promise<T> {
+export async function withImportWorker<T>(configPath: string, v1Bucket: string | null, deadline: number, signal: AbortSignal, work: (client: ImportClient) => Promise<T>): Promise<T> {
   const config = await readV2Config(configPath);
   const name = importWorkerName(config.name);
   const v2Bucket = v2ConversationBucket(config);
   const token = randomBytes(32).toString("base64url");
+  // This run's mark on its Worker, so a clean-up that is not sure the Worker is its own can check before deleting.
+  const runId = randomBytes(16).toString("hex");
   const folder = mkdtempSync(join(tmpdir(), "agw-v2-import-"));
   const workerConfig = join(folder, "wrangler.json");
   const hint = config.vars?.LEDGER_LOCATION_HINT;
@@ -275,7 +338,7 @@ export async function withImportWorker<T>(configPath: string, v1Bucket: string |
       ...(v1Bucket !== null && v2Bucket !== null
         ? { r2_buckets: [{ binding: "V1_CONVERSATIONS", bucket_name: v1Bucket }, { binding: "CONVERSATIONS", bucket_name: v2Bucket }] }
         : {}),
-      ...(typeof hint === "string" ? { vars: { LEDGER_LOCATION_HINT: hint } } : {}),
+      vars: { CUTOFF_SAFE_UNTIL: String(deadline), IMPORT_RUN_ID: runId, ...(typeof hint === "string" ? { LEDGER_LOCATION_HINT: hint } : {}) },
     }),
     { mode: 0o600 },
   );
@@ -302,7 +365,7 @@ export async function withImportWorker<T>(configPath: string, v1Bucket: string |
     // A new workers.dev address can take a moment to answer.
     await call<{ ok: boolean }>(url, token, "/health", undefined, signal);
     return await work({
-      ledger: async (batch, safeUntil) => (await call<{ written: Record<ImportedKind, number> }>(url, token, "/ledger", { ...batch, safeUntil }, signal)).written,
+      ledger: async (batch) => (await call<{ written: Record<ImportedKind, number> }>(url, token, "/ledger", batch, signal)).written,
       conversations: (appId, accountId, cursor) => call<CopyAnswer>(url, token, "/conversations", { appId, accountId, cursor }, signal),
       v1Apps: async () => {
         const apps: string[] = [];
@@ -322,8 +385,9 @@ export async function withImportWorker<T>(configPath: string, v1Bucket: string |
     throw error;
   } finally {
     try {
-      // A deploy that failed or was interrupted may still have made it: the lookup says, and it can only be this run's.
-      if (deployed || (ours && workerExists(workerConfig, name) !== false)) deleteImportWorker(workerConfig, name);
+      if (deployed) deleteImportWorker(workerConfig, name);
+      // A deploy that failed or was interrupted may still have made it.
+      else if (ours) deleteIfOurs(workerConfig, name, runId);
     } catch (error) {
       // The Worker may still be up: that is the run's failure now, said with what stopped it before.
       const before = failure === undefined ? "" : ` The run had already stopped: ${(failure as Error).message}`;

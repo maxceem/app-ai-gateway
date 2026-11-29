@@ -13,6 +13,8 @@
  *   fires only for a row really inserted.
  * - A row of another account is refused: an object holds one account's
  *   history only.
+ * - With a deadline, the transaction starts by checking SQLite's clock
+ *   against it, and writes nothing once it has passed.
  */
 import type { LedgerStatement } from "./database.ts";
 
@@ -51,6 +53,18 @@ export interface LedgerImport {
 
 /** What each statement of `importStatements` is, in order, so the caller can count what was really written. */
 export type ImportedKind = "charge" | "rejection" | "auth_event";
+/** What a statement of `importStatements` is: a row, or the deadline check before them. */
+export type StatementKind = ImportedKind | "deadline";
+
+/**
+ * The first statement when the import has a deadline: it fails, and so
+ * rolls back the whole transaction, once SQLite's clock (epoch ms) is past
+ * it. Checked inside the transaction, so no row is written after it.
+ */
+const PAST_DEADLINE = `INSERT INTO ledger_meta (key, value) SELECT 'import_deadline_passed', NULL WHERE (julianday('now') - 2440587.5) * 86400000.0 >= ?`;
+
+/** What the deadline check's failure reads like, so a caller can tell it from a row that does not fit. */
+export const DEADLINE_FAILURE = /NOT NULL constraint failed: ledger_meta\.value/u;
 
 function values(row: ImportRow, columns: readonly string[], accountId: string, what: string): ImportValue[] {
   const extra = Object.keys(row).filter((column) => !columns.includes(column));
@@ -76,13 +90,14 @@ const INSERT_AUTH_EVENT = insert("app_auth_event", AUTH_EVENT_IMPORT_COLUMNS);
  * The statements that import `batch`, for one transaction, and what each one
  * is. Throws on a row that does not fit, before anything is sent.
  */
-export function importStatements(batch: LedgerImport): { statements: LedgerStatement[]; kinds: ImportedKind[] } {
+export function importStatements(batch: LedgerImport, deadline?: number): { statements: LedgerStatement[]; kinds: StatementKind[] } {
   const statements: LedgerStatement[] = [];
-  const kinds: ImportedKind[] = [];
-  const add = (kind: ImportedKind, sql: string, params: ImportValue[]) => {
+  const kinds: StatementKind[] = [];
+  const add = (kind: StatementKind, sql: string, params: ImportValue[]) => {
     statements.push({ sql, params });
     kinds.push(kind);
   };
+  if (deadline !== undefined) add("deadline", PAST_DEADLINE, [deadline]);
   for (const row of batch.charges ?? []) add("charge", INSERT_CHARGE, values(row, CHARGE_IMPORT_COLUMNS, batch.accountId, "charge"));
   for (const row of batch.rejections ?? []) add("rejection", INSERT_REJECTION, values(row, REJECTION_IMPORT_COLUMNS, batch.accountId, "rejection event"));
   for (const row of batch.authEvents ?? []) add("auth_event", INSERT_AUTH_EVENT, values(row, AUTH_EVENT_IMPORT_COLUMNS, batch.accountId, "sign-in event"));
@@ -90,10 +105,10 @@ export function importStatements(batch: LedgerImport): { statements: LedgerState
 }
 
 /** How many rows of each kind a run of `importStatements` really wrote, from each statement's count of rows written. */
-export function importedCounts(kinds: readonly ImportedKind[], changes: readonly number[]): Record<ImportedKind, number> {
+export function importedCounts(kinds: readonly StatementKind[], changes: readonly number[]): Record<ImportedKind, number> {
   const counts: Record<ImportedKind, number> = { charge: 0, rejection: 0, auth_event: 0 };
   kinds.forEach((kind, index) => {
-    if ((changes[index] ?? 0) > 0) counts[kind] += 1;
+    if (kind !== "deadline" && (changes[index] ?? 0) > 0) counts[kind] += 1;
   });
   return counts;
 }

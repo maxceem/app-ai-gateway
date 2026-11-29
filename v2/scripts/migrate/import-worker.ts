@@ -8,9 +8,10 @@
  * - `POST /ledger`: one account's history, into that account's ledger
  *   object, through the object's `query` with the ledger's import statements
  *   in one transaction (`../../src/ledger/import.ts`). It answers how many
- *   rows were really written: a row already there is skipped. Each call
- *   carries the time the run's charge cutoff stays safe until; after it, the
- *   Worker writes nothing and answers `cutoff_expired`.
+ *   rows were really written: a row already there is skipped. The time the
+ *   run's charge cutoff stays safe until is set once, at deploy
+ *   (`CUTOFF_SAFE_UNTIL`), and checked inside the ledger's transaction too;
+ *   after it, the Worker writes nothing and answers `cutoff_expired`.
  * - `POST /v1-apps`: the app ids v1's bucket holds a folder for, a page at
  *   a time, so deleted apps' ids can be retired too.
  * - `POST /conversations`: copies a page of one app's stored conversations
@@ -30,7 +31,7 @@
  * and `LEDGER_LOCATION_HINT` as the v2 Worker has it.
  */
 import { appPrefix, batchKey, recordDay } from "../../src/conversations/storage.ts";
-import { importedCounts, importStatements, type LedgerImport } from "../../src/ledger/import.ts";
+import { DEADLINE_FAILURE, importedCounts, importStatements, type LedgerImport } from "../../src/ledger/import.ts";
 import type { LedgerResult, LedgerStatement } from "../../src/ledger/database.ts";
 
 /** The ledger object, as this Worker calls it: only its `query`. */
@@ -44,6 +45,10 @@ export interface ImportEnv {
   readonly CONVERSATIONS?: R2Bucket;
   readonly V1_CONVERSATIONS?: R2Bucket;
   readonly LEDGER_LOCATION_HINT?: string;
+  /** Until when (epoch ms) the run's charge cutoff is safe: set once, at deploy. No ledger write after it. */
+  readonly CUTOFF_SAFE_UNTIL?: string;
+  /** The run this Worker was deployed by, so its clean-up can tell it is its own. */
+  readonly IMPORT_RUN_ID?: string;
 }
 
 /** Objects one `/conversations` call copies at most: three requests each stays under every plan's limit of requests per call. */
@@ -74,19 +79,25 @@ function ledgerStub(env: ImportEnv, accountId: string): LedgerStub {
   return stub as unknown as LedgerStub;
 }
 
-async function importLedger(env: ImportEnv, input: LedgerImport & { safeUntil?: unknown }): Promise<Response> {
-  const { safeUntil, ...batch } = input ?? ({} as typeof input);
-  // The run's charge cutoff is safe only until then (`cutoffSafeUntil`): past it, the script takes a new one.
-  if (typeof safeUntil !== "number" || Date.now() >= safeUntil) return Response.json({ code: "cutoff_expired" }, { status: 409 });
-  if (typeof batch.accountId !== "string" || batch.accountId === "") return Response.json({ code: "account_required" }, { status: 400 });
+async function importLedger(env: ImportEnv, batch: LedgerImport): Promise<Response> {
+  // The run's charge cutoff is safe only until then (`cutoffSafeUntil`), set at deploy: past it, the script takes a new one.
+  const deadline = Number(env.CUTOFF_SAFE_UNTIL);
+  if (!Number.isFinite(deadline) || Date.now() >= deadline) return Response.json({ code: "cutoff_expired" }, { status: 409 });
+  if (typeof batch?.accountId !== "string" || batch.accountId === "") return Response.json({ code: "account_required" }, { status: 400 });
   let built;
   try {
-    built = importStatements(batch);
+    // Checked again inside the ledger's transaction, before any row.
+    built = importStatements(batch, deadline);
   } catch {
     return Response.json({ code: "row_refused" }, { status: 400 });
   }
-  if (built.statements.length === 0) return Response.json({ written: importedCounts([], []) });
-  const results = await ledgerStub(env, batch.accountId).query(built.statements, true);
+  let results;
+  try {
+    results = await ledgerStub(env, batch.accountId).query(built.statements, true);
+  } catch (error) {
+    if (DEADLINE_FAILURE.test(error instanceof Error ? error.message : "")) return Response.json({ code: "cutoff_expired" }, { status: 409 });
+    throw error;
+  }
   return Response.json({ written: importedCounts(built.kinds, results.map((result) => result.changes)) });
 }
 
@@ -222,7 +233,7 @@ export async function handleImport(request: Request, env: ImportEnv): Promise<Re
   } catch {
     return Response.json({ code: "not_json" }, { status: 400 });
   }
-  if (pathname === "/ledger") return importLedger(env, body as LedgerImport & { safeUntil?: unknown });
+  if (pathname === "/ledger") return importLedger(env, body as LedgerImport);
   if (pathname === "/conversations") return copyConversations(env, body as Record<string, unknown>);
   if (pathname === "/v1-apps") return v1Apps(env, body as Record<string, unknown>);
   return Response.json({ code: "not_found" }, { status: 404 });

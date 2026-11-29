@@ -32,7 +32,7 @@ import type { AppConfig } from "../src/contracts/app-config.ts";
 import type { LedgerImport } from "../src/ledger/import.ts";
 import { chargeOf, costNano, cutoffSafeUntil, planHistory, V2_KEEPS_CHARGES_DAYS, type HistoryTarget } from "./migrate/history.ts";
 import { accountGuardStatement, checkAgainstV2, firstRunSettings, sqliteCode, emptyLedgerDatabase, emptyV2Database, endUserStatements, GUARD_FAILURE, importLocally, insertStatements, printedReport, printedSubject, retireStatements } from "./migrate/output.ts";
-import { importWorkerName } from "./migrate/apply.ts";
+import { importWorkerName, v2Database } from "./migrate/apply.ts";
 import { migrateSettings, type MigrationResult, type Row } from "./migrate/settings.ts";
 import { loadV1Export, readV1Settings, type V1UsageEvent } from "./migrate/v1-rows.ts";
 import { vaultFailure, vaultResealer } from "./migrate/vault.ts";
@@ -630,6 +630,43 @@ test("a first run whose settings landed skips them when run again: an app delete
   assert.throws(() => importFile(v2, firstRunFile()), GUARD_FAILURE);
 });
 
+test("settings imported alone are not taken for a finished first run: end users go in first (Sol P1 on #289, round 3)", () => {
+  const v2 = emptyV2Database(V2_MIGRATIONS);
+  // What the step 8 script wrote: the settings, and no end users.
+  importFile(v2, [accountGuardStatement([]), ...insertStatements(run1.result.rows)]);
+  const sampleFound = () => {
+    const sample = run1.history.endUsers.slice(0, 50);
+    return sample.filter((user) => v2.prepare("SELECT 1 FROM app_end_user WHERE app_id = ? AND id = ?").get(user.app_id as string, user.id as string) !== undefined).length;
+  };
+  const state = () => firstRunSettings(accountsIn(v2), moved(), { inExport: run1.history.endUsers.length, inV2: sampleFound() });
+  assert.equal(state(), "end_users_missing");
+  // What --end-users-only writes: the first run's end users, each skipped where there; run twice, the same.
+  importFile(v2, endUserStatements(run1.history.endUsers));
+  importFile(v2, endUserStatements(run1.history.endUsers));
+  assert.equal((v2.prepare("SELECT COUNT(*) AS n FROM app_end_user WHERE status = 'blocked'").get() as { n: number }).n, 1);
+  assert.equal(state(), "done");
+});
+
+test("the v2 config must name its DB binding's database and id before anything remote", () => {
+  assert.throws(() => v2Database({ name: "agw-t" }), /no DB binding with a database name and id/u);
+  assert.throws(() => v2Database({ name: "agw-t", d1_databases: [{ binding: "DB", database_name: "x" }] }), /no DB binding/u);
+  assert.deepEqual(v2Database({ name: "agw-t", d1_databases: [{ binding: "DB", database_name: "x", database_id: "id-1" }] }), { name: "x", id: "id-1" });
+});
+
+test("bad arguments and missing files are named in fixed words, never echoed (Sol P3 on #289, round 3)", () => {
+  const folder = mkdtempSync(join(tmpdir(), "agw-migrate-args-"));
+  const script = join(V2_DIR, "scripts", "migrate.ts");
+  const runIt = (args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", script, ...args], { cwd: folder, encoding: "utf8", env: { ...process.env, INIT_CWD: folder } });
+  const bad = runIt(["--from", "x.sql", "--dry-run", "--sk-made-up-secret"]);
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /^The arguments are not right\./u);
+  assert.ok(!bad.stderr.includes("sk-made-up-secret"));
+  const missing = runIt(["--from", "x.sql", "--dry-run", "--v1-vault", "secret-named-file.vars", "--v2-vault", "other.vars"]);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /A vault file does not work: a file given cannot be read \(ENOENT\)/u);
+  assert.ok(!missing.stderr.includes("secret-named-file"));
+});
+
 test("a first run is refused when v2 holds an account it does not move, or only some of its accounts", () => {
   const ids = moved();
   assert.deepEqual(firstRunSettings([...ids, "org_signed_up"], ids), { refused: "v2 holds 1 account(s) this export does not move" });
@@ -703,7 +740,7 @@ test("--apply is refused when v1's conversation bucket is v2's own (Sol P1 on #2
   const vars = (env: Record<string, string>) => Object.entries(env).map(([name, value]) => `${name}=${value}`).join("\n");
   writeFileSync(join(folder, "v1.vars"), vars(LOCAL_V1), { mode: 0o600 });
   writeFileSync(join(folder, "v2.vars"), vars(LOCAL_V2), { mode: 0o600 });
-  writeFileSync(join(folder, "wrangler.json"), JSON.stringify({ name: "agw-t-bucket", main: "x.ts", compatibility_date: "2026-07-24", r2_buckets: [{ binding: "CONVERSATIONS", bucket_name: "shared-bucket" }] }));
+  writeFileSync(join(folder, "wrangler.json"), JSON.stringify({ name: "agw-t-bucket", main: "x.ts", compatibility_date: "2026-07-24", r2_buckets: [{ binding: "CONVERSATIONS", bucket_name: "shared-bucket" }], d1_databases: [{ binding: "DB", database_name: "agw-t-db", database_id: "00000000-0000-0000-0000-000000000000" }] }));
   const run = spawnSync(
     process.execPath,
     ["--experimental-strip-types", join(V2_DIR, "scripts", "migrate.ts"), "--from", "export.sql", "--out", "out", "--apply", "-c", "wrangler.json", "--v1-bucket", "shared-bucket", "--v1-vault", "v1.vars", "--v2-vault", "v2.vars"],

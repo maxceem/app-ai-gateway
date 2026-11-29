@@ -9,7 +9,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { ledgerObject } from "../src/ledger/database.ts";
-import { CHARGE_IMPORT_COLUMNS, importStatements, type ImportRow } from "../src/ledger/import.ts";
+import { CHARGE_IMPORT_COLUMNS, DEADLINE_FAILURE, importStatements, type ImportRow } from "../src/ledger/import.ts";
 import { handleImport, OBJECTS_PER_CALL, type ImportEnv } from "../scripts/migrate/import-worker.ts";
 import { ledger } from "./helpers.ts";
 
@@ -83,9 +83,15 @@ describe("the ledger's import", () => {
 });
 
 const TOKEN = "t".repeat(43);
-const importEnv = (): ImportEnv => ({ IMPORT_TOKEN: TOKEN, ACCOUNT_LEDGER: env.ACCOUNT_LEDGER, CONVERSATIONS: conversations(), V1_CONVERSATIONS: conversations() });
-const post = (path: string, body: unknown, token = TOKEN) =>
-  handleImport(new Request(`https://import.example.test${path}`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) }), importEnv());
+const importEnv = (deadline = Date.now() + DAY_MS): ImportEnv => ({
+  IMPORT_TOKEN: TOKEN,
+  ACCOUNT_LEDGER: env.ACCOUNT_LEDGER,
+  CONVERSATIONS: conversations(),
+  V1_CONVERSATIONS: conversations(),
+  CUTOFF_SAFE_UNTIL: String(deadline),
+});
+const post = (path: string, body: unknown, token = TOKEN, deadline?: number) =>
+  handleImport(new Request(`https://import.example.test${path}`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) }), importEnv(deadline));
 
 async function gzipLines(lines: readonly object[]): Promise<ArrayBuffer> {
   return new Response(new Blob([`${lines.map((line) => JSON.stringify(line)).join("\n")}\n`]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
@@ -104,25 +110,33 @@ describe("the import Worker", () => {
 
   it("writes an account's history into its ledger and says how many rows were new", async () => {
     const account = "acc_worker";
-    const body = { accountId: account, charges: [charge(account, "ev_w1", Date.now() - 40 * DAY_MS, 7)], safeUntil: Date.now() + DAY_MS };
+    const body = { accountId: account, charges: [charge(account, "ev_w1", Date.now() - 40 * DAY_MS, 7)] };
     const first = (await (await post("/ledger", body)).json()) as { written: Record<string, number> };
     expect(first.written).toEqual({ charge: 1, rejection: 0, auth_event: 0 });
     const second = (await (await post("/ledger", body)).json()) as { written: Record<string, number> };
     expect(second.written).toEqual({ charge: 0, rejection: 0, auth_event: 0 });
-    const refused = await post("/ledger", { accountId: account, charges: [charge("acc_other", "ev_w2", Date.now(), 1)], safeUntil: Date.now() + DAY_MS });
+    const refused = await post("/ledger", { accountId: account, charges: [charge("acc_other", "ev_w2", Date.now(), 1)] });
     expect(refused.status).toBe(400);
     // Only a fixed code, never the row's own text.
     expect(await refused.json()).toEqual({ code: "row_refused" });
   });
 
-  it("writes nothing once the run's cutoff is no longer safe, and says so with its code", async () => {
+  it("writes nothing once the deadline it was deployed with has passed, whatever a request says", async () => {
     const account = "acc_worker_late";
-    const late = await post("/ledger", { accountId: account, charges: [charge(account, "ev_late", Date.now(), 1)], safeUntil: Date.now() - 1 });
+    const late = await post("/ledger", { accountId: account, charges: [charge(account, "ev_late", Date.now(), 1)], safeUntil: Date.now() + DAY_MS }, TOKEN, Date.now() - 1);
     expect(late.status).toBe(409);
     expect(await late.json()).toEqual({ code: "cutoff_expired" });
-    const missing = await post("/ledger", { accountId: account, charges: [charge(account, "ev_late", Date.now(), 1)] });
-    expect(missing.status).toBe(409);
     expect(await ledger(account).prepare("SELECT COUNT(*) AS n FROM charge").first("n")).toBe(0);
+  });
+
+  it("checks the deadline inside the ledger's transaction, so no row lands after it", async () => {
+    const account = "acc_worker_deadline";
+    const { statements } = importStatements({ accountId: account, charges: [charge(account, "ev_after", Date.now(), 1)] }, Date.now() - 1);
+    await expect(ledgerObject(env, account).query(statements, true)).rejects.toThrow(DEADLINE_FAILURE);
+    expect(await ledger(account).prepare("SELECT COUNT(*) AS n FROM charge").first("n")).toBe(0);
+    const { statements: inTime } = importStatements({ accountId: account, charges: [charge(account, "ev_before", Date.now(), 1)] }, Date.now() + DAY_MS);
+    await ledgerObject(env, account).query(inTime, true);
+    expect(await ledger(account).prepare("SELECT COUNT(*) AS n FROM charge").first("n")).toBe(1);
   });
 
   it("copies an app's conversations under its account, splits a batch that spans UTC midnight, and skips what is there", async () => {

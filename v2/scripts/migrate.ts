@@ -53,7 +53,13 @@
  *   bucket, which must not be v2's; `--no-conversations` copies none, on
  *   purpose. One of the two is required. A run that lasts past the second
  *   UTC midnight since it started stops: run it again, and it takes a new
- *   charge cutoff. Every Wrangler call runs with `--env ""`.
+ *   charge cutoff. Every Wrangler call runs with `--env ""`, and writes no
+ *   log or output file. The v2 config must name its `DB` binding's database
+ *   and id.
+ * - `--end-users-only`, with a first run's `--apply`: writes only the first
+ *   run's end users, each skipped where v2 has it. For a v2 whose settings
+ *   were imported alone (the step 8 script wrote no end users), which the
+ *   first run refuses to finish until its end users are there.
  *
  * Before anything is written, every D1 row goes into a fresh v2 database
  * built from v2's migrations, and every ledger row into a fresh ledger, so a
@@ -104,7 +110,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { ImportedKind } from "../src/ledger/import.ts";
-import { applySqlFile, CutoffExpired, Interrupted, readV2Config, readV2Target, targetNames, v2AccountIds, v2ConversationBucket, withImportWorker, type V2Config } from "./migrate/apply.ts";
+import { applySqlFile, CutoffExpired, Interrupted, readV2Config, readV2Target, targetNames, v2AccountIds, v2EndUsersFound, v2ConversationBucket, withImportWorker, type V2Config } from "./migrate/apply.ts";
 import { cutoffSafeUntil, planHistory, type HistoryTarget, type Run } from "./migrate/history.ts";
 import {
   accountGuardStatement,
@@ -147,7 +153,10 @@ function printable(message: string): string {
  * not, so SQLite's or a parser's words, which can quote a value, never are.
  */
 function fixedMessage(error: unknown): string {
-  if ((error as { code?: unknown } | null)?.code === "ERR_SQLITE_ERROR") return `SQLite refused a statement (${sqliteCode(error)})`;
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === "ERR_SQLITE_ERROR") return `SQLite refused a statement (${sqliteCode(error)})`;
+  // A file error, without the path or value given.
+  if (typeof code === "string" && /^E[A-Z]+$/u.test(code)) return `a file given cannot be read (${code})`;
   if (error instanceof SyntaxError) return "an answer could not be read as JSON";
   if (error instanceof TypeError || error instanceof RangeError) return `an unexpected error (${error.name})`;
   return printable(error instanceof Error ? error.message : "an unexpected error");
@@ -174,11 +183,13 @@ try {
       config: { type: "string", short: "c" },
       "v1-bucket": { type: "string" },
       "no-conversations": { type: "boolean" },
+      "end-users-only": { type: "boolean" },
     },
     strict: true,
   }) as { values: Record<string, string | boolean | undefined> });
-} catch (error) {
-  stop(`${(error as Error).message}\n${USAGE}`);
+} catch {
+  // Not the parser's words, which repeat what was given.
+  stop(`The arguments are not right.\n${USAGE}`);
 }
 const text = (name: string) => (typeof values[name] === "string" ? (values[name] as string) : undefined);
 const path = (value: string) => resolve(CALLER_DIR, value);
@@ -189,12 +200,14 @@ const apply = values.apply === true;
 const configPath = text("config") === undefined ? undefined : path(text("config")!);
 const v1Bucket = text("v1-bucket") ?? null;
 const noConversations = values["no-conversations"] === true;
+const endUsersOnly = values["end-users-only"] === true;
 const run = (text("run") ?? "first") as Run;
 if (from === undefined || (run !== "first" && run !== "second")) stop(USAGE);
 if (dryRun === (out !== undefined)) stop(`Give either --dry-run or --out.\n${USAGE}`);
 if (dryRun && apply) stop("--dry-run writes nothing, so it cannot --apply.");
 if ((apply || run === "second") && configPath === undefined) stop(`${apply ? "--apply" : "--run second"} needs -c, the v2 deployment's Wrangler config.`);
-if (apply && (v1Bucket === null) === !noConversations) stop("--apply needs --v1-bucket <name> to copy stored conversations, or --no-conversations to copy none on purpose (not both).");
+if (endUsersOnly && (!apply || text("run") === "second")) stop("--end-users-only writes a first run's end users into v2: it goes with --apply, and not with --run second.");
+if (apply && !endUsersOnly && (v1Bucket === null) === !noConversations) stop("--apply needs --v1-bucket <name> to copy stored conversations, or --no-conversations to copy none on purpose (not both).");
 if (run === "first" && (text("v1-vault") === undefined || text("v2-vault") === undefined)) stop(`--run first moves provider keys: it needs --v1-vault and --v2-vault.\n${USAGE}`);
 // One moment for the whole run, fixed now: the charge cutoff never moves during it.
 const now = new Date();
@@ -204,8 +217,8 @@ if (run === "first") {
   try {
     reseal = vaultResealer(readVaultFile(path(text("v1-vault")!)), readVaultFile(path(text("v2-vault")!)));
   } catch (error) {
-    // The vault's own messages name a setting, never its value.
-    stop(`A vault file does not work: ${(error as Error).message}`);
+    // The vault's own messages name a setting, never its value; a file error never repeats its path.
+    stop(`A vault file does not work: ${fixedMessage(error)}`);
   }
 }
 
@@ -263,6 +276,9 @@ const zero = (): Record<ImportedKind, number> => ({ charge: 0, rejection: 0, aut
 const sum = (counts: Record<ImportedKind, number>, into: Record<ImportedKind, number>) => {
   for (const kind of Object.keys(into) as ImportedKind[]) into[kind] += counts[kind];
 };
+
+/** A run that did all it was asked to before the end of the main path (`--end-users-only`). */
+class Finished extends Error {}
 
 /** Asks before writing, naming what is written into. */
 async function confirmed(config: V2Config): Promise<boolean> {
@@ -369,8 +385,21 @@ try {
     if (apply) {
       let settingsDone = false;
       if (run === "first") {
-        const state = firstRunSettings(v2AccountIds(configPath!), target.accounts);
+        const accounts = v2AccountIds(configPath!);
+        const sample = history.endUsers.slice(0, 50);
+        const found = accounts.length > 0 && sample.length > 0 ? v2EndUsersFound(configPath!, sample) : 0;
+        const state = firstRunSettings(accounts, target.accounts, { inExport: history.endUsers.length, inV2: found });
         if (typeof state === "object") throw new Error(`Nothing was written: ${state.refused}. A first run writes into a v2 with no account, or finishes one whose settings it already wrote.`);
+        if (endUsersOnly) {
+          if (state === "write") throw new Error("Nothing was written: v2 holds none of this export's accounts, so there are no settings to add end users to. Run without --end-users-only.");
+          if (!(await confirmed(v2Config!))) throw new Error("Nothing was written: not confirmed.");
+          applySqlFile(configPath!, writePrivately(folder, "end-users.sql", `${userStatements.map((statement) => statement.sql).join("\n")}\n`), GUARD_FAILURE);
+          console.log(`Wrote the first run's ${userStatements.length} end users into v2's database, each skipped where v2 has it. Now run the same command without --end-users-only.`);
+          throw new Finished();
+        }
+        if (state === "end_users_missing") {
+          throw new Error("Nothing was written: the settings are in v2 but the end users are not (settings imported alone). Run the same command with --end-users-only first, then run it again without.");
+        }
         settingsDone = state === "done";
         if (settingsDone) console.log("v2 already holds every account of this export: its settings landed in an earlier run, so they are not written again. Going on with history.");
       }
@@ -379,7 +408,9 @@ try {
       const written = zero();
       const totals = { copied: 0, skipped: 0, split: 0, unreadable: 0, unexpected: 0 };
       const lines: ReportLine[] = [];
-      await withImportWorker(configPath!, copying ? v1Bucket : null, stopping.signal, async (client) => {
+      const safeUntil = cutoffSafeUntil(now);
+      // The deadline is the Worker's own setting, made at deploy: no request can move it.
+      await withImportWorker(configPath!, copying ? v1Bucket : null, safeUntil, stopping.signal, async (client) => {
         // Deleted apps' ids that only v1's bucket still names are retired too, in the same import.
         let retire: string[] = [];
         if (copying) {
@@ -395,11 +426,10 @@ try {
           applySqlFile(configPath!, writeD1(retireStatements(retire, now.getTime()), settingsDone), GUARD_FAILURE);
           console.log(`Wrote ${settingsDone ? "retired.sql" : d1Name} into v2's database.`);
         }
-        const safeUntil = cutoffSafeUntil(now);
         for (const batch of history.ledger()) {
           checkStop();
           if (Date.now() >= safeUntil) throw new CutoffExpired();
-          sum(await client.ledger(batch, safeUntil), written);
+          sum(await client.ledger(batch), written);
         }
         if (!copying) return;
         for (const { appId, accountId } of history.conversations) {
@@ -439,8 +469,10 @@ try {
     }
   }
 } catch (error) {
-  exitCode = error instanceof Interrupted ? 130 : 1;
-  console.error(fixedMessage(error));
+  if (!(error instanceof Finished)) {
+    exitCode = error instanceof Interrupted ? 130 : 1;
+    console.error(fixedMessage(error));
+  }
 } finally {
   close();
 }
