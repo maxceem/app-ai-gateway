@@ -14,7 +14,6 @@ import { verifyGatewayTokenAndShare } from "./gateway-token.ts";
 import { lookupActiveShareById, shareId } from "./key-shares.ts";
 import { KeyShare } from "../vault/key-share.ts";
 import { splitKeyMode } from "../vault/split-keys.ts";
-import { ttlCache } from "../core/ttl-cache.ts";
 import { PROOF_HEADER, verifyRequestProof } from "./request-proof.ts";
 import { GATEWAY_IDENTITY_HEADERS } from "../contracts/app-config.ts";
 import type {
@@ -147,25 +146,15 @@ function gatewayTokenAuth(exchange: TokenExchange, issuer: IssuerAuthentication 
         const record = id === null ? null : await lookupActiveShareById(env, id);
         if (record === null || record.appId !== appId) {
           // A token from a move to split keys that was turned off since: its share opens nothing any more,
-          // and nothing needs it, so the token goes on without it (phase 4). Read only on this refusal.
-          if (await splitKeysOff(env, accountId)) return identity;
+          // and nothing needs it, so the token goes on without it (phase 4). Read from D1 now, and only on
+          // this refusal, so a token is let through from the moment split keys are off.
+          if ((await splitKeyMode(env, accountId)) === "off") return identity;
           throw new GatewayError(401, "auth_required", "A valid gateway access token is required");
         }
         return { ...identity, keyShare: new KeyShare(share, record.slot) };
       };
     },
   };
-}
-
-/** Accounts this isolate found with split keys off, for tokens that still carry a share: read again after a minute. */
-const offAccounts = ttlCache<string, boolean>({ name: "split-keys-off", ttlMs: 60_000, maxEntries: 10_000 });
-
-async function splitKeysOff(env: Env, accountId: string): Promise<boolean> {
-  const known = offAccounts.get(accountId);
-  if (known !== undefined) return known;
-  const off = (await splitKeyMode(env, accountId)) === "off";
-  offAccounts.set(accountId, off);
-  return off;
 }
 
 function resolveClientAuth(authentication: AuthenticationConfig): ClientAuth {

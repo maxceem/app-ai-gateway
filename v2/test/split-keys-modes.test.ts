@@ -678,6 +678,26 @@ describe("Finish", () => {
     }
   });
 
+  it("never finishes another move than the one it was asked for", async () => {
+    const { accountId, caller } = await person();
+    await turnOn(caller, accountId);
+    // Saved after turn-on, so Finish seals it.
+    await openaiConnection(caller);
+    // While Finish seals, the move is turned off and on again: the retry finds another root, and stops.
+    setVaultForTests((environment) => {
+      const local = localVault(environment);
+      return {
+        ...local,
+        sealToRoot: async (...args: Parameters<VaultClient["sealToRoot"]>) => {
+          await env.DB.prepare("UPDATE account_key_root SET public_key = ? WHERE account_id = ?").bind(toBase64Url(new Uint8Array(32).fill(9)), accountId).run();
+          return local.sealToRoot(...args);
+        },
+      };
+    });
+    expect(await send(caller, "POST", "/v2/admin/split-keys/finish", { unenrolled_api_keys: [] })).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+    expect((await first<{ mode: string }>("SELECT mode FROM account_key_root WHERE account_id = ?", accountId))?.mode).toBe("migrating");
+  });
+
   it("writes a new connection's key only under the mode it was sealed for", async () => {
     const { accountId } = await person();
     const holds = async (root: string | undefined) => {
@@ -777,8 +797,12 @@ describe("a token that carries a share, once split keys are off again", () => {
     const token = exchanged.body.access_token as string;
     expect(await me(appId, token)).toBe(200);
     if (finish) expect((await send(caller, "POST", "/v2/admin/split-keys/finish", { unenrolled_api_keys: [] })).status).toBe(200);
-    expect((await send(caller, "POST", "/v2/admin/split-keys/turn-off", { remove_provider_keys: true })).status).toBe(200);
+    // Revoked while split keys are still on or moving, the share's token is refused, as a revoked share's is.
+    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares/${share.body.id}/revoke`)).status).toBe(200);
     clearCaches();
+    expect(await me(appId, token)).toBe(401);
+    expect((await send(caller, "POST", "/v2/admin/split-keys/turn-off", { remove_provider_keys: true })).status).toBe(200);
+    // From the moment split keys are off: nothing is remembered from the refusal just before.
     expect(await me(appId, token)).toBe(200);
     // Turned on again, the old share opens nothing: it is never counted as sending one.
     await turnOn(caller, accountId);
@@ -806,10 +830,10 @@ describe("turning split keys off after Finish", () => {
     const off = await send(caller, "POST", "/v2/admin/split-keys/turn-off", { remove_provider_keys: true });
     expect(off).toMatchObject({ status: 200, body: { mode: "off", root_public_key: null, passkeys: [], migration: null } });
     expect(await moveRows(accountId)).toEqual({ root: 0, rootCopies: 0, aside: 0, progress: 0, slots: 0, passkeys: 0 });
-    // The keys and tokens only the root opened are gone; the Cloudflare gateway stays, with no token.
-    expect((await connectionRow(connection.id)).secret_blob).toBeNull();
+    // The keys and tokens only the root opened are gone, each marked to be entered again; the Cloudflare gateway stays.
+    expect((await connectionRow(connection.id)).secret_blob).toBe("");
     const row = await connectionRow(cloudflare.id);
-    expect(row.secret_blob).toBeNull();
+    expect(row.secret_blob).toBe("");
     expect(JSON.parse(row.cloudflare_gateway_json!)).toMatchObject({ account_id: "cfacct", gateway_id: "gw1", token_blob: "" });
 
     // Requests fail with the plain missing-key refusal, and nothing is sent.
@@ -828,5 +852,26 @@ describe("turning split keys off after Finish", () => {
     clearCaches();
     expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
     expect(sentKey()).toBe(`Bearer ${SECRET}`);
+
+    // A connection that had a key and a token: its token alone never sends it to keys stored in Cloudflare.
+    const cfApp = await keyApp(caller, cloudflare.slug);
+    const cfRevision = async () => (await send(caller, "GET", `/v2/admin/providers/${cloudflare.id}`)).body.provider.revision as number;
+    const tokenOnly = await send(caller, "PUT", `/v2/admin/providers/${cloudflare.id}`, {
+      revision: await cfRevision(),
+      cloudflareGateway: { accountId: "cfacct", gatewayId: "gw1", token: CF_TOKEN },
+    });
+    expect(tokenOnly.status, JSON.stringify(tokenOnly.body)).toBe(200);
+    clearCaches();
+    const before = fetchSpy.mock.calls.length;
+    const stillRefused = await chat(cfApp.appId, cloudflare.slug, cfApp.key);
+    expect(stillRefused.status).toBe(502);
+    expect(await stillRefused.json()).toMatchObject({ error: { code: "provider_unavailable", message: "Provider credential is missing" } });
+    expect(fetchSpy.mock.calls.length).toBe(before);
+    // Saying so in so many words, the customer chooses the keys stored in Cloudflare.
+    expect((await send(caller, "PUT", `/v2/admin/providers/${cloudflare.id}`, { revision: await cfRevision(), secret: null })).status).toBe(200);
+    clearCaches();
+    expect((await chat(cfApp.appId, cloudflare.slug, cfApp.key)).status).toBe(200);
+    expect(new Headers(fetchSpy.mock.calls.at(-1)![1]?.headers).get("cf-aig-authorization")).toBe(`Bearer ${CF_TOKEN}`);
+    expect(sentKey()).toBeNull();
   });
 });

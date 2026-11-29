@@ -358,8 +358,9 @@ function storedSecrets(accountId: string, row: ConnectionSecrets): { key: Stored
   const gateway = readCloudflareGateway(row.cloudflare_gateway_json);
   const origin = keyOrigin({ type: row.type, baseUrl: row.base_url, cloudflareGateway: gateway });
   return {
+    // An empty key was removed by a turn-off after Finish, and not entered again: there is nothing to seal.
     key:
-      row.secret_blob === null
+      row.secret_blob === null || row.secret_blob === ""
         ? null
         : { kind: "providerKey", identity: keyIdentity(accountId, row.id, row.type, origin, readCustomAuth(row.passthrough_json)), blob: row.secret_blob },
     // An empty token was removed by a turn-off after Finish, and not entered again: there is nothing to seal.
@@ -562,10 +563,14 @@ export async function finishSplitKeys(c: AdminContext): Promise<Response> {
   const body = await parseBody(c, SplitKeysFinishRequestSchema);
   const listed = new Set(body.unenrolled_api_keys);
   const db = c.env.DB;
+  /** The move this Finish was asked for: a retry never finishes another one. */
+  let pinned: string | undefined;
   for (let attempt = 0; attempt < FINISH_ATTEMPTS; attempt += 1) {
     const root = await readRoot(db, accountId);
     if (root === null || root.mode === "off") throw splitKeysOff();
     if (root.mode === "on") throw new GatewayError(409, "conflict", "Split keys are already on for this account: Finish has run");
+    pinned ??= root.public_key;
+    if (root.public_key !== pinned) throw changedMeanwhile();
     // Only keys the warning showed are revoked: one it did not show refuses Finish.
     const unseen = (await keyProgress(db, accountId)).filter((key) => key.enrolled !== 1 && !listed.has(key.id));
     if (unseen.length > 0) {
@@ -598,7 +603,8 @@ export async function finishSplitKeys(c: AdminContext): Promise<Response> {
         const stored = JSON.parse(row.cloudflare_gateway_json!) as Record<string, unknown>;
         cloudflareJson = JSON.stringify({ ...stored, token_blob: await toRoot(row, token) });
       }
-      updates.push({ id: row.id, revision: row.revision, secretBlob: key === null ? null : await toRoot(row, key), cloudflareJson });
+      // A key still waiting to be entered again (`""`, from a turn-off after an earlier Finish) stays as it is.
+      updates.push({ id: row.id, revision: row.revision, secretBlob: key === null ? row.secret_blob : await toRoot(row, key), cloudflareJson });
     }
     const revisions = JSON.stringify(Object.fromEntries(connections.map((row) => [row.id, row.revision])));
     const revoke = JSON.stringify([...listed]);
@@ -672,11 +678,13 @@ export async function turnOffSplitKeys(c: AdminContext): Promise<Response> {
   const results = await db.batch([
     ...(finished
       ? [
-          // The key goes, and a Cloudflare token keeps its gateway with an empty blob, so the route stays
-          // Cloudflare's until the token is entered again. The revision moves on, so an edit read before is refused.
+          // Each goes, leaving an empty blob that says it is to be entered again: a connection with a key
+          // stays unavailable until its key is entered again or the customer saves `secret: null`, and a
+          // Cloudflare token keeps its gateway, so the route stays Cloudflare's. A connection that kept its
+          // keys in Cloudflare keeps no key. The revision moves on, so an edit read before is refused.
           db
             .prepare(
-              `UPDATE provider_connection SET secret_blob = NULL, secret_hint = NULL,
+              `UPDATE provider_connection SET secret_blob = CASE WHEN secret_blob IS NULL THEN NULL ELSE '' END, secret_hint = NULL,
                  cloudflare_gateway_json = CASE WHEN cloudflare_gateway_json IS NULL THEN NULL
                    ELSE json_set(cloudflare_gateway_json, '$.token_blob', '', '$.token_hint', NULL) END,
                  revision = revision + 1, updated_at = ?

@@ -1049,7 +1049,7 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
     hint = secretHint(body.secret);
   } else if (keyAuthMoved && current.secret_blob !== null) {
     throw new GatewayError(400, "invalid_request", "secret: a new key header or format needs the key in the same request; a stored key is only ever sent the way it was saved");
-  } else if (to !== from && current.secret_blob !== null) {
+  } else if (to !== from && current.secret_blob !== null && current.secret_blob !== "") {
     if (to !== "") {
       throw new GatewayError(
         400,
