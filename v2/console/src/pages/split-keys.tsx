@@ -78,7 +78,8 @@ export function SplitKeysSection() {
             The gateway never sees them.
           </p>
         ) : null}
-        {data.mode !== "off" ? <TurnOff split={data} /> : null}
+        {/* Keyed by the mode: a change unmounts an open confirmation at once, so its button can never act under the new mode. */}
+        {data.mode !== "off" ? <TurnOff key={data.mode} split={data} /> : null}
       </CardContent>
     </Card>
   );
