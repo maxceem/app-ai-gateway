@@ -172,25 +172,22 @@ describe("a console tab's account", () => {
     expect(sessionReads()).toEqual([null, "acct-2"]);
   });
 
-  it("opens a Keys page link on the account it names, for a member, even from a tab saved on another (Sol, #284 round 2)", async () => {
+  it("never switches on a Keys page link's account, and drops it from the address on a switch, so a reload stays (Sol, #284 round 3)", async () => {
     const gateway = { selected: "acct-1", signedIn: true };
     const { sessionReads } = stubGateway(gateway);
-    setTabAccount("acct-1");
-    window.history.replaceState(null, "", "/v2/apps/backend/keys?account_id=acct-2");
-    await reloadsInstead(readSession());
-    expect(tabAccount()).toBe("acct-2");
-
-    reloadPage("/v2/apps/backend/keys?account_id=acct-2");
-    expect((await readSession())?.account.id).toBe("acct-2");
-    expect(reload).toHaveBeenCalledTimes(1);
-    expect(sessionReads()).toEqual(["acct-1", "acct-2"]);
-  });
-
-  it("never switches to an account a Keys page link names when the person is not a member of it", async () => {
-    stubGateway({ selected: "acct-1", signedIn: true });
-    window.history.replaceState(null, "", "/v2/apps/backend/keys?account_id=acct-9");
+    window.history.replaceState(null, "", "/v2/apps/backend/keys?account_id=acct-2&tab=1");
     expect((await readSession())?.account.id).toBe("acct-1");
     expect(reload).not.toHaveBeenCalled();
+    expect(gateway.selected).toBe("acct-1");
+
+    // The account menu switches; the link's account leaves the address before the page reloads.
+    switchTabAccount("acct-2");
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe("?tab=1");
+    reloadPage(`${window.location.pathname}${window.location.search}`);
+    expect((await readSession())?.account.id).toBe("acct-2");
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(sessionReads()).toEqual([null, "acct-2"]);
   });
 
   it("ignores an account id of the wrong shape from the address or from storage, and keeps working (Sol 7b-8)", async () => {

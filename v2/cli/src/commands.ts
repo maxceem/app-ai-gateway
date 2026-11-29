@@ -388,7 +388,8 @@ export async function appAdd(ctx: Context, flags: Flags): Promise<AppAddResult |
   try {
     const { data } = await ctx.call("createApp", { body: document as never });
     const key = data.api_key && output ? await storeKey(output, data.api_key, data.app.id) : null;
-    return { app: data.app, key };
+    // A document that asked for no first key, with split keys on: where the person makes it.
+    return { app: data.app, key, ...(data.make_key_at === undefined ? {} : { make_key_at: data.make_key_at }) };
   } catch (error) {
     // Split keys on: the gateway makes no key. Without a key file asked for, make the app with none, and
     // the person makes its key on the app's Keys page. With one asked for, create nothing, so a rerun

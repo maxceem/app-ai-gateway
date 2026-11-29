@@ -402,6 +402,16 @@ describe("split keys on", () => {
       expect((await createApp(management, attestConfig)).body).not.toHaveProperty("make_key_at");
     });
 
+    it("gives the refusal's reason whether or not a console address is set (Sol, #284 round 3)", async () => {
+      const { accountId, userId, caller } = await person(true);
+      const management = await managementKeyFor(accountId, userId);
+      const appId = (await createApp(caller, apiKeyConfig())).body.app.id as string;
+      const noConsole = { ...env, CONSOLE_ORIGIN: "" } as unknown as Env;
+      const refused = await send(management, "POST", `/v2/admin/apps/${appId}/keys`, { name: "Key" }, noConsole);
+      expect(refused).toMatchObject({ status: 409, body: { error: { code: "split_keys_unsupported", data: { reason: "app_key" } } } });
+      expect(refused.body.error.data).not.toHaveProperty("make_key_at");
+    });
+
     it("ignores the flag with split keys off: the key is made on the server as before", async () => {
       const { accountId, userId, caller } = await person(false);
       const management = await managementKeyFor(accountId, userId);

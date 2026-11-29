@@ -1,5 +1,5 @@
 import { CONSOLE_ACCOUNT_HEADER } from "@contracts/access";
-import { CHECKOUT_PATH, consoleUrl, isAccountId, routerPath } from "./auth-redirect";
+import { CHECKOUT_PATH, consoleUrl, isAccountId, LINKED_ACCOUNT_PARAM, routerPath } from "./auth-redirect";
 
 /**
  * The account this browser tab acts in.
@@ -82,6 +82,14 @@ export function switchTabAccount(accountId: string | null): void {
   setTabAccount(accountId);
   if (leaving) return;
   leaving = true;
+  // A Keys page link's account goes from the address once the tab has switched, so the page it reloads
+  // never offers the old link's account again.
+  const search = new URLSearchParams(window.location.search);
+  if (search.has(LINKED_ACCOUNT_PARAM)) {
+    search.delete(LINKED_ACCOUNT_PARAM);
+    const rest = search.toString();
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest === "" ? "" : `?${rest}`}${window.location.hash ?? ""}`);
+  }
   if (routerPath(window.location.pathname) === CHECKOUT_PATH) window.location.replace(consoleUrl("/billing"));
   else window.location.reload();
 }

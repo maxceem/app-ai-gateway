@@ -164,14 +164,16 @@ export function checkoutReturnAccount(search: string): string | null {
   return checkoutSucceeded(query) ? checkoutAccountFrom(query) : null;
 }
 
+/** The parameter a Keys page link from an agent or `agw` names its app's account with (split keys on). */
+export const LINKED_ACCOUNT_PARAM = "account_id";
+
 /**
- * The account a link names (`?account_id=`), such as the Keys page link an
- * agent or `agw` gives with split keys on: a candidate only, taken when the
- * person is an active member of it. Not a checkout return's `account`, which
- * never replaces a tab's saved account.
+ * The account a Keys page link names (`?account_id=`), read only on that
+ * page: there the person is offered to switch to it, never switched by it.
+ * Not a checkout return's `account`.
  */
 export function linkedAccount(search: string): string | null {
-  const named = new URLSearchParams(search).get("account_id");
+  const named = new URLSearchParams(search).get(LINKED_ACCOUNT_PARAM);
   return isAccountId(named) ? named : null;
 }
 

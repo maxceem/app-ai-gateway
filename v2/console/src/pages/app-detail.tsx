@@ -47,9 +47,11 @@ import {
   useSplitKeysSupport,
   useUserAction,
   useValidateApp,
+  useSelectAccount,
 } from "@/lib/queries";
 import type { App, AppConfig, AppSnippetExample, JobSummary } from "@/lib/types";
-import { ApiError } from "@/lib/api";
+import { ApiError, call } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
 import { splitKeysActive, UNSUPPORTED_BROWSER, type SplitKeys } from "@/lib/split-keys";
 import { IosSharesTab } from "@/pages/app-shares";
 import { cn } from "@/lib/utils";
@@ -91,16 +93,18 @@ export const DEFAULT_APP_TAB = "overview";
 
 const isAppAttest = (app: App) => app.config.authentication.type === "apple_app_attest";
 
-export function AppDetailPage() {
-  const { appId = "", tab = DEFAULT_APP_TAB } = useParams();
-  const app = useApp(appId);
-  // Only an iOS app's page asks: its iOS shares tab exists only with split keys on or moving.
-  const split = useSplitKeys(app.data !== undefined && isAppAttest(app.data.app));
-  const { account } = useConsoleSession();
-  // A link for another account opens there for a member (`readSession`); anyone else is told so.
-  const linked = linkedAccount(currentSearch());
-
-  if (linked !== null && linked !== account.id) {
+/**
+ * A Keys page link for another account than the tab's. A member is offered
+ * to switch this tab to it, as the account menu does, which then shows the
+ * app's Keys tab there; anyone else sees nothing of its keys. Membership is
+ * read fresh, never taken from the link.
+ */
+function LinkedAccount({ accountId }: { accountId: string }) {
+  const fresh = useQuery({ queryKey: ["linked-account", accountId], queryFn: () => call("getAdminSession"), staleTime: 0, gcTime: 0, retry: false });
+  const select = useSelectAccount();
+  if (fresh.isPending) return <Skeleton className="h-40 w-full" />;
+  const member = fresh.data?.session.accounts.find((entry) => entry.id === accountId);
+  if (member === undefined) {
     return (
       <Alert variant="destructive">
         <AlertCircle />
@@ -112,6 +116,31 @@ export function AppDetailPage() {
       </Alert>
     );
   }
+  return (
+    <Alert>
+      <AlertCircle />
+      <AlertTitle>This link is for {member.name}</AlertTitle>
+      <AlertDescription className="space-y-2">
+        <p>Switch this tab to that account to see the app's keys.</p>
+        {select.isError ? <p>{select.error instanceof Error ? select.error.message : "Could not switch. Try again."}</p> : null}
+        <Button size="sm" disabled={select.isPending} onClick={() => select.mutate(accountId)}>
+          Switch to {member.name}
+        </Button>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+export function AppDetailPage() {
+  const { appId = "", tab = DEFAULT_APP_TAB } = useParams();
+  const app = useApp(appId);
+  // Only an iOS app's page asks: its iOS shares tab exists only with split keys on or moving.
+  const split = useSplitKeys(app.data !== undefined && isAppAttest(app.data.app));
+  const { account } = useConsoleSession();
+  // A Keys page link names its app's account (split keys on); only this page reads it.
+  const linked = tab === "keys" ? linkedAccount(currentSearch()) : null;
+
+  if (linked !== null && linked !== account.id) return <LinkedAccount accountId={linked} />;
   if (app.isPending) return <Skeleton className="h-40 w-full" />;
   if (app.isError || !app.data) {
     return (

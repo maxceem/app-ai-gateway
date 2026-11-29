@@ -761,7 +761,7 @@ export async function createApp(c: AdminContext): Promise<Response> {
   if (firstKey) {
     const mode = await splitKeyMode(c.env, actor.accountId);
     if (mode !== "off" && body.without_first_key === true) firstKey = false;
-    else if (mode === "on") throw serverKeyRefused();
+    else if (mode === "on") throw serverKeyRefused("first_key");
   }
   const now = Date.now();
   const id = await freshAppId(c.env.DB, body.name);
@@ -775,7 +775,7 @@ export async function createApp(c: AdminContext): Promise<Response> {
   const key = firstKey ? await createKey(c.env.DB, id, "Initial key", now, true) : null;
   const [written] = await c.env.DB.batch(key === null ? [insert] : [insert, key.statement]);
   if (written?.meta.changes !== 1) {
-    if (firstKey && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused();
+    if (firstKey && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("first_key");
     await cap.assertNotReached();
     throw new GatewayError(409, "conflict", "The app could not be created; retry");
   }
@@ -1034,7 +1034,7 @@ export async function createAppKey(c: AdminContext): Promise<Response> {
   const appId = c.req.param("app")!;
   const body = await parseBody(c, AppKeyCreateRequestSchema);
   requireApiKeyApp(await appRow(c.env.DB, actor.accountId, appId));
-  if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused(keysPage(c.env, actor.accountId, appId));
+  if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("app_key", keysPage(c.env, actor.accountId, appId));
   const cap = await planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
   // Written only while split keys are not on, so Finish can't land between the check and the write.
   const serverKey = serverKeyWrite(actor.accountId);
@@ -1044,7 +1044,7 @@ export async function createAppKey(c: AdminContext): Promise<Response> {
   });
   const result = await key.statement.run();
   if (result.meta.changes !== 1) {
-    if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused(keysPage(c.env, actor.accountId, appId));
+    if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("app_key", keysPage(c.env, actor.accountId, appId));
     await cap.assertNotReached();
     throw new GatewayError(404, "app_not_found", "App is not registered");
   }

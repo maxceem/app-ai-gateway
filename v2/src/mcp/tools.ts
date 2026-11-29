@@ -367,12 +367,17 @@ function reservedSummary(tool: string, reserving: (input: Record<string, unknown
     const reveal = typeof result.reveal_url === "string"
       ? ` Its key is not shown here: a person signed in as an owner or admin reveals it once at ${result.reveal_url}. ${REVEAL_NOTE}`
       : "";
-    // A repeat answers what the first call did, which may be old: a key may have been made since.
-    const make = typeof result.make_key_at !== "string"
+    // Whether the create made no key for an app-key app (split keys on), from the recorded result. A repeat
+    // answers what the first call did, which may be old: a key may have been made since.
+    const app = result.app as { config?: { authentication?: { type?: unknown } } } | undefined;
+    const keyless = result.api_key === null && app?.config?.authentication?.type === "api_key";
+    const link = typeof result.make_key_at === "string" ? result.make_key_at : null;
+    const where = link === null ? "the app's Keys page in the console" : `its Keys page (make_key_at, ${link})`;
+    const make = !keyless
       ? ""
       : result.replayed === true
-        ? ` The create this repeats made no key, because the account has split keys on. If the app still needs one, send the person to its Keys page (make_key_at, ${result.make_key_at}): they make it there with their passkey. Never ask them to paste it into this conversation.`
-        : ` It has no key yet: ${result.make_key_at}. ${MAKE_KEY_NOTE}`;
+        ? ` The create this repeats made no key, because the account has split keys on. If the app still needs one, send the person to ${where}: they make it there with their passkey. Never ask them to paste it into this conversation.`
+        : ` It has no key yet${link === null ? "" : `: ${link}`}. ${MAKE_KEY_NOTE}`;
     return `${created(result)}${repeated}${reveal}${make}`;
   };
 }
