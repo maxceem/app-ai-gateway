@@ -47,7 +47,7 @@ export const AdminSessionSchema = z
     accounts: z.array(AccountSchema),
     billing: SessionBillingSchema.optional().meta({
       description:
-        "The account's plan and this period's request allowance. Only on a hosted deployment with billing; left out otherwise.",
+        "Only on the hosted service; left out otherwise.",
     }),
   })
   .meta({ id: "AdminSession" });

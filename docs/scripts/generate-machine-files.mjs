@@ -3,7 +3,7 @@
 // agent manual at `/agents.md`, and the OpenAPI contract at `/openapi.json`.
 // Everything is written into `public/`, so the deployed site stays static.
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createOpenAPIDocument } from "../../src/contracts/openapi.ts";
+import { createOpenAPIDocument } from "../../v2/src/contracts/openapi.ts";
 import path from "node:path";
 
 const root = new URL("../", import.meta.url);
@@ -115,5 +115,5 @@ await writeFile(
   ordered.map((page) => `# ${page.title}\n\nSource: ${url(page)}\n\n${page.description}\n\n${page.body.trim()}\n`).join("\n\n---\n\n"),
 );
 
-await writeFile(new URL("openapi.json", output), JSON.stringify(createOpenAPIDocument({ includeHidden: false }), null, 2) + "\n");
+await writeFile(new URL("openapi.json", output), JSON.stringify(createOpenAPIDocument(), null, 2) + "\n");
 console.log(`machine files: ${ordered.length} pages, agents.md, llms.txt, llms-full.txt, openapi.json`);
