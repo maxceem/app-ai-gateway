@@ -181,7 +181,7 @@ export const CLIENT_CATALOG = {
     tags: ["Live sessions"],
     summary: "Start a live session",
     description:
-      "Checks the caller, the app's settings and limits, takes the session's slot, and answers a single-use ticket and the relay's address. The app then opens the session's WebSocket at the relay with the ticket. Starting a session uses no request and no plan allowance; its minutes count while it runs.",
+      "Checks the caller, the app's settings and limits, takes the session's slot, and answers a single-use ticket and the relay's address. The app then opens the session's WebSocket at the relay with the ticket. Starting a session uses no request.",
     security: "gateway",
     request: StartSessionRequestSchema,
     response: StartSessionResponseSchema,
@@ -197,7 +197,7 @@ export const CLIENT_CATALOG = {
     tags: ["Jobs"],
     summary: "Get a job's status",
     description:
-      "The provider's own status answer for a job submitted through the gateway, such as a fal queue job. Its polling links point at the gateway, and its request id is the gateway's job id. Polls are free: they use no request limit and no plan allowance.",
+      "The provider's own status answer for a job submitted through the gateway, such as a fal queue job. Its polling links point at the gateway, and its request id is the gateway's job id. Polls are free: they use no request limit.",
     security: "gateway",
     response: JobAnswerSchema,
     responseDescription: "The provider's status answer, passed on with its status code.",
@@ -211,7 +211,7 @@ export const CLIENT_CATALOG = {
     tags: ["Jobs"],
     summary: "Get a job's result",
     description:
-      "The provider's own result answer, passed on as it is. A final result settles the job's charge to what the provider billed. Polls are free: they use no request limit and no plan allowance.",
+      "The provider's own result answer, passed on as it is. A final result settles the job's charge to what the provider billed. Polls are free: they use no request limit.",
     security: "gateway",
     response: JobAnswerSchema,
     responseDescription: "The provider's result answer, passed on with its status code.",
@@ -225,7 +225,7 @@ export const CLIENT_CATALOG = {
     tags: ["Jobs"],
     summary: "Cancel a job",
     description:
-      "Asks the provider to cancel a job submitted through the gateway, and passes its answer on. A cancelled job ends in one of three ways, whether it is cancelled here or at the provider directly: a queued job the provider confirms with no billed units costs nothing; a cancel or failure the provider bills is charged at the job's saved rate, by the reported units or as one job for a flat price per job; and if the provider's billed units cannot be read, the estimate stays. Free: it uses no request limit and no plan allowance.",
+      "Asks the provider to cancel a job submitted through the gateway, and passes its answer on. A cancelled job ends in one of three ways, whether it is cancelled here or at the provider directly: a queued job the provider confirms with no billed units costs nothing; a cancel or failure the provider bills is charged at the job's saved rate, by the reported units or as one job for a flat price per job; and if the provider's billed units cannot be read, the estimate stays. Free: it uses no request limit.",
     security: "gateway",
     response: JobAnswerSchema,
     responseDescription: "The provider's answer to the cancel, passed on with its status code.",

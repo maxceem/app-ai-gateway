@@ -70,11 +70,8 @@ limit.
   minute. Days change at midnight UTC.
 - **Budgets are checked against spend already recorded.** A call's cost is known
   only when its answer is complete. In normal operation the limit reads the
-  month's spend again every ten seconds. So a budget can be overrun:
-  - by a burst of calls inside those seconds;
-  - by one very expensive call;
-  - when recording usage is slow;
-  - when the check runs out of time, and the call is served rather than refused.
+  month's spend again every ten seconds. So a budget can run over: see
+  [How far over a budget spend can go](#how-far-over-a-budget-spend-can-go).
 - **Budgets use UTC calendar months.** Turning on a budget part-way through a
   month counts what the month has already spent. Every call adds to its
   install's, its user's and, when known, its Apple Account's month alike. So
@@ -93,6 +90,54 @@ limit.
 Per-caller limits need an app that names its users. An app with **No end users**
 has nobody to apply them to, so it can set only the whole app's limits. An iOS
 app always names its installs.
+
+## Live sessions and jobs
+
+A [live session](/integrate/live-sessions) is checked against the same
+budgets when it starts, and again while it runs, usually once a minute. It
+has its own limits on how many may be open at once. See
+[Limits on sessions](/integrate/live-sessions#limits-on-sessions).
+
+A [job](/applications/jobs) is checked like any request when it is
+submitted. Its estimated cost counts toward budgets once it is recorded. It
+is corrected when the job settles, or stays when the provider gives no usable
+final figure.
+
+## How far over a budget spend can go
+
+Limits are checked before every request and every session starts. The checks
+are loose on purpose: an app's users should not be refused because the
+gateway is slow to count. So spend can run past a budget.
+
+In normal operation:
+
+- **Requests** are checked against the month's spend, which the gateway reads
+  again about every ten seconds. Calls that run at the same time, and calls
+  whose cost is known only when their answer ends, can each add spend before
+  the next check sees it.
+- **A live session** records its use and is checked again usually once a
+  minute. Use between two checks can add spend before the session is closed.
+  Token use that is reported at the end of an answer counts then. An
+  [ElevenLabs agent call](/integrate/live-sessions#elevenlabs-agents) is
+  charged an estimate while it runs.
+- **A job** can go over by the difference between its estimate and what the
+  provider billed.
+
+When part of the gateway fails, your users' requests and sessions keep
+working rather than stopping:
+
+- If the limit checks are slow or can't be reached, requests are served and
+  new sessions start without them. The app's limit on open sessions holds
+  only while its limit checks work.
+- If the gateway's main service is down, sessions that are already open can
+  keep running, unchecked, up to their 30-minute cap. New sessions can't start.
+- If the gateway can't take a session's usage for a long time, some of it
+  may go uncounted.
+- An OpenAI call over WebRTC whose hang-up keeps failing can run to OpenAI's
+  own limit.
+
+Checking who is calling is never skipped. If it can't be done, the request is
+refused.
 
 ## Blocking is not a limit
 

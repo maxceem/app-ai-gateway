@@ -3,6 +3,10 @@ title: Custom domain and rate limiting
 description: Serve the gateway on your own hostname, give your apps a separate API host, and see the limits that bound abuse.
 ---
 
+<Callout title="v1 only">
+  This guide describes v1; the v2 version comes with the release.
+</Callout>
+
 A `workers.dev` address works, but it belongs to no zone of yours, so there is
 nowhere to attach a WAF rule. Serving the gateway on a domain you own in
 Cloudflare gives you one, and lets you refuse a flood before it ever starts a
@@ -166,7 +170,7 @@ If you add them at all, adapt rather than skip.
 
 - The Free plan allows **one** rule, with a fixed ten-second counting period
   and a ten-second block. Spend it on sign-in, at 2 requests per ten seconds.
-- The `matches` operator needs a Business plan or above. On Free and Pro,
+- Rules that use `matches` need a Business plan or above. On Free and Pro,
   write rules 2 and 3 without a regular expression:
 
   ```txt

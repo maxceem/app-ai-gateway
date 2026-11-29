@@ -29,6 +29,10 @@
       "description": "Polling a job submitted through the gateway, such as a fal queue job. Polls are free."
     },
     {
+      "name": "Live sessions",
+      "description": "Starting a live session, such as a voice conversation, through the gateway's relay."
+    },
+    {
       "name": "Admin applications",
       "description": "Apps and their settings."
     },
@@ -37,8 +41,24 @@
       "description": "Provider connections and their keys. A key is write-only: only its hint is ever returned."
     },
     {
+      "name": "Admin models",
+      "description": "The price list's models and their prices."
+    },
+    {
       "name": "Admin app keys",
       "description": "Keys for server apps."
+    },
+    {
+      "name": "Admin end users",
+      "description": "Your apps' users, and blocking them."
+    },
+    {
+      "name": "Admin jobs",
+      "description": "Jobs your apps submitted, with their charges."
+    },
+    {
+      "name": "Admin conversations",
+      "description": "Stored conversations, listed and downloaded."
     },
     {
       "name": "Admin usage",
@@ -55,6 +75,14 @@
     {
       "name": "Admin operations",
       "description": "Writes an agent hands to a person: where each stands, and revealing a key one created."
+    },
+    {
+      "name": "Admin split keys",
+      "description": "Split keys: passkeys, credentials, turning them on and off, and rotating the root."
+    },
+    {
+      "name": "CLI",
+      "description": "The tool list agw builds its commands from, and calling a tool."
     },
     {
       "name": "Console",
@@ -7178,7 +7206,7 @@
                   "string",
                   "null"
                 ],
-                "description": "The plan's name; null when no plan resolves or billing cannot be read."
+                "description": "A name to show; null when there is none or it cannot be read."
               },
               "allowance": {
                 "type": [
@@ -7192,11 +7220,11 @@
                   },
                   "limit": {
                     "type": "integer",
-                    "description": "The plan's maxRequestsPerMonth."
+                    "description": "The period's request limit."
                   },
                   "resetAt": {
                     "type": "string",
-                    "description": "When the allowance resets; the same as periodEnd."
+                    "description": "When the count resets; the same as periodEnd."
                   }
                 },
                 "required": [
@@ -7204,7 +7232,7 @@
                   "limit",
                   "resetAt"
                 ],
-                "description": "This period's requests against the plan's allowance; null when the plan sets no monthly limit or it cannot be read."
+                "description": "This period's requests against its limit; null when there is no limit or it cannot be read."
               }
             },
             "required": [
@@ -7212,7 +7240,7 @@
               "planName",
               "allowance"
             ],
-            "description": "The account's plan and this period's request allowance. Only on a hosted deployment with billing; left out otherwise."
+            "description": "Only on the hosted service; left out otherwise."
           }
         },
         "required": [
@@ -8485,7 +8513,7 @@
         ],
         "operationId": "startSession",
         "summary": "Start a live session",
-        "description": "Checks the caller, the app's settings and limits, takes the session's slot, and answers a single-use ticket and the relay's address. The app then opens the session's WebSocket at the relay with the ticket. Starting a session uses no request and no plan allowance; its minutes count while it runs.",
+        "description": "Checks the caller, the app's settings and limits, takes the session's slot, and answers a single-use ticket and the relay's address. The app then opens the session's WebSocket at the relay with the ticket. Starting a session uses no request.",
         "security": [
           {
             "GatewayBearer": []
@@ -8614,7 +8642,7 @@
         ],
         "operationId": "getJobStatus",
         "summary": "Get a job's status",
-        "description": "The provider's own status answer for a job submitted through the gateway, such as a fal queue job. Its polling links point at the gateway, and its request id is the gateway's job id. Polls are free: they use no request limit and no plan allowance.",
+        "description": "The provider's own status answer for a job submitted through the gateway, such as a fal queue job. Its polling links point at the gateway, and its request id is the gateway's job id. Polls are free: they use no request limit.",
         "security": [
           {
             "GatewayBearer": []
@@ -8713,7 +8741,7 @@
         ],
         "operationId": "getJobResult",
         "summary": "Get a job's result",
-        "description": "The provider's own result answer, passed on as it is. A final result settles the job's charge to what the provider billed. Polls are free: they use no request limit and no plan allowance.",
+        "description": "The provider's own result answer, passed on as it is. A final result settles the job's charge to what the provider billed. Polls are free: they use no request limit.",
         "security": [
           {
             "GatewayBearer": []
@@ -8812,7 +8840,7 @@
         ],
         "operationId": "cancelJob",
         "summary": "Cancel a job",
-        "description": "Asks the provider to cancel a job submitted through the gateway, and passes its answer on. A cancelled job ends in one of three ways, whether it is cancelled here or at the provider directly: a queued job the provider confirms with no billed units costs nothing; a cancel or failure the provider bills is charged at the job's saved rate, by the reported units or as one job for a flat price per job; and if the provider's billed units cannot be read, the estimate stays. Free: it uses no request limit and no plan allowance.",
+        "description": "Asks the provider to cancel a job submitted through the gateway, and passes its answer on. A cancelled job ends in one of three ways, whether it is cancelled here or at the provider directly: a queued job the provider confirms with no billed units costs nothing; a cancel or failure the provider bills is charged at the job's saved rate, by the reported units or as one job for a flat price per job; and if the provider's billed units cannot be read, the estimate stays. Free: it uses no request limit.",
         "security": [
           {
             "GatewayBearer": []
@@ -9029,7 +9057,7 @@
             }
           },
           "402": {
-            "description": "No plan is available for this account.",
+            "description": "The account can't create this right now.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9059,7 +9087,7 @@
             }
           },
           "409": {
-            "description": "The plan's ceiling on this resource is reached (`billing_plan_limit_reached`, with `limit` and `used`). With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).",
+            "description": "A limit on the account is reached (`billing_plan_limit_reached`, with `limit` and `used`). With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9069,7 +9097,7 @@
             }
           },
           "503": {
-            "description": "Billing could not be reached, so nothing was saved. Retry shortly.",
+            "description": "The account's limits could not be read, so nothing was saved. Retry shortly.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9864,7 +9892,7 @@
             }
           },
           "402": {
-            "description": "No plan is available for this account.",
+            "description": "The account can't create this right now.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9894,7 +9922,7 @@
             }
           },
           "409": {
-            "description": "The plan's ceiling on this resource is reached (`billing_plan_limit_reached`, with `limit` and `used`). With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).",
+            "description": "A limit on the account is reached (`billing_plan_limit_reached`, with `limit` and `used`). With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9904,7 +9932,7 @@
             }
           },
           "503": {
-            "description": "Billing could not be reached, so nothing was saved. Retry shortly.",
+            "description": "The account's limits could not be read, so nothing was saved. Retry shortly.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9923,7 +9951,7 @@
         ],
         "operationId": "addSealedAppKey",
         "summary": "Add an app key the browser made",
-        "description": "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X25519 key pair from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key, that keyslot and the key's root-made tag (`tag`, which names the key's app): the key itself and the root never reach the server. The key pair is HPKE's DeriveKeyPair over HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v1`. Counted toward the plan's ceiling on active keys per app. The server stores the key only if its tag checks out.",
+        "description": "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X25519 key pair from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key, that keyslot and the key's root-made tag (`tag`, which names the key's app): the key itself and the root never reach the server. The key pair is HPKE's DeriveKeyPair over HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v1`. The server stores the key only if its tag checks out.",
         "security": [
           {
             "ConsoleSession": []
@@ -10003,7 +10031,7 @@
             }
           },
           "409": {
-            "description": "Split keys are off for this account (`split_keys_off`), the id is already taken or the account's root is not the one the browser used (`conflict`), or the plan's ceiling is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
+            "description": "Split keys are off for this account (`split_keys_off`), the id is already taken or the account's root is not the one the browser used (`conflict`), or a limit on the account is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -10193,7 +10221,7 @@
         ],
         "operationId": "createAppKeyShare",
         "summary": "Add an iOS share the browser made",
-        "description": "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X25519 key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key, that keyslot and the share's root-made tag (`tag`, which names the share's app), and shows the share once, to put in the app's configuration. Shares count toward the plan's ceiling on active keys per app. To rotate one, ship an app version with a new share, then revoke the old one. The server stores the share only if its tag checks out.",
+        "description": "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X25519 key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key, that keyslot and the share's root-made tag (`tag`, which names the share's app), and shows the share once, to put in the app's configuration. To rotate one, ship an app version with a new share, then revoke the old one. The server stores the share only if its tag checks out.",
         "security": [
           {
             "ConsoleSession": []
@@ -10273,7 +10301,7 @@
             }
           },
           "409": {
-            "description": "Split keys are off for this account (`split_keys_off`), the id is already taken or the account's root is not the one the browser used (`conflict`), or the plan's ceiling is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
+            "description": "Split keys are off for this account (`split_keys_off`), the id is already taken or the account's root is not the one the browser used (`conflict`), or a limit on the account is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -13141,7 +13169,7 @@
     "/v2/admin/apps/{app}/snippet": {
       "get": {
         "tags": [
-          "Admin apps"
+          "Admin applications"
         ],
         "operationId": "getAppSnippet",
         "summary": "Get first requests for an app",
@@ -13485,7 +13513,7 @@
             }
           },
           "402": {
-            "description": "No plan is available for this account.",
+            "description": "The account can't create this right now.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13515,7 +13543,7 @@
             }
           },
           "409": {
-            "description": "The slug is already in use, or the plan's ceiling on provider connections is reached (`billing_plan_limit_reached`).",
+            "description": "The slug is already in use, or a limit on the account's provider connections is reached (`billing_plan_limit_reached`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -13525,7 +13553,7 @@
             }
           },
           "503": {
-            "description": "Billing could not be reached, so nothing was saved. Retry shortly.",
+            "description": "The account's limits could not be read, so nothing was saved. Retry shortly.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13936,7 +13964,7 @@
             }
           },
           "402": {
-            "description": "No plan is available for this account.",
+            "description": "The account can't create this right now.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13966,7 +13994,7 @@
             }
           },
           "409": {
-            "description": "A connection with that slug exists, or the plan's ceiling is reached.",
+            "description": "A connection with that slug exists, or a limit on the account is reached.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13986,7 +14014,7 @@
             }
           },
           "503": {
-            "description": "Billing could not be reached, so nothing was saved. Retry shortly.",
+            "description": "The account's limits could not be read, so nothing was saved. Retry shortly.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14168,7 +14196,7 @@
             }
           },
           "402": {
-            "description": "No plan is available for this account.",
+            "description": "The account can't create this right now.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14198,7 +14226,7 @@
             }
           },
           "409": {
-            "description": "`operation_mismatch`: the handle was reserved for other arguments or another account. `already_completed`: it was executed too long ago to repeat its answer. `conflict`: another call is executing it; nothing was written. `billing_plan_limit_reached`: the plan's ceiling is reached. With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).",
+            "description": "`operation_mismatch`: the handle was reserved for other arguments or another account. `already_completed`: it was executed too long ago to repeat its answer. `conflict`: another call is executing it; nothing was written. `billing_plan_limit_reached`: a limit on the account is reached. With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -14218,7 +14246,7 @@
             }
           },
           "503": {
-            "description": "Billing could not be reached, so nothing was saved. Retry shortly.",
+            "description": "The account's limits could not be read, so nothing was saved. Retry shortly.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14300,7 +14328,7 @@
             }
           },
           "402": {
-            "description": "No plan is available for this account.",
+            "description": "The account can't create this right now.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14330,7 +14358,7 @@
             }
           },
           "409": {
-            "description": "`operation_mismatch`: the handle was reserved for other arguments or another account. `already_completed`: it was executed too long ago to repeat its answer. `conflict`: another call is executing it; nothing was written. `billing_plan_limit_reached`: the plan's ceiling is reached. With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).",
+            "description": "`operation_mismatch`: the handle was reserved for other arguments or another account. `already_completed`: it was executed too long ago to repeat its answer. `conflict`: another call is executing it; nothing was written. `billing_plan_limit_reached`: a limit on the account is reached. With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -14350,7 +14378,7 @@
             }
           },
           "503": {
-            "description": "Billing could not be reached, so nothing was saved. Retry shortly.",
+            "description": "The account's limits could not be read, so nothing was saved. Retry shortly.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16033,7 +16061,7 @@
             }
           },
           "409": {
-            "description": "It was declined, the connection changed, a connection with that slug exists, or the plan's ceiling is reached.",
+            "description": "It was declined, the connection changed, a connection with that slug exists, or a limit on the account is reached.",
             "content": {
               "application/json": {
                 "schema": {
