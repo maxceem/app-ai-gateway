@@ -132,7 +132,11 @@ describe("the import Worker", () => {
   it("checks the deadline inside the ledger's transaction, so no row lands after it", async () => {
     const account = "acc_worker_deadline";
     const { statements } = importStatements({ accountId: account, charges: [charge(account, "ev_after", Date.now(), 1)] }, Date.now() - 1);
-    await expect(ledgerObject(env, account).query(statements, true)).rejects.toThrow(DEADLINE_FAILURE);
+    // Awaited inside a function of its own, as `runImport` does: a bare RPC promise handed to `expect` is reported unhandled.
+    const late = async () => {
+      await ledgerObject(env, account).query(statements, true);
+    };
+    await expect(late()).rejects.toThrow(DEADLINE_FAILURE);
     expect(await ledger(account).prepare("SELECT COUNT(*) AS n FROM charge").first("n")).toBe(0);
     const { statements: inTime } = importStatements({ accountId: account, charges: [charge(account, "ev_before", Date.now(), 1)] }, Date.now() + DAY_MS);
     await ledgerObject(env, account).query(inTime, true);
