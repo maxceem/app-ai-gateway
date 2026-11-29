@@ -71,7 +71,7 @@ export async function sessionKey(env, ticketText, options = {}) {
   // Only session seals: copies bound to their own expiry, for this ticket's account.
   if (key !== undefined && (key.identity.length !== 7 || key.identity[0] !== ticket.account)) return refuse("bad_seal", ticket.sid);
   if (token !== undefined && (token.identity.length !== 5 || token.identity[0] !== ticket.account)) return refuse("bad_seal", ticket.sid);
-  const target = allowedUrl(ticket.url, credentials, cloudflareOrigin(env));
+  const target = allowedUrl(ticket.url, credentials, cloudflareOrigin());
   if (target === null) return refuse("destination_refused", ticket.sid);
   const memo = {};
   try {

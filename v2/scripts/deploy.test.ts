@@ -347,6 +347,34 @@ test("the vault and the relay must run this checkout's vault/src and relay/src",
   // A config file somewhere else whose main still names this checkout's file passes; one beside a copy does not.
   assert.deepEqual(sourceProblems(V2_DIR, { ...workers("src/index.js", "src/index.js"), vault: { path: "/elsewhere/wrangler.jsonc", config: { ...vault, main: join(V2_DIR, "vault", "src", "index.js") } } }), []);
   assert.match(sourceProblems(V2_DIR, workers("src/index.js", "src/index.js", "/copy/v2")).join("\n"), /vault config's main/u);
+  // The test vault's entry point: only for a test deploy, never for any other or a prebuilt one.
+  assert.deepEqual(sourceProblems(V2_DIR, workers("test-entry.js", "src/index.js"), { testVault: true }), []);
+  assert.match(sourceProblems(V2_DIR, workers("test-entry.js", "src/index.js")).join("\n"), /test entry point/u);
+  assert.match(sourceProblems(V2_DIR, workers("test-entry.js", "test-entry.js"), { testVault: true }).join("\n"), /relay config's main/u);
+});
+
+test("a deploy takes the test vault's entry point only beside a test gateway, and a prebuilt deploy never", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "agw-v2-deploy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fake = fakeWrangler(dir);
+  const mock = "https://mock.example.workers.dev/";
+  const testVault = (copies: ReturnType<typeof profileCopies>) =>
+    copies.edit("vault", (text) => text.replace('"main": "src/index.js"', '"main": "test-entry.js"').replace('"vars": {', `"vars": { "${VAULT_CLOUDFLARE_STAND_IN}": "${mock}",`));
+  const testGateway = (copies: ReturnType<typeof profileCopies>) =>
+    copies.edit("main", (text) => text.replace('"compatibility_date": "2026-07-24"', `"compatibility_date": "2026-07-24", "define": { "__TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN__": ${JSON.stringify(JSON.stringify(mock))} }`));
+  const both = profileCopies(t);
+  testVault(both);
+  testGateway(both);
+  const ok = deploy(["--profile", both.profile, "--dry-run"], fake.bin);
+  assert.equal(ok.status, 0, ok.stderr);
+  const alone = profileCopies(t);
+  testVault(alone);
+  const refused = deploy(["--profile", alone.profile, "--dry-run"], fake.bin);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /test entry point/u);
+  const prebuilt = deploy(["--profile", both.profile, "--prebuilt", prebuiltDir(dir), "--dry-run"], fake.bin);
+  assert.equal(prebuilt.status, 2);
+  assert.match(prebuilt.stderr, /test entry point/u);
 });
 
 test("a prebuilt deploy refuses a gateway profile that builds it differently from wrangler.jsonc", (t) => {

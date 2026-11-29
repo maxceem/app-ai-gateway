@@ -49,13 +49,17 @@ export interface WorkerConfig {
 /**
  * A test deployment's stand-in for Cloudflare AI Gateway (the smoke mock): the
  * gateway's build-time name for it (`src/providers/destinations.ts`), and the
- * vault's setting, a variable because the vault has no build (`vault/src/call.js`).
+ * vault's setting, a variable because the vault has no build, read only by the
+ * test vault's entry point (`vault/test-entry.js`).
  */
 const GATEWAY_CLOUDFLARE_STAND_IN = "__TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN__";
 export const VAULT_CLOUDFLARE_STAND_IN = "TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN";
 
+/** The test vault's entry point (`vault/test-entry.js`), which alone reads `VAULT_CLOUDFLARE_STAND_IN`. */
+export const VAULT_TEST_ENTRY = "test-entry.js";
+
 /** The address the gateway config builds in as Cloudflare's stand-in, or undefined. */
-function gatewayStandIn(main: WorkerConfig): string | undefined {
+export function gatewayStandIn(main: WorkerConfig): string | undefined {
   const value = main.define?.[GATEWAY_CLOUDFLARE_STAND_IN];
   if (typeof value !== "string") return undefined;
   try {
@@ -158,14 +162,23 @@ export function deployProblems(main: WorkerConfig, vault: WorkerConfig, relay: W
  * `vault/src/index.js` and `relay/src/index.js`: each config's `main`, read from
  * where the config file is, must point there. So their upload is the checked-out
  * source by construction, and `upload-local-secrets.ts` still recognises the vault.
+ * With `testVault` (a test gateway, not prebuilt), the vault's `main` may instead
+ * be `vault/test-entry.js`, which wraps `vault/src/index.js`.
  */
-export function sourceProblems(v2Dir: string, workers: Record<"vault" | "relay", { path: string; config: WorkerConfig }>): string[] {
+export function sourceProblems(
+  v2Dir: string,
+  workers: Record<"vault" | "relay", { path: string; config: WorkerConfig }>,
+  { testVault = false }: { testVault?: boolean } = {},
+): string[] {
   const problems: string[] = [];
   for (const [label, { path, config }] of Object.entries(workers)) {
     const expected = join(v2Dir, label, "src", "index.js");
-    if (typeof config.main !== "string" || resolve(dirname(path), config.main) !== expected) {
-      problems.push(`The ${label} config's main must be ${label}/src/index.js in this checkout.`);
+    const main = typeof config.main === "string" ? resolve(dirname(path), config.main) : undefined;
+    if (label === "vault" && main === join(v2Dir, "vault", VAULT_TEST_ENTRY)) {
+      if (!testVault) problems.push(`The vault config's main is the test entry point ${VAULT_TEST_ENTRY}; only a test deployment's vault takes it, never a prebuilt deploy.`);
+      continue;
     }
+    if (main !== expected) problems.push(`The ${label} config's main must be ${label}/src/index.js in this checkout.`);
   }
   return problems;
 }
