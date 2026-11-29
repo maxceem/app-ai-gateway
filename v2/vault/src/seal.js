@@ -41,6 +41,10 @@ export const VAULT_SERVICE = "app-ai-gateway";
  *   vault makes for work that runs with no app request (the sweep's job
  *   checks), bound to everything the original is, plus when it stops
  *   opening, in epoch ms.
+ * - `rootCopy` (split keys, phase 4): the temporary copy of an account's
+ *   root kept while it moves to split keys, bound to the account and the
+ *   root's public key (`./move.js`). Only this Worker opens it, and never
+ *   for a caller.
  */
 export const CONTEXT_NAMES = /** @type {const} */ ({
   providerKey: ["accountId", "connectionId", "providerType", "baseUrl", "keyHeader", "keyFormat"],
@@ -48,6 +52,7 @@ export const CONTEXT_NAMES = /** @type {const} */ ({
   keySlot: ["accountId", "credentialId", "credentialKind"],
   storedProviderKey: ["accountId", "connectionId", "providerType", "baseUrl", "keyHeader", "keyFormat", "expiresAt"],
   storedCloudflareToken: ["accountId", "connectionId", "gatewayAccountId", "gatewayId", "expiresAt"],
+  rootCopy: ["accountId", "rootPublicKey"],
 });
 
 /** @typedef {keyof typeof CONTEXT_NAMES} SecretKind */

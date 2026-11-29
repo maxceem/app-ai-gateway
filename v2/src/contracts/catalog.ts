@@ -132,7 +132,10 @@ import {
   KeyShareSchema,
   PasskeyUnlockResponseSchema,
   SealedAppKeyCreateRequestSchema,
+  SplitKeysFinishRequestSchema,
+  SplitKeysFinishResponseSchema,
   SplitKeysResponseSchema,
+  SplitKeysTurnOnRequestSchema,
 } from "./split-keys.ts";
 import type { OperationSpec } from "./operation.ts";
 
@@ -455,11 +458,59 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Get a passkey's keyslot, to unlock the account's root in the browser",
     description:
-      "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. Passkeys are added when split keys are turned on, and more of them later; both come with later steps.",
+      "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. The first passkey is added when split keys are turned on (`turnOnSplitKeys`); adding more comes with a later step.",
     security: "session",
     response: PasskeyUnlockResponseSchema,
     responseDescription: "The passkey's keyslot, still sealed to the passkey.",
     errors: { ...SPLIT_KEY_ERRORS, 404: "No passkey of this account has this id.", 409: "Split keys are off for this account (`split_keys_off`)." },
+  },
+
+  turnOnSplitKeys: {
+    method: "POST",
+    path: "/v2/admin/split-keys/turn-on",
+    tags: ["Admin split keys"],
+    summary: "Turn split keys on, with the first passkey",
+    description:
+      "Starts the move to split keys (`mode` becomes `migrating`). The console registers a passkey with the PRF extension, evaluates it with the account's `prf_salt` (`getSplitKeys`), and sends the passkey's credential id, a name, and the X25519 public key it derives from the PRF output, which never reaches the server. The vault makes the account's root, seals it to that public key as the passkey's keyslot, and seals every provider key and Cloudflare token to the root, kept aside until Finish. While the account moves, every app key, iOS app and stored key keeps working as before: an app key gets its keyslot the first time a request brings it, and iOS apps need a version that sends a share. A temporary copy of the root, which the vault's key alone opens, is kept until Finish or turning off. A passkey belongs to the console's address: moving the console to another domain loses the unlock.",
+    security: "session",
+    request: SplitKeysTurnOnRequestSchema,
+    response: SplitKeysResponseSchema,
+    responseDescription: "The account's split-key state, now `migrating`, with its first passkey.",
+    errors: { ...SPLIT_KEY_ERRORS, 409: "Split keys are already on for this account, or it is already moving to them (`conflict`).", 503: "A stored key could not be sealed to the root; nothing was changed (`service_unavailable`)." },
+  },
+
+  finishSplitKeys: {
+    method: "POST",
+    path: "/v2/admin/split-keys/finish",
+    tags: ["Admin split keys"],
+    summary: "Finish the move to split keys",
+    description:
+      "Ends the move (`mode` becomes `on`). The keys sealed to the root take the place of the ones the vault's key alone opens, and the temporary copy of the root is deleted. Every app key in `migration.unenrolled_api_keys` (`getSplitKeys`) is revoked, since it never got a keyslot, and an iOS app's token exchange without a share is refused from now on: pass the listed ids to confirm. This is the one step that stops credentials that used to work. A gateway token that carries its credential keeps working; one issued without it stops working until the app exchanges it again. A fal job still running then is no longer found, and keeps its estimated charge. A copy of the data or a restore point made before Finish still holds the temporary root copy.",
+    security: "session",
+    request: SplitKeysFinishRequestSchema,
+    response: SplitKeysFinishResponseSchema,
+    responseDescription: "Split keys are on, and the app keys revoked.",
+    errors: {
+      ...SPLIT_KEY_ERRORS,
+      409: "Split keys are off for this account (`split_keys_off`); Finish has run already, a key without a keyslot is not in the list, or a connection kept changing while it ran (`conflict`).",
+      503: "A stored key could not be sealed to the root; nothing was changed (`service_unavailable`).",
+    },
+  },
+
+  turnOffSplitKeys: {
+    method: "POST",
+    path: "/v2/admin/split-keys/turn-off",
+    tags: ["Admin split keys"],
+    summary: "Turn split keys off before Finish",
+    description:
+      "Ends the move and goes back to split keys off. The root, its temporary copy, every keyslot and the passkeys are deleted, and the iOS shares are revoked. The keys the vault's key alone opens were never replaced, so nothing stops working. Once Finish has run this is refused for now (`split_keys_unsupported`).",
+    security: "session",
+    response: SplitKeysResponseSchema,
+    responseDescription: "The account's split-key state, now `off`.",
+    errors: {
+      ...SPLIT_KEY_ERRORS,
+      409: "Split keys are off for this account (`split_keys_off`), Finish has run (`split_keys_unsupported`), or they changed meanwhile (`conflict`).",
+    },
   },
 
   listAppUsers: {

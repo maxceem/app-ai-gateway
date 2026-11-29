@@ -9,7 +9,7 @@
  */
 import { and, eq, gt } from "drizzle-orm";
 import { z } from "zod";
-import { contained } from "../core/background.ts";
+import { contained, withDeadline } from "../core/background.ts";
 import { errorFacts } from "../core/error-facts.ts";
 import { GatewayError } from "../core/errors.ts";
 import { log } from "../core/log.ts";
@@ -26,6 +26,7 @@ import { lookupApiKeyUncached } from "./api-keys.ts";
 import type { ExchangeType, TokenExchange } from "./client-auth.ts";
 import { issueGatewayToken } from "./gateway-token.ts";
 import { checkShare } from "./key-shares.ts";
+import { enrollApiKey } from "./key-enroll.ts";
 import { verifyIssuerToken } from "./issuer.ts";
 import { useAssertionCounter } from "./replay.ts";
 import { invalidateRegisteredKey } from "./request-proof.ts";
@@ -220,10 +221,47 @@ async function appleAccount(appId: string, bundleId: string, jws: string): Promi
   }
 }
 
+/** How long checking a share may hold an exchange while the account moves to split keys. */
+const MOVING_SHARE_DEADLINE_MS = 2_000;
+
+/**
+ * A share sent while the account moves to split keys: its id when it opens
+ * its keyslot, else null. Never refuses the exchange: a share that does not
+ * open, or a check that can't finish in time, counts as no share.
+ */
+async function movingShare(env: Env, appId: string, accountId: string, share: string | undefined): Promise<string | null> {
+  if (share === undefined || share === "") return null;
+  try {
+    return await withDeadline(checkShare(env, appId, accountId, share), MOVING_SHARE_DEADLINE_MS, "checking an iOS share");
+  } catch (error) {
+    if (!(error instanceof GatewayError)) log("warn", "split_key_share_check_failed", { app: appId, error: errorFacts(error) });
+    return null;
+  }
+}
+
+/**
+ * One token exchange counted for the console's progress while the account
+ * moves to split keys: with a share that opens its keyslot, or without. Only
+ * while the move lasts, after the answer, on its own so a failure costs only
+ * the count.
+ */
+function countMovingExchange(db: D1Database, accountId: string, appId: string, withShare: boolean) {
+  return db
+    .prepare(
+      `INSERT INTO split_key_move_app (account_id, app_id, with_share, without_share)
+       SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ? AND mode = 'migrating')
+       ON CONFLICT (account_id, app_id) DO UPDATE SET
+         with_share = with_share + excluded.with_share,
+         without_share = without_share + excluded.without_share`,
+    )
+    .bind(accountId, appId, withShare ? 1 : 0, withShare ? 0 : 1, accountId)
+    .run();
+}
+
 const API_KEY_ISSUER: ExchangeHandler<"api_key_issuer"> = {
   authMethod: "api_key",
   tokenBody: () => ApiKeyTokenRequestSchema,
-  async token({ env, appId, exchange, body, attempt }) {
+  async token({ env, appId, exchange, body, attempt, waitUntil }) {
     const apiKeyRecord = await lookupApiKeyUncached(env, body.api_key);
     if (!apiKeyRecord || apiKeyRecord.appId !== appId) {
       throw new GatewayError(403, "auth_required", "Gateway API key was rejected");
@@ -231,6 +269,8 @@ const API_KEY_ISSUER: ExchangeHandler<"api_key_issuer"> = {
     const { userId } = await verifyIssuerToken(body.issuer_token, exchange.issuer);
     attempt.userId = userId;
     await storeIssuerUser(env, appId, userId);
+    // An account moving to split keys (phase 4): the key gets its keyslot after the answer.
+    if (apiKeyRecord.enrollIn !== null) waitUntil(enrollApiKey(env, apiKeyRecord.enrollIn, apiKeyRecord.id, body.api_key));
     return issueGatewayToken(env.JWT_SECRET, {
       appId,
       userId,
@@ -238,8 +278,10 @@ const API_KEY_ISSUER: ExchangeHandler<"api_key_issuer"> = {
       apiKeyId: apiKeyRecord.id,
       // Split keys (plan step 8j): a key with a keyslot is the credential that
       // opens it, so the token carries it, sealed. Its hash just matched, so
-      // it is the key the keyslot was made for.
-      ...(apiKeyRecord.slot === null ? {} : { keyShare: body.api_key }),
+      // it is the key the keyslot was made for. While the account moves to
+      // split keys it is carried too, so the token still works once its
+      // keyslot is filled and the move is finished.
+      ...(apiKeyRecord.slot === null && apiKeyRecord.enrollIn === null ? {} : { keyShare: body.api_key }),
     });
   },
 };
@@ -335,6 +377,13 @@ const APP_ATTEST: ExchangeHandler<"app_attest"> = {
       }
       keyShare = body.key_share;
       shareId = await checkShare(env, appId, accountId, keyShare);
+    } else if (key.splitKeyMode === "migrating" && accountId !== null) {
+      // While the account moves to split keys (phase 4), a share is never
+      // required. One that opens its keyslot is carried in the token, so the
+      // token still works once the move is finished; any other is left out.
+      const sent = typeof body.key_share === "string" ? body.key_share : undefined;
+      shareId = await movingShare(env, appId, accountId, sent);
+      if (shareId !== null) keyShare = sent;
     }
     const now = Date.now();
     waitUntil(
@@ -353,6 +402,7 @@ const APP_ATTEST: ExchangeHandler<"app_attest"> = {
         ]),
       ),
     );
+    if (key.splitKeyMode === "migrating" && accountId !== null) waitUntil(contained("auth_last_seen", countMovingExchange(env.DB, accountId, appId, shareId !== null)));
     const appleAccountId =
       appTransaction === undefined ? null : await appleAccount(appId, auth.app_attest.bundle_id, appTransaction);
     attempt.userId = userId;

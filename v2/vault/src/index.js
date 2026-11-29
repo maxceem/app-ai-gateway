@@ -17,6 +17,8 @@
  * - `sealKeySlot`: a keyslot the browser made, sealed with the KEK; and
  *   `openPasskeySlot`: a passkey's keyslot without the KEK layer, for the
  *   browser to open with the passkey (split keys, phase 2);
+ * - `newAccountRoot`, `sealToRoot` and `enrollKey`: moving an account to
+ *   split keys (phase 4, `./move.js`), each giving back only sealed values;
  * - `status`: whether its settings let it seal and open, for the health check.
  *
  * The relay reaches it through another entrypoint, `RelayKeys`, that only the
@@ -28,6 +30,7 @@ import { callFromRequest, holds, storeCopy } from "./call.js";
 import { reseal, seal, vaultStatus } from "./seal.js";
 import { credentialMatches } from "./split.js";
 import { openPasskeySlot, sealKeySlot } from "./keys.js";
+import { enrollKey, newAccountRoot, sealToRoot } from "./move.js";
 import { sessionKey } from "./relay.js";
 
 /** @extends {WorkerEntrypoint<import("./seal.js").VaultEnv>} */
@@ -98,6 +101,35 @@ export default class Vault extends WorkerEntrypoint {
    */
   openPasskeySlot(identity, blob) {
     return openPasskeySlot(this.env, identity, blob);
+  }
+
+  /**
+   * @param {string} accountId
+   * @param {string} passkeyId
+   * @param {string} passkeyPublicKey
+   */
+  newAccountRoot(accountId, passkeyId, passkeyPublicKey) {
+    return newAccountRoot(this.env, accountId, passkeyId, passkeyPublicKey);
+  }
+
+  /**
+   * @param {string} kind
+   * @param {string[]} identity
+   * @param {string} blob
+   * @param {string} rootPublicKey
+   */
+  sealToRoot(kind, identity, blob, rootPublicKey) {
+    return sealToRoot(this.env, kind, identity, blob, rootPublicKey);
+  }
+
+  /**
+   * @param {string} secret
+   * @param {string[]} slotIdentity
+   * @param {string} rootCopy
+   * @param {string} rootPublicKey
+   */
+  enrollKey(secret, slotIdentity, rootCopy, rootPublicKey) {
+    return enrollKey(this.env, secret, slotIdentity, rootCopy, rootPublicKey);
   }
 
   status() {

@@ -81,6 +81,12 @@ const SECRET_CONTEXTS = {
     gatewayId,
     expiresAt,
   }),
+  /**
+   * Split keys, phase 4: the temporary copy of an account's root kept while
+   * it moves to split keys, bound to the account and the root's public key.
+   * Only the vault seals and opens it; this Worker only stores it.
+   */
+  rootCopy: (accountId: string, rootPublicKey: string) => ({ accountId, rootPublicKey }),
 } as const satisfies Record<string, (...args: string[]) => Record<string, string>>;
 
 export type SecretKind = keyof typeof SECRET_CONTEXTS;

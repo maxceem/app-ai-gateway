@@ -50,7 +50,7 @@ import { readCustomAuth } from "../providers/passthrough.ts";
 import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
 import { cloudflareGatewayOrigin } from "../providers/destinations.ts";
 import { builtInProvider } from "../providers/index.ts";
-import { sealingRoot, serverKeyRefused, splitKeyMode } from "../vault/split-keys.ts";
+import { sealedForWriteSql, sealingRoot, serverKeyRefused, splitKeyMode } from "../vault/split-keys.ts";
 import { vault } from "../vault/client.ts";
 import { requireConsoleSession, requireManage, type AdminVariables } from "./actor.ts";
 import { appRow, checkAppConfig, checkConversations, checkNewConnection, freshAppId, parseAppConfig, parseBody, requireApiKeyApp } from "./apps.ts";
@@ -440,9 +440,11 @@ async function providerAddWrite(
   if (cloudflare !== null) checkCloudflareIds(cloudflare, null);
   // Sealed for where the key goes: the base URL, the Cloudflare gateway, or the provider's own host.
   const origin = keyOrigin({ type: review.type, baseUrl: review.baseUrl ?? null, cloudflareGateway: cloudflare });
-  const blob = secret === undefined ? null : await vault(env).seal("providerKey", keyIdentity(accountId, id, review.type, origin, null), secret, await sealingRoot(env, accountId));
+  // Read once, and the write holds only while it still applies (`sealedForWrite`).
+  const root = await sealingRoot(env, accountId);
+  const blob = secret === undefined ? null : await vault(env).seal("providerKey", keyIdentity(accountId, id, review.type, origin, null), secret, root);
   const cloudflareJson =
-    cloudflare === null || cloudflareToken === undefined ? null : await storedCloudflare(env, accountId, id, { ...cloudflare, token: cloudflareToken });
+    cloudflare === null || cloudflareToken === undefined ? null : await storedCloudflare(env, accountId, id, { ...cloudflare, token: cloudflareToken }, root);
   const cap = await planCap(env, env.DB, accountId, "provider");
   const { guardedInsert } = await cfAuth();
   const rates = review.pricing === undefined ? null : ratesFromPricing(review.pricing as Parameters<typeof ratesFromPricing>[0], review.type);
@@ -472,7 +474,7 @@ async function providerAddWrite(
       createdAt: now,
       updatedAt: now,
     },
-    and(guard, capCondition(cap))!,
+    and(guard, capCondition(cap), sealedForWriteSql(accountId, root))!,
   );
   const row: ConnectionRow = {
     id,

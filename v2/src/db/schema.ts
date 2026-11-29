@@ -231,6 +231,12 @@ export const appKeyShare = sqliteTable(
 
 export type SplitKeyMode = "off" | "migrating" | "on";
 
+/** `account_key_root.migration_json` while an account moves to split keys. */
+export interface SplitKeyMove {
+  readonly started_at: number;
+  readonly root_copy: string;
+}
+
 /**
  * An account's split-key root (plan step 8j): only its public key. The root
  * key itself exists only inside keyslots. No row means split keys are off,
@@ -245,8 +251,13 @@ export const accountKeyRoot = sqliteTable(
     /** X25519, base64url. New provider keys of the account are sealed to it. */
     publicKey: text("public_key").notNull(),
     mode: text("mode").$type<SplitKeyMode>().notNull(),
-    /** Progress of a move between modes, once that exists (phase 4). */
-    migration: text("migration_json", { mode: "json" }).$type<Record<string, unknown>>(),
+    /**
+     * While the account moves to split keys (`migrating`, phase 4): when the
+     * move started, and the temporary root copy, sealed with the KEK alone
+     * (vault kind `rootCopy`), that fills an app key's keyslot when the key
+     * is used. Null once Finish has run.
+     */
+    migration: text("migration_json", { mode: "json" }).$type<SplitKeyMove>(),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
@@ -304,6 +315,50 @@ export const keySlot = sqliteTable(
     uniqueIndex("key_slot_credential").on(table.credentialKind, table.credentialId),
     index("key_slot_account").on(table.accountId),
   ],
+);
+
+/**
+ * While an account moves to split keys (phase 4): each provider key and
+ * Cloudflare token, sealed to the new root at turn-on, put in place of the
+ * one the KEK alone opens at Finish. `source_digest` is the SHA-256 of the
+ * blob it was made from, so a key saved again since is sealed afresh then.
+ * Deleted at Finish and at turn-off.
+ */
+export const splitKeyMoveSecret = sqliteTable(
+  "split_key_move_secret",
+  {
+    accountId: text("account_id")
+      .notNull()
+      .references(() => mgmtOrganization.id),
+    connectionId: text("connection_id").notNull(),
+    kind: text("kind").$type<"providerKey" | "cloudflareGatewayToken">().notNull(),
+    sourceDigest: text("source_digest").notNull(),
+    blob: text("blob").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.connectionId, table.kind] }),
+    index("split_key_move_secret_account").on(table.accountId),
+    check("split_key_move_secret_kind", oneOf(table.kind, ["providerKey", "cloudflareGatewayToken"])),
+  ],
+);
+
+/**
+ * While an account moves to split keys (phase 4): per App Attest app, how
+ * many token exchanges sent a share that opens its keyslot, and how many did
+ * not, for the console's progress. Deleted at Finish and at turn-off.
+ */
+export const splitKeyMoveApp = sqliteTable(
+  "split_key_move_app",
+  {
+    accountId: text("account_id")
+      .notNull()
+      .references(() => mgmtOrganization.id),
+    appId: text("app_id").notNull(),
+    withShare: integer("with_share").notNull().default(0),
+    withoutShare: integer("without_share").notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.accountId, table.appId] })],
 );
 
 export type EndUserStatus = "active" | "blocked";

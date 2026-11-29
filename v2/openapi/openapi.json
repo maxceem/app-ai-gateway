@@ -1886,7 +1886,7 @@
               "migrating",
               "on"
             ],
-            "description": "`off` unless the account has turned split keys on."
+            "description": "`off` unless the account has turned split keys on. `migrating` while it moves to them: every credential keeps working, and app keys get their keyslots as they are used. `on` once Finish has run."
           },
           "root_public_key": {
             "type": [
@@ -1904,6 +1904,55 @@
             "items": {
               "$ref": "#/components/schemas/Passkey"
             }
+          },
+          "migration": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "started_at": {
+                "type": "string"
+              },
+              "api_keys": {
+                "type": "object",
+                "properties": {
+                  "active": {
+                    "type": "integer"
+                  },
+                  "enrolled": {
+                    "type": "integer",
+                    "description": "Active app keys that have their keyslot."
+                  }
+                },
+                "required": [
+                  "active",
+                  "enrolled"
+                ],
+                "description": "An app key gets its keyslot the first time a request brings it during the move."
+              },
+              "unenrolled_api_keys": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UnenrolledApiKey"
+                },
+                "description": "Active app keys without a keyslot yet. Finish revokes them, so they stop working: pass their ids to `finishSplitKeys`."
+              },
+              "ios_apps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SplitKeyMoveApp"
+                },
+                "description": "App Attest apps, and how many of their token exchanges sent the share. After Finish an exchange without one is refused."
+              }
+            },
+            "required": [
+              "started_at",
+              "api_keys",
+              "unenrolled_api_keys",
+              "ios_apps"
+            ],
+            "description": "The move's progress while `mode` is `migrating`; null otherwise."
           }
         },
         "required": [
@@ -1938,6 +1987,63 @@
           "created_at"
         ]
       },
+      "UnenrolledApiKey": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "key_prefix": {
+            "type": "string"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "key_prefix",
+          "app_id",
+          "app_name"
+        ]
+      },
+      "SplitKeyMoveApp": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "active_shares": {
+            "type": "integer",
+            "description": "The app's active iOS shares."
+          },
+          "exchanges_with_share": {
+            "type": "integer",
+            "description": "Token exchanges since the move started that sent a share that opens its keyslot."
+          },
+          "exchanges_without_share": {
+            "type": "integer",
+            "description": "Token exchanges since the move started that sent no share, or one that does not open: installs of an app version that would stop working after Finish."
+          }
+        },
+        "required": [
+          "app_id",
+          "name",
+          "active_shares",
+          "exchanges_with_share",
+          "exchanges_without_share"
+        ]
+      },
       "PasskeyUnlockResponse": {
         "type": "object",
         "properties": {
@@ -1949,6 +2055,83 @@
         "required": [
           "sealed_root"
         ]
+      },
+      "SplitKeysTurnOnRequest": {
+        "type": "object",
+        "properties": {
+          "passkey": {
+            "type": "object",
+            "properties": {
+              "credential_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{16,1366}$/u",
+                "description": "The WebAuthn credential id, base64url, so the browser can ask for this passkey."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "public_key": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$/u",
+                "description": "The passkey's X25519 public key: HPKE's DeriveKeyPair over HKDF-SHA256 of the passkey's PRF output (evaluated with `prf_salt`), with an empty salt and the info `agw passkey key v1`."
+              }
+            },
+            "required": [
+              "credential_id",
+              "name",
+              "public_key"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "passkey"
+        ],
+        "additionalProperties": false
+      },
+      "SplitKeysFinishResponse": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "migrating",
+              "on"
+            ]
+          },
+          "revoked_api_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The app keys Finish revoked: they never got a keyslot."
+          }
+        },
+        "required": [
+          "mode",
+          "revoked_api_keys"
+        ]
+      },
+      "SplitKeysFinishRequest": {
+        "type": "object",
+        "properties": {
+          "unenrolled_api_keys": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "maxItems": 10000,
+            "description": "The ids `migration.unenrolled_api_keys` listed, all of them: Finish revokes these keys. It is refused if the list no longer matches, so no key is revoked that the warning did not show."
+          }
+        },
+        "required": [
+          "unenrolled_api_keys"
+        ],
+        "additionalProperties": false
       },
       "EndUserListResponse": {
         "type": "object",
@@ -9932,7 +10115,7 @@
         ],
         "operationId": "unlockPasskey",
         "summary": "Get a passkey's keyslot, to unlock the account's root in the browser",
-        "description": "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. Passkeys are added when split keys are turned on, and more of them later; both come with later steps.",
+        "description": "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. The first passkey is added when split keys are turned on (`turnOnSplitKeys`); adding more comes with a later step.",
         "security": [
           {
             "ConsoleSession": []
@@ -10003,6 +10186,277 @@
           },
           "409": {
             "description": "Split keys are off for this account (`split_keys_off`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/split-keys/turn-on": {
+      "post": {
+        "tags": [
+          "Admin split keys"
+        ],
+        "operationId": "turnOnSplitKeys",
+        "summary": "Turn split keys on, with the first passkey",
+        "description": "Starts the move to split keys (`mode` becomes `migrating`). The console registers a passkey with the PRF extension, evaluates it with the account's `prf_salt` (`getSplitKeys`), and sends the passkey's credential id, a name, and the X25519 public key it derives from the PRF output, which never reaches the server. The vault makes the account's root, seals it to that public key as the passkey's keyslot, and seals every provider key and Cloudflare token to the root, kept aside until Finish. While the account moves, every app key, iOS app and stored key keeps working as before: an app key gets its keyslot the first time a request brings it, and iOS apps need a version that sends a share. A temporary copy of the root, which the vault's key alone opens, is kept until Finish or turning off. A passkey belongs to the console's address: moving the console to another domain loses the unlock.",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitKeysTurnOnRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The account's split-key state, now `migrating`, with its first passkey.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitKeysResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid console sign-in is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a person signed in to the console can do this (`session_required`), only an owner or admin can (`forbidden`), or the tab names an account the person is not a member of (`account_forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Split keys are already on for this account, or it is already moving to them (`conflict`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A stored key could not be sealed to the root; nothing was changed (`service_unavailable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/split-keys/finish": {
+      "post": {
+        "tags": [
+          "Admin split keys"
+        ],
+        "operationId": "finishSplitKeys",
+        "summary": "Finish the move to split keys",
+        "description": "Ends the move (`mode` becomes `on`). The keys sealed to the root take the place of the ones the vault's key alone opens, and the temporary copy of the root is deleted. Every app key in `migration.unenrolled_api_keys` (`getSplitKeys`) is revoked, since it never got a keyslot, and an iOS app's token exchange without a share is refused from now on: pass the listed ids to confirm. This is the one step that stops credentials that used to work. A gateway token that carries its credential keeps working; one issued without it stops working until the app exchanges it again. A fal job still running then is no longer found, and keeps its estimated charge. A copy of the data or a restore point made before Finish still holds the temporary root copy.",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitKeysFinishRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Split keys are on, and the app keys revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitKeysFinishResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid console sign-in is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a person signed in to the console can do this (`session_required`), only an owner or admin can (`forbidden`), or the tab names an account the person is not a member of (`account_forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Split keys are off for this account (`split_keys_off`); Finish has run already, a key without a keyslot is not in the list, or a connection kept changing while it ran (`conflict`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A stored key could not be sealed to the root; nothing was changed (`service_unavailable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/split-keys/turn-off": {
+      "post": {
+        "tags": [
+          "Admin split keys"
+        ],
+        "operationId": "turnOffSplitKeys",
+        "summary": "Turn split keys off before Finish",
+        "description": "Ends the move and goes back to split keys off. The root, its temporary copy, every keyslot and the passkeys are deleted, and the iOS shares are revoked. The keys the vault's key alone opens were never replaced, so nothing stops working. Once Finish has run this is refused for now (`split_keys_unsupported`).",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account's split-key state, now `off`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitKeysResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid console sign-in is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a person signed in to the console can do this (`session_required`), only an owner or admin can (`forbidden`), or the tab names an account the person is not a member of (`account_forbidden`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Split keys are off for this account (`split_keys_off`), Finish has run (`split_keys_unsupported`), or they changed meanwhile (`conflict`).",
             "content": {
               "application/json": {
                 "schema": {

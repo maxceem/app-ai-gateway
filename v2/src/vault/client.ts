@@ -84,6 +84,15 @@ export interface VaultCall {
 /** The kinds the gateway asks the vault to seal: a new provider key or Cloudflare token. */
 export type SealableKind = Extract<SecretKind, "providerKey" | "cloudflareGatewayToken">;
 
+/** A new account root, as the vault gives it back: only its public key in the clear. */
+export interface NewAccountRoot {
+  readonly rootPublicKey: string;
+  /** The root sealed to the first passkey's public key, inside the KEK. */
+  readonly passkeySlot: string;
+  /** The root sealed with the KEK alone (`rootCopy`), kept while the account moves to split keys. */
+  readonly rootCopy: string;
+}
+
 export interface VaultClient {
   /** With `rootPublicKey` (an account with split keys on), sealed to the account's root too. */
   seal<K extends SealableKind>(kind: K, identity: SecretIdentity<K>, plaintext: string, rootPublicKey?: string): Promise<string>;
@@ -112,6 +121,20 @@ export interface VaultClient {
   sealKeySlot(identity: SecretIdentity<"keySlot">, inner: string): Promise<string>;
   /** A passkey's keyslot without the KEK layer, for the browser to open with the passkey. Refused for any other kind. */
   openPasskeySlot(identity: SecretIdentity<"keySlot">, blob: string): Promise<string>;
+  /**
+   * Turning split keys on (phase 4): a new root for the account, made in the
+   * vault. Back come its public key, the first passkey's keyslot and the
+   * temporary root copy kept while the account moves, all sealed: this
+   * Worker never sees the root.
+   */
+  newAccountRoot(accountId: string, passkeyId: string, passkeyPublicKey: string): Promise<NewAccountRoot>;
+  /** A provider key or Cloudflare token the KEK alone opens, sealed again to the root's public key, in the vault. */
+  sealToRoot(kind: SealableKind, identity: SecretIdentity<SealableKind>, blob: string, rootPublicKey: string): Promise<string>;
+  /**
+   * An app key's keyslot, filled from the temporary root copy while the
+   * account moves to split keys, after a request brought the key (phase 4).
+   */
+  enrollKey(secret: string, slotIdentity: SecretIdentity<"keySlot">, rootCopy: string, rootPublicKey: string): Promise<{ publicKey: string; sealedRoot: string }>;
   /** Whether the vault's settings let it seal and open keys. */
   status(): Promise<"ok" | "misconfigured">;
 }
@@ -126,6 +149,9 @@ interface VaultBinding {
   credentialMatches(secret: string, publicKey: string): Promise<boolean>;
   sealKeySlot(identity: string[], inner: string): Promise<string>;
   openPasskeySlot(identity: string[], blob: string): Promise<string>;
+  newAccountRoot(accountId: string, passkeyId: string, passkeyPublicKey: string): Promise<NewAccountRoot>;
+  sealToRoot(kind: string, identity: string[], blob: string, rootPublicKey: string): Promise<string>;
+  enrollKey(secret: string, slotIdentity: string[], rootCopy: string, rootPublicKey: string): Promise<{ publicKey: string; sealedRoot: string }>;
   status(): Promise<"ok" | "misconfigured">;
 }
 
@@ -161,6 +187,15 @@ function bindingClient(binding: VaultBinding): VaultClient {
     credentialMatches: async (secret, publicKey) => await binding.credentialMatches(secret, publicKey),
     sealKeySlot: async (identity, inner) => await binding.sealKeySlot([...identity], inner),
     openPasskeySlot: async (identity, blob) => await binding.openPasskeySlot([...identity], blob),
+    newAccountRoot: async (accountId, passkeyId, passkeyPublicKey) => {
+      const { rootPublicKey, passkeySlot, rootCopy } = await binding.newAccountRoot(accountId, passkeyId, passkeyPublicKey);
+      return { rootPublicKey, passkeySlot, rootCopy };
+    },
+    sealToRoot: async (kind, identity, blob, rootPublicKey) => await binding.sealToRoot(kind, [...identity], blob, rootPublicKey),
+    enrollKey: async (secret, slotIdentity, rootCopy, rootPublicKey) => {
+      const { publicKey, sealedRoot } = await binding.enrollKey(secret, [...slotIdentity], rootCopy, rootPublicKey);
+      return { publicKey, sealedRoot };
+    },
     status: async () => await binding.status(),
     call: async (input) => {
       const headers = new Headers(input.headers);

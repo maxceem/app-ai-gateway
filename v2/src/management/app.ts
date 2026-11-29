@@ -61,9 +61,12 @@ import { listModelPrices } from "../admin/prices.ts";
 import {
   addSealedAppKey,
   createAppKeyShare,
+  finishSplitKeys,
   getSplitKeys,
   listAppKeyShares,
   revokeAppKeyShare,
+  turnOffSplitKeys,
+  turnOnSplitKeys,
   unlockPasskey,
 } from "../admin/split-keys.ts";
 import { getAppSnippet } from "../admin/app-snippet.ts";
@@ -119,6 +122,10 @@ admin.post(path("createAppKeyShare"), createAppKeyShare);
 admin.post(path("revokeAppKeyShare"), revokeAppKeyShare);
 admin.get(path("getSplitKeys"), getSplitKeys);
 admin.post(path("unlockPasskey"), unlockPasskey);
+// Split keys (phase 4): moving between modes.
+admin.post(path("turnOnSplitKeys"), turnOnSplitKeys);
+admin.post(path("finishSplitKeys"), finishSplitKeys);
+admin.post(path("turnOffSplitKeys"), turnOffSplitKeys);
 admin.get(path("listAppUsers"), listAppUsers);
 admin.get(path("listAppSeenUsers"), listAppSeenUsers);
 admin.get(path("listAppJobs"), listAppJobs);

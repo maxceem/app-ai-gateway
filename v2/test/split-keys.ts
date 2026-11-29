@@ -1,8 +1,9 @@
 /**
- * Split keys in the tests (plan step 8j). Turning split keys on comes with
- * phase 4, so a test makes a split-key account here, the way turning them on
- * will: a root key, its public key in D1, a keyslot for each app key, and
- * provider keys sealed to the root.
+ * Split keys in the tests (plan step 8j). Turning them on through the API
+ * goes through a move first (phase 4, `split-keys-modes.test.ts`); the other
+ * tests make a split-key account here at once, as Finish leaves one: a root
+ * key, its public key in D1, a keyslot for each app key, and provider keys
+ * sealed to the root.
  *
  * The files that touch provider keys run twice: once as they are, and once
  * in the `v2-split-keys` project (`vitest.config.ts`), where the test
