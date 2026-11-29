@@ -63,8 +63,9 @@ Inside `v2/`:
   `V2_MOCK_CLOUDFLARE=1`, set only for a deployment built with the mock as Cloudflare's stand-in.
   The billing checks need `V2_BILLING_MOCK=1`, set only for a deployment bound to `smoke/billing-mock/`.
   The relay checks need `V2_RELAY_URL`, the `RELAY_URL` the deploy gave the gateway.
-  The ElevenLabs agent call checks also need `V2_MOCK_REACHABLE=1`, set only when the mock has an
-  address the gateway can reach outside an app request: Cloudflare refuses its calls to a `workers.dev` one.
+  The ElevenLabs agent call checks also need `V2_MOCK_REACHABLE=1`, set only when the gateway can reach
+  the mock outside an app request. With the mock on `workers.dev`, that takes the vault flag in
+  "Test deployment settings"; without it, Cloudflare refuses those calls (error 1042).
   Every request the checks send names itself with the `user-agent` `agw-smoke/<version>`
   (`smoke/user-agent.ts`, which `pnpm run smoke` loads first).
 - `node --experimental-strip-types --import ./smoke/user-agent.ts --test smoke/email.smoke.ts`: the email check, run on its own. It
@@ -122,6 +123,10 @@ Inside `v2/`:
   The vault has no build, so it is a variable. With it, the vault sends Cloudflare-routed calls only
   there, never to Cloudflare. The deploy refuses it unless the gateway config sets the define above to
   the same address, and a prebuilt deploy always refuses it.
+- `"global_fetch_strictly_public"` in the `compatibility_flags` of the test deployment's own vault config,
+  when the mock is on `workers.dev`: the vault's calls then go out as from the internet. Without it,
+  the vault's calls to the mock for the relay's `open` and for the sweep get Cloudflare's error 1042,
+  which Cloudflare gives a Worker calling another Worker of the same account this way.
 
 ## Sign-in settings
 
