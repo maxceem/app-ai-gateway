@@ -120,7 +120,7 @@ user on a server app. A server app without end users has no per-user limits.
 | Limit | Value | At the limit |
 | --- | --- | --- |
 | Voice conversations open at once, each user | 2 | A new one replaces the user's oldest |
-| Voice conversations starting or running, each user | 4 | A new one is refused with `429 session_limit` |
+| Voice conversations a user has asked for, counting ones still connecting | 4 | A new one is refused with `429 session_limit`. An app reaches this only by asking for sessions faster than it opens them |
 | Streams open at once, each user | 5 | A new one is refused with `429 session_limit` |
 | Voice conversations starting or open, whole app | 10 by default | A new one is refused with `429 session_limit` |
 | Streams starting or open, whole app | 50 by default | A new one is refused with `429 session_limit` |
@@ -149,7 +149,7 @@ How far a session can go over a budget is on
 | Session | What is counted |
 | --- | --- |
 | OpenAI Realtime, over WebSocket or WebRTC | The tokens of each answer, as OpenAI reports them, and each transcription of the user's speech at its transcription model's price |
-| OpenAI GPT-Live | The session's time, by the minute: the relay's clock or OpenAI's own voice seconds, whichever is longer. Each model call GPT-Live makes is added at that model's price |
+| OpenAI GPT-Live | The session's time, by the minute: the session's length or OpenAI's own voice seconds, whichever is longer. Each model call GPT-Live makes is added at that model's price |
 | xAI voice | The session's time, from the first audio or the first answer to the end, or the audio xAI bills, whichever is longer. Each text message the app adds is counted too |
 | Gemini Live | The tokens of each turn, as Gemini reports them |
 | ElevenLabs agents | The session's time at the agent's base rate a minute, as an estimate. See [ElevenLabs agents](#elevenlabs-agents) |
@@ -159,8 +159,8 @@ How far a session can go over a budget is on
 
 Only ElevenLabs agents are corrected afterwards, to ElevenLabs' own figure.
 
-A session's use shows in the app's [usage](/applications/usage) in slices,
-usually one each minute and one at the end. A slice's charge can be marked:
+A session shows in the app's [usage](/applications/usage) as one charge a
+minute while it runs, and one at the end. A charge can be marked:
 
 - `estimated`: the gateway worked out part of the charge itself, such as for
   an answer cut short that never reported its usage;
@@ -296,8 +296,8 @@ For ElevenLabs agents, a lost link ends the call. Start a new conversation.
 - **xAI voice.** xAI's `ping` does not keep a session alive. Send the
   heartbeat. xAI never ends a quiet session, and its time is counted in full,
   silence included, until the session ends. Push-to-talk sessions (without
-  xAI's `server_vad`) are counted the same way, by their whole time, so the
-  gateway's figure can be higher than xAI's own bill for them.
+  xAI's `server_vad`) are counted by their whole time too. So the gateway's
+  figure for them can be higher than xAI's own bill.
 - **OpenAI GPT-Live.** Send `session.start` first; its model is set to the
   session's. Its backend may use a model your app may call through Responses,
   with function tools only, at the standard `service_tier`; transcript

@@ -115,8 +115,8 @@ In normal operation:
   whose cost is known only when their answer ends, can each add spend before
   the next check sees it.
 - **A live session** records its use and is checked again usually once a
-  minute. Use between two checks, and answers that report their usage when
-  they end, can add spend before the session is closed. An
+  minute. Use between two checks can add spend before the session is closed.
+  An answer still running at the check is counted when it ends. An
   [ElevenLabs agent call](/integrate/live-sessions#elevenlabs-agents) is
   charged an estimate while it runs.
 - **A job** can go over by the difference between its estimate and what the
@@ -130,8 +130,8 @@ working rather than stopping:
   only while its limit checks work.
 - If the gateway's main service is down, sessions that are already open keep
   running, unchecked, until their 30-minute cap. New sessions can't start.
-- A session's use that can't be delivered within 30 minutes after the
-  session ends isn't counted.
+- If the gateway can't take a session's usage for a long time, some of it
+  may go uncounted.
 - An OpenAI call over WebRTC whose hang-up keeps failing can run to OpenAI's
   own limit.
 

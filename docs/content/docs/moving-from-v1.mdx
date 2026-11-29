@@ -28,7 +28,7 @@ deployment.
   `https://api.appaigateway.com/v2/…`, and the console is at
   `https://console.appaigateway.com/v2`.
 - **When v2 is released,** v1 stops taking new sign-ups and new apps.
-- **v1 shuts down on the date we announce** when v2 is released. After that
+- **We announce v1's shutdown date when v2 is released.** After that
   date, an app that still calls v1 fails. Give your users time to install the
   new version of an iOS app.
 
@@ -45,9 +45,7 @@ deployment.
   model name, such as `openai/`. v2 doesn't, so send the full name.
 - **iOS apps use the Swift package 2.0.** It calls v2 only, and 1.x calls v1
   only. Installs still on 1.x keep working through v1 until it shuts down.
-  Your users don't sign in again: the package gets a new gateway token by
-  itself, and registers a new App Attest key if v2 doesn't know the install's
-  key. What changed in the package's API is under "Upgrading to 2.0" in its
+  Your users don't sign in again. What changed in the package's API is under "Upgrading to 2.0" in its
   [README](https://github.com/maxceem/app-ai-gateway-swift#upgrading-to-20).
   An app that calls the gateway without the package follows
   [iOS apps](/integrate/ios).

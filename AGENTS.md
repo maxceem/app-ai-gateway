@@ -22,8 +22,8 @@ The primary target is iOS applications, with secure measures for calling AI APIs
   - the console, `v2/console/`, and `agw` 2, `v2/cli/`;
   - the smoke checks, `v2/smoke/`.
 - The Swift package is `app-ai-gateway-swift/`. Its 2.0 calls v2.
-- While v1 still lives at the repository root, it keeps serving installed
-  apps until its shutdown. It takes only security fixes, serious bug fixes
+- v1 lives at the repository root. It keeps serving installed apps until its
+  shutdown. It takes only security fixes, serious bug fixes
   and price updates. Build everything new in `v2/`.
 - The guides in `docs/` describe v2 only, plus one "Moving from v1" page.
 - The rules below name v2's files. v1's are mostly at the same paths without
