@@ -12,7 +12,7 @@
  * billing is the mock and not a real one.
  */
 import { test } from "node:test";
-import { check, expectCode, expectResponse, readJson, same, send, TEST_TIMEOUT_MS } from "./support.ts";
+import { check, expectCode, expectResponse, poll, readJson, same, send, TEST_TIMEOUT_MS } from "./support.ts";
 
 const base = process.env.V2_BASE_URL ?? "";
 const allowanceKey = process.env.V2_ALLOWANCE_MANAGEMENT_KEY ?? "";
@@ -35,13 +35,18 @@ const OPERATIONS = [
 
 test("account status shows the plan and this period's allowance; billing operations are a person's alone", { skip: skipKey, timeout: TEST_TIMEOUT_MS }, async () => {
   const headers = { authorization: `Bearer ${allowanceKey}`, "content-type": "application/json" };
-  const response = await send("/v2/admin/session", base, { headers });
-  await expectResponse(response, 200, "the session");
-  const billing = (await readJson(response)).session.billing;
-  check(billing !== undefined && billing !== null, "the session carries no billing on a hosted deployment");
+  // The session never waits for its plan line: a read that runs out of the gateway's one-second
+  // budget shows no figure (`sessionBilling`), as it can on a Worker or limiter object that has just
+  // started, right after a deploy. So the session is read again until the figure shows.
+  const billing = await poll(async () => {
+    const response = await send("/v2/admin/session", base, { headers });
+    await expectResponse(response, 200, "the session");
+    const read = (await readJson(response)).session.billing;
+    check(read !== undefined && read !== null, "the session carries no billing on a hosted deployment");
+    return read.state === "billed" && read.allowance !== null ? read : undefined;
+  }, "the session carries no allowance for a plan with a monthly limit");
   same(billing.state, "billed", "the session's billing is not billed");
   same(billing.planName, "Smoke", "the session does not name the mock's plan");
-  check(billing.allowance !== null, "the session carries no allowance for a plan with a monthly limit");
   same(billing.allowance.limit, 3, "the allowance is not the mock plan's limit");
   check(Number.isInteger(billing.allowance.used) && billing.allowance.used >= 0, "the allowance's count is not a count");
   check(!Number.isNaN(Date.parse(billing.allowance.resetAt)), "the allowance's reset is not a time");
