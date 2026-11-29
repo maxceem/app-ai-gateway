@@ -22,7 +22,10 @@
     "noUnusedParameters": true,
     "types": ["node"],
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    // The deploy rules come from `v2/scripts/deploy-lib.ts`, which reads the
+    // relay's plain JavaScript constants.
+    "allowJs": true
   },
   "include": ["src/**/*.ts", "test/**/*.ts"]
 }

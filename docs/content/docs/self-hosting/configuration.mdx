@@ -1,181 +1,190 @@
 ---
 title: Configuration
-description: Configure a self-hosted gateway, including secrets, sign-in, hostnames and maintenance.
+description: Configure a self-hosted gateway, including the vault, the relay, sign-in, email and maintenance.
 ---
-
-<Callout title="v1 only">
-  This guide describes v1; the v2 version comes with the release.
-</Callout>
 
 Hosted users manage their apps and providers in the console; none of these
 settings are needed. This page configures a gateway you run yourself.
 
-A self-hosted gateway is configured through Worker variables and secrets. A variable is
+Your gateway is three Workers: the gateway, the vault and the relay. Each
+setting belongs to exactly one of them, and this page says which. A variable is
 plain text you can read back in the dashboard. A secret is write-only: once
 set, only its name is visible. Provider keys are not configured here at all.
-You add them in the console, and the gateway encrypts them with the vault
-described below.
+You add them in the console, and the vault seals them.
 
 ## Where a setting lives
 
 | Place | What it holds | When you use it |
 | --- | --- | --- |
-| The Deploy to Cloudflare form | Every secret name in `.dev.vars.example`, masked, and every entry in the `vars` block of `wrangler.jsonc`, in clear text with its default. | The one-click deployment. |
-| The Worker's **Settings → Variables** in the Cloudflare dashboard | Any variable or secret, after deployment. | Changing a setting on a deployed gateway without a redeploy from a checkout. |
-| `.dev.vars` in your checkout | Secrets. `pnpm run secrets:upload` sends them to the Worker; `pnpm run dev` reads them locally. | Wrangler deployments and local development. |
-| The `vars` block of a profile overlay | Plain variables for one deployment. | Anything a [deployment profile](/self-hosting/deploy-with-wrangler) changes. |
-
-One rule keeps those places consistent: a setting is listed in exactly one of
-`.dev.vars.example`, where it is a secret, or the `vars` block of
-`wrangler.jsonc`, where it is a plain value. The deploy form masks every name
-from the first file and prints every value from the second, so a setting that
-appears in both is asked for twice, once behind asterisks.
+| `agw deployment setup` | The settings a new gateway needs, made for you. | An [install with agw](/self-hosting/deploy-to-cloudflare). |
+| A Worker's **Settings → Variables** in the Cloudflare dashboard | Any variable or secret of that Worker, after deployment. | Changing a setting without deploying from a checkout. `agw deployment update` keeps what you set there. |
+| A profile's `vars` | Plain variables for one deployment, per Worker. | A [deploy from a checkout](/self-hosting/deploy-with-wrangler). The deploy sets exactly these, so copy dashboard changes into the profile. |
+| `.dev.vars` and `vault/.dev.vars` | Secrets: the gateway's, and the vault's. `pnpm run secrets:upload` sends each to its own Worker. | A deploy from a checkout, and local development. |
 
 Set a secret with Wrangler's hidden prompt or from stdin, never as a command
-argument:
+argument, and on the Worker it belongs to. For a gateway installed with `agw`,
+name the Worker; from a checkout, name its profile:
 
 ```sh
-pnpm exec wrangler secret put SECRET_VAULT_LOCAL_KEK_V2
+npx wrangler secret put SMTP_PASSWORD --name my-gateway
+pnpm exec wrangler secret put SMTP_PASSWORD -c wrangler.prod.jsonc
 ```
-
-Wrangler and button deployments can overwrite dashboard edits to plain
-variables. Keep persistent changes in the configuration used to deploy, or
-configure [Wrangler's `keep_vars`](https://developers.cloudflare.com/workers/wrangler/configuration/).
-CLI updates already use `--keep-vars` to preserve additional dashboard variables;
-values explicitly supplied by the deployment configuration still take precedence.
-Secrets are managed separately from plain variables.
 
 ## The vault
 
-Provider keys are encrypted at rest. `SECRET_VAULT_MODE` chooses how, and the
-choice is explicit: nothing is inferred from which secrets happen to exist, and
-a missing or mixed configuration is a hard error rather than a quiet fallback.
+Only the vault Worker holds the vault's settings. The gateway and the relay
+hold none, and every deploy refuses a `SECRET_VAULT_*` setting on either of
+them. `SECRET_VAULT_MODE` chooses how provider keys are sealed:
 
-| `SECRET_VAULT_MODE` | Requires | Use it when |
+| `SECRET_VAULT_MODE` | Requires, on the vault Worker | Use it when |
 | --- | --- | --- |
-| `local` (default) | `SECRET_VAULT_LOCAL_KEK_V1`; optionally `SECRET_VAULT_LOCAL_KEK_V<n>` and `SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION` | Self-hosting. AES-256-GCM inside the Worker under a key you hold. No second service. |
-| `kms` | `SECRET_VAULT_KMS_URL`, `SECRET_VAULT_KMS_TOKEN` | Hardened deployments. Envelope encryption through a [cf-kms](https://github.com/maxceem/cf-kms) Worker in a separate Cloudflare account, so the root key never enters this account and every decrypt is audited and revocable. |
+| `local` (default) | Secret `SECRET_VAULT_LOCAL_KEK_V1`; optionally more `SECRET_VAULT_LOCAL_KEK_V<n>` and the variable `SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION` | Most self-hosted gateways. AES-256-GCM inside the vault Worker, under a key you hold. No second service. |
+| `kms` | Secrets `SECRET_VAULT_KMS_URL` and `SECRET_VAULT_KMS_TOKEN` | When the root key must not live in this Cloudflare account. A [cf-kms](https://github.com/maxceem/cf-kms) Worker, ideally in another account, wraps and unwraps the keys, and every unwrap is logged and can be revoked. |
 
-`SECRET_VAULT_LOCAL_KEK_V1` is a secret. Make one with:
+`SECRET_VAULT_LOCAL_KEK_V1` is 32 random bytes, base64. `agw deployment setup`
+and `pnpm run secrets:setup-local` make it for you.
+`SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION` names which `SECRET_VAULT_LOCAL_KEK_V<n>`
+new keys are sealed with. Older versions still open the keys they sealed, which
+is what makes rotation possible.
 
-```sh
-openssl rand -base64 32
-```
-
-`SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION` is a plain variable naming which
-`SECRET_VAULT_LOCAL_KEK_V<n>` new writes use. Older versions stay accepted for
-reading, which is what makes rotation possible; see
-[Operations](/self-hosting/operations).
-
-A variable from the other mode is an error, not something to ignore:
-`SECRET_VAULT_LOCAL_KEK_V1` present in `kms` mode, or `SECRET_VAULT_KMS_URL`
-present in `local` mode, marks the vault as misconfigured. `GET /v1/healthz`
-reports the result in a non-secret `vault` field, `"ok"` or `"misconfigured"`,
-and the Worker log names the offending variable without printing its value.
+A setting from the other mode is an error, not something to ignore. A local
+setting on a `kms` vault marks the vault as misconfigured, and the deploys
+refuse it. `GET /v2/healthz` on the gateway reports the result in its `vault`
+field, `"ok"` or `"misconfigured"`.
 
 ### Running kms mode
 
-Deploy a cf-kms instance dedicated to this gateway in your security account,
-on a custom domain, with its own `KEK_V1` and a `CALLERS` entry of:
+Deploy a cf-kms Worker for this gateway, on a custom domain, with its own
+`KEK_V1` and a `CALLERS` entry holding the SHA-256 of a token you make. Then
+give the vault Worker the cf-kms address and that token:
 
-```json
-{ "name": "app-ai-gateway", "requiredContext": { "service": "app-ai-gateway" } }
-```
+- **With `agw`:** `agw deployment setup --vault-mode kms --kms-url <address>`.
+  The token comes from a hidden prompt, or stdin with `--key-stdin`; with a
+  pipe, add `--yes`, since there is no prompt to answer.
+- **From a checkout:** the vault's profile `vars` hold `SECRET_VAULT_MODE: "kms"`
+  and no `SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION`. Put `SECRET_VAULT_KMS_URL` and
+  `SECRET_VAULT_KMS_TOKEN` in a `.dev.vars` of a folder of its own, readable
+  only by you, and upload them:
 
-Then set `SECRET_VAULT_MODE=kms` on this Worker, remove
-`SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION`, and add the URL and the caller token
-as secrets. Encrypted blobs are self-describing by prefix, so switching modes
-on a gateway that already holds provider keys is a decrypt-and-re-encrypt
-migration, and a mismatch fails loudly rather than silently.
+  ```sh
+  pnpm run secrets:upload -- -c vault/wrangler.prod.jsonc --dir vault/kms-prod
+  ```
+
+  If the local key was uploaded to that vault by mistake, delete it:
+  `pnpm exec wrangler secret delete SECRET_VAULT_LOCAL_KEK_V1 -c vault/wrangler.prod.jsonc`.
+
+Run cf-kms in a different Cloudflare account, or on a custom domain. A Worker
+can't reach another Worker of the same account at its `workers.dev` address,
+so a vault calling a cf-kms there can't seal or open keys.
+
+Sealed keys say which mode sealed them, so switching modes on a gateway that
+already stores provider keys means sealing each one again. A mismatch fails
+loudly rather than quietly.
 
 <Callout type="warn" title="Back the vault key up">
   In `local` mode, losing every `SECRET_VAULT_LOCAL_KEK_V<n>` makes the stored
-  provider keys permanently unreadable. Keep a copy outside Cloudflare.
+  provider keys unreadable for good. Keep a copy outside Cloudflare.
 </Callout>
 
-## Generated secrets
+## The gateway's secrets
 
 | Name | Purpose |
 | --- | --- |
-| `JWT_SECRET` | Signs the short-lived tokens the gateway issues to your apps. |
-| `BETTER_AUTH_SECRET` | Signs console sessions and management keys. |
+| `JWT_SECRET` | Signs the short-lived tokens the gateway gives your apps. |
+| `BETTER_AUTH_SECRET` | Signs console sessions and seals OAuth codes. Without it, the whole management API answers `503`. Changing it signs everyone out. |
+| `RELAY_TICKET_PRIVATE_KEY` | Signs live-session tickets. Its public half is the vault's and the relay's `RELAY_TICKET_PUBLIC_KEY`. |
 
-Both are created on the first deployment, by the deploy script or by the
-one-click flow, and kept unchanged afterwards. For local development,
-`pnpm run secrets:setup-local` generates them into `.dev.vars`. You never
-supply a value for either.
+All three are made once, by `agw deployment setup` or
+`pnpm run secrets:setup-local`, and kept unchanged afterwards. You never supply
+a value for any of them.
+
+## The relay
+
+The relay holds no secrets. Its variables:
+
+### `RELAY_TICKET_PUBLIC_KEY`
+
+On the relay and on the vault, the same value in both: the public half of the
+gateway's `RELAY_TICKET_PRIVATE_KEY`. Each checks session tickets with it on its
+own. It is not a secret. `agw deployment setup` sets it;
+`pnpm run secrets:setup-local` prints it for your profiles.
+
+### `RELAY_LOCATION_HINT`
+
+Optional, unset by default. Where new live sessions start: one of `wnam`,
+`enam`, `sam`, `weur`, `eeur`, `apac`, `apac-ne`, `apac-se`, `oc`, `afr` or `me`.
+Cloudflare treats it as a preference, not a promise.
+
+- Leave it out, and each session starts near the app that opened it.
+- Set it to the region your gateway and its D1 database are in, and the relay's
+  checks with the gateway no longer cross the world for apps far from that
+  region. Measured from Asia, those checks became about 0.6 s faster, but the
+  app's own connection to the relay often took about 0.5 s longer to open. So
+  whether the total is faster depends on the provider. The session's audio
+  then also travels to that region.
+
+A session stays where it started, so a change applies to new sessions only.
+The deploys refuse any other value.
+
+### `RELAY_URL`
+
+On the gateway: the address apps open live sessions at. The deploy sets it from
+the relay's custom domain or `workers.dev` address, and `agw` sets it at setup.
+Set it in the gateway's profile only when the relay answers at an address the
+deploy can't know, such as a route.
 
 ## Sign-in
 
 ### `ALLOWED_REGISTRATION_EMAILS`
 
-Plain variable, empty by default. The email addresses that may create an
+Gateway variable, empty by default. The email addresses that may create an
 account in the console, separated by commas and matched without regard to
-case. Each listed person who registers gets an account of their own, with no
-access to anyone else's. Nobody else can register, and an empty list means
-nobody can. `*` lets anyone register.
+case. Each listed person who signs up gets an account of their own, with no
+access to anyone else's. Nobody else can sign up, and an empty list means
+nobody can. `*` lets anyone sign up.
 
-The list only decides who may register. Removing an address does not remove
+The list only decides who may sign up. Removing an address does not remove
 that person or stop them signing in.
 
-It does not apply to claiming the account `agw deployment setup` creates.
-Only the CLI holding that account's key can start a claim, so `agw account
-claim` works with any email.
+### `CONSOLE_ORIGIN`
 
-### `CLI_BOOTSTRAP_TOKEN_DIGEST`
+Gateway variable: the address the console is served at, such as
+`https://gateway.example.com`, with no path. `agw deployment setup` sets it to
+the gateway's `workers.dev` address.
 
-Secret, set by `agw deployment setup` when it deploys the Worker. It is the
-SHA-256 of the token the CLI then creates its account with, so that account is
-the CLI's however soon anyone else finds the address. Without it, nothing can
-create an account without signing in. You never set it yourself.
+- The OAuth server for the CLI and MCP clients is this address plus `/v2`.
+  Without it there is no OAuth: the CLI can't sign in and MCP clients connect
+  with management keys only. Password and Google sign-in in the console still
+  work.
+- Email verification links open there, so a gateway that sends email needs it
+  too.
+
+It must be `https`, or `http` on a loopback host for local development. When you
+move the gateway to a custom domain, change it to that domain.
 
 ### `DEPLOYMENT_ID`
 
-An immutable public UUID stored as a plain Worker binding. The deployment
-helpers generate it automatically and reuse the deployed value on updates and
-domain changes. The CLI compares this identity with Cloudflare settings before
-adopting an existing Worker. Do not upload it as a secret.
-
-You normally do not need to set it. An explicit value in the build environment
-or Wrangler `vars` is supported for initial setup, but must match the existing
-identity on updates, and must be 8 to 88 letters, digits, underscores or
-hyphens. Local setup stores its development value in ignored
-`.dev.vars`; `pnpm run deploy` uses that value only when no deployed or explicitly
-configured identity exists.
-
-### `CLI_CONSOLE_ORIGIN`
-
-Optional secure first-party origin for browser handoffs. It must serve the same
-Worker: both the console, which renders the approval page the CLI links to, and
-the `/v1/cli/browser/` routes that page calls. HTTPS is required outside local
-development. Leave it unset when the API and console share an origin, unless
-you want MCP clients to connect with OAuth: that needs it set to the console's
-one canonical address; see [MCP clients](#mcp-clients).
+Gateway variable: a stable public name for this deployment, which browser
+approvals are bound to. `agw deployment setup` sets it. Without it, the OAuth
+address above is used. Keep it unchanged once set.
 
 ### `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
 
-Secrets. Both must be set for the console to offer sign-in with Google; with
-either missing the button does not appear. Create an OAuth client in Google
-Cloud with the authorised redirect URI:
+Gateway secrets. Both must be set for the console to offer sign-in with Google.
+Create an OAuth client in Google Cloud with the authorised redirect URI:
 
 ```text
-https://YOUR-HOST/v1/auth/callback/google
+https://YOUR-HOST/v2/auth/callback/google
 ```
 
-Google follows the same registration rule as email and password: only a listed
-email can create an account. A pending claim can create the person who owns its
-existing account through the scoped Google flow, with any email.
-
-Signing in with Google never joins a sign-in that already exists for the same
-email address. If you registered that address with a password, keep using the
-password; Google sign-in is refused for it rather than opening the same account.
+Google follows the same rule as email and password: only a listed email can
+create an account.
 
 ### `OAUTH_RELAY_URL`
 
-Plain variable, unset by default. It points at an OAuth callback relay for
-local instances whose hostname changes, so it cannot be registered with
-Google. A deployment that owns a stable hostname leaves it unset. See
-[Local development](/self-hosting/local-development).
+Gateway variable, unset by default. It points at an OAuth callback relay for
+local instances whose hostname changes, so it can't be registered with Google.
+A deployment with a stable hostname leaves it unset.
 
 ## Email verification
 
@@ -193,13 +202,14 @@ verification on:
 - A sign-up with a password is sent a link that verifies its address. It
   lasts 24 hours, and the console offers to send a new one. A Google sign-in
   is verified by Google and needs none.
-- Until the owner of an account has verified their address, its apps answer
-  every request with [`email_unverified`](/integrate/errors). Everything else
-  works, so apps, providers and keys can all be set up first.
-- Claiming the account `agw deployment setup` creates waits for a verified
-  address too: the approval page asks for it after you create your sign-in.
-- Accounts that existed before you turned verification on are unaffected, and
-  keep serving requests whoever owns them.
+- Until the owner of an account made that way has verified their address, its
+  apps answer every request with [`email_unverified`](/integrate/errors).
+  Everything else works, so apps, providers and keys can all be set up first.
+  Signing in with a Google account of the same address also verifies it.
+- Accounts made before you turned verification on are unaffected, and keep
+  serving requests.
+- While the email settings are incomplete, sign-up with a password answers
+  `email_unavailable` rather than making an account that could never serve.
 
 Both ways need a domain you own, with the records your mail provider asks for
 (SPF and DKIM), or verification emails land in spam. A `workers.dev` address
@@ -207,8 +217,8 @@ cannot send email.
 
 ### SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`
 
-Works on the Workers Free plan, with any provider that offers SMTP sending.
-Set three plain variables and one secret, plus `EMAIL_FROM`. Setting any one of
+Works on Cloudflare's Workers Free plan, with any provider that offers SMTP sending.
+Set three plain variables and one secret on the gateway, plus `EMAIL_FROM`. Setting any one of
 them counts as choosing SMTP, so one left out is reported rather than ignored:
 
 | Name | Kind | Value |
@@ -221,7 +231,7 @@ them counts as choosing SMTP, so one left out is reported rather than ignored:
 | `EMAIL_REPLY_TO` | Variable | Optional. Where replies go instead, such as a support inbox. |
 
 ```sh
-pnpm exec wrangler secret put SMTP_PASSWORD
+npx wrangler secret put SMTP_PASSWORD --name my-gateway
 ```
 
 The gateway only signs in over an encrypted connection: on a port other than
@@ -229,13 +239,13 @@ The gateway only signs in over an encrypted connection: on a port other than
 
 ### Cloudflare Email Service: `EMAIL`
 
-Needs the Workers Paid plan to send to anyone but yourself.
+Needs Cloudflare's Workers Paid plan to send to anyone but yourself.
 
 1. Onboard your domain to
    [Email Sending](https://developers.cloudflare.com/email-service/), in the
    dashboard or with `pnpm exec wrangler email sending enable example.com`.
 2. Add a `send_email` binding named `EMAIL` and set `EMAIL_FROM` to an address
-   on that domain, in your profile overlay:
+   on that domain, in the gateway's profile:
 
    ```jsonc
    {
@@ -257,53 +267,29 @@ Plain variable, unset by default. With only one way to send configured, the
 gateway uses it. With both, set `EMAIL_SENDER` to `smtp` or `cloudflare` to
 choose; switching is changing this one value.
 
-`/v1/healthz` reports `"email": "ok"` once the chosen way is ready to send,
+`/v2/healthz` reports `"email": "ok"` once the chosen way is ready to send,
 `"off"` with none configured, and `"misconfigured"` when one is configured but
 cannot send yet: a setting missing, `EMAIL_FROM` not an address, or both ways
 configured without `EMAIL_SENDER`. Verification stays on while it is
 misconfigured, and the Worker's logs name the setting to fix when a link
 cannot be sent.
 
-## Hosts
-
-### `PUBLIC_API_URL`
-
-Plain variable, unset by default. Set it when the gateway answers on a second
-custom domain that your apps call, separate from the one you sign in to. It
-must be an origin: `https`, no path, no query. It changes what the console
-prints as the base URL and which routes answer on that host; see
-[Custom domain and rate limiting](/self-hosting/custom-domain).
-
 ## MCP clients
 
-The [MCP server](/automation/mcp) accepts a management key without extra
-configuration. OAuth through the console's consent page also requires a stable
-deployment ID and console origin. The deployment helpers generate
-[`DEPLOYMENT_ID`](#deployment_id) automatically; CLI deployment setup also
-configures the console origin for you.
-
-For Wrangler or button deployments, set
-[`CLI_CONSOLE_ORIGIN`](#cli_console_origin) to the one canonical address of
-your console — `https`, or for local development `http` on a loopback host:
-`localhost`, `127.0.0.1`, `[::1]` or any name under `.localhost`, such as
-`http://gateway.localhost:5173`. That address is the authorization
-server every token is issued by and bound to, so it has to be one fixed origin:
-if the gateway took it from each request, a deployment answering on two names
-would issue tokens for both, and the nightly cleanup of ended connections,
-which has no request, would have none. Without either setting, OAuth is off:
-the `/.well-known` and `/oauth` addresses answer `404`, access tokens are
-refused, and clients connect with management keys only. A plain `http` address
-on any other host is not a console origin the gateway accepts at all, so it is
-refused rather than leaving OAuth off; see
-[`CLI_CONSOLE_ORIGIN`](#cli_console_origin).
+The [MCP server](/automation/mcp), at `/v2/mcp`, accepts a management key with
+no extra settings. Connecting with OAuth through the console's consent page
+needs [`CONSOLE_ORIGIN`](#console_origin): that one address is the authorization
+server every token is issued by and bound to. Without it, the `/.well-known`
+and `/v2/oauth` addresses answer `404` and clients connect with management keys
+only.
 
 ### `MCP_ALLOWED_ORIGINS`
 
 Plain variable, unset by default. The browser origins, besides the console's
-own, that may call the [MCP server](/automation/mcp) at `/mcp` and its OAuth
-endpoints under `/oauth`, comma-separated:
+own, that may call the [MCP server](/automation/mcp) at `/v2/mcp` and its OAuth
+endpoints under `/v2/oauth`, comma-separated:
 
-```jsonc title="wrangler.prod.overlay.jsonc"
+```jsonc title="wrangler.prod.jsonc (the gateway's)"
 {
   "vars": { "MCP_ALLOWED_ORIGINS": "https://inspector.example.com,https://agent.example.org" }
 }
@@ -314,10 +300,7 @@ Each entry is an exact origin: `https` (or `http` on a loopback host such as
 not one is ignored and logged as a warning, and the others still apply. A listed origin receives
 CORS headers and its preflight is answered; a request from any other web page
 is refused with `403`. MCP clients that are not browsers send no origin and
-are served whatever this says, so most deployments leave it unset. On a
-deployment reachable through more than one host name, also set
-[`CLI_CONSOLE_ORIGIN`](#cli_console_origin): without it, every host the Worker
-answers on counts as the console's, and so does each host's own origin.
+are served whatever this says, so most deployments leave it unset.
 
 ### `OAUTH_CIMD`
 
@@ -329,7 +312,7 @@ client asks to connect, within fixed bounds: `https` only, no address or
 refuse every client that identifies itself this way, so only the clients in
 `OAUTH_CLIENTS` can connect:
 
-```jsonc title="wrangler.prod.overlay.jsonc"
+```jsonc title="wrangler.prod.jsonc (the gateway's)"
 {
   "vars": { "OAUTH_CIMD": "false" }
 }
@@ -344,7 +327,7 @@ Plain variable, unset by default. An advanced option: OAuth clients you register
 yourself, for a client that cannot publish a metadata document, as a JSON array
 of `clientId`, `name` and `redirectUris`:
 
-```jsonc title="wrangler.prod.overlay.jsonc"
+```jsonc title="wrangler.prod.jsonc (the gateway's)"
 {
   "vars": {
     "OAUTH_CLIENTS": "[{\"clientId\":\"my-tool\",\"name\":\"My tool\",\"redirectUris\":[\"http://127.0.0.1/callback\"]}]"
@@ -360,19 +343,6 @@ then matches), or an app's own scheme such as `com.example.app:/callback`. Any
 other address must match character for character. An entry that breaks a rule
 is ignored and logged as a warning, and the others still apply. A registered
 `clientId` wins over a metadata document of the same address.
-
-## Providers
-
-### `PROVIDER_TTFB_TIMEOUT_SECONDS`
-
-Plain variable, default `120`. How long a provider may take to send its
-response headers before the gateway gives up and answers `504`. Once headers
-arrive the body streams for as long as the model needs; only the first byte is
-bounded. Reasoning models can think for a minute before that first byte, which
-is why the default is generous. A custom endpoint's fallback chain shares one
-budget across all of its targets, so the wait for response headers cannot exceed this across the chain. A primary
-that never answers consumes the whole budget and leaves no time for a fallback.
-Lowering the value shortens that wait; it does not reserve time for fallbacks.
 
 ## Nightly maintenance
 
@@ -398,8 +368,8 @@ whole Cloudflare account, and the apps need the rest. A value below `1000` is
 ignored; one above `5000000` is lowered to `5000000`.
 
 Raise either only on the Workers Paid plan, with a backlog worth clearing
-faster. Set them in the dashboard under **Settings → Variables**, or in a
-profile overlay; they are deliberately not part of the one-click form.
+faster. Set them in the dashboard under **Settings → Variables**, or in the
+gateway's profile; `agw deployment update` keeps them.
 
 ## Legal links
 
@@ -407,7 +377,7 @@ profile overlay; they are deliberately not part of the one-click form.
 
 Plain variables, unset by default. When both are set, the sign-up screen shows
 a consent line linking to them. With either missing, nothing is shown. Set
-them in a profile overlay or in the dashboard.
+them in the gateway's profile or in the dashboard.
 
 ## Conversation storage
 
@@ -416,13 +386,15 @@ them in a profile overlay or in the dashboard.
 [R2](https://developers.cloudflare.com/r2/) bucket binding, unset by default.
 With it bound, an app can turn on
 [conversation history](/applications/conversations): the gateway keeps a copy of
-its requests and responses in this bucket, under `conversations/<app>/`.
+its requests and responses in this bucket, under `conversations/<account>~<app>/`.
 Unbound, the setting is refused and nothing is stored.
 
 It is not in `wrangler.jsonc` because R2 has to be enabled on a Cloudflare
 account before a bucket can be created there, and a deployment must not fail on
-an account without it. Enable R2 in the dashboard, then add the binding in your
-profile overlay; Wrangler creates the bucket on the next deploy:
+an account without it. Enable R2 in the dashboard, then add the binding to the
+gateway: in its profile, where Wrangler creates the bucket on the next deploy,
+or for a gateway installed with `agw`, in the dashboard, which
+`agw deployment update` keeps:
 
 ```jsonc
 {
@@ -433,8 +405,7 @@ profile overlay; Wrangler creates the bucket on the next deploy:
 Records reach the bucket through a Durable Object per app, which batches them
 every few minutes, so each app writes a few files an hour rather than one per
 request. Nightly maintenance applies each app's retention; see
-[Operations](/self-hosting/operations#retention). R2 storage, writes and
-downloads are billed to your Cloudflare account at R2's rates.
+[Operations](/self-hosting/operations#retention).
 
 ## Management analytics
 
@@ -468,7 +439,7 @@ went stale. The client is answered `401 auth_required` whichever it is. Every
 refusal and failure is also logged in the Worker's logs with the same request
 id, as `ray`, so a refused call you find in the dataset leads to its log line.
 
-Add the binding in your profile overlay:
+Add the binding in the gateway's profile:
 
 ```jsonc
 {
@@ -500,7 +471,7 @@ Optional and unset by default. Bind a Worker of your own as `ANALYTICS` to be
 told each time an account is created, for your own sign-up reporting. With
 nothing bound, the gateway reads nothing for it and sends nothing.
 
-```jsonc title="wrangler.<profile>.overlay.jsonc"
+```jsonc title="wrangler.prod.jsonc (the gateway's)"
 {
   "services": [
     { "binding": "ANALYTICS", "service": "your-analytics-worker", "entrypoint": "AnalyticsHook" }
@@ -516,7 +487,7 @@ It never includes a key, a password, an email address, a name or the request.
 | --- | --- |
 | `accountId` | The new account's random ID. |
 | `userId` | The random ID of the person who created it. |
-| `kind` | `created`, or `claimed` when a person takes over an account an agent set up. |
+| `kind` | `created`. |
 | `occurredAt` | When it happened. |
 | `country` | The two-letter country Cloudflare placed the sign-up in, or `null`. |
 | `firstTouch` | Where the visitor first came from, or `null`. |
@@ -532,33 +503,33 @@ is only logged, so the bound Worker cannot slow down or change a sign-up.
 
 ## Summary
 
-| Name | Kind | Default |
-| --- | --- | --- |
-| `SECRET_VAULT_MODE` | Variable | `local` |
-| `SECRET_VAULT_LOCAL_KEK_V1`, `SECRET_VAULT_LOCAL_KEK_V<n>` | Secret | Required in `local` mode |
-| `SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION` | Variable | `1` |
-| `SECRET_VAULT_KMS_URL`, `SECRET_VAULT_KMS_TOKEN` | Secret | Required in `kms` mode |
-| `JWT_SECRET`, `BETTER_AUTH_SECRET` | Secret | Generated |
-| `ALLOWED_REGISTRATION_EMAILS` | Variable | Empty |
-| `CLI_BOOTSTRAP_TOKEN_DIGEST` | Secret | Set by `agw deployment setup` |
-| `DEPLOYMENT_ID` | Variable | Automatically generated and preserved on updates |
-| `CLI_CONSOLE_ORIGIN` | Variable | Current origin |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Secret | Unset |
-| `OAUTH_RELAY_URL` | Variable | Unset |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME` | Variable | Unset (no verification); port `465` |
-| `SMTP_PASSWORD` | Secret | Unset; required with `SMTP_HOST` |
-| `EMAIL` | `send_email` binding | Unset (no verification) |
-| `EMAIL_SENDER` | Variable | Unset; required when both are configured |
-| `EMAIL_FROM` | Variable | Unset; required to send |
-| `EMAIL_REPLY_TO` | Variable | Unset (replies go to `EMAIL_FROM`) |
-| `PUBLIC_API_URL` | Variable | Unset |
-| `MCP_ALLOWED_ORIGINS` | Variable | Unset |
-| `OAUTH_CIMD` | Variable | Unset (on) |
-| `OAUTH_CLIENTS` | Variable | Unset |
-| `PROVIDER_TTFB_TIMEOUT_SECONDS` | Variable | `120` |
-| `MAINTENANCE_QUERY_BUDGET` | Variable | `50` |
-| `MAINTENANCE_ROW_BUDGET` | Variable | `20000` |
-| `TERMS_OF_SERVICE_URL`, `PRIVACY_POLICY_URL` | Variable | Unset |
-| `MANAGEMENT_ANALYTICS` | Analytics Engine binding | Unset (nothing recorded) |
-| `CONVERSATIONS` | R2 bucket binding | Unset (conversation storage unavailable) |
-| `ANALYTICS` | Service binding | Unset |
+| Name | Worker | Kind | Default |
+| --- | --- | --- | --- |
+| `SECRET_VAULT_MODE` | Vault | Variable | `local` |
+| `SECRET_VAULT_LOCAL_KEK_V1`, `SECRET_VAULT_LOCAL_KEK_V<n>` | Vault | Secret | Required in `local` mode |
+| `SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION` | Vault | Variable | `1` |
+| `SECRET_VAULT_KMS_URL`, `SECRET_VAULT_KMS_TOKEN` | Vault | Secret | Required in `kms` mode |
+| `RELAY_TICKET_PUBLIC_KEY` | Vault and relay | Variable | Required, the same in both |
+| `RELAY_LOCATION_HINT` | Relay | Variable | Unset (near the app) |
+| `JWT_SECRET`, `BETTER_AUTH_SECRET`, `RELAY_TICKET_PRIVATE_KEY` | Gateway | Secret | Generated |
+| `RELAY_URL` | Gateway | Variable | Set by the deploy |
+| `CONSOLE_ORIGIN` | Gateway | Variable | Set by `agw`; otherwise unset (no OAuth) |
+| `DEPLOYMENT_ID` | Gateway | Variable | Set by `agw`; otherwise the OAuth address |
+| `ALLOWED_REGISTRATION_EMAILS` | Gateway | Variable | Empty |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Gateway | Secret | Unset |
+| `OAUTH_RELAY_URL` | Gateway | Variable | Unset |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME` | Gateway | Variable | Unset (no verification); port `465` |
+| `SMTP_PASSWORD` | Gateway | Secret | Unset; required with `SMTP_HOST` |
+| `EMAIL` | Gateway | `send_email` binding | Unset (no verification) |
+| `EMAIL_SENDER` | Gateway | Variable | Unset; required when both are configured |
+| `EMAIL_FROM` | Gateway | Variable | Unset; required to send |
+| `EMAIL_REPLY_TO` | Gateway | Variable | Unset (replies go to `EMAIL_FROM`) |
+| `MCP_ALLOWED_ORIGINS` | Gateway | Variable | Unset |
+| `OAUTH_CIMD` | Gateway | Variable | Unset (on) |
+| `OAUTH_CLIENTS` | Gateway | Variable | Unset |
+| `MAINTENANCE_QUERY_BUDGET` | Gateway | Variable | `50` |
+| `MAINTENANCE_ROW_BUDGET` | Gateway | Variable | `20000` |
+| `TERMS_OF_SERVICE_URL`, `PRIVACY_POLICY_URL` | Gateway | Variable | Unset |
+| `MANAGEMENT_ANALYTICS` | Gateway | Analytics Engine binding | Unset (nothing recorded) |
+| `CONVERSATIONS` | Gateway | R2 bucket binding | Unset (conversation storage unavailable) |
+| `ANALYTICS` | Gateway | Service binding | Unset |

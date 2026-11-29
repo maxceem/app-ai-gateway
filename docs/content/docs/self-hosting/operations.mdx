@@ -3,37 +3,36 @@ title: Operations
 description: Health, logs, key rotation, recovery, retention, and what to watch on a gateway you run yourself.
 ---
 
-<Callout title="v1 only">
-  This guide describes v1; the v2 version comes with the release.
-</Callout>
-
 This page is for a gateway you run yourself. For hosted apps, start with
 [Usage](/applications/usage), [Auth & Errors](/applications/auth-events) and
 [client errors](/integrate/errors); you do not need Cloudflare access.
 
 ## Health
 
-`GET /v1/healthz` answers without authentication:
+The gateway answers `GET /v2/healthz` without authentication:
 
 ```json
-{ "ok": true, "service": "app-ai-gateway", "vault": "ok" }
+{ "ok": true, "service": "app-ai-gateway", "api": "v2", "vault": "ok", "email": "off" }
 ```
 
-The `vault` field is the one to monitor. `"misconfigured"` means the
-`SECRET_VAULT_*` configuration is incomplete, contradictory, or invalid, and
-every request that needs a provider key answers `provider_unavailable`. The
-structured `secret_vault_misconfigured` log line names the offending variable
-without printing its value. Check this field after any change to a vault
-variable or secret.
+The `vault` field is the one to monitor. The gateway asks the vault Worker, and
+`"misconfigured"` means the vault's `SECRET_VAULT_*` settings are incomplete,
+contradictory or invalid, or the vault did not answer in time. Every request
+that needs a provider key then fails. Check this field after any change to a
+vault variable or secret. `email` is `"off"`, `"ok"` or `"misconfigured"`; see
+[Email verification](/self-hosting/configuration#email-verification).
+
+The relay answers `GET /v2/relay/healthz` with `{ "ok": true }`.
 
 ## Logs and traces
 
-The Worker ships with Cloudflare observability enabled: every invocation is
-logged and one percent of them is traced. Open the Worker's **Logs** in the
-dashboard, or stream them:
+All three Workers ship with Cloudflare observability on. Every invocation is
+logged, and one percent of the gateway's are traced. Open a Worker's **Logs**
+in the dashboard, or stream them:
 
 ```sh
-pnpm exec wrangler tail
+npx wrangler tail my-gateway
+npx wrangler tail my-gateway-relay
 ```
 
 Every rejected request emits one structured `gateway_error` line carrying the
@@ -55,37 +54,43 @@ which side of the gateway it is on.
 
 ## Rotate the vault key
 
-In `local` mode, add `SECRET_VAULT_LOCAL_KEK_V2` as a Worker secret and set
-`SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION` to `2`:
+The vault key lives on the vault Worker only. In `local` mode, add
+`SECRET_VAULT_LOCAL_KEK_V2` as a secret of the vault, then set its variable
+`SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION` to `2`, in the vault's profile or in
+the dashboard:
 
 ```sh
-openssl rand -base64 32                              # the new key, kept safe like the first
-pnpm exec wrangler secret put SECRET_VAULT_LOCAL_KEK_V2   # paste it at the hidden prompt
+openssl rand -base64 32                                           # the new key, kept safe like the first
+npx wrangler secret put SECRET_VAULT_LOCAL_KEK_V2 --name my-gateway-vault   # paste it at the hidden prompt
 ```
 
-Older versions stay accepted for decryption, so existing provider keys keep
-working and new writes use the new key. There is no bulk re-encryption script,
-so keep the old version until every provider key and provider-gateway token has been rotated through
-the console, which re-encrypts each under the current version. In `kms` mode, key
-rotation is a cf-kms operation and does not touch this Worker.
+Never put it on the gateway: the deploys refuse a gateway that holds a vault
+secret. Older versions still open the keys they sealed, so existing provider
+keys keep working and new ones are sealed with the new key. There is no bulk
+re-sealing script, so keep the old version until every provider key and
+Cloudflare AI Gateway token has been replaced through the console, which seals
+each with the current version. In `kms` mode, key rotation is a cf-kms
+operation and does not touch the vault Worker.
 
 Use Wrangler's hidden prompt or stdin so no secret value enters shell history.
 
 ## Recover access
 
-If nobody can sign in, `pnpm recover-access` resets a password directly in the
-database. It shells out to `wrangler d1 execute`, prints neither the password
-nor its hash, and refuses to choose a database implicitly: you name `--local`
-or `--remote` yourself.
+If nobody can sign in, `recover-access` sets a new password directly in the
+database, from the `v2` folder of a checkout. It prints neither the password
+nor its hash, and never chooses a database for you: you name `--local`, or
+`--remote` with the gateway's config.
 
 ```sh
-pnpm recover-access -- --email owner@example.com --password-stdin --remote < /secure/password-file
+pnpm run recover-access -- --email owner@example.com --password-stdin --yes --remote -c wrangler.prod.jsonc < /secure/password-file
 ```
 
-Add `--profile <name>` to target a deployment profile. The script can also
-promote an existing member to owner; run it with `--help` for the flags. Try
-the procedure with `--local` first. Running it against the remote database is
-an explicit, deliberate step.
+For a gateway installed with `agw`, the config is `gateway.json` in its
+deployment folder, under `agw`'s state folder. The script shows what it will
+change and asks first. With the password on stdin there is no prompt to
+answer, so add `--yes`, and run it with `--dry-run` first to see the change.
+It can also make an existing member an owner with
+`--promote-owner --account <id>`.
 
 ## Retention
 
@@ -105,8 +110,8 @@ A cron trigger runs every hour, at minute 17, for what D1 holds:
   everything of an app that no longer exists. A run that reaches its budget
   continues the next night.
 
-Usage history lives in one Durable Object per account. Each call's charge
-updates that account's daily totals as it is written. Each object keeps itself
+Usage history lives in one Durable Object per account. Each call's usage
+record updates that account's daily totals as it is written. Each object keeps itself
 in order on its own alarm:
 
 | Data | Rule |
@@ -127,40 +132,24 @@ A backlog larger than one night is continued the next one.
 The D1 database holds your settings and sign-ins: accounts, apps, keys,
 provider connections and app users. `wrangler d1 export` backs those up.
 
-Usage history is not in D1. Charges, usage totals, sessions and sign-in
+Usage history is not in D1. Usage records, usage totals, sessions and sign-in
 events live in one Durable Object per account, each with its own storage, so
 `wrangler d1 export` does not include them.
 
-Cloudflare limits how much Durable Objects may do each day on its Free plan,
+Cloudflare limits how much Durable Objects may do each day on its Workers Free plan,
 per kind of operation, such as rows read or rows written. Past a limit, until
 it resets, only the operations of that kind fail, and each part of the
 gateway answers on its own:
 
-- **Charges.** A call is still served. Its charge goes to the store kept for
-  failed writes, which retries it later. Only when that store fails too is
-  the charge written to the logs as `usage_record_failed`.
+- **Usage records.** A call is still served. Its usage record goes to the
+  store kept for failed writes, which retries it later. Only when that store
+  fails too is the record written to the logs as `usage_record_failed`.
 - **Per-user and per-app limits.** For an app with limits set, a limit check
   that fails or runs out of time lets the call through, and the call logs
   `app_limits_unchecked`.
 - **App Attest replay check, sign-in and token exchange.** These are refused
   with a `503` the app may retry. The replay check and the sign-in flood limit
   both need a Durable Object, and the gateway won't skip them.
-
-## Reprice stored usage
-
-If a provider's prices change or you add a custom price after the fact,
-`POST /v1/admin/apps/{app}/usage/reprice` recomputes the stored cost for one
-provider type, model, and month. Run it with `apply: false` first: the preview
-reports how many events would be rewritten and how many cannot be priced.
-`apply: true` is strict and writes nothing if any matched event has no price,
-so a month is never left half-repriced. Events whose cost the provider itself
-reported are never touched; that figure is what you were charged. The request
-shape is in the [API reference](/api), and management keys for calling it are
-covered in [API](/automation/api).
-
-A reprice moves each affected month's spend totals in the same write, and the
-app's limit counters read the new totals within about ten seconds, however
-many users the month touched.
 
 ## Request volume
 
@@ -208,18 +197,10 @@ isolate.
 After a deployment, a configuration change, or a Cloudflare zone change:
 
 ```sh
-curl https://YOUR-HOST/v1/healthz
+curl https://YOUR-HOST/v2/healthz
+curl https://YOUR-RELAY-HOST/v2/relay/healthz
 ```
 
-Before deploying a change of your own from a checkout:
-
-```sh
-pnpm run verify
-pnpm run deploy:dry-run
-pnpm run startup:check
-```
-
-`verify` runs the type checks, the OpenAPI drift check, and the Worker, console, CLI and script tests.
-The dry run resolves the configuration and builds the console without
-deploying. `startup:check` confirms the Worker starts within Cloudflare's
-startup limit.
+Before deploying a change of your own from a checkout, run `pnpm run verify`
+at the repository root, and `pnpm run deploy:dry-run -- --profile prod` in the
+`v2` folder. The dry run makes every deploy check and changes nothing.

@@ -7,6 +7,7 @@ import type { CommandName } from "./parser.ts";
 import type { CommandResult, DeploymentStatusResult, OperationStatus } from "./results.ts";
 import type { AppAddResult, AppKeyAddResult, AppUpdateResult, ProviderResult, StoredKey } from "./commands.ts";
 import type { LoginResult, LogoutResult } from "./context.ts";
+import type { SetupResult, UpdateResult } from "./deployment.ts";
 import { plain, type Style } from "./style.ts";
 
 /** Where a result was produced, for the lines that name it. */
@@ -60,11 +61,34 @@ function operation(result: OperationStatus, style: Style): string[] {
     : [`Operation ${clean(result.id)} completed.`];
 }
 
+function setup(result: SetupResult, style: Style): string[] {
+  const headline = result.dryRun ? "Would install" : result.alreadyInstalled ? "Already installed" : "Installed";
+  return [
+    `${style.headline(headline)} App AI Gateway ${clean(result.version)} in Cloudflare account ${clean(result.accountId)}`,
+    `Gateway: ${clean(result.workers.gateway)} at ${clean(result.url)}`,
+    `Vault: ${clean(result.workers.vault)}, ${result.vaultMode} mode`,
+    `Relay: ${clean(result.workers.relay)} at ${clean(result.relayUrl)}`,
+    `Who may sign up: ${clean(result.allowedEmails)}`,
+    ...(result.vaultKeyFile ? [style.warn(`Back up the vault key file: ${clean(result.vaultKeyFile)}`), style.dim("Without it, stored provider keys cannot be opened if the vault Worker is lost.")] : []),
+    ...(result.dryRun ? ["Nothing was changed."] : []),
+    ...(result.next ? [result.next] : []),
+  ];
+}
+
 /** The text for one built-in command's result. */
 export function humanResult(command: CommandName, result: CommandResult, _context: OutputContext, style: Style = plain): string {
   let lines: string[];
   if (command === "account login" || command === "deployment connect") lines = signedIn(result as LoginResult, style);
   else if (command === "deployment status") lines = status(result as DeploymentStatusResult, style);
+  else if (command === "deployment setup") lines = setup(result as SetupResult, style);
+  else if (command === "deployment update") {
+    const out = result as UpdateResult;
+    lines = [
+      `${style.headline(out.dryRun ? "Would update" : "Updated")} ${clean(out.workers.gateway)}, ${clean(out.workers.vault)} and ${clean(out.workers.relay)} from ${clean(out.fromVersion)} to ${clean(out.toVersion)}`,
+      `Gateway: ${clean(out.url)}`,
+      ...(out.dryRun ? ["Nothing was changed."] : []),
+    ];
+  }
   else if (command === "account logout") {
     const out = result as LogoutResult;
     lines = [out.revoked ? "Signed out. The gateway ended this CLI's sign-in." : "Signed out on this machine."];

@@ -9,6 +9,7 @@ import type {
 } from "./commands.ts";
 import type { LoginResult, LogoutResult } from "./context.ts";
 import type { ConversationsExportResult } from "./conversations.ts";
+import type { SetupResult, UpdateResult } from "./deployment.ts";
 
 /** What `agw deployment status` reports about the selected gateway. */
 export interface DeploymentStatusResult {
@@ -39,4 +40,6 @@ export type CommandResult =
   | AppUpdateResult
   | ConversationsExportResult
   | SupportResult
+  | SetupResult
+  | UpdateResult
   | OperationStatus;

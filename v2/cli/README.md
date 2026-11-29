@@ -48,3 +48,66 @@ document for agents and scripts.
 
 What newer gateways promise to an installed `agw` is in
 [COMPATIBILITY.md](./COMPATIBILITY.md).
+
+## Run your own gateway
+
+`agw` installs v2 on your Cloudflare account as three Workers:
+
+- the gateway, `<name>`;
+- the vault, `<name>-vault`, the only Worker that opens provider keys. Only it
+  holds the vault's secrets;
+- the relay, `<name>-relay`, for live sessions. It holds no secrets.
+
+```sh
+agw deployment setup --name my-gateway --email you@example.com
+```
+
+- It uses Wrangler, which reuses an earlier `wrangler login` or
+  `CLOUDFLARE_API_TOKEN`. It opens a browser only when it finds neither.
+- `--email` says who may sign up; separate several with commas.
+- It deploys the vault first, then the database migrations and the gateway,
+  then the relay. Then it checks each Worker's secrets by name, the health
+  check and the relay.
+- Your account's workers.dev subdomain must be on.
+- If it stops halfway, run the same command again: it goes on from where it
+  stopped.
+- `--dry-run` shows what it would do and changes nothing.
+
+Then open `https://<name>.<subdomain>.workers.dev/v2/`, sign up with that
+email, and run `agw deployment connect --url` with the same address.
+
+**Vault modes.**
+
+- `local` (the default): `agw` makes the vault key and keeps a copy in a
+  private file in its state folder. Back that file up: without it, stored
+  provider keys cannot be opened if the vault Worker is lost.
+- `kms`: the vault asks your own [cf-kms](https://github.com/maxceem/cf-kms)
+  Worker instead. Pass `--vault-mode kms --kms-url <its address>`. The token
+  comes from a hidden prompt, or from stdin with `--key-stdin` (then add
+  `--yes`). `agw` hands it to Wrangler on stdin and never writes it to disk.
+  Save one provider key afterwards: that is the real check that the vault
+  reaches the KMS.
+
+**Updates.**
+
+```sh
+agw deployment update --name my-gateway
+```
+
+This installs the release of this `agw` over the three Workers. Each Worker
+keeps its variables, secrets, custom domains and `workers.dev` setting, and the
+gateway its optional `CONVERSATIONS`, `EMAIL`, `MANAGEMENT_ANALYTICS` and
+`ANALYTICS` bindings. If it stops halfway, run it again. It refuses:
+
+- a v1 gateway. v2 is installed as new Workers beside it, and you move your
+  apps;
+- three Workers that are not one installation `agw` made;
+- a gateway that holds a vault secret, a relay that holds any secret, or a
+  vault that holds the other mode's secrets;
+- a Worker with other bindings this release does not declare.
+
+The gateway's code comes from one archive published with the GitHub release
+that matches `agw --version`. It is checked against a SHA-256 built into
+`agw` before anything is unpacked. On a machine with no route to GitHub,
+download `gateway-<version>.tar.gz` elsewhere and pass it with
+`--release-archive`.

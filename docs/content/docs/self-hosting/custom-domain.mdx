@@ -1,196 +1,212 @@
 ---
 title: Custom domain and rate limiting
-description: Serve the gateway on your own hostname, give your apps a separate API host, and see the limits that bound abuse.
+description: Serve the gateway and the relay on your own hostnames, share a host with a v1 gateway, and see the limits that bound abuse.
 ---
-
-<Callout title="v1 only">
-  This guide describes v1; the v2 version comes with the release.
-</Callout>
 
 A `workers.dev` address works, but it belongs to no zone of yours, so there is
 nowhere to attach a WAF rule. Serving the gateway on a domain you own in
-Cloudflare gives you one, and lets you refuse a flood before it ever starts a
-Worker. The gateway's own rate limits, further down, run either way. Everything
-on this page is zone configuration and a deployment profile; nothing here
-changes code.
+Cloudflare gives you one, and lets you refuse a flood before it starts a
+Worker. The gateway's own rate limits, further down, run either way.
 
-## Serve on a custom domain
+Everything the gateway serves is under `/v2`: the API, the console
+(`/v2/login`), sign-in (`/v2/auth/*`), MCP (`/v2/mcp`) and OAuth
+(`/v2/oauth/*`), plus two `/.well-known/.../v2` addresses for MCP sign-in.
 
-Add the route to a [deployment profile](/self-hosting/deploy-with-wrangler)
-and turn the `workers.dev` address off:
+## Serve the gateway on a custom domain
 
-```jsonc title="wrangler.prod.overlay.jsonc"
+The domain must be a zone in the same Cloudflare account. With
+`custom_domain: true`, Cloudflare creates the DNS record and the certificate.
+
+**From a checkout**, add the route to the gateway's
+[profile](/self-hosting/deploy-with-wrangler), and set `CONSOLE_ORIGIN` to the
+same address:
+
+```jsonc title="wrangler.prod.jsonc (the gateway's)"
 {
-  "workers_dev": false,
-  "routes": [{ "pattern": "console.example.com", "custom_domain": true }]
+  "routes": [{ "pattern": "gateway.example.com", "custom_domain": true }],
+  "vars": { "CONSOLE_ORIGIN": "https://gateway.example.com" }
 }
 ```
 
 ```sh
-pnpm run deploy --profile prod
+pnpm run deploy -- --profile prod
 ```
 
-The domain must be a zone in the same Cloudflare account. With
-`custom_domain: true`, Cloudflare creates the DNS record and the certificate
-for you.
+**For a gateway installed with `agw`**, add the custom domain to the gateway
+Worker in the dashboard (**Settings → Domains & Routes**), then set the
+gateway's `CONSOLE_ORIGIN` variable to `https://gateway.example.com` under
+**Settings → Variables**. `agw deployment update` keeps both.
 
-## A separate host for your apps
+`CONSOLE_ORIGIN` is the one address sign-in for the CLI and MCP clients is
+bound to; see [`CONSOLE_ORIGIN`](/self-hosting/configuration#console_origin).
+Then connect the CLI to the new address:
 
-One Worker can answer on two custom domains: the one you sign in to, and one
-your apps call. Add both routes to the overlay and name the second one in
-`vars`:
+```sh
+agw deployment connect --url https://gateway.example.com
+```
 
-```jsonc title="wrangler.prod.overlay.jsonc"
+Apps already built with the old address keep working: the `workers.dev`
+address stays on unless you turn it off.
+
+## The relay
+
+Apps open live sessions straight to the relay, at the address the gateway gives
+them in `RELAY_URL`. By default that is the relay's `workers.dev` address.
+
+To serve it on a hostname of yours, add a custom domain to the relay's profile:
+
+```jsonc title="relay/wrangler.prod.jsonc"
 {
-  "workers_dev": false,
-  "routes": [
-    { "pattern": "console.example.com", "custom_domain": true },
-    { "pattern": "api.example.com", "custom_domain": true }
-  ],
-  "vars": { "PUBLIC_API_URL": "https://api.example.com" }
+  "routes": [{ "pattern": "relay.example.com", "custom_domain": true }]
 }
 ```
 
-`PUBLIC_API_URL` is an origin: `https`, no path, no query. A value with a path
-or a query is rejected rather than used, because it would silently produce
-base URLs no client can call. Setting it changes two things:
+The deploy then gives the gateway `https://relay.example.com` as `RELAY_URL`.
 
-- **The console advertises the API host.** Wherever the console shows a base
-  URL, it prints `https://api.example.com`, so new apps are configured against
-  the API host from the start.
-- **The API host refuses the console surface.** On `api.example.com`,
-  `/v1/auth/*`, `/v1/console/*` and the MCP endpoint `/mcp` answer `404`.
-  App routes, `/v1/healthz` and `/v1/admin/*` are served normally. No session cookie can be issued for a host
-  that has no sign-in, so a management call arriving there is a management-key
-  call by construction.
+**For a gateway installed with `agw`**, add the custom domain to the relay
+Worker in the dashboard, then set the gateway's `RELAY_URL` variable to
+`https://relay.example.com`. `agw deployment update` keeps both. Apps that
+start a session after that use the new address.
 
-The console host is unchanged and keeps serving the app routes too, so clients
-configured before the second host existed keep working. Leaving
-`PUBLIC_API_URL` unset is the default and changes nothing: the console builds
-client URLs from its own origin.
+A session is a WebSocket on `/v2/relay/session`; the relay answers its health
+check on `/v2/relay/healthz` and a JSON `404` for everything else. To choose
+where new sessions start, see
+[`RELAY_LOCATION_HINT`](/self-hosting/configuration#relay_location_hint).
 
-### Keep the API host to the API
+## Share a host with a v1 gateway
 
-Static assets are served before the Worker runs, so the console's files still
-load at `https://api.example.com/`. An API host should answer nothing but the
-API. The console host keeps serving them, the published price list
-(`/models.json`) included. Refuse everything outside `/v1/` with a zone
-[WAF custom rule](https://developers.cloudflare.com/waf/custom-rules/), action
-**Block**, matching:
+v2 can run on the same hostname as a v1 gateway while you move your apps.
+Give the v2 gateway Worker routes, not a custom domain, on that host. Routes run
+before the v1 custom domain, so v1 needs no change:
+
+- `gateway.example.com/v2` and `gateway.example.com/v2/*`;
+- `gateway.example.com/.well-known/oauth-authorization-server/v2`;
+- `gateway.example.com/.well-known/oauth-protected-resource/v2` and
+  `gateway.example.com/.well-known/oauth-protected-resource/v2/*`.
+
+```jsonc title="wrangler.prod.jsonc (the gateway's)"
+{
+  "routes": [
+    { "pattern": "gateway.example.com/v2", "zone_name": "example.com" },
+    { "pattern": "gateway.example.com/v2/*", "zone_name": "example.com" },
+    { "pattern": "gateway.example.com/.well-known/oauth-authorization-server/v2", "zone_name": "example.com" },
+    { "pattern": "gateway.example.com/.well-known/oauth-protected-resource/v2", "zone_name": "example.com" },
+    { "pattern": "gateway.example.com/.well-known/oauth-protected-resource/v2/*", "zone_name": "example.com" }
+  ],
+  "vars": { "CONSOLE_ORIGIN": "https://gateway.example.com" }
+}
+```
+
+**For a gateway installed with `agw`**, add the same five routes to the
+gateway Worker in the dashboard (**Settings → Domains & Routes → Add route**),
+and set its `CONSOLE_ORIGIN` to `https://gateway.example.com`.
+`agw deployment update` leaves routes and variables as they are.
+
+v1 keeps `/v1`, `/mcp`, `/oauth/*` and its own `/.well-known/oauth-*`
+addresses. Without the two `/.well-known/.../v2` routes, the CLI and MCP
+clients cannot find v2's sign-in.
+
+<Callout type="warn" title="Let /v2 through your WAF rules">
+  If a WAF rule on that host blocks every path outside `/v1/`, as the v1 guide
+  suggested for an API host, it blocks v2 too. Before you move any app, change
+  it so it still lets through everything it allowed for v1, and also `/v2`,
+  everything under `/v2/`, and the OAuth discovery routes above.
+</Callout>
+
+For example, a rule that blocked everything outside `/v1/` becomes:
 
 ```txt
-(http.host eq "api.example.com" and not starts_with(http.request.uri.path, "/v1/"))
+(http.host eq "gateway.example.com"
+  and not starts_with(http.request.uri.path, "/v1/")
+  and http.request.uri.path ne "/v2"
+  and not starts_with(http.request.uri.path, "/v2/")
+  and http.request.uri.path ne "/.well-known/oauth-authorization-server/v2"
+  and http.request.uri.path ne "/.well-known/oauth-protected-resource/v2"
+  and not starts_with(http.request.uri.path, "/.well-known/oauth-protected-resource/v2/"))
 ```
 
-Unknown paths under `/v1/` still reach the Worker and get its JSON `404`. On
-the Free plan the blocked request receives Cloudflare's own `403` page. On Pro
-and above, give the Block action a custom JSON response with status `404` and
-the Worker's own body, so every miss on that host looks the same:
-
-```json
-{"error":{"code":"invalid_request","message":"Route not found"}}
-```
-
-Do not reach for `run_worker_first` on the whole site instead. That would put
-every asset request through the Worker and bill for it.
+A `workers.dev` address can't route by path, so there v2 always has its own
+address.
 
 ## Rate limiting
 
-The gateway throttles its own authentication endpoints, on every deployment —
-including a one-click `workers.dev` install that has no zone to attach a rule
-to. The counters live in a Durable Object rather than in memory, so one count
-holds across every instance and location the Worker runs in.
+The gateway limits its own sign-in endpoints on every deployment, including a
+`workers.dev` one that has no zone to attach a rule to. The counters live in a
+Durable Object, so one count holds across every place the Worker runs.
 
 | Endpoint | Limit | Counted by |
 | --- | --- | --- |
-| `POST /v1/auth/sign-in/email` | 10 per minute | client IP |
-| `POST /v1/auth/sign-in/email` | 10 per 10 minutes | the email address in the body |
-| `POST /v1/apps/{app}/auth/challenge` | 60 per minute | app and client IP |
-| `POST /v1/apps/{app}/auth/register` | 60 per minute | app and client IP |
-| `POST /v1/apps/{app}/auth/token` | 60 per minute | app and client IP |
+| `POST /v2/auth/sign-in/email` | 10 per minute | client address |
+| `POST /v2/auth/sign-in/email` | 10 per 10 minutes | the email address in the body |
+| `POST /v2/auth/sign-up/email` | 10 per hour | client address |
+| `POST /v2/apps/{app}/auth/challenge` | 60 per minute | app and client address |
+| `POST /v2/apps/{app}/auth/register` | 60 per minute | app and client address |
+| `POST /v2/apps/{app}/auth/token` | 60 per minute | app and client address |
+| `POST /v2/apps/{app}/auth/failure` | 60 per minute | app and client address |
 
-Sign-in is counted twice because the two counts refuse different things. The
+Sign-in is counted twice because the two counts stop different things. The
 count per address stops one client hammering the endpoint. The count per email
-address stops a spread of addresses working through one password, which no
-per-address count can see. Ten attempts per ten minutes is far more than you
-spend when you know your own password, and nowhere near enough to guess one.
+address stops many addresses working through one password together.
 
-The three application routes are unauthenticated by design, so each is counted
-per app and per address, on a counter of its own. Sixty a minute is far above
-real use — a gateway token lasts an hour, so sixty exchanges a minute from one
-address speaks for thousands of devices — and still bounds a flood.
+The app sign-in routes need no credential by design, so each is counted per app
+and per address. Sixty a minute is far above real use, because a gateway token
+lasts an hour, and still bounds a flood.
 
 Every refusal answers `429` with the code `rate_limited`, a `Retry-After`
 header, and a body naming the limit, its window, and when it reopens.
 
-Only `CF-Connecting-IP` is read. Cloudflare writes it on every inbound request,
-so a caller cannot choose its own counter; `X-Forwarded-For` can be set by
-anyone and is ignored. A Worker reached directly, with no Cloudflare in front
-of it, sees no such header and counts every caller as one.
+Only `CF-Connecting-IP` is read. Cloudflare writes it on every request, so a
+caller can't choose its own counter. `X-Forwarded-For` is ignored.
 
 ### Optional: refuse at the edge as well
 
-Nothing in this section is required, and skipping it leaves the limits above in
-force. What it adds is
+Nothing here is required, and skipping it leaves the limits above in force.
 [Cloudflare rate limiting rules](https://developers.cloudflare.com/waf/rate-limiting-rules/)
-in front of the Worker: a refused request never starts one, so it costs you no
-Worker invocation at all. Rules need a zone, which means the custom domain set
-up above.
+in front of the Worker refuse a request before it starts one, so it costs no
+Worker invocation. Rules need a zone, so a custom domain as above.
 
-Create three rules, each counting by client IP.
+Create three rules, each counting by client IP:
 
-1. **Console sign-in**, 10 requests per minute, block for 10 minutes. This is
-   the password endpoint and the one route where guessing pays.
+1. **Console sign-in**, 10 requests per minute, block for 10 minutes:
 
    ```txt
-   http.request.uri.path eq "/v1/auth/sign-in/email"
+   http.request.uri.path eq "/v2/auth/sign-in/email"
    ```
 
-2. **Account creation and password reset**, 5 requests per minute. These are
-   the routes the gateway does not count for itself.
+2. **Account creation**, 5 requests per minute:
 
    ```txt
-   http.request.uri.path matches "^/v1/auth/(sign-up|forget-password|reset-password)"
+   http.request.uri.path eq "/v2/auth/sign-up/email"
    ```
 
-3. **App authentication**, 60 requests per minute, which mirrors the gateway's
-   own count for these routes at the edge.
+3. **App sign-in**, 60 requests per minute:
 
    ```txt
-   http.request.uri.path matches "^/v1/apps/[^/]+/auth/(challenge|token|register)$"
+   http.request.uri.path matches "^/v2/apps/[^/]+/auth/(challenge|token|register|failure)$"
    ```
 
-The rules match on the path alone, so they cover every host in the zone. A
-separate API host is included with no second set of rules.
+The rules match on the path alone, so they cover every host in the zone.
 
-#### On the Free and Pro plans
+#### On Cloudflare's Free and Pro plans
 
-Rate limiting rules exist on every Cloudflare plan, but not in equal amounts.
-If you add them at all, adapt rather than skip.
-
-- The Free plan allows **one** rule, with a fixed ten-second counting period
-  and a ten-second block. Spend it on sign-in, at 2 requests per ten seconds.
+- Cloudflare's Free plan allows **one** rate limiting rule, with a fixed
+  ten-second counting period and a ten-second block. Spend it on sign-in, at 2
+  requests per ten seconds.
 - Rules that use `matches` need a Business plan or above. On Free and Pro,
-  write rules 2 and 3 without a regular expression:
+  write rule 3 without a regular expression:
 
   ```txt
-  http.request.uri.path in {"/v1/auth/sign-up/email" "/v1/auth/forget-password" "/v1/auth/reset-password"}
-  ```
-
-  ```txt
-  starts_with(http.request.uri.path, "/v1/apps/") and (ends_with(http.request.uri.path, "/auth/challenge") or ends_with(http.request.uri.path, "/auth/token") or ends_with(http.request.uri.path, "/auth/register"))
+  starts_with(http.request.uri.path, "/v2/apps/") and (ends_with(http.request.uri.path, "/auth/challenge") or ends_with(http.request.uri.path, "/auth/token") or ends_with(http.request.uri.path, "/auth/register") or ends_with(http.request.uri.path, "/auth/failure"))
   ```
 
 ## Checklist
 
-After the profile is deployed and the zone is configured:
+After the profile is deployed and the zone is set up:
 
 ```sh
-curl https://api.example.com/v1/healthz
-curl -i https://api.example.com/v1/auth/sign-in/email
-curl -i https://api.example.com/
+curl https://gateway.example.com/v2/healthz
+curl https://relay.example.com/v2/relay/healthz
 ```
 
-The first answers `"vault": "ok"`. The second answers `404` from the Worker.
-The third is blocked by the WAF rule. Re-check the rules after any zone change;
-they live in the dashboard, not in the repository.
+The first answers `"vault": "ok"`, the second `"ok": true`. Check the rules
+again after any zone change: they live in the dashboard, not in the repository.

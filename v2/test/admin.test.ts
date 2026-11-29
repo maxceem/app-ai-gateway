@@ -174,6 +174,20 @@ describe("provider connections", () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 
+  it("answers a retryable 503 when the vault can't seal a key being saved, such as a kms vault that can't reach cf-kms (13a review)", async () => {
+    const key = await seedManagementKey();
+    setVaultForTests((vaultEnv) => ({ ...localVault(vaultEnv), seal: () => Promise.reject(new Error("cf-kms: unreachable")) }));
+    try {
+      const saved = await request(key, "POST", "/v2/admin/providers", { type: "openai", name: "Kms down", slug: "kms-down", secret: "sk-live-key-under-test" });
+      expect(saved.status).toBe(503);
+      expect(saved.body.error.code).toBe("service_unavailable");
+      const listed = await request(key, "GET", "/v2/admin/providers");
+      expect(JSON.stringify(listed.body)).not.toContain("kms-down");
+    } finally {
+      setVaultForTests(localVault);
+    }
+  });
+
   it("answers `unreachable` when sealing the key fails", async () => {
     const key = await seedManagementKey();
     setVaultForTests((vaultEnv) => ({ ...localVault(vaultEnv), seal: () => Promise.reject(new Error("vault refused")) }));

@@ -24,6 +24,12 @@ export const CliErrorDetailsSchema = z.object({
   url: z.string().optional(),
   /** Why `split_keys_unsupported` refused: `first_key` for a new app's first key, `app_key` for another key. */
   reason: z.string().optional(),
+  /** The tail of a failed Wrangler run's own output, with every secret value it was given replaced. */
+  output: z.string().optional(),
+  /** What Cloudflare's API said about a refusal. */
+  apiErrors: z.string().optional(),
+  /** Why a deployment can't go ahead, one reason per line. */
+  problems: z.string().optional(),
 });
 export type CliErrorDetails = z.infer<typeof CliErrorDetailsSchema>;
 

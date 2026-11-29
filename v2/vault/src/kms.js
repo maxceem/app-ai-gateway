@@ -124,14 +124,23 @@ export function createKmsClient(options) {
    * @returns {Promise<Record<string, unknown>>}
    */
   async function send(path, body, fields, signal) {
-    const response = await fetch(`${baseUrl}${path}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${options.token}`, "content-type": "application/json" },
-      body: JSON.stringify(body),
-      // Never follow a redirect: it would take the token somewhere else.
-      redirect: "manual",
-      signal,
-    });
+    /** @type {Response} */
+    let response;
+    try {
+      response = await fetch(`${baseUrl}${path}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${options.token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+        // Never follow a redirect: it would take the token somewhere else.
+        redirect: "manual",
+        signal,
+      });
+    } catch (error) {
+      // A stop (the time limit, or the caller hanging up) is `call`'s to name.
+      // Anything else, such as DNS or a refused connection, is cf-kms not answering.
+      if (signal.aborted) throw error;
+      throw new KmsError("unreachable", 0);
+    }
     if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") {
       await response.body?.cancel();
       throw new KmsError("redirect_refused", response.status);

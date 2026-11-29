@@ -365,6 +365,11 @@ describe("kms mode", () => {
     await expect(open(env, "providerKey", ["acct_kms", "conn_other", "openai", "", "", ""], blob)).rejects.toThrow(/does not open/u);
   });
 
+  it("names a cf-kms it can't connect to as a KMS failure, so a save answers 503, not 500 (13a review)", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed"));
+    await expect(seal({ ...KMS_ENV }, "providerKey", IDS, KEY)).rejects.toThrow("cf-kms: unreachable");
+  });
+
   it("reads and writes the same envelope as the cf-kms package the migration script uses", async () => {
     fakeKms();
     const env = { ...KMS_ENV };
