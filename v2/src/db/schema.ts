@@ -288,13 +288,6 @@ export const accountPasskey = sqliteTable(
     /** The WebAuthn credential id, base64url, so the browser can ask for this passkey. */
     credentialId: text("credential_id").notNull(),
     name: text("name").notNull(),
-    /**
-     * The passkey's X25519 public key, base64url, which the browser derives
-     * from its PRF output (phase 5). A passkey with no keyslot is pending: a
-     * person who can unlock approves it by sealing the root to this key.
-     * Null only for a passkey added before phase 5.
-     */
-    publicKey: text("public_key"),
     createdAt: integer("created_at").notNull(),
   },
   (table) => [uniqueIndex("account_passkey_credential").on(table.accountId, table.credentialId)],
@@ -325,7 +318,8 @@ export const keySlot = sqliteTable(
     /**
      * The root-made tag (phase 5, `vault/src/tag.js`): an Ed25519 signature
      * with the root's signing key over the account, the credential id and
-     * kind, and the public key. Root rotation re-seals only to credentials
+     * kind, the public key, and for an app key or iOS share its app. Root
+     * rotation re-seals only to credentials
      * whose tag checks out. Null for a keyslot made without one.
      */
     tag: text("tag"),

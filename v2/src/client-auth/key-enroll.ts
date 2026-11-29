@@ -33,7 +33,7 @@ export function forgetEnrollments(): void {
 /** How long the temporary root copy fills keyslots, as the vault seals it in (`vault/src/move.js`). */
 const ROOT_COPY_TTL_MS = 30 * 24 * 60 * 60_000;
 
-async function enroll(env: Env, accountId: string, apiKeyId: string, secret: string): Promise<void> {
+async function enroll(env: Env, accountId: string, appId: string, apiKeyId: string, secret: string): Promise<void> {
   const root = await env.DB.prepare("SELECT public_key, migration_json FROM account_key_root WHERE account_id = ? AND mode = 'migrating'")
     .bind(accountId)
     .first<{ public_key: string; migration_json: string | null }>();
@@ -42,17 +42,17 @@ async function enroll(env: Env, accountId: string, apiKeyId: string, secret: str
   const move = JSON.parse(root.migration_json) as SplitKeyMove;
   // Past the copy's own expiry the vault fills no keyslot: the key stays unenrolled, and Finish lists it.
   if (move.started_at + ROOT_COPY_TTL_MS <= Date.now()) return;
-  const { publicKey, sealedRoot, tag } = await vault(env).enrollKey(secret, [accountId, apiKeyId, "api_key"], move.root_copy, root.public_key);
+  const { publicKey, sealedRoot, tag } = await vault(env).enrollKey(secret, [accountId, apiKeyId, "api_key"], move.root_copy, root.public_key, appId);
   // Written only while the move is still the same one and the key is still this account's and active,
   // so a keyslot never lands after Finish, turn-off or a revoke. Another isolate's may have landed first.
   await env.DB.prepare(
     `INSERT INTO key_slot (id, account_id, credential_kind, credential_id, public_key, sealed_root, tag, created_at)
      SELECT ?, ?, 'api_key', ?, ?, ?, ?, ?
      WHERE EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ? AND mode = 'migrating' AND public_key = ?)
-       AND EXISTS (SELECT 1 FROM app_key k JOIN app a ON a.id = k.app_id WHERE k.id = ? AND k.status = 'active' AND a.account_id = ?)
+       AND EXISTS (SELECT 1 FROM app_key k JOIN app a ON a.id = k.app_id WHERE k.id = ? AND k.app_id = ? AND k.status = 'active' AND a.account_id = ?)
      ON CONFLICT DO NOTHING`,
   )
-    .bind(`slot_${apiKeyId}`, accountId, apiKeyId, publicKey, sealedRoot, tag, Date.now(), accountId, root.public_key, apiKeyId, accountId)
+    .bind(`slot_${apiKeyId}`, accountId, apiKeyId, publicKey, sealedRoot, tag, Date.now(), accountId, root.public_key, apiKeyId, appId, accountId)
     .run();
   await forgetApiKey(secret, apiKeyId);
 }
@@ -62,11 +62,11 @@ async function enroll(env: Env, accountId: string, apiKeyId: string, secret: str
  * `waitUntil`, after the answer: it never throws, and logs a failure at
  * `warn` as `split_key_enroll_failed`.
  */
-export async function enrollApiKey(env: Env, accountId: string, apiKeyId: string, secret: string): Promise<void> {
+export async function enrollApiKey(env: Env, accountId: string, appId: string, apiKeyId: string, secret: string): Promise<void> {
   if (tried.get(apiKeyId) === true) return;
   tried.set(apiKeyId, true);
   try {
-    await withDeadline(enroll(env, accountId, apiKeyId, secret), ENROLL_DEADLINE_MS, "enrolling an app key");
+    await withDeadline(enroll(env, accountId, appId, apiKeyId, secret), ENROLL_DEADLINE_MS, "enrolling an app key");
   } catch (error) {
     log("warn", "split_key_enroll_failed", { account: accountId, apiKey: apiKeyId, error: errorFacts(error) });
   }

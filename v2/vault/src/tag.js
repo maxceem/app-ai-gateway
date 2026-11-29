@@ -7,7 +7,9 @@
  * HKDF-SHA256 of the root with its own label. Its public key is stored next
  * to the root's (`account_key_root.signing_public_key`). Whoever makes a
  * keyslot with the root also signs a **tag** over what the keyslot is for:
- * the account, the credential's id and kind, and its public key. So:
+ * the account, the credential's id and kind, its public key, and for an app
+ * key or iOS share its app, whose ids are never reused (so a tag can't be
+ * replayed after its app is deleted). So:
  *
  * - the server checks a tag when a keyslot is stored, with the stored
  *   signing public key: a person signed in to the console without the root
@@ -77,17 +79,23 @@ function message(fields) {
 }
 
 /**
- * A credential's identity as a tag binds it.
+ * A credential's identity as a tag binds it: a passkey has no app, and an
+ * app key or iOS share always names one.
  * @param {string} accountId
  * @param {string} credentialId
  * @param {string} credentialKind
  * @param {string} publicKey base64url
+ * @param {string | null | undefined} appId
  */
-function tagFields(accountId, credentialId, credentialKind, publicKey) {
+function tagFields(accountId, credentialId, credentialKind, publicKey, appId) {
   for (const value of [accountId, credentialId, credentialKind]) {
     if (typeof value !== "string" || value === "") throw new SplitKeyError("a tag names its credential");
   }
-  return { purpose: TAG_PURPOSE, accountId, credentialId, credentialKind, publicKey: toBase64Url(readPublicKey(publicKey)) };
+  /** @type {Record<string, string>} */
+  const fields = { purpose: TAG_PURPOSE, accountId, credentialId, credentialKind, publicKey: toBase64Url(readPublicKey(publicKey)) };
+  if (credentialKind === "passkey") return fields;
+  if (typeof appId !== "string" || appId === "") throw new SplitKeyError("an app key's or share's tag names its app");
+  return { ...fields, appId };
 }
 
 /**
@@ -97,10 +105,11 @@ function tagFields(accountId, credentialId, credentialKind, publicKey) {
  * @param {string} credentialId
  * @param {string} credentialKind
  * @param {string} publicKey the credential's, base64url
+ * @param {string | null} [appId] the app of an app key or iOS share
  * @returns {Promise<string>} base64url
  */
-export async function tagCredential(signingKey, accountId, credentialId, credentialKind, publicKey) {
-  const fields = tagFields(accountId, credentialId, credentialKind, publicKey);
+export async function tagCredential(signingKey, accountId, credentialId, credentialKind, publicKey, appId = null) {
+  const fields = tagFields(accountId, credentialId, credentialKind, publicKey, appId);
   return toBase64Url(new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, signingKey, message(fields))));
 }
 
@@ -113,15 +122,16 @@ export async function tagCredential(signingKey, accountId, credentialId, credent
  * @param {string} credentialId
  * @param {string} credentialKind
  * @param {unknown} publicKey the credential's, base64url
+ * @param {unknown} [appId] the app of an app key or iOS share
  * @returns {Promise<boolean>}
  */
-export async function tagMatches(signingPublic, tag, accountId, credentialId, credentialKind, publicKey) {
+export async function tagMatches(signingPublic, tag, accountId, credentialId, credentialKind, publicKey, appId = null) {
   if (typeof signingPublic !== "string" || typeof tag !== "string" || typeof publicKey !== "string") return false;
   try {
     const signature = fromBase64Url(tag);
     if (signature.length !== SIGNATURE_BYTES) return false;
     const key = await crypto.subtle.importKey("raw", readPublicKey(signingPublic), { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify({ name: "Ed25519" }, key, signature, message(tagFields(accountId, credentialId, credentialKind, publicKey)));
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, signature, message(tagFields(accountId, credentialId, credentialKind, publicKey, typeof appId === "string" ? appId : null)));
   } catch {
     return false;
   }
@@ -129,21 +139,20 @@ export async function tagMatches(signingPublic, tag, accountId, credentialId, cr
 
 /**
  * A root rotation as its request is signed: the account, the root it
- * replaces, the new root and its signing key, and when the request lapses.
- * @typedef {{ accountId: string, rootPublicKey: string, newRootPublicKey: string, newSigningPublicKey: string, expiresAt: number }} Rotation
+ * replaces, and the new root and its signing key. It can't be replayed:
+ * once it has run, the root it names is gone.
+ * @typedef {{ accountId: string, rootPublicKey: string, newRootPublicKey: string, newSigningPublicKey: string }} Rotation
  */
 
 /** @param {Rotation} rotation */
 function rotationFields(rotation) {
   if (typeof rotation.accountId !== "string" || rotation.accountId === "") throw new SplitKeyError("a rotation names its account");
-  if (!Number.isSafeInteger(rotation.expiresAt) || rotation.expiresAt <= 0) throw new SplitKeyError("a rotation has an expiry");
   return {
     purpose: ROTATION_PURPOSE,
     accountId: rotation.accountId,
     rootPublicKey: toBase64Url(readPublicKey(rotation.rootPublicKey)),
     newRootPublicKey: toBase64Url(readPublicKey(rotation.newRootPublicKey)),
     newSigningPublicKey: toBase64Url(readPublicKey(rotation.newSigningPublicKey)),
-    expiresAt: String(rotation.expiresAt),
   };
 }
 

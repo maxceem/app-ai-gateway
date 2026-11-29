@@ -61,7 +61,6 @@ import { listModelPrices } from "../admin/prices.ts";
 import {
   addPasskey,
   addSealedAppKey,
-  approvePasskey,
   createAppKeyShare,
   finishSplitKeys,
   getSplitKeys,
@@ -72,7 +71,6 @@ import {
   rotateSplitKeyRoot,
   turnOffSplitKeys,
   turnOnSplitKeys,
-  unlockAppKey,
   unlockPasskey,
 } from "../admin/split-keys.ts";
 import { getAppSnippet } from "../admin/app-snippet.ts";
@@ -128,11 +126,9 @@ admin.post(path("createAppKeyShare"), createAppKeyShare);
 admin.post(path("revokeAppKeyShare"), revokeAppKeyShare);
 admin.get(path("getSplitKeys"), getSplitKeys);
 admin.post(path("unlockPasskey"), unlockPasskey);
-// Split keys, phase 5: more passkeys and team members, the way back with an app key, and the credentials a rotation re-seals to.
+// Split keys, phase 5: more passkeys and team members, and rotating the root.
 admin.post(path("addPasskey"), addPasskey);
-admin.post(path("approvePasskey"), approvePasskey);
 admin.delete(path("removePasskey"), removePasskey);
-admin.post(path("unlockAppKey"), unlockAppKey);
 admin.get(path("listSplitKeyCredentials"), listSplitKeyCredentials);
 admin.post(path("rotateSplitKeyRoot"), rotateSplitKeyRoot);
 // Split keys (phase 4): moving between modes.

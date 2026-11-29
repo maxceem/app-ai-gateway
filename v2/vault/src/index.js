@@ -17,17 +17,9 @@
  * - `sealKeySlot`: a keyslot the browser made, sealed with the KEK once its
  *   root-made tag checks out (phase 5); `openPasskeySlot`: a passkey's
  *   keyslot without the KEK layer, for the browser to open with the passkey
- *   (split keys, phase 2); and `openAppKeySlot`: the same for an app key,
- *   for a browser that holds the key, when every passkey is lost (phase 5);
+ *   (split keys, phase 2);
  * - `rotateKeySlots`: the new root's keyslots, once the rotation request is
  *   signed with the old root and each credential's tags check out (phase 5);
- *
- * No entrypoint ever gives back a provider key or Cloudflare token, sealed or
- * not, inner or outer, to be passed on to a browser or any holder of a root:
- * the only values that leave for the browser are a passkey's or app key's
- * keyslot, still sealed to that credential (`./keys.js`). A root holder who
- * could read the sealed values could open every provider key, and a console
- * sign-in alone can become a root holder by turning split keys on.
  * - `newAccountRoot`, `sealToRoot` and `enrollKey`: moving an account to
  *   split keys (phase 4, `./move.js`), each giving back only sealed values;
  * - `status`: whether its settings let it seal and open, for the health check.
@@ -35,12 +27,22 @@
  * The relay reaches it through another entrypoint, `RelayKeys`, that only the
  * relay is bound to: it opens a live session's key (`./relay.js`). The deploy
  * refuses a gateway bound to it.
+ *
+ * The hard rule (owner, 2026-11-29): no entrypoint ever gives the browser or
+ * any holder of a root a provider key or Cloudflare token without this
+ * Worker's KEK layer, neither the key itself nor its inner value sealed to the
+ * root. A root holder who could read the inner value could open every
+ * provider key, and a console sign-in alone can become a root holder by
+ * turning split keys on. The only value that leaves for the browser is a
+ * passkey's keyslot, still sealed to that passkey (`./keys.js`). Copies sealed
+ * with the KEK, such as a relay ticket's session credentials, open only here,
+ * never with a root.
  */
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { callFromRequest, holds, storeCopy } from "./call.js";
 import { reseal, seal, vaultStatus } from "./seal.js";
 import { credentialMatches } from "./split.js";
-import { openAppKeySlot, openPasskeySlot, rotateKeySlots, sealKeySlot } from "./keys.js";
+import { openPasskeySlot, rotateKeySlots, sealKeySlot } from "./keys.js";
 import { enrollKey, newAccountRoot, sealToRoot } from "./move.js";
 import { sessionKey } from "./relay.js";
 
@@ -101,7 +103,7 @@ export default class Vault extends WorkerEntrypoint {
   /**
    * @param {string[]} identity
    * @param {string} inner
-   * @param {{ publicKey: string, tag: string, signingPublicKey: string }} [tagged]
+   * @param {{ publicKey: string, tag: string, signingPublicKey: string, appId?: string }} [tagged]
    */
   sealKeySlot(identity, inner, tagged) {
     return sealKeySlot(this.env, identity, inner, tagged);
@@ -113,14 +115,6 @@ export default class Vault extends WorkerEntrypoint {
    */
   openPasskeySlot(identity, blob) {
     return openPasskeySlot(this.env, identity, blob);
-  }
-
-  /**
-   * @param {string[]} identity
-   * @param {string} blob
-   */
-  openAppKeySlot(identity, blob) {
-    return openAppKeySlot(this.env, identity, blob);
   }
 
   /**
@@ -155,9 +149,10 @@ export default class Vault extends WorkerEntrypoint {
    * @param {string[]} slotIdentity
    * @param {string} rootCopy
    * @param {string} rootPublicKey
+   * @param {string} appId
    */
-  enrollKey(secret, slotIdentity, rootCopy, rootPublicKey) {
-    return enrollKey(this.env, secret, slotIdentity, rootCopy, rootPublicKey);
+  enrollKey(secret, slotIdentity, rootCopy, rootPublicKey, appId) {
+    return enrollKey(this.env, secret, slotIdentity, rootCopy, rootPublicKey, appId);
   }
 
   status() {

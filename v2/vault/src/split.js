@@ -69,11 +69,16 @@ export function isSplit(text) {
   return text.startsWith(SPLIT_PREFIX);
 }
 
-/** A public key as stored: base64url of 32 bytes. @param {unknown} value */
+/**
+ * A public key as stored: base64url of 32 bytes, written the one way that
+ * encodes them, so two spellings of one key never compare as different keys.
+ * @param {unknown} value
+ */
 export function readPublicKey(value) {
   if (typeof value !== "string") throw new SplitKeyError("a public key is a string");
   const bytes = fromBase64Url(value);
   if (bytes.length !== 32) throw new SplitKeyError("a public key is 32 bytes");
+  if (toBase64Url(bytes) !== value) throw new SplitKeyError("a public key is base64url without padding, written the one way");
   return bytes;
 }
 

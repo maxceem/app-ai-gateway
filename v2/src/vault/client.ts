@@ -88,6 +88,8 @@ export interface TaggedKeySlot {
   readonly tag: string;
   /** The account's, from `account_key_root.signing_public_key`. */
   readonly signingPublicKey: string;
+  /** For an app key or iOS share: its app, which the tag names. */
+  readonly appId?: string;
 }
 
 /** An enrolled app key's keyslot, sealed, with its public key and root-made tag. */
@@ -105,7 +107,6 @@ export interface RotationRequest {
   readonly signingPublicKey: string;
   readonly newRootPublicKey: string;
   readonly newSigningPublicKey: string;
-  readonly expiresAt: number;
   readonly signature: string;
 }
 
@@ -113,6 +114,8 @@ export interface RotationRequest {
 export interface RotatedSlot {
   readonly kind: "api_key" | "ios_share" | "passkey";
   readonly id: string;
+  /** For an app key or iOS share: its app, which its tags name. */
+  readonly appId: string | null;
   readonly publicKey: string;
   readonly storedTag: string;
   readonly inner: string;
@@ -164,8 +167,6 @@ export interface VaultClient {
   sealKeySlot(identity: SecretIdentity<"keySlot">, inner: string, tagged?: TaggedKeySlot): Promise<string>;
   /** A passkey's keyslot without the KEK layer, for the browser to open with the passkey. Refused for any other kind. */
   openPasskeySlot(identity: SecretIdentity<"keySlot">, blob: string): Promise<string>;
-  /** An app key's keyslot without the KEK layer, for a browser that holds the key (phase 5). Refused for any other kind. */
-  openAppKeySlot(identity: SecretIdentity<"keySlot">, blob: string): Promise<string>;
   /**
    * Root rotation (phase 5): the new root's keyslots, sealed with the KEK, in
    * the order given. Refused unless the request is signed with the old root
@@ -185,7 +186,7 @@ export interface VaultClient {
    * An app key's keyslot, filled from the temporary root copy while the
    * account moves to split keys, after a request brought the key (phase 4).
    */
-  enrollKey(secret: string, slotIdentity: SecretIdentity<"keySlot">, rootCopy: string, rootPublicKey: string): Promise<EnrolledKey>;
+  enrollKey(secret: string, slotIdentity: SecretIdentity<"keySlot">, rootCopy: string, rootPublicKey: string, appId: string): Promise<EnrolledKey>;
   /** Whether the vault's settings let it seal and open keys. */
   status(): Promise<"ok" | "misconfigured">;
 }
@@ -200,11 +201,10 @@ interface VaultBinding {
   credentialMatches(secret: string, publicKey: string): Promise<boolean>;
   sealKeySlot(identity: string[], inner: string, tagged?: TaggedKeySlot): Promise<string>;
   openPasskeySlot(identity: string[], blob: string): Promise<string>;
-  openAppKeySlot(identity: string[], blob: string): Promise<string>;
   rotateKeySlots(rotation: RotationRequest, slots: RotatedSlot[]): Promise<string[]>;
   newAccountRoot(accountId: string, passkeyId: string, passkeyPublicKey: string): Promise<NewAccountRoot>;
   sealToRoot(kind: string, identity: string[], blob: string, rootPublicKey: string): Promise<string>;
-  enrollKey(secret: string, slotIdentity: string[], rootCopy: string, rootPublicKey: string): Promise<EnrolledKey>;
+  enrollKey(secret: string, slotIdentity: string[], rootCopy: string, rootPublicKey: string, appId: string): Promise<EnrolledKey>;
   status(): Promise<"ok" | "misconfigured">;
 }
 
@@ -241,17 +241,21 @@ function bindingClient(binding: VaultBinding): VaultClient {
     sealKeySlot: async (identity, inner, tagged) =>
       tagged === undefined
         ? await binding.sealKeySlot([...identity], inner)
-        : await binding.sealKeySlot([...identity], inner, { publicKey: tagged.publicKey, tag: tagged.tag, signingPublicKey: tagged.signingPublicKey }),
+        : await binding.sealKeySlot([...identity], inner, {
+            publicKey: tagged.publicKey,
+            tag: tagged.tag,
+            signingPublicKey: tagged.signingPublicKey,
+            ...(tagged.appId === undefined ? {} : { appId: tagged.appId }),
+          }),
     openPasskeySlot: async (identity, blob) => await binding.openPasskeySlot([...identity], blob),
-    openAppKeySlot: async (identity, blob) => await binding.openAppKeySlot([...identity], blob),
     rotateKeySlots: async (rotation, slots) => [...(await binding.rotateKeySlots({ ...rotation }, slots.map((slot) => ({ ...slot }))))],
     newAccountRoot: async (accountId, passkeyId, passkeyPublicKey) => {
       const { rootPublicKey, signingPublicKey, passkeySlot, passkeyTag, rootCopy } = await binding.newAccountRoot(accountId, passkeyId, passkeyPublicKey);
       return { rootPublicKey, signingPublicKey, passkeySlot, passkeyTag, rootCopy };
     },
     sealToRoot: async (kind, identity, blob, rootPublicKey) => await binding.sealToRoot(kind, [...identity], blob, rootPublicKey),
-    enrollKey: async (secret, slotIdentity, rootCopy, rootPublicKey) => {
-      const { publicKey, sealedRoot, tag } = await binding.enrollKey(secret, [...slotIdentity], rootCopy, rootPublicKey);
+    enrollKey: async (secret, slotIdentity, rootCopy, rootPublicKey, appId) => {
+      const { publicKey, sealedRoot, tag } = await binding.enrollKey(secret, [...slotIdentity], rootCopy, rootPublicKey, appId);
       return { publicKey, sealedRoot, tag };
     },
     status: async () => await binding.status(),

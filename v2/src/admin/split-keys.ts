@@ -3,7 +3,7 @@
  * an account's root in the console, and the app keys and iOS shares the
  * browser makes with it (phase 2); moving between modes (phase 4), which
  * adds the first passkey; and the edges (phase 5): root-made tags, more
- * passkeys and team members, and the way back with an app key.
+ * passkeys and team members, and rotating the root.
  *
  * With split keys on, the server never makes a credential that opens the
  * account's keys, and never sees one. The browser unlocks the root with a
@@ -24,10 +24,8 @@ import type { Context } from "hono";
 import { GatewayError } from "../core/errors.ts";
 import type { OperationResponse } from "../contracts/catalog.ts";
 import {
-  AppKeyUnlockRequestSchema,
   KeyShareCreateRequestSchema,
-  PasskeyApproveRequestSchema,
-  PasskeyRegistrationSchema,
+  PasskeyAddRequestSchema,
   SealedAppKeyCreateRequestSchema,
   SplitKeysFinishRequestSchema,
   SplitKeysRotateRequestSchema,
@@ -67,16 +65,22 @@ async function requireSplitKeys(env: Env, accountId: string): Promise<void> {
   if ((await splitKeyMode(env, accountId)) === "off") throw splitKeysOff();
 }
 
-/** A root-made tag with what it must check out against: the credential's public key and the account's signing key (phase 5). */
+/**
+ * A root-made tag with what it must check out against (phase 5): the
+ * credential's public key and app, and the account's signing key. A root made
+ * before tags existed has none, so every tag it is given fails.
+ */
 interface Tagged {
   readonly publicKey: string;
   readonly tag: string;
   readonly signingPublicKey: string | null;
+  readonly appId?: string;
 }
 
-/** The vault's refusals of a tag or of the key it binds, as it names them (`vault/src/keys.js`). */
-const TAG_REFUSED = "the tag was not made with the account's root";
-const KEY_REFUSED = "not a usable public key";
+/** The vault's refusals of what the browser sealed or signed (`vault/src/keys.js`), as opposed to its own failures. */
+const REFUSED = ["was not made with the account's root", "was not signed with the account's root", "not a usable public key", "not a keyslot"];
+
+const refusedByVault = (error: unknown): boolean => error instanceof Error && REFUSED.some((said) => error.message.includes(said));
 
 /**
  * The keyslot the browser sealed, with the KEK layer added by the vault. Its
@@ -85,16 +89,10 @@ const KEY_REFUSED = "not a usable public key";
  */
 async function sealKeySlot(env: Env, accountId: string, credentialId: string, kind: KeySlotCredentialKind, inner: string, tagged?: Tagged): Promise<string> {
   if (tagged === undefined) return vault(env).sealKeySlot([accountId, credentialId, kind], inner);
-  if (tagged.signingPublicKey === null) {
-    throw new GatewayError(409, "conflict", "This account's root was made before root-made tags; turn split keys off and on again to tag its credentials");
-  }
   try {
-    return await vault(env).sealKeySlot([accountId, credentialId, kind], inner, { publicKey: tagged.publicKey, tag: tagged.tag, signingPublicKey: tagged.signingPublicKey });
+    return await vault(env).sealKeySlot([accountId, credentialId, kind], inner, { ...tagged, signingPublicKey: tagged.signingPublicKey ?? "" });
   } catch (error) {
-    if (error instanceof Error && error.message.includes(TAG_REFUSED)) {
-      throw new GatewayError(400, "invalid_request", "tag: not made with the account's root for this credential");
-    }
-    if (error instanceof Error && error.message.includes(KEY_REFUSED)) throw new GatewayError(400, "invalid_request", "public_key: not a usable X25519 public key");
+    if (refusedByVault(error)) throw new GatewayError(400, "invalid_request", "tag: not made with the account's root for this credential and public key");
     throw error;
   }
 }
@@ -170,10 +168,7 @@ interface PasskeyRow {
   id: string;
   name: string;
   credential_id: string;
-  public_key: string | null;
   created_at: number;
-  /** 1 when it has its keyslot, so it unlocks; 0 while it is pending (phase 5). */
-  approved: number;
 }
 
 const passkeyView = (row: PasskeyRow) => ({
@@ -197,33 +192,21 @@ function readRoot(db: D1Database, accountId: string): Promise<RootRow | null> {
     .first<RootRow>();
 }
 
-/** The account's passkeys, each with whether it has its keyslot. */
-function accountPasskeys(db: D1Database, accountId: string): Promise<PasskeyRow[]> {
-  return db
-    .prepare(
-      `SELECT p.id, p.name, p.credential_id, p.public_key, p.created_at, s.id IS NOT NULL AS approved
-       FROM account_passkey p
-       LEFT JOIN key_slot s ON s.credential_kind = 'passkey' AND s.credential_id = p.id AND s.account_id = p.account_id
-       WHERE p.account_id = ? ORDER BY p.created_at, p.id`,
-    )
-    .bind(accountId)
-    .all<PasskeyRow>()
-    .then(({ results }) => results);
-}
-
 /** The account's split-key state, with the move's progress while it moves to split keys. */
 async function splitKeysView(env: Env, accountId: string): Promise<OperationResponse<"getSplitKeys">> {
-  const [root, passkeys] = await Promise.all([readRoot(env.DB, accountId), accountPasskeys(env.DB, accountId)]);
+  const [root, { results: passkeys }] = await Promise.all([
+    readRoot(env.DB, accountId),
+    env.DB.prepare("SELECT id, name, credential_id, created_at FROM account_passkey WHERE account_id = ? ORDER BY created_at, id")
+      .bind(accountId)
+      .all<PasskeyRow>(),
+  ]);
   const mode = root?.mode ?? "off";
   return {
     account_id: accountId,
     mode,
     root_public_key: root !== null && mode !== "off" ? root.public_key : null,
     prf_salt: await prfSalt(accountId),
-    passkeys: passkeys.filter((row) => row.approved === 1).map(passkeyView),
-    pending_passkeys: passkeys
-      .filter((row) => row.approved !== 1 && row.public_key !== null)
-      .map((row) => ({ ...passkeyView(row), public_key: row.public_key! })),
+    passkeys: passkeys.map(passkeyView),
     signing_public_key: root !== null && mode !== "off" ? root.signing_public_key : null,
     migration: root !== null && mode === "migrating" ? await moveProgress(env.DB, accountId, root.migration_json) : null,
   };
@@ -256,76 +239,42 @@ export async function unlockPasskey(c: AdminContext): Promise<Response> {
 // ---------------------------------------------------------------------------
 // More passkeys, and team members (phase 5)
 //
-// Another device or another person registers a passkey: only its credential
-// id, a name and the public key the browser derives from its PRF output. It
-// is pending, and unlocks nothing, until a person who can unlock approves it:
-// the browser seals the root to its public key and signs its root-made tag,
-// which the vault checks with the account's signing key before the keyslot
-// is stored. So a console sign-in without the root can't add a passkey that
-// unlocks. The last passkey that unlocks can't be removed.
-
-/** At most this many passkeys per account, pending ones included, so a stolen sign-in can't pile them up. */
-const MAX_PASSKEYS = 20;
+// Someone who can already unlock adds a passkey: for another device, or for
+// another person of the account at their side. The browser seals the root to
+// the new passkey's public key and signs its root-made tag, which the vault
+// checks with the account's signing key before the keyslot is stored. So a
+// console sign-in without the root can't add a passkey. The last passkey
+// can't be removed.
 
 export async function addPasskey(c: AdminContext): Promise<Response> {
   const actor = personWhoManages(c);
   const accountId = actor.accountId;
-  const body = await parseBody(c, PasskeyRegistrationSchema);
+  const body = await parseBody(c, PasskeyAddRequestSchema);
   const db = c.env.DB;
-  const passkeyId = newPasskeyId();
-  let written: D1Result;
+  const root = await rootTheBrowserUsed(db, accountId, body.root_public_key);
+  const blob = await sealKeySlot(c.env, accountId, body.id, "passkey", body.sealed_root, {
+    publicKey: body.public_key,
+    tag: body.tag,
+    signingPublicKey: root.signing_public_key,
+  });
+  const now = Date.now();
+  let written: D1Result | undefined;
   try {
-    written = await db
-      .prepare(
-        `INSERT INTO account_passkey (id, account_id, credential_id, name, public_key, created_at)
-         SELECT ?, ?, ?, ?, ?, ?
-         WHERE EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ? AND mode IN ('migrating', 'on'))
-           AND (SELECT count(*) FROM account_passkey WHERE account_id = ?) < ?`,
-      )
-      .bind(passkeyId, accountId, body.credential_id, body.name, body.public_key, Date.now(), accountId, accountId, MAX_PASSKEYS)
-      .run();
+    [written] = await db.batch([
+      // Stored only under the root the browser used.
+      db
+        .prepare(`INSERT INTO account_passkey (id, account_id, credential_id, name, created_at) SELECT ?, ?, ?, ?, ? WHERE ${SAME_ROOT}`)
+        .bind(body.id, accountId, body.credential_id, body.name, now, accountId, body.root_public_key),
+      insertKeySlot(db, accountId, body.id, "passkey", body.public_key, blob, body.tag, now),
+    ]);
   } catch (error) {
     if (error instanceof Error && /UNIQUE constraint failed/u.test(error.message)) {
-      throw new GatewayError(409, "conflict", "This passkey is registered already");
+      throw new GatewayError(409, "conflict", "This passkey or its id is registered already");
     }
     throw error;
   }
-  if (written.meta.changes !== 1) {
-    await requireSplitKeys(c.env, accountId);
-    throw new GatewayError(409, "conflict", `This account has ${MAX_PASSKEYS} passkeys already; remove one first`);
-  }
+  if (written?.meta.changes !== 1) await assertSameRoot(db, accountId, body.root_public_key);
   return c.json((await splitKeysView(c.env, accountId)) satisfies OperationResponse<"addPasskey">, 201);
-}
-
-export async function approvePasskey(c: AdminContext): Promise<Response> {
-  const actor = personWhoManages(c);
-  const accountId = actor.accountId;
-  const passkeyId = c.req.param("passkey")!;
-  const body = await parseBody(c, PasskeyApproveRequestSchema);
-  const db = c.env.DB;
-  const root = await rootTheBrowserUsed(db, accountId, body.root_public_key);
-  const pending = (await accountPasskeys(db, accountId)).find((row) => row.id === passkeyId);
-  if (pending === undefined || pending.public_key === null) throw passkeyNotFound();
-  if (pending.approved === 1) throw new GatewayError(409, "conflict", "This passkey is approved already");
-  const publicKey = pending.public_key;
-  const blob = await sealKeySlot(c.env, accountId, passkeyId, "passkey", body.sealed_root, { publicKey, tag: body.tag, signingPublicKey: root.signing_public_key });
-  // Stored only under the root the browser used, and only for the passkey as it was read.
-  const written = await db
-    .prepare(
-      `INSERT INTO key_slot (id, account_id, credential_kind, credential_id, public_key, sealed_root, tag, created_at)
-       SELECT ?, ?, 'passkey', ?, ?, ?, ?, ?
-       WHERE ${SAME_ROOT} AND EXISTS (SELECT 1 FROM account_passkey WHERE id = ? AND account_id = ? AND public_key = ?)
-       ON CONFLICT DO NOTHING`,
-    )
-    .bind(`slot_${passkeyId}`, accountId, passkeyId, publicKey, blob, body.tag, Date.now(), accountId, body.root_public_key, passkeyId, accountId, publicKey)
-    .run();
-  if (written.meta.changes !== 1) {
-    await assertSameRoot(db, accountId, body.root_public_key);
-    const now = (await accountPasskeys(db, accountId)).find((row) => row.id === passkeyId);
-    if (now === undefined) throw passkeyNotFound();
-    throw new GatewayError(409, "conflict", "This passkey is approved already");
-  }
-  return c.json((await splitKeysView(c.env, accountId)) satisfies OperationResponse<"approvePasskey">);
 }
 
 export async function removePasskey(c: AdminContext): Promise<Response> {
@@ -333,50 +282,18 @@ export async function removePasskey(c: AdminContext): Promise<Response> {
   const accountId = actor.accountId;
   const passkeyId = c.req.param("passkey")!;
   const db = c.env.DB;
+  // Both go only while another passkey still unlocks, so the last one stays.
+  const others = "(SELECT count(*) FROM key_slot WHERE account_id = ? AND credential_kind = 'passkey') > 1";
   const results = await db.batch([
-    // Its keyslot goes only while another passkey still unlocks.
-    db
-      .prepare(
-        `DELETE FROM key_slot WHERE credential_kind = 'passkey' AND credential_id = ? AND account_id = ?
-           AND (SELECT count(*) FROM key_slot WHERE account_id = ? AND credential_kind = 'passkey') > 1`,
-      )
-      .bind(passkeyId, accountId, accountId),
-    // The passkey goes once it has no keyslot: a pending one, or one whose keyslot just went.
-    db
-      .prepare(
-        `DELETE FROM account_passkey WHERE id = ? AND account_id = ?
-           AND NOT EXISTS (SELECT 1 FROM key_slot WHERE credential_kind = 'passkey' AND credential_id = ? AND account_id = ?)`,
-      )
-      .bind(passkeyId, accountId, passkeyId, accountId),
+    db.prepare(`DELETE FROM account_passkey WHERE id = ? AND account_id = ? AND ${others}`).bind(passkeyId, accountId, accountId),
+    db.prepare("DELETE FROM key_slot WHERE credential_kind = 'passkey' AND credential_id = ? AND account_id = ? AND changes() = 1").bind(passkeyId, accountId),
   ]);
-  if (results[1]?.meta.changes !== 1) {
-    if ((await accountPasskeys(db, accountId)).some((row) => row.id === passkeyId)) {
-      throw new GatewayError(409, "conflict", "This is the account's last passkey that unlocks, so it can't be removed. Add another passkey first, or turn split keys off.");
-    }
+  if (results[0]?.meta.changes !== 1) {
+    const exists = await db.prepare("SELECT 1 AS found FROM account_passkey WHERE id = ? AND account_id = ?").bind(passkeyId, accountId).first();
+    if (exists !== null) throw new GatewayError(409, "conflict", "This is the account's last passkey, so it can't be removed. Add another passkey first, or turn split keys off.");
     throw passkeyNotFound();
   }
   return c.json((await splitKeysView(c.env, accountId)) satisfies OperationResponse<"removePasskey">);
-}
-
-// ---------------------------------------------------------------------------
-// The way back with an app key, when every passkey is lost (phase 5)
-
-export async function unlockAppKey(c: AdminContext): Promise<Response> {
-  const actor = personWhoManages(c);
-  const accountId = actor.accountId;
-  const body = await parseBody(c, AppKeyUnlockRequestSchema);
-  await requireSplitKeys(c.env, accountId);
-  const row = await c.env.DB.prepare(
-    `SELECT k.id, k.app_id, s.sealed_root AS blob FROM app_key k
-     JOIN app a ON a.id = k.app_id
-     JOIN key_slot s ON s.credential_kind = 'api_key' AND s.credential_id = k.id AND s.account_id = a.account_id
-     WHERE a.account_id = ? AND k.key_hash = ? AND k.status = 'active'`,
-  )
-    .bind(accountId, body.key_hash)
-    .first<{ id: string; app_id: string; blob: string }>();
-  if (row === null) throw new GatewayError(404, "key_not_found", "No active app key of this account with this hash has a keyslot");
-  const sealedRoot = await vault(c.env).openAppKeySlot([accountId, row.id, "api_key"], row.blob);
-  return c.json({ api_key_id: row.id, app_id: row.app_id, sealed_root: sealedRoot } satisfies OperationResponse<"unlockAppKey">);
 }
 
 // ---------------------------------------------------------------------------
@@ -395,6 +312,7 @@ const HOLDS_ROOT = `(s.credential_kind = 'passkey' AND EXISTS (SELECT 1 FROM acc
 interface CredentialRow {
   kind: KeySlotCredentialKind;
   id: string;
+  app_id: string | null;
   public_key: string;
   tag: string | null;
 }
@@ -402,7 +320,10 @@ interface CredentialRow {
 function credentialsHoldingRoot(db: D1Database, accountId: string): Promise<CredentialRow[]> {
   return db
     .prepare(
-      `SELECT s.credential_kind AS kind, s.credential_id AS id, s.public_key, s.tag FROM key_slot s
+      `SELECT s.credential_kind AS kind, s.credential_id AS id,
+         CASE s.credential_kind WHEN 'api_key' THEN (SELECT app_id FROM app_key WHERE id = s.credential_id)
+           WHEN 'ios_share' THEN (SELECT app_id FROM app_key_share WHERE id = s.credential_id) END AS app_id,
+         s.public_key, s.tag FROM key_slot s
        WHERE s.account_id = ? AND ${HOLDS_ROOT}
        ORDER BY s.credential_kind, s.created_at, s.credential_id`,
     )
@@ -428,16 +349,6 @@ export async function listSplitKeyCredentials(c: AdminContext): Promise<Response
 // key, as turning off after Finish does, and the customer enters them again,
 // sealed to the new root on save (owner, 2026-11-29).
 
-/** The vault's refusals of a rotation, as it names them (`vault/src/keys.js`), with what the caller is told. */
-const ROTATION_REFUSALS: readonly (readonly [string, string])[] = [
-  ["the rotation request has lapsed", "expires_at: the request has lapsed, or is more than 10 minutes ahead; sign it again"],
-  ["the rotation request was not signed", "signature: not made with the account's current root"],
-  ["the stored tag of", "keyslots: a credential's stored tag doesn't check out with the current root; leave it out (dropped)"],
-  [TAG_REFUSED, "keyslots: a new tag doesn't check out with new_signing_public_key"],
-  [KEY_REFUSED, "keyslots: a credential's public key is not usable"],
-  ["not a keyslot", "keyslots: not a sealed root"],
-];
-
 export async function rotateSplitKeyRoot(c: AdminContext): Promise<Response> {
   const actor = personWhoManages(c);
   const accountId = actor.accountId;
@@ -446,9 +357,6 @@ export async function rotateSplitKeyRoot(c: AdminContext): Promise<Response> {
   const root = await rootTheBrowserUsed(db, accountId, body.root_public_key);
   if (root.mode !== "on") {
     throw new GatewayError(409, "conflict", "Split keys are still moving for this account: rotate once Finish has run, or turn them off and on again");
-  }
-  if (root.signing_public_key === null) {
-    throw new GatewayError(409, "conflict", "This account's root was made before root-made tags; turn split keys off and on again instead");
   }
   if (body.new_root_public_key === root.public_key) throw new GatewayError(400, "invalid_request", "new_root_public_key: must be a new root");
   const ref = (kind: string, id: string) => `${kind}:${id}`;
@@ -463,6 +371,7 @@ export async function rotateSplitKeyRoot(c: AdminContext): Promise<Response> {
   const listed = new Set([...kept, ...body.dropped.map((entry) => ref(entry.kind, entry.id))]);
   if ([...current.keys()].some((key) => !listed.has(key))) throw changedMeanwhile();
   const keptPasskeys = body.keyslots.filter((slot) => slot.kind === "passkey").map((slot) => slot.id);
+  const dropped = [...current.values()].filter((row) => !kept.has(ref(row.kind, row.id))).map((row) => ({ kind: row.kind, id: row.id }));
   if (keptPasskeys.length === 0) throw new GatewayError(400, "invalid_request", "keyslots: keep at least one passkey, or nothing could unlock the new root");
 
   let blobs: string[];
@@ -471,29 +380,39 @@ export async function rotateSplitKeyRoot(c: AdminContext): Promise<Response> {
       {
         accountId,
         rootPublicKey: root.public_key,
-        signingPublicKey: root.signing_public_key,
+        signingPublicKey: root.signing_public_key ?? "",
         newRootPublicKey: body.new_root_public_key,
         newSigningPublicKey: body.new_signing_public_key,
-        expiresAt: body.expires_at,
         signature: body.signature,
       },
       body.keyslots.map((slot) => {
         const stored = current.get(ref(slot.kind, slot.id))!;
-        return { kind: slot.kind, id: slot.id, publicKey: stored.public_key, storedTag: stored.tag!, inner: slot.sealed_root, tag: slot.tag };
+        return { kind: slot.kind, id: slot.id, appId: stored.app_id, publicKey: stored.public_key, storedTag: stored.tag!, inner: slot.sealed_root, tag: slot.tag };
       }),
     );
   } catch (error) {
-    const refusal = error instanceof Error ? ROTATION_REFUSALS.find(([said]) => (error as Error).message.includes(said)) : undefined;
-    if (refusal !== undefined) throw new GatewayError(400, "invalid_request", refusal[1]);
+    if (refusedByVault(error)) {
+      throw new GatewayError(
+        400,
+        "invalid_request",
+        "The rotation is not signed with the account's current root, or a kept credential's stored or new tag doesn't check out. Read the credentials again, keep only those whose tag checks out, and sign again.",
+      );
+    }
     throw error;
   }
 
   const connections = await accountConnections(db, accountId);
   const now = Date.now();
-  const rotated = [accountId, body.new_root_public_key];
+  // The root update writes a mark only this attempt knows in place of the root; every statement after it holds
+  // only for that mark, and the last one puts the new root in its place, all in one batch. A second copy of the
+  // same rotation writes no mark, so it touches nothing, not even keyslots or keys made under the new root since
+  // (Sol, Fable and Gemini Neon, #283).
+  const mark = `rotating:${crypto.randomUUID()}`;
+  const rotated = [accountId, mark];
+  const THIS_ROTATION = "EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ? AND mode = 'on' AND public_key = ?)";
   const results = await db.batch([
     // The new root goes in only over the one the browser unlocked, only while every credential that holds it
-    // was seen by the browser, and only while a kept passkey still exists. Every statement after holds only then.
+    // was seen by the browser, and only while a kept passkey still exists.
     db
       .prepare(
         `UPDATE account_key_root SET public_key = ?, signing_public_key = ?, updated_at = ?
@@ -502,8 +421,18 @@ export async function rotateSplitKeyRoot(c: AdminContext): Promise<Response> {
              AND (s.credential_kind || ':' || s.credential_id) NOT IN (SELECT value FROM json_each(?)))
            AND EXISTS (SELECT 1 FROM account_passkey WHERE account_id = ? AND id IN (SELECT value FROM json_each(?)))`,
       )
-      .bind(body.new_root_public_key, body.new_signing_public_key, now, accountId, root.public_key, accountId, JSON.stringify([...listed]), accountId, JSON.stringify(keptPasskeys)),
-    db.prepare(`DELETE FROM key_slot WHERE account_id = ? AND ${FINISHED}`).bind(accountId, ...rotated),
+      .bind(
+        mark,
+        body.new_signing_public_key,
+        now,
+        accountId,
+        root.public_key,
+        accountId,
+        JSON.stringify([...listed]),
+        accountId,
+        JSON.stringify(keptPasskeys),
+      ),
+    db.prepare(`DELETE FROM key_slot WHERE account_id = ? AND ${THIS_ROTATION}`).bind(accountId, ...rotated),
     // Each kept credential's new keyslot, while it still holds a keyslot's worth: approved, or active.
     ...body.keyslots.map((slot, index) => {
       const stored = current.get(ref(slot.kind, slot.id))!;
@@ -511,19 +440,38 @@ export async function rotateSplitKeyRoot(c: AdminContext): Promise<Response> {
         .prepare(
           `INSERT INTO key_slot (id, account_id, credential_kind, credential_id, public_key, sealed_root, tag, created_at)
            SELECT ?, ?, ?, ?, ?, ?, ?, ?
-           WHERE ${FINISHED} AND EXISTS (SELECT 1 FROM (SELECT ? AS account_id, ? AS credential_kind, ? AS credential_id) s WHERE ${HOLDS_ROOT})`,
+           WHERE ${THIS_ROTATION} AND EXISTS (SELECT 1 FROM (SELECT ? AS account_id, ? AS credential_kind, ? AS credential_id) s WHERE ${HOLDS_ROOT})`,
         )
         .bind(`slot_${slot.id}`, accountId, slot.kind, slot.id, stored.public_key, blobs[index]!, slot.tag, now, ...rotated, accountId, slot.kind, slot.id);
     }),
+    // The credentials left out are revoked or removed, as Finish revokes keys with no keyslot: nothing
+    // active is left without one.
+    db
+      .prepare(
+        `UPDATE app_key SET status = 'revoked' WHERE status = 'active' AND id IN (SELECT value FROM json_each(?))
+           AND app_id IN (SELECT id FROM app WHERE account_id = ?) AND ${THIS_ROTATION}`,
+      )
+      .bind(JSON.stringify(dropped.filter((entry) => entry.kind === "api_key").map((entry) => entry.id)), accountId, ...rotated),
+    db
+      .prepare(
+        `UPDATE app_key_share SET status = 'revoked' WHERE status = 'active' AND id IN (SELECT value FROM json_each(?))
+           AND app_id IN (SELECT id FROM app WHERE account_id = ?) AND ${THIS_ROTATION}`,
+      )
+      .bind(JSON.stringify(dropped.filter((entry) => entry.kind === "ios_share").map((entry) => entry.id)), accountId, ...rotated),
+    db
+      .prepare(`DELETE FROM account_passkey WHERE account_id = ? AND id IN (SELECT value FROM json_each(?)) AND ${THIS_ROTATION}`)
+      .bind(accountId, JSON.stringify(dropped.filter((entry) => entry.kind === "passkey").map((entry) => entry.id)), ...rotated),
     // The stored keys open only with the old root: they go, as at a turn-off after Finish.
-    removeStoredKeys(db, accountId, now, FINISHED, rotated),
+    removeStoredKeys(db, accountId, now, THIS_ROTATION, rotated),
+    // Last, the new root in place of this attempt's mark.
+    db.prepare("UPDATE account_key_root SET public_key = ? WHERE account_id = ? AND public_key = ?").bind(body.new_root_public_key, accountId, mark),
   ]);
   if (results[0]?.meta.changes !== 1) throw changedMeanwhile();
   for (const row of connections) invalidateConnection(accountId, row.slug);
   return c.json({
     root_public_key: body.new_root_public_key,
     signing_public_key: body.new_signing_public_key,
-    dropped_credentials: [...current.values()].filter((row) => !kept.has(ref(row.kind, row.id))).map((row) => ({ kind: row.kind, id: row.id })),
+    dropped_credentials: dropped,
     provider_connections_without_key: connections
       .filter((row) => row.secret_blob !== null || (readCloudflareGateway(row.cloudflare_gateway_json)?.tokenBlob ?? "") !== "")
       .map((row) => row.slug),
@@ -540,7 +488,7 @@ export async function addSealedAppKey(c: AdminContext): Promise<Response> {
   requireApiKeyApp(await appRow(c.env.DB, actor.accountId, appId));
   const root = await rootTheBrowserUsed(c.env.DB, actor.accountId, body.root_public_key);
   const cap = await planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
-  const tagged = body.tag === undefined ? undefined : { publicKey: body.public_key, tag: body.tag, signingPublicKey: root.signing_public_key };
+  const tagged = body.tag === undefined ? undefined : { publicKey: body.public_key, tag: body.tag, signingPublicKey: root.signing_public_key, appId };
   const blob = await sealKeySlot(c.env, actor.accountId, body.id, "api_key", body.sealed_root, tagged);
   const now = Date.now();
   const [written] = await uniquely(() =>
@@ -616,7 +564,7 @@ export async function createAppKeyShare(c: AdminContext): Promise<Response> {
   const root = await rootTheBrowserUsed(c.env.DB, actor.accountId, body.root_public_key);
   // Shares count toward the app's ceiling on active keys (plan step 8j, "v2 decisions").
   const cap = await planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
-  const tagged = body.tag === undefined ? undefined : { publicKey: body.public_key, tag: body.tag, signingPublicKey: root.signing_public_key };
+  const tagged = body.tag === undefined ? undefined : { publicKey: body.public_key, tag: body.tag, signingPublicKey: root.signing_public_key, appId };
   const blob = await sealKeySlot(c.env, actor.accountId, body.id, "ios_share", body.sealed_root, tagged);
   const now = Date.now();
   const [written] = await uniquely(() =>
@@ -839,8 +787,8 @@ export async function turnOnSplitKeys(c: AdminContext): Promise<Response> {
       )
       .bind(accountId, root.rootPublicKey, root.signingPublicKey, JSON.stringify(move), now, now),
     db
-      .prepare(`INSERT INTO account_passkey (id, account_id, credential_id, name, public_key, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE ${MOVING}`)
-      .bind(passkeyId, accountId, body.passkey.credential_id, body.passkey.name, body.passkey.public_key, now, ...moving),
+      .prepare(`INSERT INTO account_passkey (id, account_id, credential_id, name, created_at) SELECT ?, ?, ?, ?, ? WHERE ${MOVING}`)
+      .bind(passkeyId, accountId, body.passkey.credential_id, body.passkey.name, now, ...moving),
     db
       .prepare(
         `INSERT INTO key_slot (id, account_id, credential_kind, credential_id, public_key, sealed_root, tag, created_at)

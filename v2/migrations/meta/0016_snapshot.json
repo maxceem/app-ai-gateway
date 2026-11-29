@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "cc70880d-4f88-4d8e-b787-7d15ab68ee32",
+  "id": "c00b3e06-1708-4c62-965c-26306542b4d0",
   "prevId": "23e921df-5f4d-47cb-9d5c-1e469b692557",
   "tables": {
     "account_activation": {
@@ -149,13 +149,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "public_key": {
-          "name": "public_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "created_at": {

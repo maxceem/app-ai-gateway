@@ -16,7 +16,7 @@
  * - `enrollKey`: an app key that proved itself on a request, given its
  *   keyslot and its tag from the temporary copy. Only an app key: what comes
  *   back is a keyslot inside the KEK, which no entrypoint opens for an app
- *   key, except to a browser that holds the key itself (`openAppKeySlot`).
+ *   key.
  */
 import { publicKeyOf } from "./hpke.js";
 import { VaultBlobError, additionalData, open, seal, sealAs, secretContext } from "./seal.js";
@@ -106,12 +106,14 @@ export async function sealToRoot(env, kind, identity, blob, rootPublicKey) {
  * @param {unknown} slotIdentity account, app key id, "api_key"
  * @param {unknown} rootCopy
  * @param {unknown} rootPublicKey
+ * @param {unknown} appId the key's app, which its tag names
  * @returns {Promise<{ publicKey: string, sealedRoot: string, tag: string }>}
  */
-export async function enrollKey(env, secret, slotIdentity, rootCopy, rootPublicKey) {
+export async function enrollKey(env, secret, slotIdentity, rootCopy, rootPublicKey, appId) {
   if (!Array.isArray(slotIdentity) || slotIdentity[2] !== "api_key") throw new VaultBlobError("only an app key enrolls");
   const context = secretContext("keySlot", slotIdentity);
   if (typeof secret !== "string" || secret === "") throw new VaultBlobError("no credential secret");
+  if (typeof appId !== "string" || appId === "") throw new VaultBlobError("an app key enrolls with its app");
   const rootKey = publicKeyText(rootPublicKey);
   const [until = "", copy = ""] = (await open(env, "rootCopy", [context.accountId, rootKey], rootCopy)).split(".");
   if (!/^[1-9][0-9]{0,15}$/u.test(until) || Number(until) <= Date.now()) throw new VaultBlobError("the root copy has expired");
@@ -124,7 +126,7 @@ export async function enrollKey(env, secret, slotIdentity, rootCopy, rootPublicK
     return {
       publicKey,
       sealedRoot: await sealAs(env, "keySlot", slotIdentity, inner),
-      tag: await tagCredential(signing.privateKey, context.accountId ?? "", context.credentialId ?? "", "api_key", publicKey),
+      tag: await tagCredential(signing.privateKey, context.accountId ?? "", context.credentialId ?? "", "api_key", publicKey, appId),
     };
   } finally {
     root.fill(0);
