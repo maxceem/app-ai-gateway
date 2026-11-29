@@ -2,8 +2,9 @@
  * Request and response shapes for split keys (plan step 8j, phase 2): the
  * passkeys that unlock an account's keys in the console, app keys and iOS
  * shares the browser makes, and how they are listed and revoked; and moving
- * between modes (phase 4), which adds the first passkey at turn-on. More
- * passkeys come with phase 5.
+ * between modes (phase 4), which adds the first passkey at turn-on; and the
+ * edges (phase 5): root-made tags, more passkeys and team members, and
+ * rotating the root.
  *
  * With split keys on, the browser makes every app key and iOS share. The
  * server gets only what it needs to check a request: the key's hash, the
@@ -20,6 +21,7 @@ const idOf = (prefix: string) => new RegExp(`^${prefix}_[0-9a-z]{20}$`, "u");
 
 const APP_KEY_ID = idOf("key");
 const KEY_SHARE_ID = idOf("shr");
+const PASSKEY_ID = idOf("psk");
 
 /** An X25519 public key: 32 bytes, base64url without padding. */
 export const PublicKeySchema = z
@@ -37,6 +39,18 @@ export const SealedRootSchema = z
   .meta({
     description:
       "The account's root key sealed to the credential's public key with HPKE (RFC 9180: X25519, HKDF-SHA256, AES-256-GCM, base mode), as `agwsplit1.<enc>.<ciphertext>` in base64url. Its HPKE info is `agw split key v1 keyslot`, and its additional data is the keyslot's context: the account id, the credential id and the credential kind (`api_key`, `ios_share` or `passkey`).",
+  });
+
+/**
+ * A root-made tag (phase 5): an Ed25519 signature, 64 bytes in base64url,
+ * with the signing key the account's root gives.
+ */
+export const TagSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{86}$/u, { error: "must be an Ed25519 signature, 64 bytes in base64url" })
+  .meta({
+    description:
+      "The credential's root-made tag: an Ed25519 signature with the signing key the account's root gives, over the credential's account, id, kind and public key. The signing key's seed is HKDF-SHA256 of the root, with an empty salt and the info `agw root signing key v1`; its public key is `signing_public_key` (`getSplitKeys`). The signed message is JSON with sorted keys and no spaces: `accountId`, `credentialId`, `credentialKind`, `publicKey`, `purpose` set to `agw credential tag v1`, and for an app key or iOS share `appId`, its app's id. The server checks it before it stores the keyslot. Rotating the root re-seals the new root only to credentials whose tag checks out.",
   });
 
 /** The root the browser sealed into a new keyslot, so the keyslot is never stored once the account has another root, or none. */
@@ -106,30 +120,47 @@ export const SplitKeysResponseSchema = z
         "The salt to evaluate each passkey's PRF extension with, base64url: the same for every passkey of the account. The browser derives the passkey's key pair from the PRF output, which never reaches the server.",
     }),
     passkeys: z.array(PasskeySchema),
+    signing_public_key: z.string().nullable().optional().meta({
+      description:
+        "The Ed25519 public key of the signing key the account's root gives, base64url, which every root-made tag checks out with. Null while split keys are off, or for a root made before tags existed.",
+    }),
     migration: SplitKeyMoveSchema.nullable()
       .optional()
       .meta({ description: "The move's progress while `mode` is `migrating`; null otherwise." }),
   })
   .meta({ id: "SplitKeysResponse" });
 
-export const SplitKeysTurnOnRequestSchema = z
+/** A new passkey as the browser registers it: its PRF output never leaves the browser. */
+export const PasskeyRegistrationSchema = z
   .object({
-    passkey: z
-      .object({
-        credential_id: z
-          .string()
-          .regex(/^[A-Za-z0-9_-]{16,1366}$/u, { error: "must be the WebAuthn credential id in base64url" })
-          .meta({ description: "The WebAuthn credential id, base64url, so the browser can ask for this passkey." }),
-        name: AppNameSchema,
-        public_key: PublicKeySchema.meta({
-          description:
-            "The passkey's X25519 public key: HPKE's DeriveKeyPair over HKDF-SHA256 of the passkey's PRF output (evaluated with `prf_salt`), with an empty salt and the info `agw passkey key v1`.",
-        }),
-      })
-      .strict(),
+    credential_id: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{16,1366}$/u, { error: "must be the WebAuthn credential id in base64url" })
+      .meta({ description: "The WebAuthn credential id, base64url, so the browser can ask for this passkey." }),
+    name: AppNameSchema,
+    public_key: PublicKeySchema.meta({
+      description:
+        "The passkey's X25519 public key: HPKE's DeriveKeyPair over HKDF-SHA256 of the passkey's PRF output (evaluated with `prf_salt`), with an empty salt and the info `agw passkey key v1`.",
+    }),
   })
   .strict()
+  .meta({ id: "PasskeyRegistration" });
+
+export const SplitKeysTurnOnRequestSchema = z
+  .object({ passkey: PasskeyRegistrationSchema })
+  .strict()
   .meta({ id: "SplitKeysTurnOnRequest" });
+
+export const PasskeyAddRequestSchema = z
+  .object({
+    id: z.string().regex(PASSKEY_ID, { error: "must be psk_ and 20 lower-case letters or digits" }),
+    ...PasskeyRegistrationSchema.shape,
+    sealed_root: SealedRootSchema,
+    tag: TagSchema,
+    root_public_key: RootPublicKeySchema,
+  })
+  .strict()
+  .meta({ id: "PasskeyAddRequest" });
 
 export const SplitKeysFinishRequestSchema = z
   .object({
@@ -176,6 +207,7 @@ export const SealedAppKeyCreateRequestSchema = z
     public_key: PublicKeySchema,
     sealed_root: SealedRootSchema,
     root_public_key: RootPublicKeySchema,
+    tag: TagSchema.optional(),
   })
   .strict()
   .meta({ id: "SealedAppKeyCreateRequest" });
@@ -201,6 +233,7 @@ export const KeyShareCreateRequestSchema = z
     public_key: PublicKeySchema,
     sealed_root: SealedRootSchema,
     root_public_key: RootPublicKeySchema,
+    tag: TagSchema.optional(),
   })
   .strict()
   .meta({ id: "KeyShareCreateRequest" });
@@ -208,3 +241,90 @@ export const KeyShareCreateRequestSchema = z
 export const KeyShareRevokeResponseSchema = z
   .object({ app_id: z.string(), share: KeyShareSchema })
   .meta({ id: "KeyShareRevokeResponse" });
+
+export const SplitKeyCredentialSchema = z
+  .object({
+    kind: z.enum(["api_key", "ios_share", "passkey"]),
+    id: z.string(),
+    app_id: z.string().nullable().meta({ description: "The app of an app key or iOS share, which its tag names; null for a passkey." }),
+    public_key: z.string(),
+    tag: z.string().nullable().meta({ description: "Its root-made tag, or null when it was made without one." }),
+  })
+  .meta({ id: "SplitKeyCredential" });
+
+export const SplitKeyCredentialsResponseSchema = z
+  .object({
+    credentials: z.array(SplitKeyCredentialSchema).meta({
+      description: "Every credential of the account that has a keyslot: active app keys, active iOS shares and approved passkeys.",
+    }),
+  })
+  .meta({ id: "SplitKeyCredentialsResponse" });
+
+const CredentialKindSchema = z.enum(["api_key", "ios_share", "passkey"]);
+
+const CredentialRefSchema = z
+  .object({ kind: CredentialKindSchema, id: z.string().max(64) })
+  .strict()
+  .meta({ id: "SplitKeyCredentialRef" });
+
+/** A credential a rotation leaves out, as the browser saw it, so a replacement made since is never revoked in its place. */
+const DroppedCredentialSchema = z
+  .object({
+    kind: CredentialKindSchema,
+    id: z.string().max(64),
+    app_id: z.string().max(64).nullable().meta({ description: "Its app, as `listSplitKeyCredentials` gave it; null for a passkey." }),
+    public_key: PublicKeySchema,
+  })
+  .strict()
+  .meta({ id: "SplitKeyDroppedCredential" });
+
+export const SplitKeysRotateRequestSchema = z
+  .object({
+    root_public_key: RootPublicKeySchema.meta({ description: "The account's current root, which the browser unlocked and this rotation replaces." }),
+    new_root_public_key: PublicKeySchema.meta({ description: "The new root's X25519 public key. The browser made the new root; it never reaches the server." }),
+    new_signing_public_key: PublicKeySchema.meta({
+      description: "The Ed25519 public key of the signing key the new root gives (as `TagSchema` describes), which the new tags check out with.",
+    }),
+    signature: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{86}$/u, { error: "must be an Ed25519 signature, 64 bytes in base64url" })
+      .meta({
+        description:
+          "An Ed25519 signature with the current root's signing key over JSON with sorted keys and no spaces: `accountId`, `rootPublicKey`, `newRootPublicKey`, `newSigningPublicKey`, and `purpose` set to `agw root rotation v1`. Only a holder of the current root can make it, and once the rotation has run it can't be used again, since its root is gone.",
+      }),
+    keyslots: z
+      .array(
+        z
+          .object({ kind: CredentialKindSchema, id: z.string().max(64), sealed_root: SealedRootSchema, tag: TagSchema })
+          .strict()
+          .meta({ id: "SplitKeyRotatedSlot" }),
+      )
+      .max(10_000)
+      .meta({
+        description:
+          "The new root sealed to each credential the browser keeps, with its new tag. Keep only credentials whose stored tag (`listSplitKeyCredentials`) checks out with the current root's signing key; the server checks it again. At least one passkey must be kept.",
+      }),
+    dropped: z.array(DroppedCredentialSchema).max(10_000).meta({
+      description:
+        "The credentials `listSplitKeyCredentials` listed that the browser leaves out, because their tag doesn't check out. The rotation revokes those app keys and iOS shares and removes those passkeys. With `keyslots`, it must cover every credential that holds the root, or the rotation is refused, so a credential added meanwhile is never dropped unseen. Each entry names the app and public key the list gave; if a credential with that id now has another, the rotation is refused, so a replacement is never revoked in its place.",
+    }),
+    remove_provider_keys: z.literal(true).meta({
+      description:
+        "Confirms that the rotation removes every stored provider key and Cloudflare token, and that requests through those connections fail until each is entered again.",
+    }),
+  })
+  .strict()
+  .meta({ id: "SplitKeysRotateRequest" });
+
+export const SplitKeysRotateResponseSchema = z
+  .object({
+    root_public_key: z.string().meta({ description: "The new root's public key." }),
+    signing_public_key: z.string(),
+    dropped_credentials: z.array(CredentialRefSchema).meta({
+      description: "The credentials left out: app keys and iOS shares now revoked, and passkeys removed. Make new ones where needed.",
+    }),
+    provider_connections_without_key: z.array(z.string()).meta({
+      description: "The slugs of the provider connections whose stored key or Cloudflare token was removed. Enter each again.",
+    }),
+  })
+  .meta({ id: "SplitKeysRotateResponse" });

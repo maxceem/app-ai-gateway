@@ -10,10 +10,14 @@
  *   as the vault derives it on a request (`credentialPublicKey`).
  * - A keyslot is the root sealed to that public key, bound to the account,
  *   the credential id and its kind.
+ * - A credential's root-made tag is signed with the signing key the root
+ *   gives, over the account, the credential id and kind, and the public key
+ *   (phase 5).
  */
 import { deriveKeyPair, expand, extract, openBase, publicKeyOf } from "../vault/src/hpke.js";
 import { additionalData, secretContext } from "../vault/src/seal.js";
 import { credentialPublicKey, fromBase64Url, sealRootToCredential, toBase64Url } from "../vault/src/split.js";
+import { rootSigningKey, tagCredential } from "../vault/src/tag.js";
 import { hashApiKey } from "../src/client-auth/api-keys.ts";
 
 const encoder = new TextEncoder();
@@ -34,6 +38,11 @@ export function slotData(accountId: string, credentialId: string, kind: SlotKind
 /** The account's root sealed to a public key, for one credential. */
 export function sealRoot(root: Uint8Array, publicKey: string, accountId: string, credentialId: string, kind: SlotKind): Promise<string> {
   return sealRootToCredential(root, publicKey, slotData(accountId, credentialId, kind));
+}
+
+/** A credential's root-made tag, signed with the signing key `root` gives; an app key's or share's names its app. */
+export async function signTag(root: Uint8Array, accountId: string, credentialId: string, kind: SlotKind, publicKey: string, appId: string | null = null): Promise<string> {
+  return tagCredential((await rootSigningKey(root)).privateKey, accountId, credentialId, kind, publicKey, appId);
 }
 
 /** A passkey's key pair from its PRF output. */
@@ -72,10 +81,12 @@ export async function unlockWithPasskey(prf: Uint8Array, sealedRoot: string, acc
 
 /**
  * An app key as the browser makes it: the key stays here, the server gets
- * its id, hash, prefix, public key and keyslot. `slotAs` seals the keyslot
- * for another credential, to show such a keyslot never opens.
+ * its id, hash, prefix, public key, keyslot and root-made tag. `slotAs` seals
+ * the keyslot for another credential, to show such a keyslot never opens.
+ * The tag names the key's app, so it is made only with `appId`; without one,
+ * the key goes untagged, as the console sent it before phase 5.
  */
-export async function newAppKey(root: Uint8Array, accountId: string, slotAs?: { id?: string; kind?: SlotKind }) {
+export async function newAppKey(root: Uint8Array, accountId: string, slotAs?: { id?: string; kind?: SlotKind; appId?: string }) {
   const key = `agw_${random(48, BASE62)}`;
   const id = `key_${random(20, BASE36)}`;
   const publicKey = await credentialPublicKey(key);
@@ -89,12 +100,13 @@ export async function newAppKey(root: Uint8Array, accountId: string, slotAs?: { 
       public_key: publicKey,
       sealed_root: await sealRoot(root, publicKey, accountId, slotAs?.id ?? id, slotAs?.kind ?? "api_key"),
       root_public_key: toBase64Url(await publicKeyOf(root)),
+      ...(slotAs?.appId === undefined ? {} : { tag: await signTag(root, accountId, id, "api_key", publicKey, slotAs.appId) }),
     },
   };
 }
 
 /** An iOS share as the browser makes it: the share is shown once and goes in the app; the server gets the rest. */
-export async function newShare(root: Uint8Array, accountId: string) {
+export async function newShare(root: Uint8Array, accountId: string, options?: { appId?: string }) {
   const id = `shr_${random(20, BASE36)}`;
   const share = `${id}.${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
   const publicKey = await credentialPublicKey(share);
@@ -106,6 +118,7 @@ export async function newShare(root: Uint8Array, accountId: string) {
       public_key: publicKey,
       sealed_root: await sealRoot(root, publicKey, accountId, id, "ios_share"),
       root_public_key: toBase64Url(await publicKeyOf(root)),
+      ...(options?.appId === undefined ? {} : { tag: await signTag(root, accountId, id, "ios_share", publicKey, options.appId) }),
     },
   };
 }

@@ -251,7 +251,7 @@ const API_KEY_ISSUER: ExchangeHandler<"api_key_issuer"> = {
     attempt.userId = userId;
     await storeIssuerUser(env, appId, userId);
     // An account moving to split keys (phase 4): the key gets its keyslot after the answer.
-    if (apiKeyRecord.enrollIn !== null) waitUntil(enrollApiKey(env, apiKeyRecord.enrollIn, apiKeyRecord.id, body.api_key));
+    if (apiKeyRecord.enrollIn !== null) waitUntil(enrollApiKey(env, apiKeyRecord.enrollIn, appId, apiKeyRecord.id, body.api_key));
     return issueGatewayToken(env.JWT_SECRET, {
       appId,
       userId,

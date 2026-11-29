@@ -130,8 +130,12 @@ import {
   KeyShareListResponseSchema,
   KeyShareRevokeResponseSchema,
   KeyShareSchema,
+  PasskeyAddRequestSchema,
   PasskeyUnlockResponseSchema,
   SealedAppKeyCreateRequestSchema,
+  SplitKeyCredentialsResponseSchema,
+  SplitKeysRotateRequestSchema,
+  SplitKeysRotateResponseSchema,
   SplitKeysFinishRequestSchema,
   SplitKeysFinishResponseSchema,
   SplitKeysResponseSchema,
@@ -375,7 +379,7 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Add an app key the browser made",
     description:
-      "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X25519 key pair from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key and that keyslot: the key itself and the root never reach the server. The key pair is HPKE's DeriveKeyPair over HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v1`. Counted toward the plan's ceiling on active keys per app.",
+      "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X25519 key pair from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key and that keyslot: the key itself and the root never reach the server. The key pair is HPKE's DeriveKeyPair over HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v1`. Counted toward the plan's ceiling on active keys per app. With `tag`, the key's root-made tag, the server stores the key only if the tag checks out; a key without one works, but loses its keyslot when the root is rotated.",
     security: "session",
     request: SealedAppKeyCreateRequestSchema,
     status: 201,
@@ -416,7 +420,7 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Add an iOS share the browser made",
     description:
-      "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X25519 key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key and that keyslot, and shows the share once, to put in the app's configuration. Shares count toward the plan's ceiling on active keys per app. To rotate one, ship an app version with a new share, then revoke the old one.",
+      "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X25519 key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key and that keyslot, and shows the share once, to put in the app's configuration. Shares count toward the plan's ceiling on active keys per app. To rotate one, ship an app version with a new share, then revoke the old one. With `tag`, the share's root-made tag, the server stores the share only if the tag checks out; a share without one works, but loses its keyslot when the root is rotated.",
     security: "session",
     request: KeyShareCreateRequestSchema,
     status: 201,
@@ -459,11 +463,61 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Get a passkey's keyslot, to unlock the account's root in the browser",
     description:
-      "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. The first passkey is added when split keys are turned on (`turnOnSplitKeys`); adding more comes with a later step.",
+      "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. The first passkey is added when split keys are turned on (`turnOnSplitKeys`); more with `addPasskey`.",
     security: "session",
     response: PasskeyUnlockResponseSchema,
     responseDescription: "The passkey's keyslot, still sealed to the passkey.",
     errors: { ...SPLIT_KEY_ERRORS, 404: "No passkey of this account has this id.", 409: "Split keys are off for this account (`split_keys_off`)." },
+  },
+
+  addPasskey: {
+    method: "POST",
+    path: "/v2/admin/split-keys/passkeys",
+    tags: ["Admin split keys"],
+    summary: "Add a passkey, with the account's root",
+    description:
+      "For another device, or another person of the account, added by someone who can already unlock. In the same browser, the new passkey is made with the PRF extension and evaluated with the account's `prf_salt`; the browser derives its X25519 public key from the PRF output, which never reaches the server. It unlocks the account's root with an existing passkey, seals the root to the new public key (bound to the account, the new passkey's id and `passkey`), and signs the passkey's root-made tag. The server stores it only if the tag checks out with the account's `signing_public_key`, so a console sign-in without the root can't add a passkey that unlocks. The browser picks the id (`psk_` and 20 lower-case letters or digits), since the keyslot is bound to it.",
+    security: "session",
+    request: PasskeyAddRequestSchema,
+    status: 201,
+    response: SplitKeysResponseSchema,
+    responseDescription: "The account's split-key state, with the new passkey.",
+    errors: {
+      ...SPLIT_KEY_ERRORS,
+      400: "The request is invalid, or the tag was not made with the account's root for this passkey (`invalid_request`).",
+      409: "Split keys are off for this account (`split_keys_off`), the passkey or id is taken already, or the account's root is not the one the browser used (`conflict`).",
+    },
+  },
+
+  removePasskey: {
+    method: "DELETE",
+    path: "/v2/admin/split-keys/passkeys/{passkey}",
+    params: PASSKEY_PARAM,
+    tags: ["Admin split keys"],
+    summary: "Remove a passkey",
+    description:
+      "Removes a passkey's keyslot, so it unlocks nothing. Its id stays taken until split keys are turned off, so it can't be added again. The last one can't be removed while split keys are on or moving: turn split keys off instead. Removing a passkey doesn't change the root; to make sure a removed passkey's copy of the root is worth nothing, rotate the root.",
+    security: "session",
+    response: SplitKeysResponseSchema,
+    responseDescription: "The account's split-key state, without the passkey.",
+    errors: {
+      ...SPLIT_KEY_ERRORS,
+      404: "No passkey of this account has this id.",
+      409: "It is the account's last passkey (`conflict`).",
+    },
+  },
+
+  listSplitKeyCredentials: {
+    method: "GET",
+    path: "/v2/admin/split-keys/credentials",
+    tags: ["Admin split keys"],
+    summary: "List every credential that holds the account's root",
+    description:
+      "Every active app key, active iOS share and passkey that has a keyslot, with its app, public key and root-made tag. Rotating the root in the browser checks each tag with the signing key the old root gives, and seals the new root only to the credentials whose tag checks out.",
+    security: "session",
+    response: SplitKeyCredentialsResponseSchema,
+    responseDescription: "The account's credentials with keyslots.",
+    errors: { ...SPLIT_KEY_ERRORS, 409: "Split keys are off for this account (`split_keys_off`)." },
   },
 
   turnOnSplitKeys: {
@@ -513,6 +567,24 @@ export const CATALOG = {
       ...SPLIT_KEY_ERRORS,
       400: "After Finish, the body lacks `remove_provider_keys: true` (`invalid_request`).",
       409: "Split keys are off for this account (`split_keys_off`), or they changed meanwhile (`conflict`).",
+    },
+  },
+
+  rotateSplitKeyRoot: {
+    method: "POST",
+    path: "/v2/admin/split-keys/rotate",
+    tags: ["Admin split keys"],
+    summary: "Rotate the account's root",
+    description:
+      "After a suspected leak of the root or of a credential. Only once Finish has run; while moving, turn split keys off and on again instead. The browser unlocks the current root with a passkey, makes a new root, and lists the credentials (`listSplitKeyCredentials`). It checks each one's tag with the current root's signing key, seals the new root to every credential whose tag checks out, signs each a new tag, and signs the request with the current root. In one write, the server replaces the root, its signing key and every keyslot, and removes every stored provider key and Cloudflare token, as turning split keys off after Finish does: the new root can't open them, and no Worker ever sees a root or a provider key to re-seal them. So every request through each connection fails (`provider_unavailable`, the provider credential is missing) until its key is entered again, which seals it to the new root; another isolate may take up to a minute to use the new root. Credentials without a valid tag lose their keyslot: in the same write their app keys and iOS shares are revoked and their passkeys removed, so nothing active is left without one, and the answer lists them. Rotate the old provider keys at each provider too, and enter the new ones: copies sealed to the old root stay in the gateway's restore points for up to 30 days. Copies already in use keep working until they expire, within about an hour: open relay sessions, fal job checks and ElevenLabs conversation lookups. A stalled database can keep serving cached keys for up to 15 minutes.",
+    security: "session",
+    request: SplitKeysRotateRequestSchema,
+    response: SplitKeysRotateResponseSchema,
+    responseDescription: "The new root, the credentials that lost their keyslot, and the connections whose key must be entered again.",
+    errors: {
+      ...SPLIT_KEY_ERRORS,
+      400: "The request is invalid, isn't signed with the current root, a tag doesn't check out, or no passkey is kept (`invalid_request`).",
+      409: "Split keys are off for this account (`split_keys_off`); they are still moving, the current root is another one, or a credential was added or removed meanwhile (`conflict`).",
     },
   },
 

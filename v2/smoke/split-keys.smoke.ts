@@ -1,11 +1,14 @@
 /**
- * Split keys, phases 2 and 4 (plan step 8j), on a live v2 deployment whose test
- * account has them off, as every account does until it turns them on:
+ * Split keys, phases 2, 4 and 5 (plan step 8j), on a live v2 deployment whose
+ * test account has them off, as every account does until it turns them on:
  *
  * - the account's state says they are off, with the salt its passkeys use;
  * - an App Attest app lists its iOS shares (none), and an app-key app has none;
  * - the account reports no move, and a management key cannot start one
- *   (phase 4).
+ *   (phase 4);
+ * - the account reports no signing key, and a management key can't add or
+ *   remove a passkey, list the credentials a rotation re-seals to, or rotate
+ *   the root (phase 5).
  *
  *   V2_BASE_URL=https://gateway.example.com \
  *   V2_MANAGEMENT_KEY=agw_mgmt_… \
@@ -66,4 +69,45 @@ test("the account is not moving to split keys, and a management key cannot start
   expectStatus(refused, 403, "a management key turning split keys on");
   expectCode(refused.body, "session_required", "a management key turning split keys on");
   same((await admin("GET", "/v2/admin/split-keys")).body?.mode, "off", "split keys moved for the account");
+});
+
+test("the account has no signing key, and a management key cannot add or remove a passkey, or rotate the root", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const state = await admin("GET", "/v2/admin/split-keys");
+  expectStatus(state, 200, "the split-key state");
+  same(state.body?.signing_public_key, null, "a signing key is reported while split keys are off");
+
+  // Well-formed bodies, so each refusal is about who asks.
+  const passkey = {
+    id: "psk_aaaaaaaaaaaaaaaaaaaa",
+    credential_id: "c21va2UtcGFzc2tleS1pZA",
+    name: "Smoke passkey",
+    public_key: "A".repeat(43),
+    sealed_root: `agwsplit1.${"A".repeat(43)}.${"A".repeat(64)}`,
+    tag: "A".repeat(86),
+    root_public_key: "A".repeat(43),
+  };
+  for (const [method, path, body, what] of [
+    ["POST", "/v2/admin/split-keys/passkeys", passkey, "a management key adding a passkey"],
+    ["DELETE", "/v2/admin/split-keys/passkeys/psk_aaaaaaaaaaaaaaaaaaaa", undefined, "a management key removing a passkey"],
+    ["GET", "/v2/admin/split-keys/credentials", undefined, "a management key listing the credentials"],
+    [
+      "POST",
+      "/v2/admin/split-keys/rotate",
+      {
+        root_public_key: "A".repeat(43),
+        new_root_public_key: "B".repeat(43),
+        new_signing_public_key: "C".repeat(43),
+        signature: "A".repeat(86),
+        keyslots: [],
+        dropped: [],
+        remove_provider_keys: true,
+      },
+      "a management key rotating the root",
+    ],
+  ] as const) {
+    const refused = await admin(method, path, body);
+    expectStatus(refused, 403, what);
+    expectCode(refused.body, "session_required", what);
+  }
+  same((await admin("GET", "/v2/admin/split-keys")).body?.passkeys, [], "a passkey was added");
 });

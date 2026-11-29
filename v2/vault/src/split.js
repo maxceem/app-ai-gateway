@@ -17,7 +17,7 @@
  * inside the KEK layer. A key saved before split keys were on has no prefix
  * and opens as it always did.
  */
-import { deriveKeyPair, expand, extract, openBase, publicKeyOf, sealBase } from "./hpke.js";
+import { deriveKeyPair, encap, expand, extract, openBase, publicKeyOf, sealBase } from "./hpke.js";
 
 export const SPLIT_PREFIX = "agwsplit1.";
 
@@ -69,11 +69,43 @@ export function isSplit(text) {
   return text.startsWith(SPLIT_PREFIX);
 }
 
-/** A public key as stored: base64url of 32 bytes. @param {unknown} value */
+/**
+ * A public key as stored: base64url of 32 bytes, written the one way that
+ * encodes them, so two spellings of one key never compare as different keys.
+ * @param {unknown} value
+ */
 export function readPublicKey(value) {
   if (typeof value !== "string") throw new SplitKeyError("a public key is a string");
   const bytes = fromBase64Url(value);
   if (bytes.length !== 32) throw new SplitKeyError("a public key is 32 bytes");
+  if (toBase64Url(bytes) !== value) throw new SplitKeyError("a public key is base64url without padding, written the one way");
+  return bytes;
+}
+
+/**
+ * An X25519 public key the vault will seal to (RFC 7748): canonical, so its
+ * u-coordinate is below 2^255 - 19 with the top bit clear, and one X25519
+ * accepts, not a point of small order that gives an all-zero result. A key
+ * that fails either is refused, never sealed to.
+ * @param {unknown} value base64url
+ */
+export async function usableX25519Key(value) {
+  const bytes = readX25519Key(value);
+  await encap(bytes);
+  return bytes;
+}
+
+/**
+ * An X25519 public key's bytes, refused unless canonical (RFC 7748): the top
+ * bit clear, and a u-coordinate below 2^255 - 19. Every seal to a public key
+ * goes through it, provider keys and keyslots alike.
+ * @param {unknown} value base64url
+ */
+export function readX25519Key(value) {
+  const bytes = readPublicKey(value);
+  // Little-endian: the top byte holds the top bit; below p = 2^255 - 19 unless every byte is at its largest.
+  const tooLarge = bytes[31] === 0x7f && bytes.subarray(1, 31).every((byte) => byte === 0xff) && (bytes[0] ?? 0) >= 0xed;
+  if (((bytes[31] ?? 0) & 0x80) !== 0 || tooLarge) throw new SplitKeyError("an X25519 public key is written canonically");
   return bytes;
 }
 
@@ -157,8 +189,8 @@ async function openFrom(what, privateKey, aad, text) {
  * @param {Uint8Array} aad
  * @param {string} plaintext
  */
-export function sealSecretToRoot(rootPublicKey, aad, plaintext) {
-  return sealTo("secret", readPublicKey(rootPublicKey), aad, encoder.encode(plaintext));
+export async function sealSecretToRoot(rootPublicKey, aad, plaintext) {
+  return sealTo("secret", readX25519Key(rootPublicKey), aad, encoder.encode(plaintext));
 }
 
 /** @param {Uint8Array} rootPrivateKey @param {Uint8Array} aad @param {string} text */
@@ -196,7 +228,7 @@ export function checkKeySlotValue(text) {
  */
 export function sealRootToCredential(rootPrivateKey, credentialPublicKey, aad) {
   if (rootPrivateKey.length !== ROOT_BYTES) throw new SplitKeyError("a root key is 32 bytes");
-  return sealTo("keySlot", readPublicKey(credentialPublicKey), aad, rootPrivateKey);
+  return sealTo("keySlot", readX25519Key(credentialPublicKey), aad, rootPrivateKey);
 }
 
 /**

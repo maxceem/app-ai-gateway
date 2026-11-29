@@ -258,7 +258,7 @@ export async function serveCaller(
     const response = await serve({ identity, credentialHeader: credential.headerName, credentialToken: credential.token, appVersion, clientTraceId, readBody, facts, storesConversation });
     // An app key of an account moving to split keys gets its keyslot from this request, after the answer (plan step 8j, phase 4).
     if (identity.enrollable === true && identity.credentialType === "api_key" && identity.apiKeyId !== undefined) {
-      c.executionCtx.waitUntil(enrollApiKey(c.env, app.accountId, identity.apiKeyId, credential.token));
+      c.executionCtx.waitUntil(enrollApiKey(c.env, app.accountId, app.id, identity.apiKeyId, credential.token));
     }
     return response;
   } catch (error) {

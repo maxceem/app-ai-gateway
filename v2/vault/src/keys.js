@@ -12,7 +12,8 @@
  * credential itself.
  */
 import { VaultBlobError, additionalData, open, sealAs, secretContext } from "./seal.js";
-import { checkKeySlotValue, isSplit, openRootWithCredential, openSecretWithRoot } from "./split.js";
+import { checkKeySlotValue, isSplit, openRootWithCredential, openSecretWithRoot, usableX25519Key } from "./split.js";
+import { rotationMatches, tagMatches } from "./tag.js";
 
 /** @typedef {import("./seal.js").VaultEnv} VaultEnv */
 
@@ -145,17 +146,41 @@ const SLOT_KINDS = new Set(["api_key", "ios_share", "passkey"]);
  * to a new credential's public key, which the browser could do because a
  * passkey unlocked the root there. The vault adds the KEK layer, as for every
  * keyslot. The root and the credential's secret never reach the server.
+ *
+ * With `tagged` (phase 5), the keyslot comes with its root-made tag
+ * (`./tag.js`), which must check out with the account's signing public key
+ * for exactly this credential and public key; otherwise nothing is sealed.
  * @param {VaultEnv} env
  * @param {unknown} identity the keyslot's: account, credential id, kind
  * @param {unknown} inner
+ * @param {{ publicKey?: unknown, tag?: unknown, signingPublicKey?: unknown, appId?: unknown }} [tagged] `appId` for an app key or iOS share
  * @returns {Promise<string>}
  */
-export async function sealKeySlot(env, identity, inner) {
+export async function sealKeySlot(env, identity, inner, tagged) {
   if (!Array.isArray(identity) || !SLOT_KINDS.has(identity[2])) throw new VaultBlobError("not a keyslot identity");
+  const context = secretContext("keySlot", identity);
   try {
     checkKeySlotValue(inner);
   } catch {
     throw new VaultBlobError("not a keyslot");
+  }
+  if (tagged !== undefined && tagged !== null) {
+    // A point X25519 refuses, such as all zeros, would make a keyslot anyone could open.
+    try {
+      await usableX25519Key(tagged.publicKey);
+    } catch {
+      throw new VaultBlobError("not a usable public key");
+    }
+    const valid = await tagMatches(
+      tagged.signingPublicKey,
+      tagged.tag,
+      context.accountId ?? "",
+      context.credentialId ?? "",
+      context.credentialKind ?? "",
+      tagged.publicKey,
+      tagged.appId,
+    );
+    if (!valid) throw new VaultBlobError("the tag was not made with the account's root for this credential");
   }
   return sealAs(env, "keySlot", identity, /** @type {string} */ (inner));
 }
@@ -178,4 +203,47 @@ export async function openPasskeySlot(env, identity, blob) {
   } catch {
     throw new VaultBlobError("not a keyslot");
   }
+}
+
+/**
+ * Root rotation (split keys, phase 5): the keyslots of the new root, sealed
+ * with the KEK, for the credentials the browser kept.
+ *
+ * - The request must be signed with the old root's signing key, so only a
+ *   holder of the old root can replace it. It can't be replayed: once it
+ *   has run, the root it names is gone.
+ * - Each kept credential's stored tag must check out with the old root's
+ *   signing key, so a credential planted in the stored data is never given
+ *   the new root; and its new tag with the new root's, as for any keyslot.
+ *
+ * Nothing about provider keys passes here: rotation removes them, and the
+ * customer enters them again (owner, 2026-11-29).
+ * @param {VaultEnv} env
+ * @param {unknown} rotation the old root and its signing key, the new root and its signing key, and the signature
+ * @param {unknown} slots each kept credential: kind, id, its app (for an app key or share), stored public key, stored tag, new keyslot and new tag
+ * @returns {Promise<string[]>} the keyslots, in the order given
+ */
+export async function rotateKeySlots(env, rotation, slots) {
+  if (typeof rotation !== "object" || rotation === null || !Array.isArray(slots)) throw new VaultBlobError("not a rotation");
+  const { accountId, rootPublicKey, signingPublicKey, newRootPublicKey, newSigningPublicKey, signature } = /** @type {Record<string, any>} */ (rotation);
+  const signed = { accountId, rootPublicKey, newRootPublicKey, newSigningPublicKey };
+  if (!(await rotationMatches(signingPublicKey, signature, signed))) throw new VaultBlobError("the rotation request was not signed with the account's root");
+  // A new root X25519 can't use would make every key saved to it openable by anyone; the old root is no rotation.
+  try {
+    await usableX25519Key(newRootPublicKey);
+  } catch {
+    throw new VaultBlobError("the new root is not a usable public key");
+  }
+  if (newRootPublicKey === rootPublicKey) throw new VaultBlobError("the new root is not a usable public key: it is the old one");
+  /** @type {string[]} */
+  const sealed = [];
+  for (const slot of slots) {
+    if (typeof slot !== "object" || slot === null) throw new VaultBlobError("not a keyslot");
+    const { kind, id, appId, publicKey, storedTag, inner, tag } = /** @type {Record<string, any>} */ (slot);
+    if (!(await tagMatches(signingPublicKey, storedTag, accountId, id, kind, publicKey, appId))) {
+      throw new VaultBlobError(`the stored tag of ${typeof id === "string" ? id : "a credential"} was not made with the account's root`);
+    }
+    sealed.push(await sealKeySlot(env, [accountId, id, kind], inner, { publicKey, tag, signingPublicKey: newSigningPublicKey, appId }));
+  }
+  return sealed;
 }

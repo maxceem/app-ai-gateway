@@ -372,7 +372,7 @@ describe("while moving to split keys", () => {
     // A revoked key: the keyslot is never written, even when the vault made one.
     const revoked = await keyApp(caller, connection.slug);
     await send(caller, "POST", `/v2/admin/apps/${revoked.appId}/keys/${revoked.keyId}/revoke`);
-    await enrollApiKey(env, accountId, revoked.keyId, revoked.key);
+    await enrollApiKey(env, accountId, revoked.appId, revoked.keyId, revoked.key);
     expect(await count("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id = ?", revoked.keyId)).toBe(0);
   });
 
@@ -415,7 +415,7 @@ describe("while moving to split keys", () => {
         },
       };
     });
-    await enrollApiKey(env, accountId, late.keyId, late.key);
+    await enrollApiKey(env, accountId, late.appId, late.keyId, late.key);
     expect(await count("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id = ?", late.keyId)).toBe(0);
     expect((await chat(late.appId, connection.slug, late.key)).status).toBe(401);
   });
@@ -427,7 +427,7 @@ describe("while moving to split keys", () => {
     await turnOn(caller, accountId);
     const { lookupApiKeyUncached } = await import("../src/client-auth/api-keys.ts");
     expect((await lookupApiKeyUncached(env, app.key))?.enrollIn).toBe(accountId);
-    await enrollApiKey(env, accountId, app.keyId, app.key);
+    await enrollApiKey(env, accountId, app.appId, app.keyId, app.key);
     expect((await lookupApiKeyUncached(env, app.key))).toMatchObject({ enrollIn: null, slot: { identity: [accountId, app.keyId, "api_key"] } });
   });
 
