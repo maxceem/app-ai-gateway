@@ -102,6 +102,9 @@ describe.each([
     // Only an app key, only from the account's own copy, and only for its own root.
     await expect(vaultClient.enrollKey(secret, passkeyIdentity, made.rootCopy, made.rootPublicKey)).rejects.toThrow("only an app key enrolls");
     await expect(vaultClient.enrollKey(secret, ["acct_other", "key_enroll", "api_key"], made.rootCopy, made.rootPublicKey)).rejects.toThrow();
+    // A copy past its own expiry fills no keyslot, and only the vault sets that expiry.
+    const expired = await sealAs(TEST_VAULT_ENV, "rootCopy", ["acct_bind", made.rootPublicKey], `${Date.now() - 1}.${toBase64Url(root)}`);
+    await expect(vaultClient.enrollKey(secret, slotIdentity, expired, made.rootPublicKey)).rejects.toThrow("the root copy has expired");
     const other = await vaultClient.newAccountRoot("acct_bind", passkeyId, toBase64Url(passkeyPair.publicKey));
     await expect(vaultClient.enrollKey(secret, slotIdentity, made.rootCopy, other.rootPublicKey)).rejects.toThrow();
   });

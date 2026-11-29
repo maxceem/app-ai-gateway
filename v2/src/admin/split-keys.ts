@@ -26,6 +26,7 @@ import {
   KeyShareCreateRequestSchema,
   SealedAppKeyCreateRequestSchema,
   SplitKeysFinishRequestSchema,
+  SplitKeysTurnOffRequestSchema,
   SplitKeysTurnOnRequestSchema,
 } from "../contracts/split-keys.ts";
 import type { KeySlotCredentialKind, SplitKeyMode, SplitKeyMove } from "../db/schema.ts";
@@ -77,6 +78,22 @@ function insertKeySlot(db: D1Database, accountId: string, credentialId: string, 
        SELECT ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1`,
     )
     .bind(`slot_${credentialId}`, accountId, kind, credentialId, publicKey, blob, now);
+}
+
+/**
+ * Holds while the account's root is still the one the browser sealed into a
+ * new keyslot: a keyslot is never stored once the move was turned off, or
+ * the account has another root.
+ */
+const SAME_ROOT = "EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ? AND public_key = ? AND mode IN ('migrating', 'on'))";
+
+/** Explains a refused write when the account's root is no longer the one the browser used. */
+async function assertSameRoot(db: D1Database, accountId: string, rootPublicKey: string): Promise<void> {
+  const root = await readRoot(db, accountId);
+  if (root === null || root.mode === "off") throw splitKeysOff();
+  if (root.public_key !== rootPublicKey) {
+    throw new GatewayError(409, "conflict", "The account's root is not the one this keyslot was sealed to; unlock again and make the credential again");
+  }
 }
 
 /**
@@ -182,12 +199,13 @@ export async function addSealedAppKey(c: AdminContext): Promise<Response> {
     c.env.DB.batch([
       c.env.DB.prepare(
         `INSERT INTO app_key (id, app_id, name, key_hash, key_prefix, status, created_at)
-         SELECT ?, ?, ?, ?, ?, 'active', ? WHERE ${cap.condition} AND EXISTS (SELECT 1 FROM app WHERE id = ? AND account_id = ?)`,
-      ).bind(body.id, appId, body.name, body.key_hash, body.key_prefix, now, ...cap.binds, appId, actor.accountId),
+         SELECT ?, ?, ?, ?, ?, 'active', ? WHERE ${cap.condition} AND EXISTS (SELECT 1 FROM app WHERE id = ? AND account_id = ?) AND ${SAME_ROOT}`,
+      ).bind(body.id, appId, body.name, body.key_hash, body.key_prefix, now, ...cap.binds, appId, actor.accountId, actor.accountId, body.root_public_key),
       insertKeySlot(c.env.DB, actor.accountId, body.id, "api_key", body.public_key, blob, now),
     ]),
   );
   if (written?.meta.changes !== 1) {
+    await assertSameRoot(c.env.DB, actor.accountId, body.root_public_key);
     await cap.assertNotReached();
     throw new GatewayError(404, "app_not_found", "App is not registered");
   }
@@ -256,12 +274,13 @@ export async function createAppKeyShare(c: AdminContext): Promise<Response> {
     c.env.DB.batch([
       c.env.DB.prepare(
         `INSERT INTO app_key_share (id, app_id, name, status, created_at)
-         SELECT ?, ?, ?, 'active', ? WHERE ${cap.condition} AND EXISTS (SELECT 1 FROM app WHERE id = ? AND account_id = ?)`,
-      ).bind(body.id, appId, body.name, now, ...cap.binds, appId, actor.accountId),
+         SELECT ?, ?, ?, 'active', ? WHERE ${cap.condition} AND EXISTS (SELECT 1 FROM app WHERE id = ? AND account_id = ?) AND ${SAME_ROOT}`,
+      ).bind(body.id, appId, body.name, now, ...cap.binds, appId, actor.accountId, actor.accountId, body.root_public_key),
       insertKeySlot(c.env.DB, actor.accountId, body.id, "ios_share", body.public_key, blob, now),
     ]),
   );
   if (written?.meta.changes !== 1) {
+    await assertSameRoot(c.env.DB, actor.accountId, body.root_public_key);
     await cap.assertNotReached();
     throw new GatewayError(404, "app_not_found", "App is not registered");
   }
@@ -301,7 +320,9 @@ export async function revokeAppKeyShare(c: AdminContext): Promise<Response> {
 // Finish puts the keys sealed to the root in place, deletes the temporary
 // copy, and revokes the app keys that never got a keyslot, after a warning
 // that lists them. Turning off while moving deletes the root and everything
-// made for it; the keys the KEK alone opens were never replaced.
+// made for it; the keys the KEK alone opens were never replaced. Turning off
+// after Finish also removes the stored keys, which only the root opens, and
+// the customer enters them again (the plan's "every passkey lost" path).
 //
 // The root never reaches this Worker: the vault makes it, and every value
 // that holds it comes back sealed.
@@ -341,7 +362,11 @@ function storedSecrets(accountId: string, row: ConnectionSecrets): { key: Stored
       row.secret_blob === null
         ? null
         : { kind: "providerKey", identity: keyIdentity(accountId, row.id, row.type, origin, readCustomAuth(row.passthrough_json)), blob: row.secret_blob },
-    token: gateway === null ? null : { kind: "cloudflareGatewayToken", identity: cloudflareTokenIdentity(accountId, row.id, gateway), blob: gateway.tokenBlob },
+    // An empty token was removed by a turn-off after Finish, and not entered again: there is nothing to seal.
+    token:
+      gateway === null || gateway.tokenBlob === ""
+        ? null
+        : { kind: "cloudflareGatewayToken", identity: cloudflareTokenIdentity(accountId, row.id, gateway), blob: gateway.tokenBlob },
   };
 }
 
@@ -626,31 +651,58 @@ export async function finishSplitKeys(c: AdminContext): Promise<Response> {
 export async function turnOffSplitKeys(c: AdminContext): Promise<Response> {
   const actor = personWhoManages(c);
   const accountId = actor.accountId;
+  const body = await parseBody(c, SplitKeysTurnOffRequestSchema);
   const db = c.env.DB;
   const root = await readRoot(db, accountId);
   if (root === null || root.mode === "off") throw splitKeysOff();
-  if (root.mode === "on") {
+  const finished = root.mode === "on";
+  // After Finish the stored keys open only with the root, which no Worker holds: they are removed, and
+  // the customer enters them again (the plan's "every passkey lost" path). Only when asked in so many words.
+  if (finished && body.remove_provider_keys !== true) {
     throw new GatewayError(
-      409,
-      "split_keys_unsupported",
-      "Split keys are on for this account, and turning them off after Finish is not available yet. Until Finish, they can be turned off.",
+      400,
+      "invalid_request",
+      "remove_provider_keys: after Finish, turning split keys off removes every stored provider key and Cloudflare token, and requests through those connections fail until each is entered again. Pass true to go on.",
     );
   }
-  // Only the move made with this root: the keys the KEK alone opens were never replaced, so nothing is sealed again.
-  const moving = [accountId, root.public_key];
+  // Only the root read here: a move or Finish that lands meanwhile makes every statement a no-op.
+  const same = `EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ? AND mode = ? AND public_key = ?)`;
+  const binds = [accountId, root.mode, root.public_key];
+  const connections = finished ? await accountConnections(db, accountId) : [];
   const results = await db.batch([
-    db.prepare(`DELETE FROM key_slot WHERE account_id = ? AND ${MOVING}`).bind(accountId, ...moving),
-    // A share opens nothing without its keyslot: shown as revoked, as an app's share would be.
+    ...(finished
+      ? [
+          // The key goes, and a Cloudflare token keeps its gateway with an empty blob, so the route stays
+          // Cloudflare's until the token is entered again. The revision moves on, so an edit read before is refused.
+          db
+            .prepare(
+              `UPDATE provider_connection SET secret_blob = NULL, secret_hint = NULL,
+                 cloudflare_gateway_json = CASE WHEN cloudflare_gateway_json IS NULL THEN NULL
+                   ELSE json_set(cloudflare_gateway_json, '$.token_blob', '', '$.token_hint', NULL) END,
+                 revision = revision + 1, updated_at = ?
+               WHERE account_id = ? AND ${same}`,
+            )
+            .bind(Date.now(), accountId, ...binds),
+        ]
+      : []),
+    db.prepare(`DELETE FROM key_slot WHERE account_id = ? AND ${same}`).bind(accountId, ...binds),
+    // A share opens nothing without the root: revoked before Finish, deleted after it, with the root that
+    // made it. Tokens that carry one go on without it (`../client-auth/client-auth.ts`).
     db
-      .prepare(`UPDATE app_key_share SET status = 'revoked' WHERE status = 'active' AND app_id IN (SELECT id FROM app WHERE account_id = ?) AND ${MOVING}`)
-      .bind(accountId, ...moving),
-    db.prepare(`DELETE FROM account_passkey WHERE account_id = ? AND ${MOVING}`).bind(accountId, ...moving),
-    db.prepare(`DELETE FROM split_key_move_secret WHERE account_id = ? AND ${MOVING}`).bind(accountId, ...moving),
-    db.prepare(`DELETE FROM split_key_move_app WHERE account_id = ? AND ${MOVING}`).bind(accountId, ...moving),
-    // Last, with the temporary root copy in it.
-    db.prepare("DELETE FROM account_key_root WHERE account_id = ? AND mode = 'migrating' AND public_key = ?").bind(...moving),
+      .prepare(
+        finished
+          ? `DELETE FROM app_key_share WHERE app_id IN (SELECT id FROM app WHERE account_id = ?) AND ${same}`
+          : `UPDATE app_key_share SET status = 'revoked' WHERE status = 'active' AND app_id IN (SELECT id FROM app WHERE account_id = ?) AND ${same}`,
+      )
+      .bind(accountId, ...binds),
+    db.prepare(`DELETE FROM account_passkey WHERE account_id = ? AND ${same}`).bind(accountId, ...binds),
+    db.prepare(`DELETE FROM split_key_move_secret WHERE account_id = ? AND ${same}`).bind(accountId, ...binds),
+    db.prepare(`DELETE FROM split_key_move_app WHERE account_id = ? AND ${same}`).bind(accountId, ...binds),
+    // Last, with the temporary root copy in it while moving.
+    db.prepare("DELETE FROM account_key_root WHERE account_id = ? AND mode = ? AND public_key = ?").bind(...binds),
   ]);
   if (results.at(-1)?.meta.changes !== 1) throw changedMeanwhile();
+  for (const row of connections) invalidateConnection(accountId, row.slug);
   forgetEnrollments();
   return c.json((await splitKeysView(c.env, accountId)) satisfies OperationResponse<"turnOffSplitKeys">);
 }

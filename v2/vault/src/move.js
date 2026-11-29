@@ -7,6 +7,9 @@
  * - `newAccountRoot`: turning split keys on. A new root, sealed to the first
  *   passkey's public key (its admin keyslot), and the temporary copy kept
  *   while the account moves, sealed with the KEK alone (kind `rootCopy`).
+ *   The copy holds its own expiry, 30 days after it was made, set here so
+ *   the gateway cannot move it; after that it fills no keyslot, and there is
+ *   no way to renew it. Keyslots it filled before then stay.
  * - `sealToRoot`: a provider key or Cloudflare token the KEK alone opens,
  *   sealed again to the root's public key, without leaving the vault.
  * - `enrollKey`: an app key that proved itself on a request, given its
@@ -20,6 +23,9 @@ import { credentialPublicKey, fromBase64Url, isSplit, newRoot, readPublicKey, se
 /** @typedef {import("./seal.js").VaultEnv} VaultEnv */
 
 const PASSKEY_ID = /^psk_[0-9a-z]{20}$/u;
+
+/** How long the temporary root copy fills keyslots: app keys enroll on their first use, so a month is plenty. */
+export const ROOT_COPY_TTL_MS = 30 * 24 * 60 * 60_000;
 
 /** @param {unknown} value @returns {string} */
 function publicKeyText(value) {
@@ -58,7 +64,7 @@ export async function newAccountRoot(env, accountId, passkeyId, passkeyPublicKey
     return {
       rootPublicKey: root.publicKey,
       passkeySlot: await sealAs(env, "keySlot", slotIdentity, inner),
-      rootCopy: await sealAs(env, "rootCopy", [accountId, root.publicKey], toBase64Url(root.privateKey)),
+      rootCopy: await sealAs(env, "rootCopy", [accountId, root.publicKey], `${Date.now() + ROOT_COPY_TTL_MS}.${toBase64Url(root.privateKey)}`),
     };
   } finally {
     root.privateKey.fill(0);
@@ -101,7 +107,9 @@ export async function enrollKey(env, secret, slotIdentity, rootCopy, rootPublicK
   const context = secretContext("keySlot", slotIdentity);
   if (typeof secret !== "string" || secret === "") throw new VaultBlobError("no credential secret");
   const rootKey = publicKeyText(rootPublicKey);
-  const root = fromBase64Url(await open(env, "rootCopy", [context.accountId, rootKey], rootCopy));
+  const [until = "", copy = ""] = (await open(env, "rootCopy", [context.accountId, rootKey], rootCopy)).split(".");
+  if (!/^[1-9][0-9]{0,15}$/u.test(until) || Number(until) <= Date.now()) throw new VaultBlobError("the root copy has expired");
+  const root = fromBase64Url(copy);
   try {
     if (root.length !== 32 || toBase64Url(await publicKeyOf(root)) !== rootKey) throw new VaultBlobError("the root copy does not match its public key");
     const publicKey = await credentialPublicKey(secret);

@@ -13,6 +13,8 @@ import { GatewayError } from "../core/errors.ts";
 import { verifyGatewayTokenAndShare } from "./gateway-token.ts";
 import { lookupActiveShareById, shareId } from "./key-shares.ts";
 import { KeyShare } from "../vault/key-share.ts";
+import { splitKeyMode } from "../vault/split-keys.ts";
+import { ttlCache } from "../core/ttl-cache.ts";
 import { PROOF_HEADER, verifyRequestProof } from "./request-proof.ts";
 import { GATEWAY_IDENTITY_HEADERS } from "../contracts/app-config.ts";
 import type {
@@ -93,7 +95,7 @@ export interface ClientAuth {
   readonly identityHeaders: readonly string[];
   /** Every request carries `X-AppAttest-Proof`. */
   readonly verifiesEveryRequest: boolean;
-  verifier(env: Env, appId: string, headers: Headers, credential: RequestCredential): () => Promise<GatewayIdentity>;
+  verifier(env: Env, app: Pick<AppRecord, "id" | "accountId">, headers: Headers, credential: RequestCredential): () => Promise<GatewayIdentity>;
 }
 
 function apiKeyAuth(endUserHeader: string | null): ClientAuth {
@@ -103,9 +105,9 @@ function apiKeyAuth(endUserHeader: string | null): ClientAuth {
     verifiesEveryRequest: false,
     consumedHeaders: endUserHeader === null ? [PROOF_HEADER] : [endUserHeader, PROOF_HEADER],
     identityHeaders: endUserHeader === null ? [PROOF_HEADER] : [endUserHeader.toLowerCase(), PROOF_HEADER],
-    verifier(env, appId, headers, credential) {
+    verifier(env, app, headers, credential) {
       const userId = endUserHeader === null ? null : requiredEndUserId(headers, endUserHeader);
-      return () => verifyApiKey(credential.token, env, appId, userId);
+      return () => verifyApiKey(credential.token, env, app.id, userId);
     },
   };
 }
@@ -121,7 +123,7 @@ function gatewayTokenAuth(exchange: TokenExchange, issuer: IssuerAuthentication 
     verifiesEveryRequest,
     consumedHeaders: tokenHeader === undefined ? [PROOF_HEADER] : [tokenHeader, PROOF_HEADER],
     identityHeaders: [PROOF_HEADER],
-    verifier(env, appId, _headers, credential) {
+    verifier(env, { id: appId, accountId }, _headers, credential) {
       return async () => {
         const { identity, share } = await verifyGatewayTokenAndShare(credential.token, env.JWT_SECRET, appId);
         // A token minted by the other exchange is refused, so changing an
@@ -144,12 +146,26 @@ function gatewayTokenAuth(exchange: TokenExchange, issuer: IssuerAuthentication 
         const id = shareId(share);
         const record = id === null ? null : await lookupActiveShareById(env, id);
         if (record === null || record.appId !== appId) {
+          // A token from a move to split keys that was turned off since: its share opens nothing any more,
+          // and nothing needs it, so the token goes on without it (phase 4). Read only on this refusal.
+          if (await splitKeysOff(env, accountId)) return identity;
           throw new GatewayError(401, "auth_required", "A valid gateway access token is required");
         }
         return { ...identity, keyShare: new KeyShare(share, record.slot) };
       };
     },
   };
+}
+
+/** Accounts this isolate found with split keys off, for tokens that still carry a share: read again after a minute. */
+const offAccounts = ttlCache<string, boolean>({ name: "split-keys-off", ttlMs: 60_000, maxEntries: 10_000 });
+
+async function splitKeysOff(env: Env, accountId: string): Promise<boolean> {
+  const known = offAccounts.get(accountId);
+  if (known !== undefined) return known;
+  const off = (await splitKeyMode(env, accountId)) === "off";
+  offAccounts.set(accountId, off);
+  return off;
 }
 
 function resolveClientAuth(authentication: AuthenticationConfig): ClientAuth {
@@ -209,7 +225,7 @@ export async function authenticateRequest(input: {
   const headers = request.headers;
   const auth = clientAuth(app);
   const credential = authorizationCredential(headers) ?? requestCredential(headers, auth, input.providerAuthHeader);
-  const identity = await auth.verifier(env, app.id, headers, credential)();
+  const identity = await auth.verifier(env, app, headers, credential)();
   if (identity.authMethod !== "attest" || !auth.verifiesEveryRequest) {
     return { identity, credential, assertionCounter: null };
   }

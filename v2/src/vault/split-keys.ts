@@ -97,3 +97,17 @@ export function sealedForWriteSql(accountId: string, root: string | undefined): 
     ? sql`NOT EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ${accountId} AND mode = 'on')`
     : sql`EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ${accountId} AND mode = 'on' AND public_key = ${root})`;
 }
+
+/**
+ * The condition a key the server makes is written under: never once split
+ * keys are on (phase 4). So a create that read the account just before
+ * Finish can't land a key with no keyslot after it.
+ */
+export function serverKeyWrite(accountId: string): { readonly condition: string; readonly binds: readonly string[] } {
+  return { condition: KEK_ONLY, binds: [accountId] };
+}
+
+/** {@link serverKeyWrite}, as a Drizzle condition. */
+export function serverKeyWriteSql(accountId: string): SQL {
+  return sealedForWriteSql(accountId, undefined);
+}

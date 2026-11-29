@@ -1746,6 +1746,11 @@
             "type": "string",
             "pattern": "^agwsplit1\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{64}$/u",
             "description": "The account's root key sealed to the credential's public key with HPKE (RFC 9180: X25519, HKDF-SHA256, AES-256-GCM, base mode), as `agwsplit1.<enc>.<ciphertext>` in base64url. Its HPKE info is `agw split key v1 keyslot`, and its additional data is the keyslot's context: the account id, the credential id and the credential kind (`api_key`, `ios_share` or `passkey`)."
+          },
+          "root_public_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$/u",
+            "description": "The public key of the root the browser unlocked and sealed into the keyslot (`root_public_key` of `getSplitKeys`). Refused with `409 conflict` when the account's root is another one, or split keys were turned off meanwhile."
           }
         },
         "required": [
@@ -1754,7 +1759,8 @@
           "key_hash",
           "key_prefix",
           "public_key",
-          "sealed_root"
+          "sealed_root",
+          "root_public_key"
         ],
         "additionalProperties": false
       },
@@ -1847,13 +1853,19 @@
             "type": "string",
             "pattern": "^agwsplit1\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{64}$/u",
             "description": "The account's root key sealed to the credential's public key with HPKE (RFC 9180: X25519, HKDF-SHA256, AES-256-GCM, base mode), as `agwsplit1.<enc>.<ciphertext>` in base64url. Its HPKE info is `agw split key v1 keyslot`, and its additional data is the keyslot's context: the account id, the credential id and the credential kind (`api_key`, `ios_share` or `passkey`)."
+          },
+          "root_public_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$/u",
+            "description": "The public key of the root the browser unlocked and sealed into the keyslot (`root_public_key` of `getSplitKeys`). Refused with `409 conflict` when the account's root is another one, or split keys were turned off meanwhile."
           }
         },
         "required": [
           "id",
           "name",
           "public_key",
-          "sealed_root"
+          "sealed_root",
+          "root_public_key"
         ],
         "additionalProperties": false
       },
@@ -2131,6 +2143,19 @@
         "required": [
           "unenrolled_api_keys"
         ],
+        "additionalProperties": false
+      },
+      "SplitKeysTurnOffRequest": {
+        "type": "object",
+        "properties": {
+          "remove_provider_keys": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "Needed once Finish has run, to confirm: the stored provider keys and Cloudflare tokens open only with the root, so turning off removes them, and every request through those connections fails until each key is entered again. Ignored before Finish, when nothing is removed."
+          }
+        },
         "additionalProperties": false
       },
       "EndUserListResponse": {
@@ -9664,7 +9689,7 @@
             }
           },
           "409": {
-            "description": "Split keys are off for this account (`split_keys_off`), the id is already taken (`conflict`), or the plan's ceiling is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
+            "description": "Split keys are off for this account (`split_keys_off`), the id is already taken or the account's root is not the one the browser used (`conflict`), or the plan's ceiling is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9934,7 +9959,7 @@
             }
           },
           "409": {
-            "description": "Split keys are off for this account (`split_keys_off`), the id is already taken (`conflict`), or the plan's ceiling is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
+            "description": "Split keys are off for this account (`split_keys_off`), the id is already taken or the account's root is not the one the browser used (`conflict`), or the plan's ceiling is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -10397,13 +10422,23 @@
           "Admin split keys"
         ],
         "operationId": "turnOffSplitKeys",
-        "summary": "Turn split keys off before Finish",
-        "description": "Ends the move and goes back to split keys off. The root, its temporary copy, every keyslot and the passkeys are deleted, and the iOS shares are revoked. The keys the vault's key alone opens were never replaced, so nothing stops working. Once Finish has run this is refused for now (`split_keys_unsupported`).",
+        "summary": "Turn split keys off",
+        "description": "Goes back to split keys off. The root, its temporary copy, every keyslot and the passkeys are deleted. The iOS shares are revoked before Finish and deleted after it; gateway tokens that carry one keep working without it. Before Finish nothing else changes: the keys the vault's key alone opens were never replaced, so every request keeps working. After Finish the stored provider keys and Cloudflare tokens open only with the root, so they are removed too, which needs `remove_provider_keys: true`. Every request through those connections then fails (`provider_unavailable`, the provider credential is missing) until each key is entered again, sealed as with split keys off. No Worker ever sees the root.",
         "security": [
           {
             "ConsoleSession": []
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitKeysTurnOffRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "The account's split-key state, now `off`.",
@@ -10416,7 +10451,7 @@
             }
           },
           "400": {
-            "description": "The request is invalid.",
+            "description": "After Finish, the body lacks `remove_provider_keys: true` (`invalid_request`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -10456,7 +10491,7 @@
             }
           },
           "409": {
-            "description": "Split keys are off for this account (`split_keys_off`), Finish has run (`split_keys_unsupported`), or they changed meanwhile (`conflict`).",
+            "description": "Split keys are off for this account (`split_keys_off`), or they changed meanwhile (`conflict`).",
             "content": {
               "application/json": {
                 "schema": {

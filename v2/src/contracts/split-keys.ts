@@ -39,6 +39,11 @@ export const SealedRootSchema = z
       "The account's root key sealed to the credential's public key with HPKE (RFC 9180: X25519, HKDF-SHA256, AES-256-GCM, base mode), as `agwsplit1.<enc>.<ciphertext>` in base64url. Its HPKE info is `agw split key v1 keyslot`, and its additional data is the keyslot's context: the account id, the credential id and the credential kind (`api_key`, `ios_share` or `passkey`).",
   });
 
+/** The root the browser sealed into a new keyslot, so the keyslot is never stored once the account has another root, or none. */
+const RootPublicKeySchema = PublicKeySchema.meta({
+  description: "The public key of the root the browser unlocked and sealed into the keyslot (`root_public_key` of `getSplitKeys`). Refused with `409 conflict` when the account's root is another one, or split keys were turned off meanwhile.",
+});
+
 export const SplitKeyModeSchema = z.enum(["off", "migrating", "on"]);
 
 export const PasskeySchema = z
@@ -140,6 +145,16 @@ export const SplitKeysFinishRequestSchema = z
   .strict()
   .meta({ id: "SplitKeysFinishRequest" });
 
+export const SplitKeysTurnOffRequestSchema = z
+  .object({
+    remove_provider_keys: z.literal(true).optional().meta({
+      description:
+        "Needed once Finish has run, to confirm: the stored provider keys and Cloudflare tokens open only with the root, so turning off removes them, and every request through those connections fails until each key is entered again. Ignored before Finish, when nothing is removed.",
+    }),
+  })
+  .strict()
+  .meta({ id: "SplitKeysTurnOffRequest" });
+
 export const SplitKeysFinishResponseSchema = z
   .object({
     mode: SplitKeyModeSchema,
@@ -164,6 +179,7 @@ export const SealedAppKeyCreateRequestSchema = z
     key_prefix: z.string().regex(/^agw_[0-9A-Za-z]{8}$/u, { error: "must be the key's first 12 characters" }),
     public_key: PublicKeySchema,
     sealed_root: SealedRootSchema,
+    root_public_key: RootPublicKeySchema,
   })
   .strict()
   .meta({ id: "SealedAppKeyCreateRequest" });
@@ -188,6 +204,7 @@ export const KeyShareCreateRequestSchema = z
     name: AppNameSchema,
     public_key: PublicKeySchema,
     sealed_root: SealedRootSchema,
+    root_public_key: RootPublicKeySchema,
   })
   .strict()
   .meta({ id: "KeyShareCreateRequest" });

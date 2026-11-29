@@ -135,6 +135,7 @@ import {
   SplitKeysFinishRequestSchema,
   SplitKeysFinishResponseSchema,
   SplitKeysResponseSchema,
+  SplitKeysTurnOffRequestSchema,
   SplitKeysTurnOnRequestSchema,
 } from "./split-keys.ts";
 import type { OperationSpec } from "./operation.ts";
@@ -205,7 +206,7 @@ const DEVICE_PARAM = { id: { description: "The id the code lookup answered." } }
 const SPLIT_KEY_ERRORS = {
   ...SESSION_ONLY_ERRORS,
   403: "Only a person signed in to the console can do this (`session_required`), only an owner or admin can (`forbidden`), or the tab names an account the person is not a member of (`account_forbidden`).",
-  409: "Split keys are off for this account (`split_keys_off`), the id is already taken (`conflict`), or the plan's ceiling is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
+  409: "Split keys are off for this account (`split_keys_off`), the id is already taken or the account's root is not the one the browser used (`conflict`), or the plan's ceiling is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
 } as const;
 
 /** What a server-made key answers on an account with split keys on. */
@@ -501,15 +502,17 @@ export const CATALOG = {
     method: "POST",
     path: "/v2/admin/split-keys/turn-off",
     tags: ["Admin split keys"],
-    summary: "Turn split keys off before Finish",
+    summary: "Turn split keys off",
     description:
-      "Ends the move and goes back to split keys off. The root, its temporary copy, every keyslot and the passkeys are deleted, and the iOS shares are revoked. The keys the vault's key alone opens were never replaced, so nothing stops working. Once Finish has run this is refused for now (`split_keys_unsupported`).",
+      "Goes back to split keys off. The root, its temporary copy, every keyslot and the passkeys are deleted. The iOS shares are revoked before Finish and deleted after it; gateway tokens that carry one keep working without it. Before Finish nothing else changes: the keys the vault's key alone opens were never replaced, so every request keeps working. After Finish the stored provider keys and Cloudflare tokens open only with the root, so they are removed too, which needs `remove_provider_keys: true`. Every request through those connections then fails (`provider_unavailable`, the provider credential is missing) until each key is entered again, sealed as with split keys off. No Worker ever sees the root.",
     security: "session",
+    request: SplitKeysTurnOffRequestSchema,
     response: SplitKeysResponseSchema,
     responseDescription: "The account's split-key state, now `off`.",
     errors: {
       ...SPLIT_KEY_ERRORS,
-      409: "Split keys are off for this account (`split_keys_off`), Finish has run (`split_keys_unsupported`), or they changed meanwhile (`conflict`).",
+      400: "After Finish, the body lacks `remove_provider_keys: true` (`invalid_request`).",
+      409: "Split keys are off for this account (`split_keys_off`), or they changed meanwhile (`conflict`).",
     },
   },
 
