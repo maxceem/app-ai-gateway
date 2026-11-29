@@ -208,6 +208,10 @@ a warning. On the Workers Paid plan, two optional Worker variables clear it fast
 
 ## Deploying
 
+A self-hosted v2 is installed and updated with `agw`, from the release built into it; see
+`cli/README.md`. This section is the deploy from a checkout, which the test deployment and the
+hosted one use.
+
 v2 is three Workers, each with its own `wrangler.jsonc`:
 
 - the gateway (this folder);
@@ -291,7 +295,16 @@ checkout, which in the release's deploy job is the tag, so they match it by cons
 relative path is from the folder the command runs in, which is `v2/` through `pnpm run`.
 
 Secrets are not part of the deploy; `secrets:upload` puts them on each Worker. The relay holds
-none yet.
+none. Wrangler keeps a Worker's secrets across deploys, so before deploying anything the deploy
+reads the names (never the values) of each Worker's secrets. It stops when:
+
+- the gateway or the relay holds a `SECRET_VAULT_*` secret, as a v1 gateway or a v2 gateway from
+  before the vault Worker would. v2 never takes over a v1 gateway: it is installed as new Workers
+  beside it (plan section 9.1). For an older v2 gateway, put the secrets on the vault with
+  `secrets:upload`, then delete them from the gateway with `wrangler secret delete <name>`;
+- a vault in `kms` mode holds a `SECRET_VAULT_LOCAL_*` secret.
+
+A Worker that doesn't exist yet holds none. If the names can't be read, nothing is deployed.
 
 The vault:
 

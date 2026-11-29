@@ -1,78 +1,131 @@
 ---
 title: Deploy to Cloudflare
-description: Run your own gateway on your Cloudflare account. Deploy a GitHub fork from the Cloudflare form, then register with your email.
+description: Install your own gateway on your Cloudflare account with one agw command. It sets up the vault, the gateway and the relay.
 ---
 
-For the simplest terminal setup, install `@maxceem/agw` and run
-`agw deployment setup --name my-gateway --no-domain`. It creates the resources,
-saves its recovery journal and connects the new gateway. See [CLI](/automation/cli).
-The button below is an alternative for a deployment maintained through a GitHub fork.
+Your own gateway is three Cloudflare Workers:
 
-Setup acts on your Cloudflare account through Wrangler, and reuses whatever
-Wrangler is already authorized with: an earlier `wrangler login`, or
-`CLOUDFLARE_API_TOKEN` in the environment. It opens a browser only when it finds
-neither. Setting `CLOUDFLARE_API_TOKEN` is what keeps a browser out of it; add
-`--no-input` so nothing else prompts either, and supply the values it would
-have asked for.
+- **the gateway**, `<name>`: the API your apps call, the console and sign-in;
+- **the vault**, `<name>-vault`: the only Worker that opens provider keys. Only
+  it holds the vault's secrets, so the gateway never sees a key in the clear;
+- **the relay**, `<name>-relay`: live voice and realtime sessions. It holds no
+  secrets.
 
-The first deployment command downloads the gateway build belonging to that CLI
-version: one archive, published with the project's GitHub release. It is checked
-against a SHA-256 built into the CLI before anything is unpacked, and kept under
-`$XDG_CACHE_HOME/agw` (`~/.cache/agw`, or `%LOCALAPPDATA%\agw` on Windows), so
-later commands reuse it. An archive that does not match that hash is refused.
+`agw` installs all three in the right order with one command. There is no
+one-click button: a button deploys one Worker, and the three have to be set up
+together.
 
-On a machine with no route to GitHub, download `gateway-<version>.tar.gz` from
-the release matching `agw --version` elsewhere, copy it over, and name it:
+## Requirements
+
+- Node.js 22.19 or newer.
+- A Cloudflare account with its `workers.dev` subdomain turned on. Open
+  **Workers & Pages** in the dashboard once if you have never used Workers.
+
+## Install
 
 ```sh
-agw deployment setup --name my-gateway --no-domain \
+npm install -g @maxceem/agw
+agw deployment setup --name my-gateway --email you@example.com
+```
+
+- `--name` names the gateway Worker. The vault and the relay add `-vault` and
+  `-relay` to it. Use a name no Worker in your account has yet: setup never
+  takes over an existing Worker.
+- `--email` is who may sign up. Separate several addresses with commas. You
+  can change it later; see
+  [`ALLOWED_REGISTRATION_EMAILS`](/self-hosting/configuration#allowed_registration_emails).
+- Add `--dry-run` first to see the plan. It changes nothing.
+
+`agw` acts on your account through Wrangler, which it brings with it. It reuses
+an earlier `wrangler login`, or `CLOUDFLARE_API_TOKEN` from the environment. It
+opens a browser only when it finds neither. With `CLOUDFLARE_API_TOKEN` set,
+add `--no-input --yes` so nothing prompts.
+
+Setup does this, in order:
+
+1. Creates the D1 database.
+2. Deploys the vault, with its vault key.
+3. Applies the database migrations and deploys the gateway, with its signing
+   keys.
+4. Deploys the relay.
+5. Checks each Worker's secrets by name, the gateway's health check with the
+   vault ready, and the relay's health check.
+
+If it stops halfway, for example on a network error, run the same command
+again. It goes on from where it stopped and never makes a second vault key.
+
+## Choose a vault mode
+
+The vault seals every provider key you save. It has two modes.
+
+**`local`** is the default. `agw` makes a random vault key and gives it to the
+vault Worker. It also keeps a copy in a private file in its state folder, and
+prints the path.
+
+<Callout type="warn" title="Back up the vault key file">
+  Cloudflare never shows a secret again. If the vault Worker is deleted, the
+  copy in that file is the only way to open the provider keys you stored. Keep
+  it in a password manager or another safe place.
+</Callout>
+
+**`kms`** keeps the root key out of this Cloudflare account. The vault asks a
+[cf-kms](https://github.com/maxceem/cf-kms) Worker of yours to wrap and unwrap
+keys, ideally in a separate Cloudflare account:
+
+```sh
+agw deployment setup --name my-gateway --email you@example.com \
+  --vault-mode kms --kms-url https://kms.example.com --key-stdin < kms-token
+```
+
+The KMS token comes from a hidden prompt, or from stdin with `--key-stdin`.
+`agw` passes it to the vault and never writes it to disk. See
+[Running kms mode](/self-hosting/configuration#running-kms-mode) for the cf-kms
+side.
+
+You choose the mode once, at setup. Moving a gateway that already stores keys
+to the other mode means sealing every key again, which `agw` does not do.
+
+## Sign in
+
+When setup finishes it prints the gateway's address:
+
+```sh
+curl https://my-gateway.YOUR-SUBDOMAIN.workers.dev/v2/healthz
+```
+
+Expect `"vault": "ok"`. Then:
+
+1. Open `https://my-gateway.YOUR-SUBDOMAIN.workers.dev/v2/` and sign up with
+   the email you gave. You get an account of your own.
+2. Connect the CLI:
+
+   ```sh
+   agw deployment connect --url https://my-gateway.YOUR-SUBDOMAIN.workers.dev
+   ```
+
+Follow the [Quickstart](/quickstart) to add a provider and an app, or
+[Custom domain and rate limiting](/self-hosting/custom-domain) to use a
+hostname of your own.
+
+## Where the gateway comes from
+
+Each `agw` version installs exactly one gateway release. The first deployment
+command downloads it once: one archive, published with the project's GitHub
+release. It is checked against a SHA-256 built into `agw` before anything is
+unpacked, and kept under `$XDG_CACHE_HOME/agw/v2` (`~/.cache/agw/v2`, or
+`%LOCALAPPDATA%\agw\v2\cache` on Windows). An archive that does not match is
+refused.
+
+On a machine with no route to GitHub, download `gateway-<version>.tar.gz` from
+the release that matches `agw --version` elsewhere, copy it over, and name it:
+
+```sh
+agw deployment setup --name my-gateway --email you@example.com \
   --release-archive "./gateway-$(agw --version).tar.gz"
 ```
 
-The same hash is checked, so a file that travelled by hand is trusted no further
-than one that arrived over the network. `AGW_RELEASE_ARCHIVE` sets the same path
-for every deployment command.
+The same check applies. `AGW_RELEASE_ARCHIVE` sets the same path for every
+deployment command.
 
-## Prepare the deployment values
-
-Generate a vault key with `openssl rand -base64 32` and save it privately.
-The deployment ID is generated automatically.
-
-<Callout type="warn" title="Back up the vault key">
-  Losing `SECRET_VAULT_LOCAL_KEK_V1` makes stored provider credentials unreadable.
-  Keep it in a password manager or another protected backup.
-</Callout>
-
-## Deploy your fork
-
-[![Deploy to Cloudflare](/deploy-to-cloudflare.svg)](https://deploy.workers.cloudflare.com/?url=https://github.com/maxceem/app-ai-gateway)
-
-The form creates your fork and Worker and connects later pushes to Workers Builds.
-Fill in these values:
-
-| Field | Value |
-| --- | --- |
-| `SECRET_VAULT_LOCAL_KEK_V1` | Your private vault key. |
-| `SECRET_VAULT_MODE` | `local` |
-| `SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION` | `1` |
-| `ALLOWED_REGISTRATION_EMAILS` | Your email address. Add more, separated by commas, for anyone else who should have an account of their own. |
-
-The deploy script generates the deployment ID and internal signing secrets once,
-applies migrations and deploys the console and Worker. Later builds read and
-reuse the deployed ID, including after a custom-domain change. You do not need
-to generate it or add it to the build environment. If the script cannot read the
-existing deployment, it stops rather than risking a change to its identity.
-
-Check `https://YOUR-WORKER.workers.dev/v1/healthz` and confirm `"vault":"ok"`.
-The generated deployment ID is available at `/v1/cli/capabilities`.
-
-## Register
-
-Open `https://YOUR-WORKER.workers.dev` and create your sign-in with the email
-you listed in `ALLOWED_REGISTRATION_EMAILS`. It gets an account of its own; an
-address that is not listed cannot register. To let someone else in later, add
-their email to the variable in the Worker's settings. See
-[`ALLOWED_REGISTRATION_EMAILS`](/self-hosting/configuration#allowed_registration_emails).
-
-Follow [Quickstart](/quickstart) to add a provider and an app, or
-[Custom domain and rate limiting](/self-hosting/custom-domain) to add a hostname.
+To deploy from a checkout of the repository instead, for your own changes or
+your own CI, see [Deploy with Wrangler](/self-hosting/deploy-with-wrangler).

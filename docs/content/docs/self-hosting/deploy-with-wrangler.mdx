@@ -1,144 +1,152 @@
 ---
 title: Deploy with Wrangler
-description: Deploy from a checkout with the deploy script, and keep deployment-specific settings in a profile.
+description: Deploy the vault, the gateway and the relay from a checkout with the deploy script, with each deployment's settings in a profile.
 ---
 
-Use this path when you want to deploy from your own machine or from your own
-CI, or when your deployment needs settings that the one-click form cannot
-express: a custom domain, a fixed database, or the `kms` vault mode.
+Use this path when you deploy your own changes, deploy from your own CI, or
+need settings `agw deployment setup` does not offer. Otherwise
+[`agw` is simpler](/self-hosting/deploy-to-cloudflare).
+
+The commands on this page run in the `v2` folder of a checkout.
 
 ## Requirements
 
 - Node.js 22.19 or newer and the pnpm version declared in `package.json`.
-- A Cloudflare account. `pnpm install` brings Wrangler 4 with it; run
+- A Cloudflare account. `pnpm install` brings Wrangler 4; run
   `pnpm exec wrangler login` once so it can act on your account.
-- `openssl`, to generate the vault key.
 
-## Deploy
+## Three Workers, three profiles
 
-From a clean checkout:
+Each Worker has its own tracked `wrangler.jsonc`:
+
+| Worker | Folder | What it is |
+| --- | --- | --- |
+| The gateway | `v2/` | The API, the console and sign-in. |
+| The vault | `v2/vault/` | The only Worker that opens provider keys, and the only one that holds the vault's secrets. Plain JavaScript, uploaded with no build. |
+| The relay | `v2/relay/` | Live sessions. It holds no secrets. Plain JavaScript, uploaded with no build. |
+
+A deployment's own settings go in a **profile**: a gitignored
+`wrangler.<profile>.jsonc` beside each `wrangler.jsonc`. It is a full copy of
+that file, with your changes:
+
+- **every profile:** the Worker's own `name`;
+- **the gateway's:** the D1 `database_id`, the vault's name in its `VAULT`
+  service binding, and in `vars` its own address as
+  [`CONSOLE_ORIGIN`](/self-hosting/configuration#console_origin), which CLI and
+  MCP sign-in need;
+- **the vault's and the relay's:** `RELAY_TICKET_PUBLIC_KEY` in `vars`, the
+  same value in both (see below);
+- **the relay's:** the gateway's name in its `MAIN` binding (entrypoint
+  `RelayContract`) and the vault's in its `VAULT` binding (entrypoint
+  `RelayKeys`).
+
+Create the database once, and put its id in the gateway's profile:
 
 ```sh
-pnpm install
-cp .dev.vars.example .dev.vars
-openssl rand -base64 32   # paste the output into SECRET_VAULT_LOCAL_KEK_V1 in .dev.vars
+pnpm exec wrangler d1 create my-gateway
 ```
 
-`.dev.vars` is gitignored. Its `SECRET_VAULT_LOCAL_KEK_V1` encrypts provider
-credentials; back it up because losing it makes stored credentials unreadable.
+<Callout type="warn" title="Keep profiles out of version control">
+  Profiles hold account identifiers and domains. They are gitignored by
+  pattern; never force-add one and never copy its contents into a tracked
+  `wrangler.jsonc`.
+</Callout>
 
-Then generate the initialization values, upload the secrets and deploy:
+## Secrets
 
 ```sh
 pnpm run secrets:setup-local
-pnpm run secrets:upload
-pnpm run deploy
 ```
 
-Run `pnpm run secrets:setup-local` to generate the immutable public
-`DEPLOYMENT_ID` and the internal signing secrets in ignored `.dev.vars`.
-For a profile, put its own ID in `.dev.vars.<profile>` or set it in that
-profile's plain `vars`. Preserve the ID on every deployment.
-The upload helper excludes it from secrets; deployment supplies a plain binding.
-Do not reuse a local development identity for a separate production deployment.
+This fills two gitignored files, readable only by you, with a fresh value for
+each secret that has none yet. It prints names, never values:
 
-The deploy script does the following, in order:
+- `.dev.vars`: the gateway's `JWT_SECRET`, `BETTER_AUTH_SECRET` and
+  `RELAY_TICKET_PRIVATE_KEY`, which signs live-session tickets. It also prints
+  that key's public half. Put it in the vault's and the relay's profile `vars`
+  as `RELAY_TICKET_PUBLIC_KEY`. It is not a secret.
+- `vault/.dev.vars`: the vault key, `SECRET_VAULT_LOCAL_KEK_V1`. Back it up:
+  without it, stored provider keys cannot be opened.
 
-1. Builds the console.
-2. Checks the required vault secrets. If one is missing and `.dev.vars` is
-   present, it uploads only missing names, so the explicit `secrets:upload`
-   above is a convenience rather than a requirement.
-3. Creates `JWT_SECRET` and `BETTER_AUTH_SECRET` if they do not exist yet.
-   Existing secrets are never overwritten.
-4. Applies the database migrations. On the first run the database does not
-   exist yet, so the script deploys once to provision it and then applies the
-   migrations.
-5. Deploys the Worker with the console bundled as static assets.
+Upload each Worker's secrets to that Worker:
 
-Run it again at any time. It is safe to repeat and it is also how you update;
-see [Updating](/self-hosting/updating).
+```sh
+pnpm run secrets:upload -- -c wrangler.prod.jsonc         # the gateway
+pnpm run secrets:upload -- -c vault/wrangler.prod.jsonc   # the vault, local mode
+```
+
+The upload sends values to Wrangler on stdin, never as arguments. It puts the
+vault's settings (`SECRET_VAULT_*`) only on the vault, and nothing else there.
+It refuses the relay's config: the relay holds no secrets.
+
+<Callout type="warn" title="Never upload a new vault key over an old one">
+  The upload overwrites the Worker's values. A newly made
+  `SECRET_VAULT_LOCAL_KEK_V1` uploaded to a vault that already stores provider
+  keys makes those keys unreadable.
+</Callout>
+
+For the `kms` vault mode, see
+[Running kms mode](/self-hosting/configuration#running-kms-mode). Don't run the
+local vault upload then.
+
+## Deploy
+
+```sh
+pnpm run deploy -- --profile prod
+```
+
+It deploys in the order the bindings need:
+
+1. the vault;
+2. the D1 migrations, then the gateway, after building the console;
+3. the relay.
+
+It also gives the gateway `RELAY_URL`, the address apps reach the relay at: the
+gateway profile's own `RELAY_URL` if you set one, else the relay's custom
+domain, else its `workers.dev` address. On a first install the gateway is
+deployed a second time, once the relay's address is known.
+
+Before it deploys anything, it refuses settings that don't fit together, and
+says what to change:
+
+- a binding that names the wrong Worker, or a gateway bound to the vault's
+  `RelayKeys` entrypoint, which only the relay may use;
+- a relay without `code_update_strategy` `{ "mode": "deferred", "max_delay": 2400 }`;
+- a vault or relay that would be bundled;
+- a vault setting on the gateway or the relay, or a `kms` vault with a local
+  setting;
+- a relay and a vault without the same `RELAY_TICKET_PUBLIC_KEY`;
+- a relay with no address to give the gateway.
+
+It also reads the names, never the values, of each Worker's secrets. It stops
+when the gateway or the relay holds a vault secret, or a `kms` vault holds a
+local one. Wrangler keeps a Worker's secrets across deploys, so a vault key on
+the wrong Worker would otherwise stay there.
+
+`--dry-run` makes every check and runs `wrangler deploy --dry-run` for each
+Worker. It changes nothing.
+
+<Callout type="warn" title="Deploy the relay only with this command">
+  The relay's `code_update_strategy` keeps open sessions on the old code for
+  up to 40 minutes after a deploy. Without it, a deploy cuts every open
+  session after 300 seconds. Deploy the gateway with this command too: a plain
+  `wrangler deploy` drops its `RELAY_URL`.
+</Callout>
 
 ## Verify and sign in
 
 ```sh
-curl https://YOUR-WORKER.workers.dev/v1/healthz
+curl https://YOUR-GATEWAY.workers.dev/v2/healthz
+curl https://YOUR-RELAY.workers.dev/v2/relay/healthz
 ```
 
-Expect `"vault": "ok"`. Then open the console and create your sign-in with an
-email listed in `ALLOWED_REGISTRATION_EMAILS`, which is empty in the tracked
-`wrangler.jsonc`: set it in a [profile](#deployment-profiles) or in the Worker's
-settings first. See
+Expect `"vault": "ok"` from the gateway and `"ok": true` from the relay. Then
+open `https://YOUR-GATEWAY.workers.dev/v2/` and sign up with an email listed in
 [`ALLOWED_REGISTRATION_EMAILS`](/self-hosting/configuration#allowed_registration_emails).
-
-## Deployment profiles
-
-The tracked `wrangler.jsonc` is the complete configuration for a plain
-installation. It deliberately has no custom domain and no account-specific
-database ID. Those belong in a deployment profile.
-
-A profile is a gitignored `wrangler.<profile>.overlay.jsonc` in the repository
-root that holds only the keys your deployment changes. It is not a complete
-Wrangler configuration. Every command merges it over `wrangler.jsonc` first, so
-shared sections such as the resource migrations list are never copied and
-cannot drift. The merge rules are small:
-
-- Objects merge recursively.
-- An array in the overlay replaces the base array.
-- `null` removes a key.
-
-```jsonc title="wrangler.prod.overlay.jsonc"
-{
-  "workers_dev": false,
-  "routes": [{ "pattern": "console.example.com", "custom_domain": true }],
-  "vars": {
-    "ALLOWED_REGISTRATION_EMAILS": "you@example.com",
-    "SECRET_VAULT_MODE": "kms",
-    "SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION": null
-  },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "app-ai-gateway-prod",
-      "database_id": "00000000-0000-0000-0000-000000000000",
-      "migrations_dir": "migrations"
-    }
-  ]
-}
-```
-
-This example switches the vault to `kms` mode, which is why it removes
-`SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION`: a `local` variable present in `kms`
-mode is a configuration error. Keep `local` mode and drop those two `vars`
-lines if you only want the domain and the database. See
-[Configuration](/self-hosting/configuration) for both modes.
-
-Every script accepts the profile by name:
-
-```sh
-pnpm run deploy --profile prod
-pnpm run deploy:dry-run --profile prod
-pnpm run db:migrate --profile prod
-```
-
-The merged result is written to `wrangler.<profile>.generated.jsonc`, also
-gitignored, and handed to Wrangler with `--config`. Do not edit it; change the
-overlay instead.
-
-A profile reads its secrets from `.dev.vars.<profile>` instead of `.dev.vars`.
-On a profile's first deployment the script uploads missing secret values from that file when it exists,
-so put the secrets the profile's vault mode requires there: in `kms` mode that
-is `SECRET_VAULT_KMS_URL` and `SECRET_VAULT_KMS_TOKEN`, in `local` mode it is
-`SECRET_VAULT_LOCAL_KEK_V1`.
-
-<Callout type="warn" title="Keep overlays out of version control">
-  Overlays are the only place account identifiers, domains, and service
-  bindings should live. They are gitignored by pattern; never force-add one and
-  never copy its contents into `wrangler.jsonc`.
-</Callout>
+It is empty in the tracked file, so set it in the gateway's profile first.
 
 ## Next
 
-Sign in to the console and follow the [Quickstart](/quickstart): add a
-provider key, create an app, and send the first request. When you are ready
-for your own hostname, continue with
+Follow the [Quickstart](/quickstart) to add a provider key, create an app and
+send the first request. For your own hostname, continue with
 [Custom domain and rate limiting](/self-hosting/custom-domain).

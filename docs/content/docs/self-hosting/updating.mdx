@@ -1,144 +1,121 @@
 ---
 title: Updating
-description: Pick up new releases, understand what a deployment changes, and handle database migrations safely.
+description: Pick up new releases, handle database migrations safely, and move from a v1 gateway.
 ---
 
-How you update depends on how you deployed. Every route preserves your secrets,
-applies any new database migrations, and redeploys the Worker together with its
-console.
+Every way of updating keeps your secrets, applies any new database migrations,
+and deploys the vault, the gateway and the relay together, in that order.
 
-## CLI deployments
-
-A gateway installed with `agw deployment setup` is updated by the CLI itself:
+## Gateways installed with agw
 
 ```sh
 npm install -g @maxceem/agw
-agw deployment update --dry-run
-agw deployment update
+agw deployment update --name my-gateway --dry-run
+agw deployment update --name my-gateway
 ```
 
-Each CLI version installs exactly one gateway build, so picking up a new release
-means installing the newer CLI. It downloads that build once from the project's
-GitHub release, checks it against a SHA-256 built into the CLI, and caches it
-under `~/.cache/agw`; `--release-archive <path>` uses a copy you downloaded
-yourself instead, for a machine with no route to GitHub. The dry run reports the
-version it would move to and changes nothing. The update applies any new
-migrations and then deploys.
+Each `agw` version installs exactly one gateway release, so picking up a new
+release means installing the newer `agw`. It downloads that release once and
+checks it as on [setup](/self-hosting/deploy-to-cloudflare#where-the-gateway-comes-from).
+`--release-archive <path>` uses a copy you downloaded yourself.
 
-## Button deployments
+The update needs nothing saved on your machine: it reads what it needs from the
+three Workers, so you can run it from any machine. It:
 
-The one-click flow forked the repository into your GitHub account and
-connected the fork to Workers Builds. Every push to the connected branch
-triggers a build and a deploy. The deploy command Workers Builds runs is the
-repository's `deploy` script, the same one a checkout uses, so migrations are
-applied as part of it. You can see and change it under the Worker's
-**Settings → Build**.
+- keeps each Worker's variables, including ones you changed in the dashboard,
+  and its custom domains, database and conversation bucket;
+- keeps every secret where it is, and sends none;
+- applies the migrations, deploys the three Workers, and checks their secrets
+  by name and their health checks.
 
-To pick up a new release, bring the upstream changes into your fork and push:
+The dry run says which release it would move from and to, and changes nothing.
 
-```sh
-git clone https://github.com/YOUR-ACCOUNT/app-ai-gateway
-cd app-ai-gateway
-git remote add upstream https://github.com/maxceem/app-ai-gateway
-git fetch upstream
-git merge upstream/main
-git push
-```
+It refuses, before changing anything:
 
-Watch the build under the Worker's **Deployments** in the Cloudflare
-dashboard. When it finishes, check the health endpoint as after the first
-deployment:
+- a gateway at a release this `agw` can't update from;
+- a gateway or relay that holds a vault secret, or a `kms` vault that holds a
+  local one. The message names each secret and how to fix it;
+- a Worker with bindings this release doesn't declare, which an update would
+  drop. Keep deploying such a gateway [from a checkout](#checkout-deployments).
 
-```sh
-curl https://YOUR-WORKER.workers.dev/v1/healthz
-```
+## Checkout deployments
 
-Plain variables changed only in **Settings → Variables** can be overwritten
-by the next deploy. Preserve them in the deployment configuration, or use
-[Wrangler's `keep_vars`](https://developers.cloudflare.com/workers/wrangler/configuration/)
-when you intentionally manage them in the dashboard. Existing secrets are kept.
-
-## Wrangler deployments
-
-Pull the release into your checkout and deploy again:
+Pull the release into your checkout and deploy again, from the `v2` folder:
 
 ```sh
 git pull
 pnpm install
-pnpm run deploy
+pnpm run deploy -- --profile prod --dry-run
+pnpm run deploy -- --profile prod
 ```
 
-Add `--profile <name>` when the deployment uses a
-[profile](/self-hosting/deploy-with-wrangler). To see what a release would
-change before deploying it, run the dry run first:
-
-```sh
-pnpm run deploy:dry-run --profile prod
-```
-
-The deploy script checks that the vault secret still exists, leaves
-`JWT_SECRET` and `BETTER_AUTH_SECRET` as they are, applies migrations, and
-deploys. App and provider configuration stays in the database. Plain Worker
-variables come from the deployment configuration, so preserve dashboard-only
-changes there before deploying.
+The deploy keeps every secret and checks that none sits on the wrong Worker;
+see [Deploy with Wrangler](/self-hosting/deploy-with-wrangler#deploy). Plain
+variables come from your profiles, so copy any dashboard change into the
+profile before you deploy.
 
 ## Database migrations
 
-Migrations live in the `migrations` directory and are applied by the deploy
-script through the `DB` binding, so a deployment does not depend on a
-particular database name. You can also apply them on their own:
-
-```sh
-pnpm run db:migrate
-pnpm run db:migrate --profile prod
-```
-
-Applying is idempotent. A migration that has already run is skipped, so
-running the command twice is harmless.
+Migrations live in `v2/migrations` and are applied through the `DB` binding
+before the gateway is deployed. Applying is idempotent: a migration that has
+already run is skipped.
 
 <Callout type="warn" title="A Worker rollback does not roll back the database">
-  Cloudflare can roll a Worker back to a previous version, but the database
-  keeps every migration that has been applied. Rolling back to a version that
-  predates a migration leaves the code and the schema out of step. Review the
-  migrations a release brings before deploying it to a gateway your apps
-  depend on, and never edit a migration that has been applied.
+  Cloudflare can roll a Worker back to an earlier version, but the database
+  keeps every migration that ran. Rolling back past a migration leaves the code
+  and the database out of step. Read the migrations a release brings before
+  deploying it to a gateway your apps depend on.
 </Callout>
 
-A safe routine for a release that includes migrations:
+A safe routine for a release with migrations:
 
-1. Read the new files under `migrations` and confirm they only add what the
-   release needs.
-2. Deploy to a second gateway first if you run one, for example a staging
-   profile with its own database.
-3. Deploy to the gateway your apps use, then check `/v1/healthz` and send one
+1. Read the new files under `v2/migrations`.
+2. Deploy to a second gateway first if you run one, with its own database.
+3. Deploy to the gateway your apps use, then check `/v2/healthz` and send one
    request through an app.
 
-## Updating from v0.3.0 or earlier
+## Moving from a v1 gateway
 
-v0.4.0 changed the database layout and cannot update an existing v0.3.0 or
-earlier gateway in place. `agw deployment update` refuses such an update and
-changes nothing. A button or Wrangler deployment has no such guard, so do not
-point one at v0.4.0. Deploy v0.4.0 as a fresh gateway instead, and recreate
-your apps, keys and provider credentials there. If you
-need help moving data from an existing installation,
-[open an issue on GitHub](https://github.com/maxceem/app-ai-gateway/issues).
+v2 never takes over a v1 gateway. It is installed as **new Workers, with a new
+database**, beside v1:
 
-## For contributors
+1. Install v2 with `agw deployment setup` and a name no Worker has yet, or
+   from a checkout with new Worker names in your profiles.
+2. Move your apps to it, then ship app updates that use the v2 Swift SDK.
+3. Delete v1 once no installed app calls it.
 
-Change the schema definition, run `pnpm run db:generate` to produce the
-migration file, and commit both the schema change and the generated migration
-together. Never modify a migration that a deployment has already applied; add a
-new one instead.
+`agw deployment update` refuses a v1 gateway, and `agw` 2 manages v2 gateways
+only: keep agw 1.x for the v1 one until you delete it.
+
+**The vault key stays where it is.** v1 keeps its vault key
+(`SECRET_VAULT_*`) on its one Worker. v2 gets a new key of its own, on its vault
+Worker only. Nothing copies v1's key to v2's gateway, and the v2 deploy refuses
+a gateway Worker that holds one. Provider keys you move from v1 are opened with
+v1's key and sealed again with v2's on the way.
+
+If you deploy v2 under a name that already holds `SECRET_VAULT_*` secrets, the
+deploy stops and lists them. For a v1 gateway, choose another name. For a v2
+gateway from before the vault Worker, put the secrets on the vault and delete
+them from the gateway:
+
+```sh
+pnpm run secrets:upload -- -c vault/wrangler.prod.jsonc
+pnpm exec wrangler secret delete SECRET_VAULT_LOCAL_KEK_V1 -c wrangler.prod.jsonc
+```
+
+Then deploy again, and check that `/v2/healthz` answers `"vault": "ok"`.
 
 ## Checking a checkout
 
-Before deploying a change of your own, run the same checks the project runs:
+Before deploying a change of your own, run the same checks the project runs,
+from the repository root:
 
 ```sh
 pnpm run verify
-pnpm run deploy:dry-run
 ```
 
-`verify` type-checks every project, checks the generated OpenAPI document for
-drift, and runs the Worker, console, CLI and script tests. The dry run builds the console and resolves
-the Wrangler configuration without deploying anything.
+and from the `v2` folder:
+
+```sh
+pnpm run deploy:dry-run -- --profile prod
+```

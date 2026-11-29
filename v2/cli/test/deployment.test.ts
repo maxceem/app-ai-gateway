@@ -318,3 +318,17 @@ test("dry runs check the configs and change nothing", async (t) => {
   assert.equal(planned.dryRun, true);
   assert.equal(update.runs.length, 0);
 });
+
+test("Wrangler runs without the shell's values for the secrets it is given, and without CLOUDFLARE_ENV", async (t) => {
+  const { wranglerEnvironment } = await import("../src/cloudflare.ts");
+  process.env["JWT_SECRET"] = "from-the-shell";
+  process.env["CLOUDFLARE_ENV"] = "staging";
+  t.after(() => {
+    delete process.env["JWT_SECRET"];
+    delete process.env["CLOUDFLARE_ENV"];
+  });
+  const env = wranglerEnvironment({ secretNames: ["JWT_SECRET"] });
+  assert.equal(env["JWT_SECRET"], undefined);
+  assert.equal(env["CLOUDFLARE_ENV"], undefined);
+  assert.equal(env["WRANGLER_LOG_SANITIZE"], "true");
+});
