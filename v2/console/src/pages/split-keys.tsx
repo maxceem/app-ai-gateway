@@ -41,6 +41,9 @@ const messageOf = (error: unknown, fallback: string) => (error instanceof Error 
  */
 export function SplitKeysSection() {
   const split = useSplitKeys();
+  // A passkey made but not yet sent, kept here so it survives a failed read of the state (the error view):
+  // a retry confirms with it, so a second passkey is never made.
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
 
   if (split.isPending) return <Skeleton className="h-40 w-full" />;
   if (split.isError) {
@@ -67,7 +70,7 @@ export function SplitKeysSection() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6 text-sm">
-        {data.mode === "off" ? <TurnOn split={data} /> : null}
+        {data.mode === "off" ? <TurnOn split={data} unconfirmed={unconfirmed} setUnconfirmed={setUnconfirmed} /> : null}
         {data.mode === "migrating" && data.migration ? <MoveProgress migration={data.migration} /> : null}
         {data.mode === "on" ? (
           <p className="text-muted-foreground">
@@ -93,14 +96,20 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 // ---------------------------------------------------------------------------
 // Turning on
 
-function TurnOn({ split }: { split: SplitKeys }) {
+function TurnOn({
+  split,
+  unconfirmed,
+  setUnconfirmed,
+}: {
+  split: SplitKeys;
+  /** A passkey made here but not yet sent: when the authenticator gives its key only on use, or when turning on failed. */
+  unconfirmed: string | null;
+  setUnconfirmed: (credentialId: string | null) => void;
+}) {
   const { session, account } = useConsoleSession();
   const supported = useSplitKeysSupport(true);
   const turnOn = useTurnOnSplitKeys();
   const [open, setOpen] = useState(false);
-  // A passkey made here but not yet sent: when the authenticator gives its key only on use, or when
-  // turning on failed. A retry confirms with it, so a second passkey is never made.
-  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
 
   const finish = async (credentialId: string, prf: Uint8Array) => {
@@ -393,7 +402,11 @@ function FinishDialog({
 
 function TurnOff({ split }: { split: SplitKeys }) {
   const turnOff = useTurnOffSplitKeys();
-  const [open, setOpen] = useState(false);
+  // The confirmation is for the mode it was opened in: if the mode changes meanwhile (another tab
+  // finishes the move), it closes, and the person opens the new one themselves.
+  const [openedFor, setOpenedFor] = useState<SplitKeyMode | null>(null);
+  const open = openedFor !== null && openedFor === split.mode;
+  const setOpen = (next: boolean) => setOpenedFor(next ? split.mode : null);
   const finished = split.mode === "on";
 
   const confirm = async () => {

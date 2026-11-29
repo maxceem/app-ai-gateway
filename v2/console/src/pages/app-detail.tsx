@@ -1061,7 +1061,14 @@ function KeysTab({ app }: { app: App }) {
   const switched = "Split keys are on for this account now, so the key is made in this browser with your passkey. Try again.";
   const unknown = "Could not read whether split keys are on for this account, so no key was made. Try again.";
 
+  // One attempt at a time, locked before the state is read, so a second click can't start another.
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
+
   const submit = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
     try {
       const state = split.data;
       // Not knowing is never taken as off: the server would make a key it sees.
@@ -1074,9 +1081,10 @@ function KeysTab({ app }: { app: App }) {
         setCreated(await inBrowser.mutateAsync({ split: state, name: name.trim() }));
       } else {
         // Read again first: another tab may have turned split keys on, and the server would then make a key it sees.
+        // Only an answer that says off in so many words lets the server make the key.
         const fresh = await readSplitKeys().catch(() => undefined);
-        if (fresh === undefined || splitKeysActive(fresh)) {
-          toast.error(fresh === undefined ? unknown : switched);
+        if (fresh?.mode !== "off") {
+          toast.error(splitKeysActive(fresh) ? switched : unknown);
           return;
         }
         setCreated((await create.mutateAsync(name.trim())).key);
@@ -1091,6 +1099,9 @@ function KeysTab({ app }: { app: App }) {
         return;
       }
       toast.error(error instanceof Error ? error.message : "Could not create the key");
+    } finally {
+      submitting.current = false;
+      setBusy(false);
     }
   };
 
@@ -1181,7 +1192,7 @@ function KeysTab({ app }: { app: App }) {
         title="Create an app key"
         description={browserMade ? "Your passkey unlocks your keys, and the key is made in this browser." : undefined}
         submitLabel="Create key"
-        pending={create.isPending || inBrowser.isPending || split.isPending || (browserMade && supported === undefined)}
+        pending={busy || create.isPending || inBrowser.isPending || split.isPending || (browserMade && supported === undefined)}
         disabled={!name.trim() || unsupported}
         onSubmit={() => void submit()}
       >

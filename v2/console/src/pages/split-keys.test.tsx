@@ -237,6 +237,19 @@ describe("while the account moves", () => {
     expect(api.sent("POST /v2/admin/split-keys/finish")).toHaveLength(1);
   });
 
+  it("closes an open turn-off confirmation when Finish lands in another tab (Sol, #282 round 2)", async () => {
+    let state = MOVING;
+    const api = gateway({ "GET /v2/admin/split-keys": () => ({ body: state }) });
+    const { client } = renderSection();
+    await userEvent.click(await screen.findByRole("button", { name: "Turn off split keys" }));
+    expect(await screen.findByRole("button", { name: "Turn off" })).toBeTruthy();
+    state = ON;
+    await client.invalidateQueries();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Remove provider keys and turn off" })).toBeNull();
+    expect(api.sent("POST /v2/admin/split-keys/turn-off")).toHaveLength(0);
+  });
+
   it("turns off at once, asking for nothing to be entered again", async () => {
     let state = MOVING;
     const api = gateway({

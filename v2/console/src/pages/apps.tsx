@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -255,15 +255,23 @@ function NewAppDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
 
   const open_ = (app: CreatedApp, tab = "") => void navigate(`/apps/${encodeURIComponent(app.app.id)}${tab === "" ? "" : `/${tab}`}`);
 
+  // One attempt at a time, locked before the state is read, so a second click can't start another.
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
+
   const submit = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
     try {
       // A server app's first key: the split-key state is read right before, and not knowing is never
       // taken as off, since the server would make a key it sees. With split keys on or moving, the app
       // is made with no key, and its Keys tab makes the first one in this browser with the passkey.
       let browserKeys = false;
       if (kind === "server") {
+        // Only an answer that says off, on or moving in so many words is used.
         const split = await readSplitKeys().catch(() => undefined);
-        if (split === undefined) {
+        if (split?.mode !== "off" && !splitKeysActive(split)) {
           toast.error("Could not read whether split keys are on for this account, so the app was not created. Try again.");
           return;
         }
@@ -287,6 +295,9 @@ function NewAppDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
       else open_(result);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not create the app");
+    } finally {
+      submitting.current = false;
+      setBusy(false);
     }
   };
 
@@ -301,7 +312,7 @@ function NewAppDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
         title="Create an app"
         description={`Step ${stepIndex + 1} of ${steps.length}: ${STEP_TITLES[step]}`}
         submitLabel={last ? "Create app" : "Next"}
-        pending={create.isPending}
+        pending={busy || create.isPending}
         disabled={!done}
         className="sm:max-w-lg"
         secondaryAction={

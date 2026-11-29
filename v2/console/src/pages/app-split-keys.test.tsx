@@ -167,6 +167,26 @@ describe("app keys", () => {
     }
   });
 
+  it("are made on the server only when the state read again says off in so many words (Sol, #282 round 2)", async () => {
+    const error = vi.spyOn(toast, "error");
+    const api = stub({ [`GET ${APP_URL}/keys`]: NO_KEYS });
+    const route = api.fetchMock.getMockImplementation()!;
+    for (const answer of [() => new Response("", { status: 200 }), () => new Response("<html></html>"), () => Response.json({ ...SPLIT_OFF, mode: "paused" })]) {
+      let reads = 0;
+      api.fetchMock.mockImplementation(async (input, init) => {
+        if (String(input) !== "/v2/admin/split-keys") return route(input, init);
+        reads += 1;
+        return reads === 1 ? Response.json(SPLIT_OFF) : answer();
+      });
+      const view = renderTab("keys");
+      await createKey();
+      await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Could not read whether split keys are on/u)));
+      expect(api.calls().some((call) => call.route === `POST ${APP_URL}/keys`)).toBe(false);
+      error.mockClear();
+      view.unmount();
+    }
+  });
+
   it("say a supported browser is needed, and can't be made, in a browser without passkeys (Sol, #282 round 1)", async () => {
     const account = await splitAccount(fakePasskeys());
     vi.stubGlobal("PublicKeyCredential", undefined);
@@ -254,6 +274,15 @@ describe("creating a server app", () => {
       "GET /v2/admin/apps": { body: { apps: [] } },
       "GET /v2/admin/split-keys": { status: 503, body: { error: { code: "service_unavailable", message: "D1 is down" } } },
     });
+    renderAuthenticated(<AppsPage />);
+    await createServerApp();
+    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Could not read whether split keys are on/u)));
+    expect(api.sent("POST /v2/admin/apps")).toHaveLength(0);
+  });
+
+  it("creates nothing when the state read says neither off, on nor moving (Sol, #282 round 2)", async () => {
+    const error = vi.spyOn(toast, "error");
+    const api = stub({ "GET /v2/admin/apps": { body: { apps: [] } }, "GET /v2/admin/split-keys": { body: { error: "not json the gateway sends" } } });
     renderAuthenticated(<AppsPage />);
     await createServerApp();
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Could not read whether split keys are on/u)));

@@ -370,6 +370,8 @@ describe("AppDetailPage", () => {
     stub({
       "GET /v2/admin/apps/my-app/keys": { body: { app_id: "my-app", keys: [] } },
       "POST /v2/admin/apps/my-app/keys": { body: { id: "k2", name: "CI", key: "agw_app_new", key_prefix: "agw_app_", created_at: "2026-11-01T00:00:00.000Z" } },
+      // The server makes the key only once the state says split keys are off.
+      "GET /v2/admin/split-keys": { body: { account_id: "acct-1", mode: "off", root_public_key: null, prf_salt: "s", passkeys: [] } },
     });
     renderTab("keys");
     await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
