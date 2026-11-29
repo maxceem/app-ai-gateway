@@ -196,7 +196,12 @@ function readRoot(db: D1Database, accountId: string): Promise<RootRow | null> {
 async function splitKeysView(env: Env, accountId: string): Promise<OperationResponse<"getSplitKeys">> {
   const [root, { results: passkeys }] = await Promise.all([
     readRoot(env.DB, accountId),
-    env.DB.prepare("SELECT id, name, credential_id, created_at FROM account_passkey WHERE account_id = ? ORDER BY created_at, id")
+    // A passkey without its keyslot was removed: its row stays only to keep its id taken.
+    env.DB.prepare(
+      `SELECT p.id, p.name, p.credential_id, p.created_at FROM account_passkey p
+       JOIN key_slot s ON s.credential_kind = 'passkey' AND s.credential_id = p.id AND s.account_id = p.account_id
+       WHERE p.account_id = ? ORDER BY p.created_at, p.id`,
+    )
       .bind(accountId)
       .all<PasskeyRow>(),
   ]);
@@ -245,6 +250,11 @@ export async function unlockPasskey(c: AdminContext): Promise<Response> {
 // checks with the account's signing key before the keyslot is stored. So a
 // console sign-in without the root can't add a passkey. The last passkey
 // can't be removed.
+//
+// Removing a passkey deletes only its keyslot. Its row stays, without one,
+// until split keys are turned off, so its id stays taken: its old tag and
+// keyslot (which `unlockPasskey` gave out while it was there) can't be sent
+// again to bring it back (Sol, #283).
 
 export async function addPasskey(c: AdminContext): Promise<Response> {
   const actor = personWhoManages(c);
@@ -282,15 +292,21 @@ export async function removePasskey(c: AdminContext): Promise<Response> {
   const accountId = actor.accountId;
   const passkeyId = c.req.param("passkey")!;
   const db = c.env.DB;
-  // Both go only while another passkey still unlocks, so the last one stays.
-  const others = "(SELECT count(*) FROM key_slot WHERE account_id = ? AND credential_kind = 'passkey') > 1";
-  const results = await db.batch([
-    db.prepare(`DELETE FROM account_passkey WHERE id = ? AND account_id = ? AND ${others}`).bind(passkeyId, accountId, accountId),
-    db.prepare("DELETE FROM key_slot WHERE credential_kind = 'passkey' AND credential_id = ? AND account_id = ? AND changes() = 1").bind(passkeyId, accountId),
-  ]);
-  if (results[0]?.meta.changes !== 1) {
-    const exists = await db.prepare("SELECT 1 AS found FROM account_passkey WHERE id = ? AND account_id = ?").bind(passkeyId, accountId).first();
-    if (exists !== null) throw new GatewayError(409, "conflict", "This is the account's last passkey, so it can't be removed. Add another passkey first, or turn split keys off.");
+  // Its keyslot goes only while another passkey still unlocks, so the last one stays.
+  const removed = await db
+    .prepare(
+      `DELETE FROM key_slot WHERE credential_kind = 'passkey' AND credential_id = ? AND account_id = ?
+         AND EXISTS (SELECT 1 FROM account_passkey WHERE id = ? AND account_id = ?)
+         AND (SELECT count(*) FROM key_slot WHERE account_id = ? AND credential_kind = 'passkey') > 1`,
+    )
+    .bind(passkeyId, accountId, passkeyId, accountId, accountId)
+    .run();
+  if (removed.meta.changes !== 1) {
+    const unlocks = await db
+      .prepare("SELECT 1 AS found FROM key_slot WHERE credential_kind = 'passkey' AND credential_id = ? AND account_id = ?")
+      .bind(passkeyId, accountId)
+      .first();
+    if (unlocks !== null) throw new GatewayError(409, "conflict", "This is the account's last passkey, so it can't be removed. Add another passkey first, or turn split keys off.");
     throw passkeyNotFound();
   }
   return c.json((await splitKeysView(c.env, accountId)) satisfies OperationResponse<"removePasskey">);
@@ -308,6 +324,13 @@ const HOLDS_ROOT = `(s.credential_kind = 'passkey' AND EXISTS (SELECT 1 FROM acc
     WHERE k.id = s.credential_id AND k.status = 'active' AND a.account_id = s.account_id)
   OR s.credential_kind = 'ios_share' AND EXISTS (SELECT 1 FROM app_key_share sh JOIN app a ON a.id = sh.app_id
     WHERE sh.id = s.credential_id AND sh.status = 'active' AND a.account_id = s.account_id))`;
+
+/** A keyslot `s`'s credential as a rotation matches it: kind, id, app and public key, so a replacement never passes for it. */
+const FULL_REF = `(s.credential_kind || ':' || s.credential_id || ':' || coalesce(CASE s.credential_kind
+  WHEN 'api_key' THEN (SELECT app_id FROM app_key WHERE id = s.credential_id)
+  WHEN 'ios_share' THEN (SELECT app_id FROM app_key_share WHERE id = s.credential_id) END, '') || ':' || s.public_key)`;
+
+const fullRef = (row: CredentialRow) => `${row.kind}:${row.id}:${row.app_id ?? ""}:${row.public_key}`;
 
 interface CredentialRow {
   kind: KeySlotCredentialKind;
@@ -371,7 +394,12 @@ export async function rotateSplitKeyRoot(c: AdminContext): Promise<Response> {
   const listed = new Set([...kept, ...body.dropped.map((entry) => ref(entry.kind, entry.id))]);
   if ([...current.keys()].some((key) => !listed.has(key))) throw changedMeanwhile();
   const keptPasskeys = body.keyslots.filter((slot) => slot.kind === "passkey").map((slot) => slot.id);
-  const dropped = [...current.values()].filter((row) => !kept.has(ref(row.kind, row.id))).map((row) => ({ kind: row.kind, id: row.id }));
+  const droppedRows = [...current.values()].filter((row) => !kept.has(ref(row.kind, row.id)));
+  const dropped = droppedRows.map((row) => ({ kind: row.kind, id: row.id }));
+  const keptRefs = [...kept].map((key) => fullRef(current.get(key)!));
+  // Each credential as read here, with its app and public key: a key or share made since in its place
+  // (an id taken again after its app was deleted) never passes for it (Sol, #283).
+  const seenRefs = [...current.values()].map(fullRef);
   if (keptPasskeys.length === 0) throw new GatewayError(400, "invalid_request", "keyslots: keep at least one passkey, or nothing could unlock the new root");
 
   let blobs: string[];
@@ -412,14 +440,15 @@ export async function rotateSplitKeyRoot(c: AdminContext): Promise<Response> {
   const THIS_ROTATION = "EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ? AND mode = 'on' AND public_key = ?)";
   const results = await db.batch([
     // The new root goes in only over the one the browser unlocked, only while every credential that holds it
-    // was seen by the browser, and only while a kept passkey still exists.
+    // is one read here, and only while every kept one (a passkey among them) still holds it as read.
     db
       .prepare(
         `UPDATE account_key_root SET public_key = ?, signing_public_key = ?, updated_at = ?
          WHERE account_id = ? AND mode = 'on' AND public_key = ?
            AND NOT EXISTS (SELECT 1 FROM key_slot s WHERE s.account_id = ? AND ${HOLDS_ROOT}
-             AND (s.credential_kind || ':' || s.credential_id) NOT IN (SELECT value FROM json_each(?)))
-           AND EXISTS (SELECT 1 FROM account_passkey WHERE account_id = ? AND id IN (SELECT value FROM json_each(?)))`,
+             AND ${FULL_REF} NOT IN (SELECT value FROM json_each(?)))
+           AND (SELECT count(*) FROM key_slot s WHERE s.account_id = ? AND ${HOLDS_ROOT}
+             AND ${FULL_REF} IN (SELECT value FROM json_each(?))) = ?`,
       )
       .bind(
         mark,
@@ -428,9 +457,10 @@ export async function rotateSplitKeyRoot(c: AdminContext): Promise<Response> {
         accountId,
         root.public_key,
         accountId,
-        JSON.stringify([...listed]),
+        JSON.stringify(seenRefs),
         accountId,
-        JSON.stringify(keptPasskeys),
+        JSON.stringify(keptRefs),
+        keptRefs.length,
       ),
     db.prepare(`DELETE FROM key_slot WHERE account_id = ? AND ${THIS_ROTATION}`).bind(accountId, ...rotated),
     // Each kept credential's new keyslot, while it still holds a keyslot's worth: approved, or active.
@@ -444,23 +474,21 @@ export async function rotateSplitKeyRoot(c: AdminContext): Promise<Response> {
         )
         .bind(`slot_${slot.id}`, accountId, slot.kind, slot.id, stored.public_key, blobs[index]!, slot.tag, now, ...rotated, accountId, slot.kind, slot.id);
     }),
-    // The credentials left out are revoked or removed, as Finish revokes keys with no keyslot: nothing
-    // active is left without one.
+    // The credentials left out are revoked, as Finish revokes keys with no keyslot, each matched with its app:
+    // nothing active is left without one. A passkey left out has lost its keyslot above, so it is removed,
+    // its id still taken.
     db
       .prepare(
-        `UPDATE app_key SET status = 'revoked' WHERE status = 'active' AND id IN (SELECT value FROM json_each(?))
+        `UPDATE app_key SET status = 'revoked' WHERE status = 'active' AND (id || ':' || app_id) IN (SELECT value FROM json_each(?))
            AND app_id IN (SELECT id FROM app WHERE account_id = ?) AND ${THIS_ROTATION}`,
       )
-      .bind(JSON.stringify(dropped.filter((entry) => entry.kind === "api_key").map((entry) => entry.id)), accountId, ...rotated),
+      .bind(JSON.stringify(droppedRows.filter((row) => row.kind === "api_key").map((row) => `${row.id}:${row.app_id}`)), accountId, ...rotated),
     db
       .prepare(
-        `UPDATE app_key_share SET status = 'revoked' WHERE status = 'active' AND id IN (SELECT value FROM json_each(?))
+        `UPDATE app_key_share SET status = 'revoked' WHERE status = 'active' AND (id || ':' || app_id) IN (SELECT value FROM json_each(?))
            AND app_id IN (SELECT id FROM app WHERE account_id = ?) AND ${THIS_ROTATION}`,
       )
-      .bind(JSON.stringify(dropped.filter((entry) => entry.kind === "ios_share").map((entry) => entry.id)), accountId, ...rotated),
-    db
-      .prepare(`DELETE FROM account_passkey WHERE account_id = ? AND id IN (SELECT value FROM json_each(?)) AND ${THIS_ROTATION}`)
-      .bind(accountId, JSON.stringify(dropped.filter((entry) => entry.kind === "passkey").map((entry) => entry.id)), ...rotated),
+      .bind(JSON.stringify(droppedRows.filter((row) => row.kind === "ios_share").map((row) => `${row.id}:${row.app_id}`)), accountId, ...rotated),
     // The stored keys open only with the old root: they go, as at a turn-off after Finish.
     removeStoredKeys(db, accountId, now, THIS_ROTATION, rotated),
     // Last, the new root in place of this attempt's mark.

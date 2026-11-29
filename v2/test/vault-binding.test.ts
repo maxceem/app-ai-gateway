@@ -10,7 +10,7 @@ import { GatewayError } from "../src/core/errors.ts";
 import { setVaultForTests, vault, vaultAnswer, type VaultClient } from "../src/vault/client.ts";
 import { localVault, TEST_VAULT_ENV } from "./local-vault.ts";
 import { additionalData, open, sealAs, secretContext } from "../vault/src/seal.js";
-import { credentialPublicKey, newRoot, openRootWithCredential, openSecretWithRoot, sealRootToCredential, toBase64Url } from "../vault/src/split.js";
+import { credentialPublicKey, newRoot, openRootWithCredential, openSecretWithRoot, readPublicKey, sealRootToCredential, toBase64Url } from "../vault/src/split.js";
 import { publicKeyOf } from "../vault/src/hpke.js";
 import { rootSigningKey, signRotation, signingPublicKey, tagCredential, tagMatches } from "../vault/src/tag.js";
 import { passkeyKeyPair, unlockWithPasskey } from "./split-keys-browser.ts";
@@ -96,12 +96,20 @@ describe.each([
     }
     // The tag names its app: once the app is gone, it can't be replayed for a key of another app.
     await expect(vaultClient.sealKeySlot(identity, inner, tagged(tag, "app_other"))).rejects.toThrow("the tag was not made");
-    // A public key X25519 refuses is never sealed to, whatever its tag.
-    const zero = toBase64Url(new Uint8Array(32));
-    const zeroTag = await tagCredential(signing.privateKey, "acct_bind", "psk_zero", "passkey", zero);
-    await expect(vaultClient.sealKeySlot(["acct_bind", "psk_zero", "passkey"], inner, { publicKey: zero, tag: zeroTag, signingPublicKey: signing.publicKey })).rejects.toThrow(
-      "not a usable public key",
-    );
+    // A public key X25519 refuses, or one not written canonically (RFC 7748: the top bit set, or a
+    // u-coordinate of 2^255 - 19 or more), is never sealed to, whatever its tag.
+    const topBit = Uint8Array.from(readPublicKey(publicKey));
+    topBit[31] = (topBit[31] ?? 0) | 0x80;
+    const atPrime = new Uint8Array(32).fill(0xff);
+    atPrime[0] = 0xed;
+    atPrime[31] = 0x7f;
+    for (const unusable of [new Uint8Array(32), topBit, atPrime]) {
+      const text = toBase64Url(unusable);
+      const unusableTag = await tagCredential(signing.privateKey, "acct_bind", "psk_unusable", "passkey", text);
+      await expect(
+        vaultClient.sealKeySlot(["acct_bind", "psk_unusable", "passkey"], inner, { publicKey: text, tag: unusableTag, signingPublicKey: signing.publicKey }),
+      ).rejects.toThrow("not a usable public key");
+    }
   });
 
   it("seals a rotation's keyslots only when it is signed with the old root and each tag checks out (split keys, phase 5)", async () => {

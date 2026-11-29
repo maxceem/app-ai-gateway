@@ -331,7 +331,28 @@ describe.each(["migrating", "on"] as const)("passkeys, with split keys %s", (mod
     ]);
     expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
     expect(await first("SELECT COUNT(*) AS n FROM key_slot WHERE account_id = ? AND credential_kind = 'passkey'", accountId)).toEqual({ n: 1 });
-    expect(await first("SELECT COUNT(*) AS n FROM account_passkey WHERE account_id = ?", accountId)).toEqual({ n: 1 });
+    expect((await send(caller, "GET", "/v2/admin/split-keys")).body.passkeys).toHaveLength(1);
+  });
+
+  it("never brings a removed passkey back: its id stays taken, so its old tag and keyslot can't be sent again (Sol, #283)", async () => {
+    const { accountId, caller, root } = await splitAccount(mode);
+    const second = await addPasskey(caller, accountId, root);
+    // What a sign-in could have kept while the passkey was there: its keyslot from the unlock, its tag from the list.
+    const keyslot = (await send(caller, "POST", `/v2/admin/split-keys/passkeys/${second.id}/unlock`)).body.sealed_root as string;
+    const listed = (await send(caller, "GET", "/v2/admin/split-keys/credentials")).body.credentials as { id: string; tag: string }[];
+    const tag = listed.find((entry) => entry.id === second.id)!.tag;
+    expect((await send(caller, "DELETE", `/v2/admin/split-keys/passkeys/${second.id}`)).status).toBe(200);
+    expect(await send(caller, "POST", `/v2/admin/split-keys/passkeys/${second.id}/unlock`)).toMatchObject({ status: 404 });
+
+    for (const credentialId of [second.body.credential_id, toBase64Url(crypto.getRandomValues(new Uint8Array(20)))]) {
+      const replay = { ...second.body, credential_id: credentialId, sealed_root: keyslot, tag };
+      expect(await send(caller, "POST", "/v2/admin/split-keys/passkeys", replay)).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+    }
+    expect(await first("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id = ?", second.id)).toEqual({ n: 0 });
+    expect((await send(caller, "GET", "/v2/admin/split-keys")).body.passkeys.map((entry: { id: string }) => entry.id)).not.toContain(second.id);
+    // Removed passkeys don't count as ones that unlock: the first is now the last.
+    const firstId = (await send(caller, "GET", "/v2/admin/split-keys")).body.passkeys[0].id as string;
+    expect(await send(caller, "DELETE", `/v2/admin/split-keys/passkeys/${firstId}`)).toMatchObject({ status: 409 });
   });
 
   it("lists every credential that holds the root, with its app, public key and tag, for a rotation", async () => {
@@ -493,7 +514,7 @@ describe("rotating the root", () => {
     // Nothing active is left without a keyslot: the keys left out are revoked, the passkey removed.
     expect(await first("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id IN (?, ?, ?)", ...leftOut)).toEqual({ n: 0 });
     expect(await first("SELECT COUNT(*) AS n FROM app_key WHERE id IN (?, ?) AND status = 'revoked'", plantedId, untagged.body.id)).toEqual({ n: 2 });
-    expect(await first("SELECT COUNT(*) AS n FROM account_passkey WHERE id = ?", plantedPasskey)).toEqual({ n: 0 });
+    expect(await send(caller, "POST", `/v2/admin/split-keys/passkeys/${plantedPasskey}/unlock`)).toMatchObject({ status: 404 });
     const state = await send(caller, "GET", "/v2/admin/split-keys");
     expect(state.body).toMatchObject({ mode: "on", root_public_key: request.body.new_root_public_key, signing_public_key: request.body.new_signing_public_key });
     expect(state.body.passkeys.map((entry: { id: string }) => entry.id).sort()).toEqual([passkeyId, second.id].sort());
@@ -587,5 +608,37 @@ describe("rotating the root", () => {
     expect(row.secret_blob).not.toBeNull();
     expect(await first("SELECT COUNT(*) AS n FROM key_slot WHERE account_id = ?", accountId)).toEqual({ n: request.body.keyslots.length });
     expect((await first<{ public_key: string }>("SELECT public_key FROM account_key_root WHERE account_id = ?", accountId))?.public_key).toBe(request.body.new_root_public_key);
+  });
+
+  it("refuses, changing nothing, when a key is made in place of a kept one while it runs (Sol, #283)", async () => {
+    const { accountId, caller, root } = await splitAccount("on");
+    const appId = await keylessApp(caller);
+    const key = await newAppKey(root, accountId, { appId });
+    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, key.body)).status).toBe(201);
+    const request = await rotation(caller, accountId, root);
+    let before: Awaited<ReturnType<typeof rotationRows>> | null = null;
+    let held = true;
+    setVaultForTests((environment) => {
+      const base = localVault(environment);
+      return {
+        ...base,
+        rotateKeySlots: async (rotationRequest, slots) => {
+          const blobs = await base.rotateKeySlots(rotationRequest, slots);
+          if (held) {
+            held = false;
+            // The app goes, and a key with the same id lands in another app.
+            expect((await send(caller, "DELETE", `/v2/admin/apps/${appId}?confirm=${appId}`)).status).toBe(200);
+            const otherApp = await keylessApp(caller);
+            const replacement = { ...(await newAppKey(root, accountId)).body, id: key.body.id };
+            expect((await send(caller, "POST", `/v2/admin/apps/${otherApp}/keys/sealed`, replacement)).status).toBe(201);
+            before = await rotationRows(accountId);
+          }
+          return blobs;
+        },
+      };
+    });
+    expect(await send(caller, "POST", "/v2/admin/split-keys/rotate", request.body)).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+    expect(held).toBe(false);
+    expect(await rotationRows(accountId)).toEqual(before);
   });
 });

@@ -274,7 +274,9 @@ export const accountKeyRoot = sqliteTable(
  * A passkey that unlocks an account's split keys in the console (plan step
  * 8j, phase 2). Its keyslot (credential kind `passkey`) holds the account's
  * root sealed to a key pair the browser derives from the passkey's PRF
- * output, which never reaches the server. The passkey only unlocks: it is
+ * output, which never reaches the server. A passkey without its keyslot was
+ * removed (phase 5): its row stays until split keys are turned off, so its
+ * id can't be taken again. The passkey only unlocks: it is
  * not a way to sign in, and the server never checks its signatures.
  */
 export const accountPasskey = sqliteTable(

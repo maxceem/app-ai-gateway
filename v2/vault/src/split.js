@@ -17,7 +17,7 @@
  * inside the KEK layer. A key saved before split keys were on has no prefix
  * and opens as it always did.
  */
-import { deriveKeyPair, expand, extract, openBase, publicKeyOf, sealBase } from "./hpke.js";
+import { deriveKeyPair, encap, expand, extract, openBase, publicKeyOf, sealBase } from "./hpke.js";
 
 export const SPLIT_PREFIX = "agwsplit1.";
 
@@ -79,6 +79,22 @@ export function readPublicKey(value) {
   const bytes = fromBase64Url(value);
   if (bytes.length !== 32) throw new SplitKeyError("a public key is 32 bytes");
   if (toBase64Url(bytes) !== value) throw new SplitKeyError("a public key is base64url without padding, written the one way");
+  return bytes;
+}
+
+/**
+ * An X25519 public key the vault will seal to (RFC 7748): canonical, so its
+ * u-coordinate is below 2^255 - 19 with the top bit clear, and one X25519
+ * accepts, not a point of small order that gives an all-zero result. A key
+ * that fails either is refused, never sealed to.
+ * @param {unknown} value base64url
+ */
+export async function usableX25519Key(value) {
+  const bytes = readPublicKey(value);
+  // Little-endian: the top byte holds the top bit; below p = 2^255 - 19 unless every byte is at its largest.
+  const tooLarge = bytes[31] === 0x7f && bytes.subarray(1, 31).every((byte) => byte === 0xff) && (bytes[0] ?? 0) >= 0xed;
+  if (((bytes[31] ?? 0) & 0x80) !== 0 || tooLarge) throw new SplitKeyError("an X25519 public key is written canonically");
+  await encap(bytes);
   return bytes;
 }
 

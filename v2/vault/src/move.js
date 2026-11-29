@@ -20,7 +20,7 @@
  */
 import { publicKeyOf } from "./hpke.js";
 import { VaultBlobError, additionalData, open, seal, sealAs, secretContext } from "./seal.js";
-import { credentialPublicKey, fromBase64Url, isSplit, newRoot, readPublicKey, sealRootToCredential, toBase64Url } from "./split.js";
+import { credentialPublicKey, fromBase64Url, isSplit, newRoot, readPublicKey, sealRootToCredential, toBase64Url, usableX25519Key } from "./split.js";
 import { rootSigningKey, tagCredential } from "./tag.js";
 
 /** @typedef {import("./seal.js").VaultEnv} VaultEnv */
@@ -53,6 +53,11 @@ export async function newAccountRoot(env, accountId, passkeyId, passkeyPublicKey
     throw new VaultBlobError("not a passkey's identity");
   }
   const passkey = publicKeyText(passkeyPublicKey);
+  try {
+    await usableX25519Key(passkey);
+  } catch {
+    throw new VaultBlobError("not a usable public key");
+  }
   const root = await newRoot();
   try {
     const slotIdentity = [accountId, passkeyId, "passkey"];

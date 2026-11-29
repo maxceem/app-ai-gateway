@@ -496,7 +496,7 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Remove a passkey",
     description:
-      "Removes a passkey and its keyslot. The last one can't be removed while split keys are on or moving: turn split keys off instead. Removing a passkey doesn't change the root; to make sure a removed passkey's copy of the root is worth nothing, rotate the root.",
+      "Removes a passkey's keyslot, so it unlocks nothing. Its id stays taken until split keys are turned off, so it can't be added again. The last one can't be removed while split keys are on or moving: turn split keys off instead. Removing a passkey doesn't change the root; to make sure a removed passkey's copy of the root is worth nothing, rotate the root.",
     security: "session",
     response: SplitKeysResponseSchema,
     responseDescription: "The account's split-key state, without the passkey.",
@@ -526,7 +526,7 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Turn split keys on, with the first passkey",
     description:
-      "Starts the move to split keys (`mode` becomes `migrating`). The console registers a passkey with the PRF extension, evaluates it with the account's `prf_salt` (`getSplitKeys`), and sends the passkey's credential id, a name, and the X25519 public key it derives from the PRF output, which never reaches the server. The vault makes the account's root and seals it to that public key as the passkey's keyslot. While the account moves, the provider keys stay sealed as with split keys off, and every app key, iOS app and stored key keeps working as before: an app key made before turn-on gets its keyslot the first time a request brings it, and iOS apps need a version that sends a share. An app key the server makes during the move gets no keyslot, since whoever asked for it could then unlock the root with it; it keeps working until Finish, which lists it. A temporary copy of the root, which the vault's key alone opens, is kept until Finish or turning off, and fills keyslots for 30 days at most. A passkey belongs to the console's address: moving the console to another domain loses the unlock.",
+      "Starts the move to split keys (`mode` becomes `migrating`). The console registers a passkey with the PRF extension, evaluates it with the account's `prf_salt` (`getSplitKeys`), and sends the passkey's credential id, a name, and the X25519 public key it derives from the PRF output, which never reaches the server. The vault makes the account's root and seals it to that public key as the passkey's keyslot. While the account moves, the provider keys stay sealed as with split keys off, and every app key, iOS app and stored key keeps working as before: an app key gets its keyslot the first time a request brings it, and iOS apps need a version that sends a share. A temporary copy of the root, which the vault's key alone opens, is kept until Finish or turning off, and fills keyslots for 30 days at most. A passkey belongs to the console's address: moving the console to another domain loses the unlock.",
     security: "session",
     request: SplitKeysTurnOnRequestSchema,
     response: SplitKeysResponseSchema,
