@@ -99,7 +99,12 @@ const paths = { main: configPath(V2_DIR), vault: configPath(join(V2_DIR, "vault"
 const configs = { main: readConfig(paths.main), vault: readConfig(paths.vault), relay: readConfig(paths.relay) };
 const problems = [
   ...deployProblems(configs.main, configs.vault, configs.relay),
-  ...sourceProblems(V2_DIR, { vault: { path: paths.vault, config: configs.vault }, relay: { path: paths.relay, config: configs.relay } }),
+  ...sourceProblems(
+    V2_DIR,
+    { vault: { path: paths.vault, config: configs.vault }, relay: { path: paths.relay, config: configs.relay } },
+    // The test vault's entry point: what decides whether it may run (`testEntryProblems`).
+    { gateway: configs.main, released: readConfig(join(V2_DIR, "vault", "wrangler.jsonc")), prebuilt: prebuilt !== undefined },
+  ),
 ];
 if (problems.length > 0) refuse(["Nothing was deployed:", ...problems.map((p) => `- ${p}`)].join("\n"));
 

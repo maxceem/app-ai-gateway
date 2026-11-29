@@ -12,7 +12,7 @@
  * billing is the mock and not a real one.
  */
 import { test } from "node:test";
-import { check, expectCode, expectResponse, readJson, same, send, TEST_TIMEOUT_MS } from "./support.ts";
+import { check, expectCode, expectResponse, POLL_DEADLINE_MS, readJson, same, send, TEST_TIMEOUT_MS } from "./support.ts";
 
 const base = process.env.V2_BASE_URL ?? "";
 const allowanceKey = process.env.V2_ALLOWANCE_MANAGEMENT_KEY ?? "";
@@ -35,13 +35,35 @@ const OPERATIONS = [
 
 test("account status shows the plan and this period's allowance; billing operations are a person's alone", { skip: skipKey, timeout: TEST_TIMEOUT_MS }, async () => {
   const headers = { authorization: `Bearer ${allowanceKey}`, "content-type": "application/json" };
-  const response = await send("/v2/admin/session", base, { headers });
-  await expectResponse(response, 200, "the session");
-  const billing = (await readJson(response)).session.billing;
-  check(billing !== undefined && billing !== null, "the session carries no billing on a hosted deployment");
-  same(billing.state, "billed", "the session's billing is not billed");
-  same(billing.planName, "Smoke", "the session does not name the mock's plan");
-  check(billing.allowance !== null, "the session carries no allowance for a plan with a monthly limit");
+  // The session never waits for its plan line: a read that runs out of the gateway's one-second
+  // budget shows no figure (`sessionBilling`), as it can on a Worker or limiter object that has just
+  // started, right after a deploy. So while the figure alone is missing, the session is read again.
+  // Every answer must still show the billed plan. All the reads share one minute.
+  // No read starts after the minute, and one cut off by it reports the missing figure.
+  const deadline = AbortSignal.timeout(POLL_DEADLINE_MS);
+  const missing = "the session did not show the plan's allowance within a minute";
+  let billing;
+  for (;;) {
+    check(!deadline.aborted, missing);
+    let read;
+    try {
+      const response = await send("/v2/admin/session", base, { headers, signal: deadline });
+      await expectResponse(response, 200, "the session");
+      read = (await readJson(response)).session.billing;
+    } catch (error) {
+      check(!deadline.aborted, missing);
+      throw error;
+    }
+    check(read !== undefined && read !== null, "the session carries no billing on a hosted deployment");
+    same(read.state, "billed", "the session's billing is not billed");
+    same(read.planName, "Smoke", "the session does not name the mock's plan");
+    if (read.allowance !== null) {
+      billing = read;
+      break;
+    }
+    // real-timer: waits between reads of a live deployment, within the shared minute.
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
   same(billing.allowance.limit, 3, "the allowance is not the mock plan's limit");
   check(Number.isInteger(billing.allowance.used) && billing.allowance.used >= 0, "the allowance's count is not a count");
   check(!Number.isNaN(Date.parse(billing.allowance.resetAt)), "the allowance's reset is not a time");

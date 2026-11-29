@@ -19,6 +19,7 @@ import {
   sourceProblems,
   relayUrlFromConfig,
   relayUrlFromDeployOutput,
+  VAULT_CLOUDFLARE_STAND_IN,
   type WorkerConfig,
 } from "./deploy-lib.ts";
 
@@ -346,6 +347,64 @@ test("the vault and the relay must run this checkout's vault/src and relay/src",
   // A config file somewhere else whose main still names this checkout's file passes; one beside a copy does not.
   assert.deepEqual(sourceProblems(V2_DIR, { ...workers("src/index.js", "src/index.js"), vault: { path: "/elsewhere/wrangler.jsonc", config: { ...vault, main: join(V2_DIR, "vault", "src", "index.js") } } }), []);
   assert.match(sourceProblems(V2_DIR, workers("src/index.js", "src/index.js", "/copy/v2")).join("\n"), /vault config's main/u);
+  // The test vault's entry point: only for a test deploy, never for any other or a prebuilt one.
+  const mock = "https://mock.example.workers.dev/";
+  const testVault = (gatewayAt: string | undefined, prebuilt = false) => ({
+    gateway: gatewayAt === undefined ? {} : { define: { __TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN__: JSON.stringify(gatewayAt) } },
+    released: { name: vault.name },
+    prebuilt,
+  });
+  const entry = (vars: Record<string, unknown>, name = "agw-t-vault") => {
+    const both = workers("test-entry.js", "src/index.js");
+    return { ...both, vault: { ...both.vault, config: { ...both.vault.config, name, vars: { ...vault.vars, ...vars } } } };
+  };
+  const withStandIn = { [VAULT_CLOUDFLARE_STAND_IN]: mock };
+  assert.deepEqual(sourceProblems(V2_DIR, entry(withStandIn), testVault(mock)), []);
+  assert.match(sourceProblems(V2_DIR, entry(withStandIn)).join("\n"), /test entry point/u);
+  assert.match(sourceProblems(V2_DIR, entry(withStandIn), testVault(mock, true)).join("\n"), /prebuilt deploy never takes it/u);
+  // Without the gateway's stand-in, without its own, or at another address.
+  assert.match(sourceProblems(V2_DIR, entry(withStandIn), testVault(undefined)).join("\n"), /at the same address/u);
+  assert.match(sourceProblems(V2_DIR, entry({}), testVault(mock)).join("\n"), /at the same address/u);
+  assert.match(sourceProblems(V2_DIR, entry({ [VAULT_CLOUDFLARE_STAND_IN]: "https://elsewhere.example/" }), testVault(mock)).join("\n"), /at the same address/u);
+  // Under the released vault's name it would replace that vault.
+  assert.match(sourceProblems(V2_DIR, entry(withStandIn, String(vault.name)), testVault(mock)).join("\n"), /released vault's name \(app-ai-gateway-v2-vault\)/u);
+  const relayToo = { ...entry(withStandIn), relay: workers("src/index.js", "test-entry.js").relay };
+  assert.match(sourceProblems(V2_DIR, relayToo, testVault(mock)).join("\n"), /relay config's main/u);
+});
+
+test("a deploy takes the test vault's entry point only beside a test gateway, and a prebuilt deploy never", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "agw-v2-deploy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fake = fakeWrangler(dir);
+  const mock = "https://mock.example.workers.dev/";
+  // A test vault of its own name, bound by the gateway and the relay under that name.
+  const rename = (text: string) => text.replaceAll('"app-ai-gateway-v2-vault"', '"agw-t-vault"');
+  const testVault = (copies: ReturnType<typeof profileCopies>, name = rename) => {
+    copies.edit("vault", (text) => name(text.replace('"main": "src/index.js"', '"main": "test-entry.js"').replace('"vars": {', `"vars": { "${VAULT_CLOUDFLARE_STAND_IN}": "${mock}",`)));
+    copies.edit("relay", name);
+  };
+  const testGateway = (copies: ReturnType<typeof profileCopies>, name = rename) =>
+    copies.edit("main", (text) => name(text.replace('"compatibility_date": "2026-07-24"', `"compatibility_date": "2026-07-24", "define": { "__TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN__": ${JSON.stringify(JSON.stringify(mock))} }`)));
+  const both = profileCopies(t);
+  testVault(both);
+  testGateway(both);
+  const ok = deploy(["--profile", both.profile, "--dry-run"], fake.bin);
+  assert.equal(ok.status, 0, ok.stderr);
+  const alone = profileCopies(t);
+  testVault(alone);
+  const refused = deploy(["--profile", alone.profile, "--dry-run"], fake.bin);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /test entry point/u);
+  // Under the released vault's name: refused, so a test deploy never replaces that vault.
+  const released = profileCopies(t);
+  testVault(released, (text) => text);
+  testGateway(released, (text) => text);
+  const replacing = deploy(["--profile", released.profile, "--dry-run"], fake.bin);
+  assert.equal(replacing.status, 2);
+  assert.match(replacing.stderr, /released vault's name/u);
+  const prebuilt = deploy(["--profile", both.profile, "--prebuilt", prebuiltDir(dir), "--dry-run"], fake.bin);
+  assert.equal(prebuilt.status, 2);
+  assert.match(prebuilt.stderr, /test entry point/u);
 });
 
 test("a prebuilt deploy refuses a gateway profile that builds it differently from wrangler.jsonc", (t) => {
@@ -366,6 +425,23 @@ test("a prebuilt deploy refuses a gateway profile that builds it differently fro
   assert.equal(run.status, 2);
   assert.match(run.stderr, /changes "define"/u);
   assert.ok(!existsSync(join(dir, "calls.jsonl")));
+});
+
+test("the vault takes a stand-in for Cloudflare AI Gateway only with the gateway's own, at the same address, and never in a prebuilt deploy", () => {
+  const { main, vault, relay } = tracked();
+  const mock = "https://mock.example.workers.dev/";
+  const gateway = { ...main, define: { __TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN__: JSON.stringify(mock) } };
+  const standIn = (origin: unknown) => ({ ...vault, vars: { ...vault.vars, [VAULT_CLOUDFLARE_STAND_IN]: origin } });
+  assert.deepEqual(deployProblems(gateway, standIn(mock), relay), []);
+  assert.deepEqual(deployProblems(gateway, standIn("https://mock.example.workers.dev"), relay), []);
+  // Without the gateway's, or at another address: refused.
+  assert.match(deployProblems(main, standIn(mock), relay).join("\n"), /TEST_CLOUDFLARE_AI_GATEWAY_ORIGIN/u);
+  assert.match(deployProblems(gateway, standIn("https://elsewhere.example/"), relay).join("\n"), /same address/u);
+  // The gateway's alone stays as it was: its Cloudflare-routed calls are then refused by the vault.
+  assert.deepEqual(deployProblems(gateway, vault, relay), []);
+  // A release's prebuilt deploy never takes it, even beside a gateway built with it.
+  assert.match(prebuiltProblems({ gateway: main, vault: standIn(mock), relay }).join("\n"), /never takes it/u);
+  assert.deepEqual(prebuiltProblems({ gateway: main, vault, relay }), []);
 });
 
 test("the relay and the vault read tickets with the same file: the two Workers are uploaded apart and share none (step 9a)", () => {

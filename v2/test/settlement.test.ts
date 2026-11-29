@@ -921,15 +921,29 @@ describe("the ledger object's alarm", () => {
     // This test lets the object set its alarm.
     allowLedgerWork();
     const id = unique("cron");
+    const object = ledgerObject(env, ACCOUNT_ID);
+    // An alarm due now would fire on its own and race this test's run, which then finds no alarm
+    // to run and reads the row before the other run removed it (it failed so under load). So
+    // tonight's maintenance is marked done and the work is written due in an hour: the alarm
+    // waits, and only `runDurableObjectAlarm` runs it, once the work is moved to now.
+    await runInDurableObject(object, (_instance, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO ledger_meta (key, value) VALUES ('nightly_day', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        new Date().toISOString().slice(0, 10),
+      );
+    });
     // Work for a session that does not exist is finished at once.
     await ledger().prepare(
       `INSERT INTO open_work (id, kind, account_id, app_id, owner_type, owner_id, charge_id, detail_json, due_at, tries, created_at)
-       VALUES (?, 'stale_session', ?, 'app_cron', 'session', ?, NULL, NULL, 0, 0, 0)`,
+       VALUES (?, 'stale_session', ?, 'app_cron', 'session', ?, NULL, NULL, ?, 0, 0)`,
     )
-      .bind(id, ACCOUNT_ID, id)
+      .bind(id, ACCOUNT_ID, id, Date.now() + 3_600_000)
       .run();
-    const object = ledgerObject(env, ACCOUNT_ID);
-    await runDurableObjectAlarm(object);
+    // Moved inside the object, so no write sets the alarm sooner.
+    await runInDurableObject(object, (_instance, state) => {
+      state.storage.sql.exec("UPDATE open_work SET due_at = ? WHERE id = ?", Date.now() - 1, id);
+    });
+    expect(await runDurableObjectAlarm(object)).toBe(true);
     expect(await ledger().prepare("SELECT COUNT(*) AS n FROM open_work WHERE id = ?").bind(id).first()).toEqual({ n: 0 });
     // The next night's run is set now; a test run cannot wait for it.
     await runInDurableObject(object, (_instance, state) => state.storage.deleteAlarm());

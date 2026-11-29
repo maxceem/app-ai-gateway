@@ -56,8 +56,31 @@ export const DEADLINE_HEADER = "x-agw-vault-deadline";
 /** How long before the caller's deadline the vault stops waiting on cf-kms. */
 const DEADLINE_MARGIN_MS = 500;
 
-/** Cloudflare AI Gateway's own origin. Only Cloudflare's: the vault takes no test stand-in. */
+/** Cloudflare AI Gateway's own origin. */
 const CLOUDFLARE_AI_GATEWAY_ORIGIN = "https://gateway.ai.cloudflare.com/";
+/**
+ * Where Cloudflare AI Gateway is for this vault: Cloudflare's own origin,
+ * unless the test deployment's entry point (`vault/test-entry.js`) set a
+ * stand-in (`useCloudflareStandIn`). `src/index.js`, the entry point of every
+ * other vault, never sets it and reads no setting for it, so a released vault
+ * always sends to Cloudflare, whatever variables it holds.
+ */
+let gatewayOrigin = CLOUDFLARE_AI_GATEWAY_ORIGIN;
+
+/**
+ * Makes `origin` this vault's Cloudflare AI Gateway: only there, never to
+ * Cloudflare. For `vault/test-entry.js` alone, the test vault's `main`.
+ * @param {unknown} origin
+ */
+export function useCloudflareStandIn(origin) {
+  if (typeof origin !== "string" || origin === "") return;
+  gatewayOrigin = origin.endsWith("/") ? origin : `${origin}/`;
+}
+
+/** Where Cloudflare AI Gateway is for this vault (see `gatewayOrigin`). */
+export function cloudflareOrigin() {
+  return gatewayOrigin;
+}
 const CLOUDFLARE_TOKEN_HEADER = "cf-aig-authorization";
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9a-z]{1,100}$/u;
 /** Headers the vault keeps for itself (`x-agw-vault`, `x-agw-vault-error`): never taken from a provider's answer. */
@@ -140,9 +163,10 @@ export function keyPlacement(identity, header, format) {
  * and gateway it is sealed for. With both, both must allow it.
  * @param {string} url
  * @param {SealedCredentials} credentials
+ * @param {string} [gatewayOrigin] where Cloudflare AI Gateway is (`cloudflareOrigin`)
  * @returns {string | null}
  */
-export function allowedUrl(url, credentials) {
+export function allowedUrl(url, credentials, gatewayOrigin = CLOUDFLARE_AI_GATEWAY_ORIGIN) {
   /** @type {string | null} */
   let target = null;
   const key = credentials.providerKey;
@@ -151,9 +175,12 @@ export function allowedUrl(url, credentials) {
   if (key !== undefined) {
     const [, , providerType = "", baseUrl = ""] = key.identity;
     if (baseUrl.startsWith(CLOUDFLARE_AI_GATEWAY_ORIGIN)) {
-      // Sealed for a Cloudflare AI Gateway: only under this provider's own path there.
+      // Sealed for a Cloudflare AI Gateway (always under Cloudflare's own origin, `keyOrigin`): only
+      // under this provider's own path there, at the gateway's origin for this vault, the stand-in on a
+      // test deployment. So such a key never goes to Cloudflare itself while a stand-in is on.
       const slug = Object.hasOwn(CLOUDFLARE_SLUGS, providerType) ? CLOUDFLARE_SLUGS[/** @type {keyof typeof CLOUDFLARE_SLUGS} */ (providerType)] : undefined;
-      target = slug === undefined ? null : under(url, `${baseUrl}${slug}/`);
+      const path = baseUrl.slice(CLOUDFLARE_AI_GATEWAY_ORIGIN.length);
+      target = slug === undefined ? null : under(url, `${gatewayOrigin}${path}${slug}/`);
     } else if (baseUrl !== "") {
       target = under(url, baseUrl);
     } else {
@@ -168,7 +195,7 @@ export function allowedUrl(url, credentials) {
   if (token !== undefined) {
     const [, , gatewayAccountId = "", gatewayId = ""] = token.identity;
     if (gatewayAccountId === "" || gatewayId === "") return null;
-    const base = `${CLOUDFLARE_AI_GATEWAY_ORIGIN}v1/${encodeURIComponent(gatewayAccountId)}/${encodeURIComponent(gatewayId)}/`;
+    const base = `${gatewayOrigin}v1/${encodeURIComponent(gatewayAccountId)}/${encodeURIComponent(gatewayId)}/`;
     const gatewayTarget = under(url, base);
     if (gatewayTarget === null || (target !== null && gatewayTarget !== target)) return null;
     target = gatewayTarget;
@@ -249,7 +276,7 @@ function refuse(code) {
 export async function callProvider(env, call) {
   const credentials = readCredentials(call.credentials);
   if (credentials === null) return refuse("bad_request");
-  const target = allowedUrl(call.url, credentials);
+  const target = allowedUrl(call.url, credentials, cloudflareOrigin());
   if (target === null) return refuse("destination_refused");
   const headers = new Headers(call.headers);
   headers.delete(CALL_HEADER);
