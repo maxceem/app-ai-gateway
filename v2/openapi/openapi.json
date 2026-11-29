@@ -29,6 +29,10 @@
       "description": "Polling a job submitted through the gateway, such as a fal queue job. Polls are free."
     },
     {
+      "name": "Live sessions",
+      "description": "Starting a live session, such as a voice conversation, through the gateway's relay."
+    },
+    {
       "name": "Admin applications",
       "description": "Apps and their settings."
     },
@@ -37,8 +41,24 @@
       "description": "Provider connections and their keys. A key is write-only: only its hint is ever returned."
     },
     {
+      "name": "Admin models",
+      "description": "The price list's models and their prices."
+    },
+    {
       "name": "Admin app keys",
       "description": "Keys for server apps."
+    },
+    {
+      "name": "Admin end users",
+      "description": "Your apps' users, and blocking them."
+    },
+    {
+      "name": "Admin jobs",
+      "description": "Jobs your apps submitted, with their charges."
+    },
+    {
+      "name": "Admin conversations",
+      "description": "Stored conversations, listed and downloaded."
     },
     {
       "name": "Admin usage",
@@ -55,6 +75,14 @@
     {
       "name": "Admin operations",
       "description": "Writes an agent hands to a person: where each stands, and revealing a key one created."
+    },
+    {
+      "name": "Admin split keys",
+      "description": "Split keys: passkeys, credentials, turning them on and off, and rotating the root."
+    },
+    {
+      "name": "CLI",
+      "description": "The tool list agw builds its commands from, and calling a tool."
     },
     {
       "name": "Console",
@@ -13141,7 +13169,7 @@
     "/v2/admin/apps/{app}/snippet": {
       "get": {
         "tags": [
-          "Admin apps"
+          "Admin applications"
         ],
         "operationId": "getAppSnippet",
         "summary": "Get first requests for an app",

@@ -1,11 +1,11 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { createOpenAPIDocument } from "../../src/contracts/openapi.ts";
+import { createOpenAPIDocument } from "../../v2/src/contracts/openapi.ts";
 import { generateFiles } from "fumadocs-openapi";
 import { createOpenAPI } from "fumadocs-openapi/server";
 
 const output = new URL("../content/docs/api/", import.meta.url);
 const schema = new URL("../public/openapi.json", import.meta.url).pathname;
-const document = createOpenAPIDocument({ includeHidden: false });
+const document = createOpenAPIDocument();
 await mkdir(new URL("../public/", import.meta.url), { recursive: true });
 await writeFile(schema, JSON.stringify(document, null, 2) + "\n");
 
@@ -67,16 +67,18 @@ title: API reference
 description: App management and integration endpoints from the gateway's OpenAPI 3.1 contract.
 ---
 
-The endpoint pages cover app management and integration. Download the
-[OpenAPI document](/openapi.json) for request and response schemas.
+The endpoint pages cover app management and integration. Provider requests
+follow each provider's own API: see [Calling the provider proxy](/integrate/proxy).
+Download the [OpenAPI document](/openapi.json) for request and response schemas.
 
 ## Endpoint groups
 
 <Cards>
-  <Card title="Application authentication" href="/api/application-authentication/createAppAttestChallenge" description="App Attest registration and gateway token exchange." />
-  <Card title="Provider proxy" href="/api/provider-proxy/proxyProviderRequest" description="Provider-native requests and streaming responses." />
-  <Card title="Admin applications" href="/api/admin-applications/listApps" description="Create, validate, update and delete applications." />
-  <Card title="Admin management keys" href="/api/admin-management-keys/createManagementKey" description="Create, list and revoke the keys scripts, CI jobs and agents use." />
-  <Card title="Admin operations" href="/api/admin-operations/listAppKeys" description="Keys, credentials, users, usage, and events." />
+  <Card title="App sign-in" href="/api/app-sign-in/appAuthChallenge" description="App Attest registration and gateway token exchange." />
+  <Card title="Live sessions" href="/api/live-sessions/startSession" description="Start a voice or other live session through the relay." />
+  <Card title="Admin applications" href="/api/admin-applications/listApps" description="Create, check, change and delete apps." />
+  <Card title="Admin providers" href="/api/admin-providers/listProviders" description="Provider connections and their keys." />
+  <Card title="Admin usage" href="/api/admin-usage/getAppUsage" description="Totals, daily usage and every charge." />
+  <Card title="Admin access" href="/api/admin-access/createManagementKey" description="Accounts, management keys, and CLI and MCP sign-ins." />
 </Cards>
 `);

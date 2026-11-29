@@ -824,7 +824,7 @@ export const CATALOG = {
     method: "GET",
     path: "/v2/admin/apps/{app}/snippet",
     params: APP_PARAM,
-    tags: ["Admin apps"],
+    tags: ["Admin applications"],
     summary: "Get first requests for an app",
     description:
       "Example requests the app can send today, built from its routes and presets and the operation descriptions: one per API style each provider route serves, and one per preset. An app called with an app key gets each as a curl command that reads the key from `$APP_AI_GATEWAY_KEY`; it never holds a key. An iOS app signs every request with App Attest, which curl cannot do: it gets the requests without curl, and the Swift SDK comes with Swift examples.",

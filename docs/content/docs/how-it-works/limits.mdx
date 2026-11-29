@@ -70,11 +70,8 @@ limit.
   minute. Days change at midnight UTC.
 - **Budgets are checked against spend already recorded.** A call's cost is known
   only when its answer is complete. In normal operation the limit reads the
-  month's spend again every ten seconds. So a budget can be overrun:
-  - by a burst of calls inside those seconds;
-  - by one very expensive call;
-  - when recording usage is slow;
-  - when the check runs out of time, and the call is served rather than refused.
+  month's spend again every ten seconds. So a budget can run over: see
+  [How far over a budget spend can go](#how-far-over-a-budget-spend-can-go).
 - **Budgets use UTC calendar months.** Turning on a budget part-way through a
   month counts what the month has already spent. Every call adds to its
   install's, its user's and, when known, its Apple Account's month alike. So
@@ -97,29 +94,31 @@ app always names its installs.
 ## Live sessions and jobs
 
 A [live session](/integrate/live-sessions) is checked against the same
-budgets when it starts, and again about once a minute while it runs. It does
-not count toward requests per minute or per day: sessions have their own
-limits on how many may be open at once. See
+budgets when it starts, and again while it runs, usually once a minute. It
+has its own limits on how many may be open at once. See
 [Limits on sessions](/integrate/live-sessions#limits-on-sessions).
 
 A [job](/applications/jobs) is checked like any request when it is
-submitted. Its estimated cost counts toward budgets at once, and is corrected
-when the job settles.
+submitted. Its estimated cost counts toward budgets once it is recorded, and
+is corrected when the job settles.
 
 ## How far over a budget spend can go
 
 Limits are checked before every request and every session starts. The checks
 are loose on purpose: an app's users should not be refused because the
-gateway is slow to count. So a budget can run over, by about this much.
+gateway is slow to count. So spend can run past a budget.
 
-When the gateway is healthy:
+In normal operation:
 
-- **A request** can go over by its own cost, plus what was spent in the
-  last ten seconds. Requests that run at the same time can each do so.
-- **A live session** can go over by about one minute of its use. A long
-  answer counts when it ends. An ElevenLabs agent call is charged an estimate
-  while it runs, and its extras, such as the agent's LLM and burst minutes,
-  count only when the call settles, minutes after it ends.
+- **Requests** are checked against the month's spend, which the gateway reads
+  again about every ten seconds. Calls that run at the same time, and calls
+  whose cost is known only when their answer ends, can each add spend before
+  the next check sees it.
+- **A live session** records its use and is checked again usually once a
+  minute. Use between two checks, and answers that report their usage when
+  they end, can add spend before the session is closed. An
+  [ElevenLabs agent call](/integrate/live-sessions#elevenlabs-agents) is
+  charged an estimate while it runs.
 - **A job** can go over by the difference between its estimate and what the
   provider billed.
 
@@ -127,22 +126,17 @@ When part of the gateway fails, your users' requests and sessions keep
 working rather than stopping:
 
 - If the limit checks are slow or can't be reached, requests are served and
-  new sessions start without them.
-- If recording usage fails, budgets stop moving until it works again.
-  Sessions go on, and their use is recorded once it can be.
+  new sessions start without them. The app's limit on open sessions holds
+  only while its limit checks work.
 - If the gateway's main service is down, sessions that are already open keep
-  running, unchecked, until their 30-minute cap. New sessions can't start,
-  because sign-in runs there. An OpenAI call over WebRTC whose relay
-  restarted while the gateway's key store was down too can run to OpenAI's
-  own limit of 60 minutes.
+  running, unchecked, until their 30-minute cap. New sessions can't start.
+- A session's use that can't be delivered within 30 minutes after the
+  session ends isn't counted.
+- An OpenAI call over WebRTC whose hang-up keeps failing can run to OpenAI's
+  own limit.
 
-Across a whole app, such a failure lets every open session run to its cap.
-The app's limit on sessions open at once bounds that.
-
-These checks are never skipped, even when part of the gateway fails: who is
-calling, App Attest's replay protection, one session for each session ticket,
-and that a job belongs to the app and user asking for it. If one of them
-can't be done, the request is refused.
+Checking who is calling is never skipped. If it can't be done, the request is
+refused.
 
 ## Blocking is not a limit
 

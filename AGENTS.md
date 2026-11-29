@@ -158,19 +158,18 @@ Rules that follow from these:
 ## Verification
 
 - `pnpm run check` — types across every project, v1 and v2, plus
-  generated-OpenAPI drift. About five seconds. Run it after every edit.
-- `pnpm run test` — both test suites and the deploy-script tests, about a
-  minute. Run it when a change touches behaviour, and while working on one
-  prefer the files that cover it:
+  generated-OpenAPI drift. Run it after every edit.
+- `pnpm run test` — the Worker, console and CLI test suites of v1 and v2, the
+  script tests, and v1's offline smoke tests. Run it when a change touches
+  behaviour, and while working on one prefer the files that cover it:
   `pnpm --filter @app-ai-gateway/gateway-v2 exec vitest run test/<name>.test.ts`
   for the gateway Worker, or
   `pnpm --filter @app-ai-gateway/console-v2 exec vitest run src/<path>.test.tsx`
   for the console. `v2/README.md` lists the rest, such as `pnpm run v2:check`
   and `pnpm run v2:cli:test`. Do not use `vitest --changed`: nearly every test
   imports the shared routes, so it selects most of the suite anyway.
-- `pnpm run verify` — both of the above, once, before a commit or hand-off. It
-  costs essentially no more than `pnpm run test` alone, because the checks run
-  alongside the suites rather than after them.
+- `pnpm run verify` — both of the above, once, before a commit or hand-off.
+  The checks run alongside the suites, not after them.
 - `test` and `verify` stop a Worker test suite (`test:worker`, `v2:test`) that
   prints nothing for 5 minutes, and fail it as a silence timeout, naming the
   last test file it printed. `CHECK_SILENCE_MINUTES` changes the limit; `0`
