@@ -164,6 +164,19 @@ export function checkoutReturnAccount(search: string): string | null {
   return checkoutSucceeded(query) ? checkoutAccountFrom(query) : null;
 }
 
+/** The parameter a Keys page link from an agent or `agw` names its app's account with (split keys on). */
+export const LINKED_ACCOUNT_PARAM = "account_id";
+
+/**
+ * The account a Keys page link names (`?account_id=`), read only on that
+ * page: there the person is offered to switch to it, never switched by it.
+ * Not a checkout return's `account`.
+ */
+export function linkedAccount(search: string): string | null {
+  const named = new URLSearchParams(search).get(LINKED_ACCOUNT_PARAM);
+  return isAccountId(named) ? named : null;
+}
+
 /** True when this load is the return leg of a completed checkout. */
 export function checkoutSucceeded(search: string): boolean {
   return new URLSearchParams(search).get(CHECKOUT_PARAM) === CHECKOUT_SUCCESS;

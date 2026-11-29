@@ -85,7 +85,11 @@ the account, the person, their role and the grant.
   send its \`handle\`: sending it can create a duplicate. A new key is never in
   the answer: when the answer has \`reveal_url\`, give it to the person, who
   sees the key once, signed in to the console. After the reveal window closes,
-  it is left out.
+  it is left out. When the account has split keys on, the gateway makes no
+  key: \`add_app\` creates the app with none and answers \`make_key_at\`, and
+  \`add_app_key\` is refused with \`split_keys_unsupported\` and the same
+  field. Send the person to that page: they make the key there with their
+  passkey.
 
 ## Secrets
 

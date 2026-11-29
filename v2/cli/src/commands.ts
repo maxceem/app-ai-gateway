@@ -35,8 +35,10 @@ export interface ProviderResult {
 
 export interface AppAddResult {
   app: OperationResponse<"createApp">["app"];
-  /** The first key of a server app, in its file. Null for an iOS app. */
+  /** The first key of a server app, in its file. Null for an iOS app, and with split keys on. */
   key: StoredKey | null;
+  /** With split keys on: the app's Keys page in the console, where the person makes its key with their passkey. */
+  make_key_at?: string;
 }
 
 export interface AppValidateResult {
@@ -379,12 +381,26 @@ export async function appAdd(ctx: Context, flags: Flags): Promise<AppAddResult |
   }
   const isServer =
     (document.config as { authentication?: { type?: unknown } } | null)?.authentication?.type === "api_key";
+  if (isServer && flags["key-output"] !== undefined && (document as { without_first_key?: unknown }).without_first_key === true)
+    fail("conflicting_flags", "--key-output has no key to write: the document asks for an app with no first key (without_first_key).", "Leave out --key-output, or without_first_key.");
   // Reserved before anything is created, so a path that is taken fails first.
   const output = isServer ? await ctx.store.keyOutput(flags["key-output"]) : null;
   try {
     const { data } = await ctx.call("createApp", { body: document as never });
     const key = data.api_key && output ? await storeKey(output, data.api_key, data.app.id) : null;
-    return { app: data.app, key };
+    // A document that asked for no first key, with split keys on: where the person makes it.
+    return { app: data.app, key, ...(data.make_key_at === undefined ? {} : { make_key_at: data.make_key_at }) };
+  } catch (error) {
+    // Split keys on: the gateway makes no key. Without a key file asked for, make the app with none, and
+    // the person makes its key on the app's Keys page. With one asked for, create nothing, so a rerun
+    // never makes a second app.
+    if (!(error instanceof CliError) || error.code !== "split_keys_unsupported" || error.details?.reason !== "first_key" || !isServer) throw error;
+    if (flags["key-output"] !== undefined)
+      fail(error.code, error.message, `Run agw app add again without --key-output: the app is made with no key, and you make it in the console at ${ctx.url}/v2/apps.`, error.exitCode);
+    const { data } = await ctx.call("createApp", { body: { ...(document as object), without_first_key: true } as never });
+    // Split keys turned off meanwhile: the gateway made the key after all, so it is kept as on the first try.
+    const key = data.api_key && output ? await storeKey(output, data.api_key, data.app.id) : null;
+    return { app: data.app, key, ...(data.make_key_at === undefined ? {} : { make_key_at: data.make_key_at }) };
   } finally {
     await output?.cancel();
   }

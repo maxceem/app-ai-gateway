@@ -40,11 +40,17 @@ export async function splitAccount(
     root_public_key: made.rootPublicKey,
     prf_salt: SPLIT_SALT,
     passkeys: [{ id: SPLIT_PASSKEY, name: "Laptop", credential_id: credentialId, created_at: "2026-11-20T00:00:00.000Z" }],
+    signing_public_key: made.signingPublicKey,
     migration,
   };
   return {
     state,
+    credentialId,
+    prf,
+    passkeyKey,
+    passkeyTag: made.passkeyTag,
     rootPublicKey: made.rootPublicKey,
+    signingPublicKey: made.signingPublicKey,
     /** The answers for a test's fetch stand-in, keyed `METHOD path`. */
     routes: {
       "GET /v2/admin/split-keys": { body: state },

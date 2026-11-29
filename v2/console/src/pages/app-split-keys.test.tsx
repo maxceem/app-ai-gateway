@@ -3,7 +3,7 @@
  * in this browser after the passkey unlocks the account's root, shown once,
  * and never sent anywhere. With split keys off, nothing changes.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
@@ -12,7 +12,7 @@ import { AppDetailPage } from "./app-detail";
 import { AppsPage } from "./apps";
 import { testApp } from "@/test/fixtures";
 import { fakePasskeys } from "@/test/passkeys";
-import { renderAuthenticated } from "@/test/render";
+import { membership, renderAuthenticated, testSession } from "@/test/render";
 import { holdsRoot, SPLIT_OFF, splitAccount } from "@/test/split-keys";
 
 const APP_URL = "/v2/admin/apps/my-app";
@@ -319,5 +319,54 @@ describe("creating a server app", () => {
     expect(api.fetchMock.mock.invocationCallOrder[api.calls().findIndex((call) => call.route === "GET /v2/admin/split-keys")]!).toBeLessThan(
       api.fetchMock.mock.invocationCallOrder[api.calls().findIndex((call) => call.route === "POST /v2/admin/apps")]!,
     );
+  });
+});
+
+describe("a Keys page link for another account (Sol, #284 rounds 2 and 3)", () => {
+  /** The console's session as read fresh, with the person a member of `accounts`. */
+  const sessionWith = (accounts: { id: string; name: string }[]) => ({
+    body: { session: testSession({ accounts: [membership("acct-1", "Acme"), ...accounts.map((entry) => membership(entry.id, entry.name))] }) },
+  });
+
+  function at(path: string) {
+    window.history.replaceState(null, "", path);
+    onTestFinished(() => window.history.replaceState(null, "", "/"));
+  }
+
+  it("offers a member to switch this tab to it, and switches as the account menu does", async () => {
+    const reload = vi.fn();
+    const real = window.location;
+    vi.stubGlobal("location", { get href() { return real.href; }, get pathname() { return real.pathname; }, get search() { return real.search; }, get origin() { return real.origin; }, reload });
+    at("/v2/apps/my-app/keys?account_id=acct-2");
+    const api = stub({
+      "GET /v2/admin/session": sessionWith([{ id: "acct-2", name: "Beta" }]),
+      "POST /v2/admin/accounts/select": { body: { session: testSession({ account: { id: "acct-2", name: "Beta" } }) } },
+    });
+    renderTab("keys");
+    expect(await screen.findByText("This link is for Beta")).toBeTruthy();
+    expect(api.sent(`GET ${APP_URL}/keys`)).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "Switch to Beta" }));
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(api.sent("POST /v2/admin/accounts/select")).toEqual([{ accountId: "acct-2" }]);
+    // The reload shows the app's Keys tab, on the new account, with the link's account gone from the address.
+    expect(real.pathname).toBe("/v2/apps/my-app/keys");
+    expect(real.search).toBe("");
+  });
+
+  it("tells anyone else the link is for another account, and shows none of its keys", async () => {
+    at("/v2/apps/my-app/keys?account_id=acct-9");
+    const api = stub({ "GET /v2/admin/session": sessionWith([]) });
+    renderTab("keys");
+    expect(await screen.findByText("This link is for another account")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Switch to/u })).toBeNull();
+    expect(api.sent(`GET ${APP_URL}/keys`)).toHaveLength(0);
+  });
+
+  it("is ignored on every other page of the app", async () => {
+    at("/v2/apps/my-app/overview?account_id=acct-9");
+    stub({ "GET /v2/admin/session": sessionWith([]) });
+    renderTab("overview");
+    expect(await screen.findByRole("heading", { name: testApp().name })).toBeTruthy();
+    expect(screen.queryByText(/This link is for/u)).toBeNull();
   });
 });

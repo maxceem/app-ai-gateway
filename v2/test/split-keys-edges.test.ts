@@ -137,6 +137,18 @@ const attestConfig = {
   routing: { providers: {} },
 };
 
+/**
+ * A key stored without a tag, as the console sent one before phase 5b: made
+ * with its tag, which the server now needs, then the tag cleared in the
+ * stored data. A rotation leaves such a key out.
+ */
+async function untaggedKey(caller: Caller, root: Uint8Array, accountId: string, appId: string) {
+  const made = await newAppKey(root, accountId, { appId });
+  expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, made.body)).status).toBe(201);
+  await env.DB.prepare("UPDATE key_slot SET tag = NULL WHERE credential_id = ?").bind(made.body.id).run();
+  return made;
+}
+
 async function keylessApp(caller: Caller, config: unknown = apiKeyConfig) {
   const created = await send(caller, "POST", "/v2/admin/apps", { name: "Edge app", config, without_first_key: true });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -214,7 +226,7 @@ describe("root-made tags", () => {
   });
 
   describe.each(["migrating", "on"] as const)("with split keys %s", (mode) => {
-    it("stores a browser-made key or share with its tag, refuses one whose tag doesn't check out, and keeps an untagged one without", async () => {
+    it("stores a browser-made key or share with its tag, and refuses one whose tag doesn't check out or that has none", async () => {
       const { accountId, caller, root } = await splitAccount(mode);
       const keyApp = await keylessApp(caller);
       const iosApp = await keylessApp(caller, attestConfig);
@@ -256,10 +268,15 @@ describe("root-made tags", () => {
       expect(await first("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id IN (?, ?)", forged.body.id, forgedShare.body.id)).toEqual({ n: 0 });
       expect(await first("SELECT COUNT(*) AS n FROM app_key WHERE id = ?", forged.body.id)).toEqual({ n: 0 });
 
-      // The console before phase 5 sends no tag: still stored, with none, so a rotation would leave it out.
+      // Without a tag, a key or share is refused (phase 5b): nothing is stored.
       const untagged = await newAppKey(root, accountId);
-      expect((await send(caller, "POST", `/v2/admin/apps/${keyApp}/keys/sealed`, untagged.body)).status).toBe(201);
-      expect((await first<{ tag: string | null }>("SELECT tag FROM key_slot WHERE credential_id = ?", untagged.body.id))?.tag).toBeNull();
+      expect(await send(caller, "POST", `/v2/admin/apps/${keyApp}/keys/sealed`, untagged.body)).toMatchObject({
+        status: 400,
+        body: { error: { code: "invalid_request", message: expect.stringMatching(/^tag: missing.*reload it and try again$/u) } },
+      });
+      const untaggedShare = await newShare(root, accountId);
+      expect((await send(caller, "POST", `/v2/admin/apps/${iosApp}/key-shares`, untaggedShare.body)).status).toBe(400);
+      expect(await first("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id IN (?, ?)", untagged.body.id, untaggedShare.body.id)).toEqual({ n: 0 });
     });
   });
 });
@@ -462,8 +479,8 @@ describe("rotating the root", () => {
     const appId = (await send(caller, "POST", "/v2/admin/apps", { name: "Rotating app", config: { ...apiKeyConfig, routing: { providers: { [slug]: { operations: ["openai.chat"] } } } }, without_first_key: true })).body.app
       .id as string;
     const tagged = await newAppKey(root, accountId, { appId });
-    const untagged = await newAppKey(root, accountId);
-    for (const made of [tagged, untagged]) expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, made.body)).status).toBe(201);
+    const untagged = await untaggedKey(caller, root, accountId, appId);
+    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, tagged.body)).status).toBe(201);
     const second = await addPasskey(caller, accountId, root, "Second device");
     // A passkey and a key planted by someone who can write to the database: real rows, but tags no root made.
     const plantedKey = `agw_${"p".repeat(48)}`;
@@ -614,13 +631,12 @@ describe("rotating the root", () => {
     const { accountId, caller, root } = await splitAccount("on");
     // A key the browser drops: its app goes and a key with its id lands in another app, after the browser's list.
     const droppedApp = await keylessApp(caller);
-    const untagged = await newAppKey(root, accountId);
-    expect((await send(caller, "POST", `/v2/admin/apps/${droppedApp}/keys/sealed`, untagged.body)).status).toBe(201);
+    const untagged = await untaggedKey(caller, root, accountId, droppedApp);
     const stale = await rotation(caller, accountId, root);
     expect(stale.body.dropped.map((entry) => entry.id)).toEqual([untagged.body.id]);
     expect((await send(caller, "DELETE", `/v2/admin/apps/${droppedApp}?confirm=${droppedApp}`)).status).toBe(200);
     const laterApp = await keylessApp(caller);
-    const sameId = { ...(await newAppKey(root, accountId)).body, id: untagged.body.id };
+    const sameId = (await newAppKey(root, accountId, { appId: laterApp, keyId: untagged.body.id })).body;
     expect((await send(caller, "POST", `/v2/admin/apps/${laterApp}/keys/sealed`, sameId)).status).toBe(201);
     const beforeStale = await rotationRows(accountId);
     expect(await send(caller, "POST", "/v2/admin/split-keys/rotate", stale.body)).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
@@ -646,7 +662,7 @@ describe("rotating the root", () => {
             // The app goes, and a key with the same id lands in another app.
             expect((await send(caller, "DELETE", `/v2/admin/apps/${appId}?confirm=${appId}`)).status).toBe(200);
             const otherApp = await keylessApp(caller);
-            const replacement = { ...(await newAppKey(root, accountId)).body, id: key.body.id };
+            const replacement = (await newAppKey(root, accountId, { appId: otherApp, keyId: key.body.id })).body;
             expect((await send(caller, "POST", `/v2/admin/apps/${otherApp}/keys/sealed`, replacement)).status).toBe(201);
             before = await rotationRows(accountId);
           }

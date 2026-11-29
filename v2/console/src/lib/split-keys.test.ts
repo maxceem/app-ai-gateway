@@ -3,21 +3,27 @@
  * ways (plan step 8j): a passkey keyslot the vault seals opens here, and an
  * app key or iOS share made here opens a provider key in the vault. And a
  * keyslot holding another root is refused before anything is made with it.
+ * Root-made tags and a root rotation built here are checked by the vault's
+ * own code too (phase 5).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SealedAppKeyCreateRequestSchema, KeyShareCreateRequestSchema } from "@contracts/split-keys";
-import { keyForRequest, openPasskeySlot as vaultOpenPasskeySlot, sealKeySlot } from "@vault/keys.js";
+import { KeyShareCreateRequestSchema, PasskeyAddRequestSchema, SealedAppKeyCreateRequestSchema, SplitKeysRotateRequestSchema } from "@contracts/split-keys";
+import { keyForRequest, openPasskeySlot as vaultOpenPasskeySlot, rotateKeySlots, sealKeySlot } from "@vault/keys.js";
 import { newAccountRoot } from "@vault/move.js";
-import { additionalData, seal, secretContext } from "@vault/seal.js";
-import { credentialMatches, newRoot, sealRootToCredential } from "@vault/split.js";
+import { additionalData, seal, sealAs, secretContext } from "@vault/seal.js";
+import { credentialMatches, newRoot, sealRootToCredential, toBase64Url } from "@vault/split.js";
+import { publicKeyOf } from "@vault/hpke.js";
 import { fakePasskeys } from "@/test/passkeys";
 import {
   checkRoot,
   newAppKey,
+  newPasskeySlot,
   newShare,
   openPasskeySlot,
   passkeyPublicKey,
+  planRotation,
   withUnlockedRoot,
+  type SplitKeyCredential,
   type SplitKeys,
 } from "./split-keys";
 
@@ -36,11 +42,14 @@ const passkeySlotData = (passkeyId = PASSKEY) => additionalData(secretContext("k
 
 /** Turning split keys on, as the vault does it: the root sealed to the passkey's public key. */
 async function turnedOn(prf: Uint8Array) {
-  const made = await newAccountRoot(VAULT_ENV, ACCOUNT, PASSKEY, await passkeyPublicKey(prf));
+  const passkeyKey = await passkeyPublicKey(prf);
+  const made = await newAccountRoot(VAULT_ENV, ACCOUNT, PASSKEY, passkeyKey);
   // What `unlockPasskey` answers: the keyslot without its KEK layer.
   const sealedRoot = await vaultOpenPasskeySlot(VAULT_ENV, [ACCOUNT, PASSKEY, "passkey"], made.passkeySlot);
-  return { rootPublicKey: made.rootPublicKey, sealedRoot };
+  return { rootPublicKey: made.rootPublicKey, sealedRoot, signingPublicKey: made.signingPublicKey, passkeyTag: made.passkeyTag, passkeyKey };
 }
+
+const APP = "backend-a1b2";
 
 /** A provider key sealed to the root, as Finish leaves it. */
 const providerIdentity = [ACCOUNT, "conn_1", "openai", "", "", ""];
@@ -61,13 +70,13 @@ describe("the vault's keyslots, opened in the browser", () => {
 describe("credentials made in the browser, used in the vault", () => {
   async function unlockedRoot() {
     const prf = crypto.getRandomValues(new Uint8Array(32));
-    const { rootPublicKey, sealedRoot } = await turnedOn(prf);
-    return { root: await openPasskeySlot(prf, sealedRoot, ACCOUNT, PASSKEY), rootPublicKey };
+    const { rootPublicKey, sealedRoot, signingPublicKey } = await turnedOn(prf);
+    return { root: await openPasskeySlot(prf, sealedRoot, ACCOUNT, PASSKEY), rootPublicKey, signingPublicKey };
   }
 
   it("makes an app key whose keyslot opens a provider key in the vault, and sends only what the server checks", async () => {
-    const { root, rootPublicKey } = await unlockedRoot();
-    const { key, body } = await newAppKey(root, ACCOUNT, rootPublicKey, "CI");
+    const { root, rootPublicKey, signingPublicKey } = await unlockedRoot();
+    const { key, body } = await newAppKey(root, ACCOUNT, rootPublicKey, APP, "CI");
     expect(SealedAppKeyCreateRequestSchema.parse(body)).toEqual(body);
     expect(key).toMatch(/^agw_[0-9A-Za-z]{48}$/u);
     expect(JSON.stringify(body)).not.toContain(key.slice(12));
@@ -76,31 +85,143 @@ describe("credentials made in the browser, used in the vault", () => {
     expect(await credentialMatches(key, body.public_key)).toBe(true);
 
     const slotIdentity = [ACCOUNT, body.id, "api_key"];
-    const slot = await sealKeySlot(VAULT_ENV, slotIdentity, body.sealed_root);
+    const slot = await sealKeySlot(VAULT_ENV, slotIdentity, body.sealed_root, { publicKey: body.public_key, tag: body.tag, signingPublicKey, appId: APP });
     const blob = await sealedProviderKey(rootPublicKey);
     await expect(keyForRequest(VAULT_ENV, "providerKey", providerIdentity, blob, { credential: { secret: key, slot, slotIdentity } })).resolves.toBe(PROVIDER_KEY);
     // Bound to its own id and kind: under another it opens nothing.
     const asShare = [ACCOUNT, body.id, "ios_share"];
     await expect(
       keyForRequest(VAULT_ENV, "providerKey", providerIdentity, blob, {
-        credential: { secret: key, slot: await sealKeySlot(VAULT_ENV, asShare, body.sealed_root), slotIdentity: asShare },
+        // Sealed with the KEK alone: the vault's tag check would already refuse it.
+        credential: { secret: key, slot: await sealAs(VAULT_ENV, "keySlot", asShare, body.sealed_root), slotIdentity: asShare },
       }),
     ).rejects.toThrow();
   });
 
   it("makes an iOS share whose keyslot opens a provider key in the vault", async () => {
-    const { root, rootPublicKey } = await unlockedRoot();
-    const { share, body } = await newShare(root, ACCOUNT, rootPublicKey, "Release 1.0");
+    const { root, rootPublicKey, signingPublicKey } = await unlockedRoot();
+    const { share, body } = await newShare(root, ACCOUNT, rootPublicKey, APP, "Release 1.0");
     expect(KeyShareCreateRequestSchema.parse(body)).toEqual(body);
     expect(share).toMatch(new RegExp(`^${body.id}\\.[A-Za-z0-9_-]{43}$`, "u"));
     expect(JSON.stringify(body)).not.toContain(share.slice(body.id.length + 1));
     expect(await credentialMatches(share, body.public_key)).toBe(true);
 
     const slotIdentity = [ACCOUNT, body.id, "ios_share"];
-    const slot = await sealKeySlot(VAULT_ENV, slotIdentity, body.sealed_root);
+    const slot = await sealKeySlot(VAULT_ENV, slotIdentity, body.sealed_root, { publicKey: body.public_key, tag: body.tag, signingPublicKey, appId: APP });
     await expect(
       keyForRequest(VAULT_ENV, "providerKey", providerIdentity, await sealedProviderKey(rootPublicKey), { credential: { secret: share, slot, slotIdentity } }),
     ).resolves.toBe(PROVIDER_KEY);
+  });
+});
+
+describe("root-made tags, checked by the vault", () => {
+  it("tags an app key and an iOS share with their app, as the vault checks before it stores a keyslot", async () => {
+    const prf = crypto.getRandomValues(new Uint8Array(32));
+    const { rootPublicKey, sealedRoot, signingPublicKey } = await turnedOn(prf);
+    const root = await openPasskeySlot(prf, sealedRoot, ACCOUNT, PASSKEY);
+    const key = await newAppKey(root, ACCOUNT, rootPublicKey, APP, "CI");
+    const share = await newShare(root, ACCOUNT, rootPublicKey, APP, "Release 1.0");
+    for (const [kind, body] of [
+      ["api_key", key.body],
+      ["ios_share", share.body],
+    ] as const) {
+      const tagged = { publicKey: body.public_key, tag: body.tag, signingPublicKey, appId: APP };
+      await expect(sealKeySlot(VAULT_ENV, [ACCOUNT, body.id, kind], body.sealed_root, tagged)).resolves.toMatch(/^local1\./u);
+      // Not for another app, another kind, or with another root's signing key.
+      await expect(sealKeySlot(VAULT_ENV, [ACCOUNT, body.id, kind], body.sealed_root, { ...tagged, appId: "other-app" })).rejects.toThrow(/tag/u);
+      await expect(sealKeySlot(VAULT_ENV, [ACCOUNT, body.id, kind === "api_key" ? "ios_share" : "api_key"], body.sealed_root, tagged)).rejects.toThrow(/tag/u);
+      const stranger = await newAccountRoot(VAULT_ENV, ACCOUNT, PASSKEY, await passkeyPublicKey(prf));
+      await expect(sealKeySlot(VAULT_ENV, [ACCOUNT, body.id, kind], body.sealed_root, { ...tagged, signingPublicKey: stranger.signingPublicKey })).rejects.toThrow(/tag/u);
+    }
+  });
+
+  it("adds a passkey whose tag the vault accepts, and whose keyslot opens the same root with the new passkey's PRF output", async () => {
+    const prf = crypto.getRandomValues(new Uint8Array(32));
+    const { rootPublicKey, sealedRoot, signingPublicKey } = await turnedOn(prf);
+    const root = await openPasskeySlot(prf, sealedRoot, ACCOUNT, PASSKEY);
+    const newPrf = crypto.getRandomValues(new Uint8Array(32));
+    const body = await newPasskeySlot(root, ACCOUNT, rootPublicKey, { credentialId: "bmV3LXBhc3NrZXktaWQtMDE", name: "Phone", publicKey: await passkeyPublicKey(newPrf) });
+    expect(PasskeyAddRequestSchema.parse(body)).toEqual(body);
+    expect(body.root_public_key).toBe(rootPublicKey);
+    const slot = await sealKeySlot(VAULT_ENV, [ACCOUNT, body.id, "passkey"], body.sealed_root, { publicKey: body.public_key, tag: body.tag, signingPublicKey });
+    const unlocked = await vaultOpenPasskeySlot(VAULT_ENV, [ACCOUNT, body.id, "passkey"], slot);
+    await expect(checkRoot(await openPasskeySlot(newPrf, unlocked, ACCOUNT, body.id), rootPublicKey)).resolves.toBeUndefined();
+  });
+});
+
+describe("rotating the root in the browser, checked by the vault", () => {
+  /** An account with a passkey and an app key, both tagged, and a key planted with a tag no root made. */
+  async function credentialsOf() {
+    const prf = crypto.getRandomValues(new Uint8Array(32));
+    const on = await turnedOn(prf);
+    const root = await openPasskeySlot(prf, on.sealedRoot, ACCOUNT, PASSKEY);
+    const key = await newAppKey(root, ACCOUNT, on.rootPublicKey, APP, "CI");
+    const planted = await newAppKey((await newRoot()).privateKey, ACCOUNT, on.rootPublicKey, APP, "Planted");
+    const credentials: SplitKeyCredential[] = [
+      { kind: "passkey", id: PASSKEY, app_id: null, public_key: on.passkeyKey, tag: on.passkeyTag },
+      { kind: "api_key", id: key.body.id, app_id: APP, public_key: key.body.public_key, tag: key.body.tag },
+      { kind: "api_key", id: planted.body.id, app_id: APP, public_key: planted.body.public_key, tag: planted.body.tag },
+      { kind: "api_key", id: "key_untaggeduntaggedun", app_id: APP, public_key: planted.body.public_key, tag: null },
+    ];
+    return { prf, on, root, key, credentials };
+  }
+
+  it("keeps only credentials whose tag checks out with the unlocked root, and the vault accepts the request it builds", async () => {
+    const { prf, on, root, key, credentials } = await credentialsOf();
+    const plan = await planRotation(root, ACCOUNT, on.rootPublicKey, credentials);
+    expect(SplitKeysRotateRequestSchema.parse(plan.body)).toEqual(plan.body);
+    expect(plan.kept.map((credential) => credential.id)).toEqual([PASSKEY, key.body.id]);
+    expect(plan.body.dropped).toEqual(credentials.slice(2).map(({ kind, id, app_id, public_key }) => ({ kind, id, app_id, public_key })));
+    expect(plan.body.remove_provider_keys).toBe(true);
+    expect(plan.body.new_root_public_key).not.toBe(on.rootPublicKey);
+
+    // The vault checks the signature with the stored signing key, each stored tag, and each new tag, then seals.
+    const blobs = await rotateKeySlots(
+      VAULT_ENV,
+      {
+        accountId: ACCOUNT,
+        rootPublicKey: on.rootPublicKey,
+        signingPublicKey: on.signingPublicKey,
+        newRootPublicKey: plan.body.new_root_public_key,
+        newSigningPublicKey: plan.body.new_signing_public_key,
+        signature: plan.body.signature,
+      },
+      plan.body.keyslots.map((slot) => {
+        const stored = plan.kept.find((credential) => credential.id === slot.id)!;
+        return { kind: slot.kind, id: slot.id, appId: stored.app_id, publicKey: stored.public_key, storedTag: stored.tag, inner: slot.sealed_root, tag: slot.tag };
+      }),
+    );
+    // The passkey opens the new root; the app key opens a provider key sealed to it.
+    const newRootOpened = await openPasskeySlot(prf, await vaultOpenPasskeySlot(VAULT_ENV, [ACCOUNT, PASSKEY, "passkey"], blobs[0]!), ACCOUNT, PASSKEY);
+    expect(toBase64Url(await publicKeyOf(newRootOpened))).toBe(plan.body.new_root_public_key);
+    const slotIdentity = [ACCOUNT, key.body.id, "api_key"];
+    await expect(
+      keyForRequest(VAULT_ENV, "providerKey", providerIdentity, await sealedProviderKey(plan.body.new_root_public_key), { credential: { secret: key.key, slot: blobs[1]!, slotIdentity } }),
+    ).resolves.toBe(PROVIDER_KEY);
+    // The request holds no root.
+    expect(JSON.stringify(plan.body)).not.toContain(toBase64Url(root));
+    expect(JSON.stringify(plan.body)).not.toContain(toBase64Url(newRootOpened));
+  });
+
+  it("is refused by the vault when signed by another root, and refuses to build one that keeps no passkey", async () => {
+    const { on, root, credentials } = await credentialsOf();
+    const plan = await planRotation(root, ACCOUNT, on.rootPublicKey, credentials);
+    const stranger = await newAccountRoot(VAULT_ENV, ACCOUNT, PASSKEY, on.passkeyKey);
+    await expect(
+      rotateKeySlots(
+        VAULT_ENV,
+        {
+          accountId: ACCOUNT,
+          rootPublicKey: on.rootPublicKey,
+          signingPublicKey: stranger.signingPublicKey,
+          newRootPublicKey: plan.body.new_root_public_key,
+          newSigningPublicKey: plan.body.new_signing_public_key,
+          signature: plan.body.signature,
+        },
+        [],
+      ),
+    ).rejects.toThrow(/signed/u);
+    await expect(planRotation(root, ACCOUNT, on.rootPublicKey, credentials.slice(1))).rejects.toThrow(/None of your passkeys/u);
   });
 });
 

@@ -883,3 +883,59 @@ test("the support preview shows control characters as codes and keeps line break
   assert.equal(result.code, 0, result.err);
   assert.deepEqual(sent, ["Line one\nLine \u001b[31mtwo"]);
 });
+
+test("with split keys on, app add makes the app with no key unless a key file was asked for, and never a second app", async () => {
+  const keysPage = `${URL_}/v2/apps/app_1/keys`;
+  const refused = () => {
+    throw new CliError("split_keys_unsupported", "The gateway refused the request (HTTP 409): split keys are on.", "", 3, { status: 409, reason: "first_key" });
+  };
+  const keys = await mkdtemp(join(tmpdir(), "agw-v2-"));
+  try {
+    const store = memoryStore(signedInState(URL_, "agw_oat_1"));
+    store.keyOutput = new StateStore(keys).keyOutput.bind(new StateStore(keys));
+    const bodies: unknown[] = [];
+    const handler = (_path: string, options: RequestOptions) => {
+      bodies.push(options.body);
+      return (options.body as { without_first_key?: boolean }).without_first_key ? { app: APP, api_key: null, make_key_at: keysPage } : refused();
+    };
+    const made = await run(["app", "add", "--type", "server", "--name", "Backend"], handler, store);
+    assert.equal(made.code, 0, made.err);
+    assert.match(made.out, /Make its key at: https:\/\/console\.gw\.example\/v2\/apps\/app_1\/keys/);
+    assert.deepEqual(bodies, [{ name: "Backend", config: APP.config }, { name: "Backend", config: APP.config, without_first_key: true }]);
+
+    // A key file asked for: nothing is created, and the person is told how to go on.
+    bodies.length = 0;
+    const asked = await run(["app", "add", "--type", "server", "--name", "Backend", "--key-output", join(keys, "backend.key"), "--json"], handler, store);
+    assert.notEqual(asked.code, 0);
+    assert.equal(asked.json().error.code, "split_keys_unsupported");
+    assert.equal(bodies.length, 1);
+    await assert.rejects(stat(join(keys, "backend.key")));
+
+    // A document asking for no first key, with a key file: refused before anything is sent (Sol, #284 round 2).
+    const file = join(keys, "app.json");
+    await writeFile(file, JSON.stringify({ name: "Backend", config: APP.config, without_first_key: true }));
+    bodies.length = 0;
+    const conflicting = await run(["app", "add", "--file", file, "--key-output", join(keys, "backend.key"), "--json"], handler, store);
+    assert.equal(conflicting.json().error.code, "conflicting_flags");
+    assert.equal(bodies.length, 0);
+
+    // Another split-key refusal, such as an ElevenLabs agent check, is not retried.
+    let agentCalls = 0;
+    const agent = await run(["app", "add", "--type", "server", "--name", "Backend", "--json"], () => {
+      agentCalls++;
+      throw new CliError("split_keys_unsupported", "agent checks don't work with split keys on", "", 3, { status: 409 });
+    }, store);
+    assert.equal(agent.json().error.code, "split_keys_unsupported");
+    assert.equal(agentCalls, 1);
+
+    // Split keys turned off before the retry: the key the gateway made after all is written, as on a first try.
+    let first = true;
+    const turnedOff = await run(["app", "add", "--type", "server", "--name", "Backend", "--json"], () => (first ? ((first = false), refused()) : { app: APP, api_key: KEY }), store);
+    assert.equal(turnedOff.code, 0, turnedOff.err);
+    const stored = turnedOff.json().result.key;
+    assert.equal(stored.id, KEY.id);
+    assert.equal((await readFile(stored.storagePath, "utf8")).trim(), KEY.key);
+  } finally {
+    await rm(keys, { recursive: true, force: true });
+  }
+});

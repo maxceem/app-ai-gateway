@@ -21,6 +21,8 @@ import { RelativeTime } from "@/components/relative-time";
 import { RowAction, RowActions } from "@/components/row-actions";
 import { SecretRevealDialog } from "@/components/secret-reveal-dialog";
 import { useConsoleSession } from "@/lib/console-session";
+import { linkedAccount } from "@/lib/auth-redirect";
+import { currentSearch } from "@/lib/tab-account";
 import { useSaveApp } from "@/lib/save-app";
 import { formatCost, formatNumber } from "@/lib/format";
 import { dollarsToNano, nanoToDollarText, nanoToDollars } from "@/lib/money";
@@ -45,9 +47,11 @@ import {
   useSplitKeysSupport,
   useUserAction,
   useValidateApp,
+  useSelectAccount,
 } from "@/lib/queries";
 import type { App, AppConfig, AppSnippetExample, JobSummary } from "@/lib/types";
-import { ApiError } from "@/lib/api";
+import { ApiError, call } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
 import { splitKeysActive, UNSUPPORTED_BROWSER, type SplitKeys } from "@/lib/split-keys";
 import { IosSharesTab } from "@/pages/app-shares";
 import { cn } from "@/lib/utils";
@@ -89,12 +93,69 @@ export const DEFAULT_APP_TAB = "overview";
 
 const isAppAttest = (app: App) => app.config.authentication.type === "apple_app_attest";
 
+/**
+ * A Keys page link for another account than the tab's. A member is offered
+ * to switch this tab to it, as the account menu does, which then shows the
+ * app's Keys tab there; anyone else sees nothing of its keys. Membership is
+ * read fresh, never taken from the link.
+ */
+function LinkedAccount({ accountId }: { accountId: string }) {
+  const fresh = useQuery({ queryKey: ["linked-account", accountId], queryFn: () => call("getAdminSession"), staleTime: 0, gcTime: 0, retry: false });
+  const select = useSelectAccount();
+  if (fresh.isPending) return <Skeleton className="h-40 w-full" />;
+  // A failed read says nothing about membership: offer to read again, never "not a member".
+  if (fresh.isError) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle />
+        <AlertTitle>Could not check this link's account</AlertTitle>
+        <AlertDescription className="space-y-2">
+          <p>The console could not read your accounts. Try again.</p>
+          <Button size="sm" variant="outline" disabled={fresh.isFetching} onClick={() => void fresh.refetch()}>
+            Try again
+          </Button>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  const member = fresh.data.session.accounts.find((entry) => entry.id === accountId);
+  if (member === undefined) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle />
+        <AlertTitle>This link is for another account</AlertTitle>
+        <AlertDescription>
+          The app belongs to an account you are not a member of. Sign in as a member of that account, or ask one of its owners
+          or admins to make the key.
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  return (
+    <Alert>
+      <AlertCircle />
+      <AlertTitle>This link is for {member.name}</AlertTitle>
+      <AlertDescription className="space-y-2">
+        <p>Switch this tab to that account to see the app's keys.</p>
+        {select.isError ? <p>{select.error instanceof Error ? select.error.message : "Could not switch. Try again."}</p> : null}
+        <Button size="sm" disabled={select.isPending} onClick={() => select.mutate(accountId)}>
+          Switch to {member.name}
+        </Button>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 export function AppDetailPage() {
   const { appId = "", tab = DEFAULT_APP_TAB } = useParams();
   const app = useApp(appId);
   // Only an iOS app's page asks: its iOS shares tab exists only with split keys on or moving.
   const split = useSplitKeys(app.data !== undefined && isAppAttest(app.data.app));
+  const { account } = useConsoleSession();
+  // A Keys page link names its app's account (split keys on); only this page reads it.
+  const linked = tab === "keys" ? linkedAccount(currentSearch()) : null;
 
+  if (linked !== null && linked !== account.id) return <LinkedAccount accountId={linked} />;
   if (app.isPending) return <Skeleton className="h-40 w-full" />;
   if (app.isError || !app.data) {
     return (

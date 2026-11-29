@@ -79,7 +79,11 @@ export function humanResult(command: CommandName, result: CommandResult, _contex
     if ("dryRun" in result) lines = ["The app document is valid. Nothing was created."];
     else {
       const out = result as AppAddResult;
-      lines = [`${style.headline("Created app")} ${clean(out.app.name)} (${clean(out.app.id)})`, ...(out.key ? keyLines(out.key, style) : [])];
+      lines = [
+        `${style.headline("Created app")} ${clean(out.app.name)} (${clean(out.app.id)})`,
+        ...(out.key ? keyLines(out.key, style) : []),
+        ...(out.make_key_at ? [`${style.headline("Make its key at:")} ${clean(out.make_key_at)}`, style.dim("Split keys are on: you make the key there with your passkey.")] : []),
+      ];
     }
   } else if (command === "app key add") {
     const out = result as AppKeyAddResult;

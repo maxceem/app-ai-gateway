@@ -8,7 +8,10 @@
  *   (phase 4);
  * - the account reports no signing key, and a management key can't add or
  *   remove a passkey, list the credentials a rotation re-seals to, or rotate
- *   the root (phase 5).
+ *   the root (phase 5);
+ * - an agent's app create that asks for no first key still gets its key from
+ *   the server, with no Keys page to send the person to: that happens only
+ *   once split keys are on (phase 5b).
  *
  *   V2_BASE_URL=https://gateway.example.com \
  *   V2_MANAGEMENT_KEY=agw_mgmt_… \
@@ -110,4 +113,16 @@ test("the account has no signing key, and a management key cannot add or remove 
     expectCode(refused.body, "session_required", what);
   }
   same((await admin("GET", "/v2/admin/split-keys")).body?.passkeys, [], "a passkey was added");
+});
+
+test("with split keys off, an app an agent creates with no first key asked for still gets its key, with no Keys page named", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const document = { name: "Smoke split keys (agent app)", config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: {} } }, without_first_key: true };
+  const reserved = await admin("POST", "/v2/admin/reserved/apps", document);
+  expectStatus(reserved, 200, "reserving the app");
+  same(reserved.body?.state, "reserved", "the app is not reserved");
+  const created = await admin("POST", "/v2/admin/reserved/apps", { ...document, handle: reserved.body?.handle });
+  expectStatus(created, 200, "creating the reserved app");
+  made.push(checkId(created.body?.app?.id, "the app id"));
+  check(typeof created.body?.api_key?.id === "string", "the server made no first key while split keys are off");
+  same(created.body?.make_key_at, undefined, "a Keys page is named while split keys are off");
 });

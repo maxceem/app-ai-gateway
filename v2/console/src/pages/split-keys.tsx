@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -16,12 +17,27 @@ import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
 import { RelativeTime } from "@/components/relative-time";
 import { useConsoleSession } from "@/lib/console-session";
-import { useFinishSplitKeys, useSplitKeys, useSplitKeysSupport, useTurnOffSplitKeys, useTurnOnSplitKeys } from "@/lib/queries";
+import type { OperationResponse } from "@contracts/catalog";
+import {
+  useAddPasskey,
+  useFinishSplitKeys,
+  usePlanRotation,
+  useReadSplitKeys,
+  useRemovePasskey,
+  useRotateSplitKeyRoot,
+  useSplitKeys,
+  useSplitKeysSupport,
+  useTurnOffSplitKeys,
+  useTurnOnSplitKeys,
+  type NewPasskey,
+} from "@/lib/queries";
 import {
   createPasskey,
   evaluatePasskey,
   passkeyPublicKey,
   UNSUPPORTED_BROWSER,
+  type RotationPlan,
+  type SplitKeyCredential,
   type SplitKeyMode,
   type SplitKeys,
 } from "@/lib/split-keys";
@@ -36,14 +52,17 @@ const messageOf = (error: unknown, fallback: string) => (error instanceof Error 
 
 /**
  * Split keys for the account (plan step 8j): turning them on with the first
- * passkey, the move's progress, Finish, and turning them off. Signing in does
- * not change: the passkey only unlocks keys in this console.
+ * passkey, the move's progress, Finish, and turning them off; more passkeys,
+ * and rotating the root (phase 5). Signing in does not change: the passkey
+ * only unlocks keys in this console.
  */
 export function SplitKeysSection() {
   const split = useSplitKeys();
   // A passkey made but not yet sent, kept here so it survives a failed read of the state (the error view):
   // a retry confirms with it, so a second passkey is never made.
   const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  // What the last rotation left to do, kept here so it outlives the new state the rotation brings.
+  const [rotated, setRotated] = useState<Rotated | null>(null);
 
   if (split.isPending) return <Skeleton className="h-40 w-full" />;
   if (split.isError) {
@@ -78,8 +97,12 @@ export function SplitKeysSection() {
             The gateway never sees them.
           </p>
         ) : null}
+        {data.mode !== "off" ? <Passkeys key={`passkeys:${data.mode}`} split={data} /> : null}
+        {rotated !== null ? <RotationDone rotated={rotated} onDismiss={() => setRotated(null)} /> : null}
+        {/* Keyed by the mode and the root: a change unmounts a rotation built on the old state at once. */}
+        {data.mode === "on" ? <Rotate key={`rotate:${data.root_public_key ?? ""}`} split={data} onRotated={setRotated} /> : null}
         {/* Keyed by the mode: a change unmounts an open confirmation at once, so its button can never act under the new mode. */}
-        {data.mode !== "off" ? <TurnOff key={data.mode} split={data} /> : null}
+        {data.mode !== "off" ? <TurnOff key={`turn-off:${data.mode}`} split={data} /> : null}
       </CardContent>
     </Card>
   );
@@ -456,5 +479,337 @@ function TurnOff({ split }: { split: SplitKeys }) {
         onConfirm={() => void confirm()}
       />
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Passkeys (phase 5): more devices, and team members
+
+/** One action at a time: a second click while the first runs does nothing. */
+function useOneAtATime() {
+  const running = useRef(false);
+  const [working, setWorking] = useState(false);
+  const run = async (step: () => Promise<void>, failed: string) => {
+    if (running.current) return;
+    running.current = true;
+    setWorking(true);
+    try {
+      await step();
+    } catch (error) {
+      toast.error(messageOf(error, failed));
+    } finally {
+      running.current = false;
+      setWorking(false);
+    }
+  };
+  return { working, run };
+}
+
+function Passkeys({ split }: { split: SplitKeys }) {
+  const remove = useRemovePasskey();
+  const [removing, setRemoving] = useState<SplitKeys["passkeys"][number] | null>(null);
+  const [adding, setAdding] = useState(false);
+  const last = split.passkeys.length <= 1;
+
+  const confirmRemove = async () => {
+    if (removing === null || remove.isPending) return;
+    try {
+      await remove.mutateAsync(removing.id);
+      setRemoving(null);
+      toast.success(`The passkey "${removing.name}" was removed.`);
+    } catch (error) {
+      // The server's own words, such as why the last passkey stays.
+      toast.error(messageOf(error, "Could not remove the passkey"));
+    }
+  };
+
+  return (
+    <Section title="Passkeys">
+      <p className="text-muted-foreground">
+        Each passkey here unlocks your keys in this console. Add one for another device, or for a team member at your side.
+      </p>
+      <Card className="overflow-hidden py-0">
+        <Table aria-label="Passkeys">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Added</TableHead>
+              <TableHead className="w-0" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {split.passkeys.map((passkey) => (
+              <TableRow key={passkey.id}>
+                <TableCell>{passkey.name}</TableCell>
+                <TableCell>
+                  <RelativeTime value={passkey.created_at} />
+                </TableCell>
+                <TableCell className="text-right">
+                  <GuardedButton
+                    size="sm"
+                    variant="outline"
+                    disabled={last}
+                    aria-label={`Remove ${passkey.name}`}
+                    onClick={() => setRemoving(passkey)}
+                  >
+                    Remove
+                  </GuardedButton>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Card>
+      {last ? <p className="text-xs text-muted-foreground">Your last passkey can't be removed. Add another one first.</p> : null}
+      <GuardedButton size="sm" variant="outline" onClick={() => setAdding(true)}>
+        Add a passkey
+      </GuardedButton>
+
+      {adding ? <AddPasskey split={split} onClose={() => setAdding(false)} /> : null}
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(open) => (open ? undefined : setRemoving(null))}
+        title="Remove a passkey"
+        description={
+          <p>
+            The passkey <span className="font-medium text-foreground">{removing?.name}</span> can no longer unlock your keys.
+            Nothing else changes.
+          </p>
+        }
+        confirmLabel="Remove the passkey"
+        destructive
+        pending={remove.isPending}
+        onConfirm={() => void confirmRemove()}
+      />
+    </Section>
+  );
+}
+
+/**
+ * Adding a passkey takes two prompts, each in its own click, so each stays
+ * inside a click as browsers require: first the browser makes the new
+ * passkey, and only its public key is kept; then a passkey that already
+ * unlocks opens the root, which is sealed to the new one here.
+ */
+function AddPasskey({ split, onClose }: { split: SplitKeys; onClose: () => void }) {
+  const { session, account } = useConsoleSession();
+  const supported = useSplitKeysSupport(true);
+  const add = useAddPasskey();
+  const { working, run } = useOneAtATime();
+  const [name, setName] = useState("");
+  // Made, but its PRF output comes only when it is used: one more prompt with it.
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  // Made, with its public key: ready to be added.
+  const [made, setMade] = useState<NewPasskey | null>(null);
+  const trimmed = name.trim();
+
+  const publicKeyFrom = async (prf: Uint8Array) => {
+    try {
+      return await passkeyPublicKey(prf);
+    } finally {
+      prf.fill(0);
+    }
+  };
+
+  const submit = () =>
+    run(async () => {
+      if (made !== null) {
+        await add.mutateAsync({ split, passkey: made });
+        toast.success(`The passkey "${made.name}" was added.`);
+        onClose();
+      } else if (unconfirmed !== null) {
+        const used = await evaluatePasskey(split.prf_salt, [unconfirmed]);
+        setMade({ credentialId: used.credentialId, name: trimmed, publicKey: await publicKeyFrom(used.prf) });
+      } else {
+        const person = session.user.email ?? session.user.name;
+        const created = await createPasskey(split.prf_salt, { name: `${person} (${account.name})`, displayName: `${account.name}` });
+        if (created.prf === null) setUnconfirmed(created.credentialId);
+        else setMade({ credentialId: created.credentialId, name: trimmed, publicKey: await publicKeyFrom(created.prf) });
+      }
+    }, "Could not add the passkey");
+
+  const label = made !== null ? "Unlock and add the passkey" : unconfirmed !== null ? "Confirm with the new passkey" : "Make the new passkey";
+
+  return (
+    <FormDialog
+      open
+      onOpenChange={(open) => (open ? undefined : onClose())}
+      title="Add a passkey"
+      submitLabel={label}
+      pending={working}
+      disabled={supported !== true || trimmed === ""}
+      className="sm:max-w-lg"
+      onSubmit={() => void submit()}
+    >
+      {supported === false ? (
+        <Alert variant="destructive">
+          <AlertCircle />
+          <AlertTitle>A supported browser is needed</AlertTitle>
+          <AlertDescription>{UNSUPPORTED_BROWSER}</AlertDescription>
+        </Alert>
+      ) : null}
+      <div className="space-y-2">
+        <Label htmlFor="passkey-name">Name</Label>
+        <Input
+          id="passkey-name"
+          value={name}
+          maxLength={100}
+          placeholder="Work laptop"
+          disabled={made !== null || unconfirmed !== null}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </div>
+      {made !== null ? (
+        <p className="text-sm text-muted-foreground">
+          The new passkey was made. Now confirm with a passkey that already unlocks your keys, to add it.
+        </p>
+      ) : unconfirmed !== null ? (
+        <p className="text-sm text-muted-foreground">The new passkey was made. Confirm with that same passkey once.</p>
+      ) : (
+        <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
+          <li>First your browser makes the new passkey: on this device, a phone or a security key.</li>
+          <li>Then you confirm with a passkey that already unlocks your keys, and the new one is added.</li>
+          <li>For a team member, do this with them at your side: they make the passkey on their device, and you confirm.</li>
+        </ul>
+      )}
+    </FormDialog>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Rotating the root (phase 5)
+
+type Rotated = OperationResponse<"rotateSplitKeyRoot">;
+
+const KIND_LABELS: Record<SplitKeyCredential["kind"], string> = { api_key: "App key", ios_share: "iOS share", passkey: "Passkey" };
+
+/**
+ * Rotating the root, once Finish has run, in two steps:
+ *
+ * 1. The button asks for the passkey at once. It unlocks the root, and this
+ *    browser reads every credential that holds it, checks each one's tag,
+ *    makes a new root and seals it to the ones that pass. Nothing is sent
+ *    yet, and both roots are wiped.
+ * 2. A destructive confirmation lists what the rotation removes and the
+ *    credentials it leaves out. On confirm, the state is read once more: the
+ *    request is sent only if split keys are still on with the same root.
+ *    Otherwise it is dropped, and the section shows the new state.
+ */
+function Rotate({ split, onRotated }: { split: SplitKeys; onRotated: (rotated: Rotated) => void }) {
+  const supported = useSplitKeysSupport(true);
+  const prepare = usePlanRotation();
+  const rotate = useRotateSplitKeyRoot();
+  const readSplitKeys = useReadSplitKeys();
+  const { working, run } = useOneAtATime();
+  const [plan, setPlan] = useState<RotationPlan | null>(null);
+
+  const unlock = () => run(async () => setPlan(await prepare.mutateAsync(split)), "Could not prepare the rotation");
+
+  const confirm = () =>
+    run(async () => {
+      if (plan === null) return;
+      // Sent at most once: whatever happens, a new rotation is built from a fresh read.
+      setPlan(null);
+      // Reading the state also updates this page, which then shows the current root.
+      const current = await readSplitKeys().catch(() => null);
+      if (current?.mode !== "on" || current.root_public_key !== plan.body.root_public_key) {
+        throw new Error("Your split keys changed, or could not be read, since your passkey unlocked them. Nothing was changed. Try again.");
+      }
+      onRotated(await rotate.mutateAsync(plan.body));
+    }, "Could not rotate the root");
+
+  return (
+    <Section title="Rotate your root">
+      <p className="text-muted-foreground">
+        Rotate if you think your keys or the gateway's data leaked. You then enter every provider key again.
+      </p>
+      <GuardedButton size="sm" variant="outline" disabled={supported !== true || working} onClick={() => void unlock()}>
+        Rotate the root
+      </GuardedButton>
+
+      <ConfirmDialog
+        open={plan !== null}
+        onOpenChange={(open) => (open ? undefined : setPlan(null))}
+        title="Rotate your root"
+        description={
+          plan === null ? null : (
+            <>
+              <p className="font-medium text-foreground">You must enter every provider key again.</p>
+              <p>
+                Your stored provider keys and Cloudflare tokens open only with the old root, so rotating removes them. Requests
+                through those connections fail until you enter each key again on the{" "}
+                <Link className="underline underline-offset-4" to="/providers">
+                  Providers
+                </Link>{" "}
+                page.
+              </p>
+              <p>
+                Every app key, iOS share and passkey your keys made keeps working. If one of them may have leaked, revoke or
+                remove it first, then rotate.
+              </p>
+              {plan.dropped.length > 0 ? (
+                <div>
+                  These credentials have no valid tag from your root, so they are left out. App keys and iOS shares are revoked,
+                  and passkeys removed:
+                  <ul className="mt-1 list-[circle] pl-5" aria-label="Credentials the rotation leaves out">
+                    {plan.dropped.map((credential) => (
+                      <li key={`${credential.kind}:${credential.id}`}>
+                        {KIND_LABELS[credential.kind]}{" "}
+                        {credential.kind === "passkey" ? (
+                          (split.passkeys.find((passkey) => passkey.id === credential.id)?.name ?? <span className="font-mono text-xs">{credential.id}</span>)
+                        ) : (
+                          <>
+                            <span className="font-mono text-xs">{credential.id}</span> (app {credential.app_id})
+                          </>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </>
+          )
+        }
+        confirmLabel="Remove provider keys and rotate"
+        destructive
+        pending={working}
+        onConfirm={() => void confirm()}
+      />
+    </Section>
+  );
+}
+
+function RotationDone({ rotated, onDismiss }: { rotated: Rotated; onDismiss: () => void }) {
+  return (
+    <Alert role="status">
+      <AlertTitle>Your root was rotated</AlertTitle>
+      <AlertDescription className="space-y-2">
+        {rotated.provider_connections_without_key.length > 0 ? (
+          <div>
+            Enter the key of each of these connections again on the{" "}
+            <Link className="underline underline-offset-4" to="/providers">
+              Providers
+            </Link>{" "}
+            page. Requests through them fail until you do:
+            <ul className="mt-1 list-[circle] pl-5" aria-label="Connections whose key must be entered again">
+              {rotated.provider_connections_without_key.map((slug) => (
+                <li key={slug} className="font-mono text-xs">
+                  {slug}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p>No provider key was stored, so there is nothing to enter again.</p>
+        )}
+        <p>
+          If you think a provider key leaked, rotate it at the provider too: a copy of the gateway's data from before now can
+          still hold it.
+        </p>
+        <Button size="sm" variant="outline" onClick={onDismiss}>
+          Done
+        </Button>
+      </AlertDescription>
+    </Alert>
   );
 }

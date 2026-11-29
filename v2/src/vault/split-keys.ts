@@ -26,12 +26,21 @@ export async function splitKeyMode(env: Env, accountId: string): Promise<SplitKe
  * The server-made app key refused, for an account with split keys on: its
  * keys are made in the browser, so the server never sees one (plan step 8j,
  * "v2 decisions"). An older `agw` shows this message as it is.
+ *
+ * `reason` tells this refusal apart from the other `split_keys_unsupported`
+ * ones (an ElevenLabs agent check): `first_key` for a new app's first key,
+ * which `without_first_key` avoids, `app_key` for another key of an app.
+ * `makeKeyAt`, the app's Keys page in the console where there is one, is
+ * named in the message and carried as `data.make_key_at`.
  */
-export function serverKeyRefused(): GatewayError {
+export function serverKeyRefused(reason: "first_key" | "app_key", makeKeyAt: string | null = null): GatewayError {
+  const refusal = "This account has split keys on, so its app keys are made in the console, where a passkey unlocks them.";
   return new GatewayError(
     409,
     "split_keys_unsupported",
-    "This account has split keys on, so its app keys are made in the console, where a passkey unlocks them. Create the key in the console.",
+    makeKeyAt === null ? `${refusal} Create the key in the console.` : `${refusal} Make the key on the app's Keys page: ${makeKeyAt}`,
+    undefined,
+    { data: { reason, ...(makeKeyAt === null ? {} : { make_key_at: makeKeyAt }) } },
   );
 }
 

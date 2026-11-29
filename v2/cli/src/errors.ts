@@ -22,6 +22,8 @@ export const CliErrorDetailsSchema = z.object({
   state: z.string().optional(),
   expiresAt: z.string().optional(),
   url: z.string().optional(),
+  /** Why `split_keys_unsupported` refused: `first_key` for a new app's first key, `app_key` for another key. */
+  reason: z.string().optional(),
 });
 export type CliErrorDetails = z.infer<typeof CliErrorDetailsSchema>;
 

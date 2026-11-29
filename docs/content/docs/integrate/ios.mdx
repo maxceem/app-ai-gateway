@@ -105,6 +105,10 @@ Content-Type: application/json
 `verify_on` says whether the requests you send with this token must be signed:
 `every_request` means yes, `token_exchange` means the token is enough.
 
+If your account has [split keys](/providers/split-keys) on, also send the app's
+iOS share as `key_share` in the same body. It is not part of the signed text. A
+missing or wrong share is refused with `401`.
+
 ### Budgets per Apple Account
 
 By default, an iOS app's per-caller budget is counted per Apple Account. That works only

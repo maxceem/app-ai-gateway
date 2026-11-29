@@ -66,9 +66,15 @@ export const CreatedAppKeySchema = z
   })
   .meta({ id: "CreatedAppKey" });
 
+/** With split keys on, where a person makes an app's key: its Keys page in the console (plan step 8j). */
+export const MakeKeyAtSchema = z.string().meta({
+  description: "With split keys on, the app's Keys page in the console, where a person makes its key with their passkey. Set when no key was made; left out where no console address is set.",
+});
+
 export const CreatedAppResponseSchema = AppResponseSchema.extend({
-  /** The first app key of an app-key app, shown once. Null for an App Attest app. */
+  /** The first app key of an app-key app, shown once. Null for an App Attest app, and for one made with `without_first_key`. */
   api_key: CreatedAppKeySchema.nullable(),
+  make_key_at: MakeKeyAtSchema.optional(),
 }).meta({ id: "CreatedAppResponse" });
 
 export const AppCreateRequestSchema = z

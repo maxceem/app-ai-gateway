@@ -46,7 +46,8 @@ export const SealedRootSchema = z
  * with the signing key the account's root gives.
  */
 export const TagSchema = z
-  .string()
+  // A console page loaded before tags were needed sends none: it only has to be loaded again.
+  .string({ error: (issue) => (issue.input === undefined ? "missing: this console page is older than the gateway; reload it and try again" : "must be a string") })
   .regex(/^[A-Za-z0-9_-]{86}$/u, { error: "must be an Ed25519 signature, 64 bytes in base64url" })
   .meta({
     description:
@@ -207,7 +208,7 @@ export const SealedAppKeyCreateRequestSchema = z
     public_key: PublicKeySchema,
     sealed_root: SealedRootSchema,
     root_public_key: RootPublicKeySchema,
-    tag: TagSchema.optional(),
+    tag: TagSchema,
   })
   .strict()
   .meta({ id: "SealedAppKeyCreateRequest" });
@@ -233,7 +234,7 @@ export const KeyShareCreateRequestSchema = z
     public_key: PublicKeySchema,
     sealed_root: SealedRootSchema,
     root_public_key: RootPublicKeySchema,
-    tag: TagSchema.optional(),
+    tag: TagSchema,
   })
   .strict()
   .meta({ id: "KeyShareCreateRequest" });

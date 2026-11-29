@@ -180,6 +180,11 @@ export class Transport {
             : `http_${response.status}`;
       const details: CliErrorDetails = { status: response.status };
       const facts = wire.error?.data ?? {};
+      // Split keys on: which refusal it is, and the app's Keys page where the person makes the key.
+      if (code === "split_keys_unsupported") {
+        if (typeof facts.reason === "string") details.reason = facts.reason;
+        if (typeof facts.make_key_at === "string") details.url = facts.make_key_at;
+      }
       if (LIMIT_CODES.includes(code)) {
         for (const field of LIMIT_TEXT_FIELDS) {
           const value = facts[field];
