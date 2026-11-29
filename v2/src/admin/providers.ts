@@ -92,7 +92,7 @@ import { readCustomAuth, readPassthrough, storedPassthrough } from "../providers
 import { TemplateError } from "../providers/path.ts";
 import { cloudflareIdProblem, normalizedBaseUrl } from "../providers/destinations.ts";
 import { sealedUpstreamRequest, type SealedUpstreamRequest } from "../providers/route.ts";
-import { keyNeededToMove, sealingRoot } from "../vault/split-keys.ts";
+import { keyNeededToMove, sealedForWrite, sealingRoot } from "../vault/split-keys.ts";
 import { vault } from "../vault/client.ts";
 import { requireManage, type AdminVariables } from "./actor.ts";
 import { checkConnectionChange, checkNewConnection, parseBody } from "./apps.ts";
@@ -686,8 +686,10 @@ export async function storedCloudflare(
   accountId: string,
   connectionId: string,
   setting: { readonly accountId: string; readonly gatewayId: string; readonly token: string },
+  /** The root the connection's keys are sealed to (`sealingRoot`), read once for the whole save. */
+  root: string | undefined,
 ): Promise<string> {
-  const blob = await vault(env).seal("cloudflareGatewayToken", cloudflareTokenIdentity(accountId, connectionId, setting), setting.token, await sealingRoot(env, accountId));
+  const blob = await vault(env).seal("cloudflareGatewayToken", cloudflareTokenIdentity(accountId, connectionId, setting), setting.token, root);
   return JSON.stringify({
     account_id: setting.accountId,
     gateway_id: setting.gatewayId,
@@ -897,11 +899,13 @@ export async function createProvider(c: AdminContext): Promise<Response> {
   if (body.secret === undefined && cloudflare === null) throw keyNeeded();
   const id = newConnectionId();
   const origin = keyOrigin({ type: body.type, baseUrl, cloudflareGateway: cloudflare });
+  // Read once, and the write holds only while it still applies (`sealedForWrite`).
+  const root = await sealingRoot(c.env, actor.accountId);
   const blob =
     body.secret === undefined
       ? null
-      : await vault(c.env).seal("providerKey", keyIdentity(actor.accountId, id, body.type, origin, customSetting?.auth ?? null), body.secret, await sealingRoot(c.env, actor.accountId));
-  const cloudflareJson = cloudflare === null ? null : await storedCloudflare(c.env, actor.accountId, id, cloudflare);
+      : await vault(c.env).seal("providerKey", keyIdentity(actor.accountId, id, body.type, origin, customSetting?.auth ?? null), body.secret, root);
+  const cloudflareJson = cloudflare === null ? null : await storedCloudflare(c.env, actor.accountId, id, cloudflare, root);
   const servingJson = builtIn === null ? null : servingProvidersJson(builtIn, body.servingProviders);
   // A custom provider always stores its key header, so its paths are judged even when it lists none yet.
   const listing =
@@ -922,13 +926,14 @@ export async function createProvider(c: AdminContext): Promise<Response> {
     newRates,
   );
   const cap = await planCap(c.env, c.env.DB, actor.accountId, "provider");
+  const sealed = sealedForWrite(actor.accountId, root);
   const now = Date.now();
   let written: D1Result;
   try {
     written = await c.env.DB.prepare(
       `INSERT INTO provider_connection
         (id, account_id, type, slug, name, status, secret_blob, secret_hint, base_url, cloudflare_gateway_json, serving_providers_json, rates_json, passthrough_json, revision, created_by, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ? WHERE ${cap.condition}`,
+       SELECT ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ? WHERE ${cap.condition} AND ${sealed.condition}`,
     )
       .bind(
         id,
@@ -947,6 +952,7 @@ export async function createProvider(c: AdminContext): Promise<Response> {
         now,
         now,
         ...cap.binds,
+        ...sealed.binds,
       )
       .run();
   } catch (error) {
@@ -1003,7 +1009,7 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
         ? null
         : asked.token === undefined
           ? current.cloudflare_gateway_json
-          : await storedCloudflare(c.env, actor.accountId, current.id, { ...asked, token: asked.token });
+          : await storedCloudflare(c.env, actor.accountId, current.id, { ...asked, token: asked.token }, await sealingRoot(c.env, actor.accountId));
 
   // A change of Cloudflare route (on, off, or another gateway) always says what
   // key goes with it: a key that was sent to one gateway is never quietly
@@ -1057,7 +1063,9 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
     if ((await sealingRoot(c.env, actor.accountId)) !== undefined) throw keyNeededToMove();
     blob = await vault(c.env).reseal("providerKey", identity(from, storedAuth), identity(to, newAuth), current.secret_blob);
   }
-  if (blob === null && cloudflare === null) throw keyNeeded();
+  // A direct connection already without its key (split keys turned off after Finish, phase 4) still takes
+  // other edits, and stays without it until the key is entered again.
+  if (blob === null && cloudflare === null && !(current.secret_blob === null && body.secret === undefined)) throw keyNeeded();
   const servingJson =
     body.servingProviders === undefined
       ? current.serving_providers_json

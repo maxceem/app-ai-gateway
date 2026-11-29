@@ -9,8 +9,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GatewayError } from "../src/core/errors.ts";
 import { setVaultForTests, vault, vaultAnswer, type VaultClient } from "../src/vault/client.ts";
 import { localVault, TEST_VAULT_ENV } from "./local-vault.ts";
-import { additionalData, sealAs, secretContext } from "../vault/src/seal.js";
-import { credentialPublicKey, newRoot, sealRootToCredential } from "../vault/src/split.js";
+import { additionalData, open, sealAs, secretContext } from "../vault/src/seal.js";
+import { credentialPublicKey, newRoot, openRootWithCredential, openSecretWithRoot, sealRootToCredential, toBase64Url } from "../vault/src/split.js";
+import { publicKeyOf } from "../vault/src/hpke.js";
+import { passkeyKeyPair, unlockWithPasskey } from "./split-keys-browser.ts";
 
 const KEY = "sk-test-binding-key-9876";
 const BASE = "https://llm.example.com/proxy/";
@@ -66,6 +68,45 @@ describe.each([
     await expect(vaultClient.sealKeySlot(passkey, "agwsplit1.AAAA.AAAA")).rejects.toThrow("not a keyslot");
     await expect(vaultClient.sealKeySlot(["acct_bind", "x_bind", "session"], inner)).rejects.toThrow("not a keyslot identity");
 
+  });
+
+  it("makes an account's root, seals keys to it and enrolls an app key, giving back only sealed values (split keys, phase 4)", async () => {
+    const vaultClient = client();
+    const prf = crypto.getRandomValues(new Uint8Array(32));
+    const passkeyPair = await passkeyKeyPair(prf);
+    const passkeyId = "psk_bindbindbindbindbind";
+    const made = await vaultClient.newAccountRoot("acct_bind", passkeyId, toBase64Url(passkeyPair.publicKey));
+    expect(Object.keys(made).sort()).toEqual(["passkeySlot", "rootCopy", "rootPublicKey"]);
+    // The passkey's keyslot holds the root: the browser opens it with the passkey.
+    const passkeyIdentity: [string, string, string] = ["acct_bind", passkeyId, "passkey"];
+    const root = await unlockWithPasskey(prf, await vaultClient.openPasskeySlot(passkeyIdentity, made.passkeySlot), "acct_bind", passkeyId);
+    expect(toBase64Url(await publicKeyOf(root))).toBe(made.rootPublicKey);
+    // The root copy never leaves the vault, not even as a passkey's keyslot.
+    await expect(vaultClient.openPasskeySlot(passkeyIdentity, made.rootCopy)).rejects.toThrow();
+    await expect(vaultClient.newAccountRoot("acct_bind", "key_bind", toBase64Url(passkeyPair.publicKey))).rejects.toThrow("not a passkey's identity");
+
+    // A key the KEK alone opens, sealed to the root without leaving; never twice.
+    const kekOnly = await vaultClient.seal("providerKey", IDENTITY, KEY);
+    const toRoot = await vaultClient.sealToRoot("providerKey", IDENTITY, kekOnly, made.rootPublicKey);
+    const opened = await open(TEST_VAULT_ENV, "providerKey", IDENTITY, toRoot);
+    expect(await openSecretWithRoot(root, additionalData(secretContext("providerKey", IDENTITY)), opened)).toBe(KEY);
+    await expect(vaultClient.sealToRoot("providerKey", IDENTITY, toRoot, made.rootPublicKey)).rejects.toThrow("already sealed to a root");
+
+    // An app key's keyslot, from the root copy: it opens with the key alone.
+    const secret = "agw_binding_enrolled_key";
+    const slotIdentity: [string, string, string] = ["acct_bind", "key_enroll", "api_key"];
+    const enrolled = await vaultClient.enrollKey(secret, slotIdentity, made.rootCopy, made.rootPublicKey);
+    expect(enrolled.publicKey).toBe(await credentialPublicKey(secret));
+    const slotInner = await open(TEST_VAULT_ENV, "keySlot", slotIdentity, enrolled.sealedRoot);
+    expect(await openRootWithCredential(secret, additionalData(secretContext("keySlot", slotIdentity)), slotInner)).toEqual(root);
+    // Only an app key, only from the account's own copy, and only for its own root.
+    await expect(vaultClient.enrollKey(secret, passkeyIdentity, made.rootCopy, made.rootPublicKey)).rejects.toThrow("only an app key enrolls");
+    await expect(vaultClient.enrollKey(secret, ["acct_other", "key_enroll", "api_key"], made.rootCopy, made.rootPublicKey)).rejects.toThrow();
+    // A copy past its own expiry fills no keyslot, and only the vault sets that expiry.
+    const expired = await sealAs(TEST_VAULT_ENV, "rootCopy", ["acct_bind", made.rootPublicKey], `${Date.now() - 1}.${toBase64Url(root)}`);
+    await expect(vaultClient.enrollKey(secret, slotIdentity, expired, made.rootPublicKey)).rejects.toThrow("the root copy has expired");
+    const other = await vaultClient.newAccountRoot("acct_bind", passkeyId, toBase64Url(passkeyPair.publicKey));
+    await expect(vaultClient.enrollKey(secret, slotIdentity, made.rootCopy, other.rootPublicKey)).rejects.toThrow();
   });
 
   it("with split keys, seals to the root, sends only with the app's credential, and copies for later work (plan step 8j)", async () => {

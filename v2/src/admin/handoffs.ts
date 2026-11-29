@@ -50,7 +50,7 @@ import { readCustomAuth } from "../providers/passthrough.ts";
 import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
 import { cloudflareGatewayOrigin } from "../providers/destinations.ts";
 import { builtInProvider } from "../providers/index.ts";
-import { sealingRoot, serverKeyRefused, splitKeyMode } from "../vault/split-keys.ts";
+import { sealedForWriteSql, sealingRoot, serverKeyRefused, serverKeyWriteSql, splitKeyMode } from "../vault/split-keys.ts";
 import { vault } from "../vault/client.ts";
 import { requireConsoleSession, requireManage, type AdminVariables } from "./actor.ts";
 import { appRow, checkAppConfig, checkConversations, checkNewConnection, freshAppId, parseAppConfig, parseBody, requireApiKeyApp } from "./apps.ts";
@@ -440,9 +440,11 @@ async function providerAddWrite(
   if (cloudflare !== null) checkCloudflareIds(cloudflare, null);
   // Sealed for where the key goes: the base URL, the Cloudflare gateway, or the provider's own host.
   const origin = keyOrigin({ type: review.type, baseUrl: review.baseUrl ?? null, cloudflareGateway: cloudflare });
-  const blob = secret === undefined ? null : await vault(env).seal("providerKey", keyIdentity(accountId, id, review.type, origin, null), secret, await sealingRoot(env, accountId));
+  // Read once, and the write holds only while it still applies (`sealedForWrite`).
+  const root = await sealingRoot(env, accountId);
+  const blob = secret === undefined ? null : await vault(env).seal("providerKey", keyIdentity(accountId, id, review.type, origin, null), secret, root);
   const cloudflareJson =
-    cloudflare === null || cloudflareToken === undefined ? null : await storedCloudflare(env, accountId, id, { ...cloudflare, token: cloudflareToken });
+    cloudflare === null || cloudflareToken === undefined ? null : await storedCloudflare(env, accountId, id, { ...cloudflare, token: cloudflareToken }, root);
   const cap = await planCap(env, env.DB, accountId, "provider");
   const { guardedInsert } = await cfAuth();
   const rates = review.pricing === undefined ? null : ratesFromPricing(review.pricing as Parameters<typeof ratesFromPricing>[0], review.type);
@@ -472,7 +474,7 @@ async function providerAddWrite(
       createdAt: now,
       updatedAt: now,
     },
-    and(guard, capCondition(cap))!,
+    and(guard, capCondition(cap), sealedForWriteSql(accountId, root))!,
   );
   const row: ConnectionRow = {
     id,
@@ -727,8 +729,9 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
           db as never,
           appTable,
           { id, accountId: actor.accountId, name: payload.name, config: payload.config, revision: 1, status: payload.status, createdAt: now, updatedAt: now },
-          // Never an id an app has had (`freshAppId` checked; checked again in the write).
-          and(guard, capCondition(cap), sql`NOT EXISTS (SELECT 1 FROM retired_app_id WHERE id = ${id})`)!,
+          // Never an id an app has had (`freshAppId` checked; checked again in the write). With a first
+          // key, only while split keys are not on, so Finish can't land between the check and the write.
+          and(guard, capCondition(cap), sql`NOT EXISTS (SELECT 1 FROM retired_app_id WHERE id = ${id})`, apiKeyApp ? serverKeyWriteSql(actor.accountId) : undefined)!,
         ),
       ];
       let key: { id: string; name: string; key: string; key_prefix: string; created_at: string } | null = null;
@@ -753,6 +756,7 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
       };
     },
     async (error) => {
+      if (engineRefused(error, "conflict") && apiKeyApp && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused();
       if (engineRefused(error, "conflict") && cap !== undefined) await cap.assertNotReached();
     },
   );
@@ -807,11 +811,14 @@ export async function createReservedAppKey(c: AdminContext): Promise<Response> {
           guard,
           capCondition(cap),
           sql`exists (select 1 from app where id = ${appId} and account_id = ${actor.accountId} and json_extract(config_json, '$.authentication.type') = 'api_key')`,
+          // Only while split keys are not on, so Finish can't land between the check and the write.
+          serverKeyWriteSql(actor.accountId),
         )!,
       );
       return { statements: [statement], outcome: { app_id: appId, api_key: key }, record: { app_id: appId, api_key: KEY_METADATA(key) } };
     },
     async (error) => {
+      if (engineRefused(error, "conflict") && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused();
       if (engineRefused(error, "conflict") && cap !== undefined) await cap.assertNotReached();
     },
   );

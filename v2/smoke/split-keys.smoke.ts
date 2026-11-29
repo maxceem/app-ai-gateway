@@ -1,9 +1,11 @@
 /**
- * Split keys, phase 2 (plan step 8j), on a live v2 deployment whose test
+ * Split keys, phases 2 and 4 (plan step 8j), on a live v2 deployment whose test
  * account has them off, as every account does until it turns them on:
  *
  * - the account's state says they are off, with the salt its passkeys use;
- * - an App Attest app lists its iOS shares (none), and an app-key app has none.
+ * - an App Attest app lists its iOS shares (none), and an app-key app has none;
+ * - the account reports no move, and a management key cannot start one
+ *   (phase 4).
  *
  *   V2_BASE_URL=https://gateway.example.com \
  *   V2_MANAGEMENT_KEY=agw_mgmt_… \
@@ -13,7 +15,7 @@
  * Skipped when either is not set.
  */
 import { after, test } from "node:test";
-import { admin, check, checkId, cleanUp, expectStatus, same, TEST_TIMEOUT_MS } from "./support.ts";
+import { admin, check, checkId, cleanUp, expectCode, expectStatus, same, TEST_TIMEOUT_MS } from "./support.ts";
 
 const skip = (process.env.V2_BASE_URL ?? "") === "" || (process.env.V2_MANAGEMENT_KEY ?? "") === "" ? "V2_BASE_URL and V2_MANAGEMENT_KEY are needed" : false;
 
@@ -51,4 +53,17 @@ test("split keys are off for the account, and an App Attest app lists its iOS sh
   same(shares.body?.shares, [], "an App Attest app has iOS shares while split keys are off");
   expectStatus(await admin("POST", `/v2/admin/apps/${attestApp}/key-shares/shr_aaaaaaaaaaaaaaaaaaaa/revoke`), 404, "revoking an iOS share that does not exist");
   expectStatus(await admin("GET", `/v2/admin/apps/${keyApp}/key-shares`), 400, "an app-key app's iOS shares");
+});
+
+test("the account is not moving to split keys, and a management key cannot start the move", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const state = await admin("GET", "/v2/admin/split-keys");
+  expectStatus(state, 200, "the split-key state");
+  same(state.body?.migration ?? null, null, "the account reports a move while split keys are off");
+
+  // A well-formed passkey, so the refusal is about who asks.
+  const passkey = { credential_id: "c21va2UtcGFzc2tleS1pZA", name: "Smoke passkey", public_key: "A".repeat(43) };
+  const refused = await admin("POST", "/v2/admin/split-keys/turn-on", { passkey });
+  expectStatus(refused, 403, "a management key turning split keys on");
+  expectCode(refused.body, "session_required", "a management key turning split keys on");
+  same((await admin("GET", "/v2/admin/split-keys")).body?.mode, "off", "split keys moved for the account");
 });

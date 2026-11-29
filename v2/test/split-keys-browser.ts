@@ -11,7 +11,7 @@
  * - A keyslot is the root sealed to that public key, bound to the account,
  *   the credential id and its kind.
  */
-import { deriveKeyPair, expand, extract, openBase } from "../vault/src/hpke.js";
+import { deriveKeyPair, expand, extract, openBase, publicKeyOf } from "../vault/src/hpke.js";
 import { additionalData, secretContext } from "../vault/src/seal.js";
 import { credentialPublicKey, fromBase64Url, sealRootToCredential, toBase64Url } from "../vault/src/split.js";
 import { hashApiKey } from "../src/client-auth/api-keys.ts";
@@ -88,6 +88,7 @@ export async function newAppKey(root: Uint8Array, accountId: string, slotAs?: { 
       key_prefix: key.slice(0, 12),
       public_key: publicKey,
       sealed_root: await sealRoot(root, publicKey, accountId, slotAs?.id ?? id, slotAs?.kind ?? "api_key"),
+      root_public_key: toBase64Url(await publicKeyOf(root)),
     },
   };
 }
@@ -97,5 +98,14 @@ export async function newShare(root: Uint8Array, accountId: string) {
   const id = `shr_${random(20, BASE36)}`;
   const share = `${id}.${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
   const publicKey = await credentialPublicKey(share);
-  return { share, body: { id, name: "Release 1.0", public_key: publicKey, sealed_root: await sealRoot(root, publicKey, accountId, id, "ios_share") } };
+  return {
+    share,
+    body: {
+      id,
+      name: "Release 1.0",
+      public_key: publicKey,
+      sealed_root: await sealRoot(root, publicKey, accountId, id, "ios_share"),
+      root_public_key: toBase64Url(await publicKeyOf(root)),
+    },
+  };
 }

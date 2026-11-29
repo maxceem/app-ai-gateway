@@ -3,7 +3,7 @@
  * account is sealed to. The crypto is the vault's (`v2/vault/src/split.js`);
  * this Worker only reads the account's public key and passes it on.
  */
-import { eq } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 import { GatewayError } from "../core/errors.ts";
 import { database } from "../db/index.ts";
 import { accountKeyRoot, type SplitKeyMode } from "../db/schema.ts";
@@ -52,8 +52,9 @@ export async function prfSalt(accountId: string): Promise<string> {
 /**
  * The root public key new provider keys of the account are sealed to, or
  * undefined unless split keys are on. Read from D1 each time: only saving a
- * key asks, never a request. (`migrating` comes with phase 4, which decides
- * how a key is sealed during the move.)
+ * key asks, never a request. While the account moves to split keys
+ * (`migrating`), new keys are sealed with the KEK alone, as before, so every
+ * request keeps working; Finish seals them to the root (phase 4).
  */
 export async function sealingRoot(env: Env, accountId: string): Promise<string | undefined> {
   const row = await splitKeyState(env, accountId);
@@ -72,4 +73,41 @@ export function keyNeededToMove(): GatewayError {
     "invalid_request",
     "secret: with split keys on, moving a stored key to another address needs the key in the same request",
   );
+}
+
+const KEK_ONLY = "NOT EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ? AND mode = 'on')";
+const TO_ROOT = "EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ? AND mode = 'on' AND public_key = ?)";
+
+/**
+ * The condition a new connection's keys are written under (phase 4): sealed
+ * with the KEK alone (`root` undefined), never once split keys are on; sealed
+ * to a root, only while that root is the account's and on. So a create that
+ * read the account just before Finish can't land a key the KEK alone opens
+ * after it. A change to an existing connection needs nothing more: Finish
+ * moves every connection's revision on, so a save that read one before it is
+ * refused as changed.
+ */
+export function sealedForWrite(accountId: string, root: string | undefined): { readonly condition: string; readonly binds: readonly string[] } {
+  return root === undefined ? { condition: KEK_ONLY, binds: [accountId] } : { condition: TO_ROOT, binds: [accountId, root] };
+}
+
+/** {@link sealedForWrite}, as a Drizzle condition. */
+export function sealedForWriteSql(accountId: string, root: string | undefined): SQL {
+  return root === undefined
+    ? sql`NOT EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ${accountId} AND mode = 'on')`
+    : sql`EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ${accountId} AND mode = 'on' AND public_key = ${root})`;
+}
+
+/**
+ * The condition a key the server makes is written under: never once split
+ * keys are on (phase 4). So a create that read the account just before
+ * Finish can't land a key with no keyslot after it.
+ */
+export function serverKeyWrite(accountId: string): { readonly condition: string; readonly binds: readonly string[] } {
+  return { condition: KEK_ONLY, binds: [accountId] };
+}
+
+/** {@link serverKeyWrite}, as a Drizzle condition. */
+export function serverKeyWriteSql(accountId: string): SQL {
+  return sealedForWriteSql(accountId, undefined);
 }

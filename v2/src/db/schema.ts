@@ -231,6 +231,12 @@ export const appKeyShare = sqliteTable(
 
 export type SplitKeyMode = "off" | "migrating" | "on";
 
+/** `account_key_root.migration_json` while an account moves to split keys. */
+export interface SplitKeyMove {
+  readonly started_at: number;
+  readonly root_copy: string;
+}
+
 /**
  * An account's split-key root (plan step 8j): only its public key. The root
  * key itself exists only inside keyslots. No row means split keys are off,
@@ -245,8 +251,13 @@ export const accountKeyRoot = sqliteTable(
     /** X25519, base64url. New provider keys of the account are sealed to it. */
     publicKey: text("public_key").notNull(),
     mode: text("mode").$type<SplitKeyMode>().notNull(),
-    /** Progress of a move between modes, once that exists (phase 4). */
-    migration: text("migration_json", { mode: "json" }).$type<Record<string, unknown>>(),
+    /**
+     * While the account moves to split keys (`migrating`, phase 4): when the
+     * move started, and the temporary root copy, sealed with the KEK alone
+     * (vault kind `rootCopy`), that fills an app key's keyslot when the key
+     * is used. Null once Finish has run.
+     */
+    migration: text("migration_json", { mode: "json" }).$type<SplitKeyMove>(),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
