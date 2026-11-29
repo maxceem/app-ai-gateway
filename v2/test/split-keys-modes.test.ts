@@ -437,7 +437,7 @@ describe("while moving to split keys", () => {
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     const appId = created.body.app.id as string;
     const { root } = await turnOn(caller, accountId);
-    const share = await newShare(root, accountId);
+    const share = await newShare(root, accountId, { appId });
     expect((await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares`, share.body)).status).toBe(201);
 
     const install = await registerTestInstall(appId);
@@ -494,7 +494,7 @@ describe("while moving to split keys", () => {
     const appId = created.body.app.id as string;
     expect(await count("SELECT COUNT(*) AS n FROM app_key WHERE app_id = ?", appId)).toBe(0);
 
-    const browserKey = await newAppKey(root, accountId);
+    const browserKey = await newAppKey(root, accountId, { appId });
     expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, browserKey.body)).status).toBe(201);
     const state = await send(caller, "GET", "/v2/admin/split-keys");
     expect(state.body.migration.unenrolled_api_keys).toEqual([]);
@@ -606,8 +606,8 @@ describe("Finish", () => {
     const app = await keyApp(caller, connection.slug);
     const attestApp = (await send(caller, "POST", "/v2/admin/apps", { name: "iOS app", config: attestConfig })).body.app.id as string;
     const { root } = await turnOn(caller, accountId);
-    const browserKey = await newAppKey(root, accountId);
-    const share = await newShare(root, accountId);
+    const browserKey = await newAppKey(root, accountId, { appId: app.appId });
+    const share = await newShare(root, accountId, { appId: attestApp });
     // Turned off and on again: a credential made with the first root is never stored under the second.
     expect((await send(caller, "POST", "/v2/admin/split-keys/turn-off", {})).status).toBe(200);
     await turnOn(caller, accountId);
@@ -621,7 +621,7 @@ describe("Finish", () => {
     const { accountId, caller } = await person();
     const appId = (await send(caller, "POST", "/v2/admin/apps", { name: "iOS app", config: attestConfig })).body.app.id as string;
     const { root } = await turnOn(caller, accountId);
-    const share = await newShare(root, accountId);
+    const share = await newShare(root, accountId, { appId });
     expect((await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares`, share.body)).status).toBe(201);
     expect((await send(caller, "POST", "/v2/admin/split-keys/finish", { unenrolled_api_keys: [] })).status).toBe(200);
     const install = await registerTestInstall(appId);
@@ -696,9 +696,9 @@ describe("turning split keys off before Finish", () => {
     const app = await keyApp(caller, connection.slug);
     const attestApp = (await send(caller, "POST", "/v2/admin/apps", { name: "iOS app", config: attestConfig })).body.app.id as string;
     const { root } = await turnOn(caller, accountId);
-    const browserKey = await newAppKey(root, accountId);
+    const browserKey = await newAppKey(root, accountId, { appId: app.appId });
     expect((await send(caller, "POST", `/v2/admin/apps/${app.appId}/keys/sealed`, browserKey.body)).status).toBe(201);
-    const share = await newShare(root, accountId);
+    const share = await newShare(root, accountId, { appId: attestApp });
     expect((await send(caller, "POST", `/v2/admin/apps/${attestApp}/key-shares`, share.body)).status).toBe(201);
     fetchSpy.mockImplementation(() => Promise.resolve(answered()));
     expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
@@ -764,7 +764,7 @@ describe("a token that carries a share, once split keys are off again", () => {
     const { accountId, caller } = await person();
     const appId = (await send(caller, "POST", "/v2/admin/apps", { name: "iOS app", config: tokenAttestConfig })).body.app.id as string;
     const { root } = await turnOn(caller, accountId);
-    const share = await newShare(root, accountId);
+    const share = await newShare(root, accountId, { appId });
     expect((await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares`, share.body)).status).toBe(201);
     const install = await registerTestInstall(appId);
     const exchanged = await exchangeFor(caller, appId, install, share.share);

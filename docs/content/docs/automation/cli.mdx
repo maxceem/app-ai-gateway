@@ -145,6 +145,11 @@ agw app auth-event summary <app>
 agw app conversations <app> --from 2026-11-01 --media
 ```
 
+With [split keys](/providers/split-keys) finished, the gateway makes no key
+for `app key add`, or for `app add` with a server app. `agw` opens a console
+page instead, where you make the key with your passkey and copy it. No key
+file is written.
+
 `app conversations` downloads an app's [stored conversations](/applications/conversations)
 into a folder, `--output`, with their media when you add `--media`.
 

@@ -3,6 +3,8 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RevealPage } from "./reveal";
 import { renderPublic, stubApi } from "@/test/render";
+import { fakePasskeys } from "@/test/passkeys";
+import { holdsRoot, SPLIT_PASSKEY, splitAccount, tagged } from "@/test/split-keys";
 
 const OPERATION_ID = "5ee48248-54f1-4fa5-9bf1-b69d702bceb5";
 const STATUS_URL = `/v2/admin/operations/${OPERATION_ID}`;
@@ -135,5 +137,78 @@ describe("RevealPage", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: /reveal the key/i }));
     expect(await screen.findByText(/signed in to the account the key was created in/i)).toBeTruthy();
+  });
+});
+
+describe("RevealPage with split keys on (phase 5)", () => {
+  const SEALED_URL = "/v2/admin/apps/backend-k3j9/keys/sealed";
+  const toMake = {
+    body: {
+      id: OPERATION_ID,
+      kind: "app.key.add.reserved",
+      state: "completed",
+      createdAt: "2026-10-01T10:00:00.000Z",
+      expiresAt: "2026-10-01T10:15:00.000Z",
+      result: { app_id: "backend-k3j9", api_key: null, key_to_make: { name: "CI" } },
+      reveal_url: `https://console.example.test/v2/reveal/${OPERATION_ID}`,
+    },
+  };
+  const spent = { body: { id: OPERATION_ID, kind: "app.key.add.reserved", result: { app_id: "backend-k3j9", key_to_make: { name: "CI" } } } };
+
+  async function routes(reveal: { status?: number; body: unknown } = spent) {
+    const passkeys = fakePasskeys();
+    const account = await splitAccount(passkeys);
+    const fetchMock = stubApi({
+      [REVEAL_URL]: reveal,
+      [STATUS_URL]: toMake,
+      [`/v2/admin/split-keys/passkeys/${SPLIT_PASSKEY}/unlock`]: account.routes[`POST /v2/admin/split-keys/passkeys/${SPLIT_PASSKEY}/unlock`]!,
+      "/v2/admin/split-keys": { body: account.state },
+      [SEALED_URL]: { status: 201, body: { id: "key_x", name: "CI", key_prefix: "agw_", status: "active", created_at: "2026-10-01T10:00:00.000Z", last_used_at: null } },
+    });
+    return { passkeys, account, fetchMock };
+  }
+
+  const urls = (fetchMock: ReturnType<typeof stubApi>) => fetchMock.mock.calls.map(([url]) => String(url));
+
+  it("makes the key here with the passkey, spends the operation before sending it, and shows it once", async () => {
+    const { passkeys, account, fetchMock } = await routes();
+    renderReveal();
+    expect(await screen.findByText("A new API key")).toBeTruthy();
+    expect(screen.getByText(/gateway made no key/u)).toBeTruthy();
+    const make = screen.getByRole("button", { name: "Make the key with your passkey" });
+    await waitFor(() => expect(make.hasAttribute("disabled")).toBe(false));
+    await userEvent.click(make);
+
+    const key = ((await screen.findByLabelText("API key")) as HTMLInputElement).value;
+    expect(key).toMatch(/^agw_[0-9A-Za-z]{48}$/u);
+    expect(passkeys.get).toHaveBeenCalledOnce();
+    const sent = urls(fetchMock);
+    expect(sent.indexOf(REVEAL_URL)).toBeLessThan(sent.indexOf(SEALED_URL));
+    const body = JSON.parse(String(fetchMock.mock.calls.find(([url]) => String(url) === SEALED_URL)![1]!.body));
+    expect(body).toMatchObject({ name: "CI", key_prefix: key.slice(0, 12), root_public_key: account.rootPublicKey });
+    expect(await holdsRoot(key, body.id, "api_key", body.sealed_root, account.rootPublicKey)).toBe(true);
+    expect(await tagged(account.signingPublicKey, body, "api_key", "backend-k3j9")).toBe(true);
+    expect(JSON.stringify(fetchMock.mock.calls)).not.toContain(key.slice(12));
+
+    await userEvent.click(screen.getByRole("button", { name: /saved this key/i }));
+    expect(await screen.findByText("Key made")).toBeTruthy();
+  });
+
+  it("says to switch accounts, and shows no key, when the operation is in another account", async () => {
+    stubApi({ [REVEAL_URL]: spent, [STATUS_URL]: { status: 404, body: { error: { code: "operation_not_found", message: "No operation" } } } });
+    renderReveal();
+    await userEvent.click(await screen.findByRole("button", { name: /reveal the key/i }));
+    expect(await screen.findByText("This key is made with your passkey")).toBeTruthy();
+    expect(screen.queryByLabelText("API key")).toBeNull();
+  });
+
+  it("sends no key when the link was used already", async () => {
+    const { fetchMock } = await routes({ status: 409, body: { error: { code: "already_revealed", message: "This key was already revealed" } } });
+    renderReveal();
+    const make = await screen.findByRole("button", { name: "Make the key with your passkey" });
+    await waitFor(() => expect(make.hasAttribute("disabled")).toBe(false));
+    await userEvent.click(make);
+    expect(await screen.findByText(/already made from this link/u)).toBeTruthy();
+    expect(urls(fetchMock)).not.toContain(SEALED_URL);
   });
 });

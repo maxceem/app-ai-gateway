@@ -85,10 +85,9 @@ const refusedByVault = (error: unknown): boolean => error instanceof Error && RE
 /**
  * The keyslot the browser sealed, with the KEK layer added by the vault. Its
  * shape was checked already (`SealedRootSchema`); the vault checks it again,
- * and with `tagged` it checks the root-made tag too, before sealing anything.
+ * and checks the root-made tag in `tagged`, before sealing anything.
  */
-async function sealKeySlot(env: Env, accountId: string, credentialId: string, kind: KeySlotCredentialKind, inner: string, tagged?: Tagged): Promise<string> {
-  if (tagged === undefined) return vault(env).sealKeySlot([accountId, credentialId, kind], inner);
+async function sealKeySlot(env: Env, accountId: string, credentialId: string, kind: KeySlotCredentialKind, inner: string, tagged: Tagged): Promise<string> {
   try {
     return await vault(env).sealKeySlot([accountId, credentialId, kind], inner, { ...tagged, signingPublicKey: tagged.signingPublicKey ?? "" });
   } catch (error) {
@@ -522,8 +521,12 @@ export async function addSealedAppKey(c: AdminContext): Promise<Response> {
   requireApiKeyApp(await appRow(c.env.DB, actor.accountId, appId));
   const root = await rootTheBrowserUsed(c.env.DB, actor.accountId, body.root_public_key);
   const cap = await planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
-  const tagged = body.tag === undefined ? undefined : { publicKey: body.public_key, tag: body.tag, signingPublicKey: root.signing_public_key, appId };
-  const blob = await sealKeySlot(c.env, actor.accountId, body.id, "api_key", body.sealed_root, tagged);
+  const blob = await sealKeySlot(c.env, actor.accountId, body.id, "api_key", body.sealed_root, {
+    publicKey: body.public_key,
+    tag: body.tag,
+    signingPublicKey: root.signing_public_key,
+    appId,
+  });
   const now = Date.now();
   const [written] = await uniquely(() =>
     c.env.DB.batch([
@@ -531,7 +534,7 @@ export async function addSealedAppKey(c: AdminContext): Promise<Response> {
         `INSERT INTO app_key (id, app_id, name, key_hash, key_prefix, status, created_at)
          SELECT ?, ?, ?, ?, ?, 'active', ? WHERE ${cap.condition} AND EXISTS (SELECT 1 FROM app WHERE id = ? AND account_id = ?) AND ${SAME_ROOT}`,
       ).bind(body.id, appId, body.name, body.key_hash, body.key_prefix, now, ...cap.binds, appId, actor.accountId, actor.accountId, body.root_public_key),
-      insertKeySlot(c.env.DB, actor.accountId, body.id, "api_key", body.public_key, blob, body.tag ?? null, now),
+      insertKeySlot(c.env.DB, actor.accountId, body.id, "api_key", body.public_key, blob, body.tag, now),
     ]),
   );
   if (written?.meta.changes !== 1) {
@@ -598,8 +601,12 @@ export async function createAppKeyShare(c: AdminContext): Promise<Response> {
   const root = await rootTheBrowserUsed(c.env.DB, actor.accountId, body.root_public_key);
   // Shares count toward the app's ceiling on active keys (plan step 8j, "v2 decisions").
   const cap = await planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
-  const tagged = body.tag === undefined ? undefined : { publicKey: body.public_key, tag: body.tag, signingPublicKey: root.signing_public_key, appId };
-  const blob = await sealKeySlot(c.env, actor.accountId, body.id, "ios_share", body.sealed_root, tagged);
+  const blob = await sealKeySlot(c.env, actor.accountId, body.id, "ios_share", body.sealed_root, {
+    publicKey: body.public_key,
+    tag: body.tag,
+    signingPublicKey: root.signing_public_key,
+    appId,
+  });
   const now = Date.now();
   const [written] = await uniquely(() =>
     c.env.DB.batch([
@@ -607,7 +614,7 @@ export async function createAppKeyShare(c: AdminContext): Promise<Response> {
         `INSERT INTO app_key_share (id, app_id, name, status, created_at)
          SELECT ?, ?, ?, 'active', ? WHERE ${cap.condition} AND EXISTS (SELECT 1 FROM app WHERE id = ? AND account_id = ?) AND ${SAME_ROOT}`,
       ).bind(body.id, appId, body.name, now, ...cap.binds, appId, actor.accountId, actor.accountId, body.root_public_key),
-      insertKeySlot(c.env.DB, actor.accountId, body.id, "ios_share", body.public_key, blob, body.tag ?? null, now),
+      insertKeySlot(c.env.DB, actor.accountId, body.id, "ios_share", body.public_key, blob, body.tag, now),
     ]),
   );
   if (written?.meta.changes !== 1) {

@@ -1,4 +1,4 @@
 {
   "title": "Providers",
-  "pages": ["add-a-provider", "supported-providers", "custom-base-urls", "gateways", "model-pricing"]
+  "pages": ["add-a-provider", "supported-providers", "custom-base-urls", "gateways", "model-pricing", "split-keys"]
 }

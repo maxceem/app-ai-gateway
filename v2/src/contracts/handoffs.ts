@@ -10,6 +10,8 @@
  *   without `handle` reserves it and creates nothing, one with the `handle`
  *   creates it, once. A key it creates is never in the answer: a person
  *   signed in to the console reveals it once, on the page `reveal_url` names.
+ *   With split keys on, the server makes no key: the person makes it on that
+ *   page, in their browser, with their passkey (plan step 8j).
  * - **Operations.** Where any of these stands, for any credential of the
  *   account, and the one place a created key is handed to a person.
  */
@@ -99,6 +101,19 @@ export const ReservationSchema = z
 /** A created key, without its value. */
 export const AppKeyMetadataSchema = CreatedAppKeySchema.omit({ key: true }).meta({ id: "AppKeyMetadata" });
 
+/**
+ * With split keys on, the key a reserved create leaves for a person to make:
+ * the server never makes one (plan step 8j). The person makes it on the page
+ * `reveal_url` names, in their browser, with their passkey.
+ */
+export const KeyToMakeSchema = z
+  .object({ name: z.string() })
+  .meta({
+    id: "KeyToMake",
+    description:
+      "Set when the account has split keys on: no key was made. The person makes it on the page `reveal_url` names, in their browser with their passkey, within 15 minutes, and copies it from there. Its name is this one.",
+  });
+
 export const ReservedAppResponseSchema = z
   .discriminatedUnion("state", [
     ReservationSchema,
@@ -109,8 +124,10 @@ export const ReservedAppResponseSchema = z
       /** True when this answer repeats the call that created it: nothing new was created. */
       replayed: z.boolean(),
       app: AppSchema,
-      /** The first key of an app-key app, without its value. Null for an App Attest app. */
+      /** The first key of an app-key app, without its value. Null for an App Attest app, and with split keys on. */
       api_key: AppKeyMetadataSchema.nullable(),
+      /** With split keys on: the first key, which a person makes on the page `reveal_url` names. */
+      key_to_make: KeyToMakeSchema.optional(),
       /** Where a person signed in as an owner or admin sees the key once, while it can still be revealed. */
       reveal_url: z.string().optional(),
     }),
@@ -125,7 +142,9 @@ export const ReservedAppKeyResponseSchema = z
       id: z.string(),
       replayed: z.boolean(),
       app_id: z.string(),
-      api_key: AppKeyMetadataSchema,
+      /** The key, without its value. Null with split keys on, where `key_to_make` is set instead. */
+      api_key: AppKeyMetadataSchema.nullable(),
+      key_to_make: KeyToMakeSchema.optional(),
       reveal_url: z.string().optional(),
     }),
   ])
@@ -137,6 +156,7 @@ export const OperationResultSchema = z
     app: AppSchema.optional(),
     app_id: z.string().optional(),
     api_key: AppKeyMetadataSchema.nullable().optional(),
+    key_to_make: KeyToMakeSchema.optional(),
     provider: ProviderSchema.optional(),
   })
   .meta({ id: "OperationResult" });
@@ -165,7 +185,9 @@ export const RevealedOperationResponseSchema = z
       app: AppSchema.optional(),
       app_id: z.string().optional(),
       /** The key, with its value, shown this once. */
-      api_key: CreatedAppKeySchema,
+      api_key: CreatedAppKeySchema.optional(),
+      /** With split keys on, in place of `api_key`: the key the console makes now, in the browser. */
+      key_to_make: KeyToMakeSchema.optional(),
     }),
   })
   .meta({ id: "RevealedOperationResponse" });

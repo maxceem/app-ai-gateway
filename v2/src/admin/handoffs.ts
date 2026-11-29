@@ -14,7 +14,10 @@
  * Nothing here returns a key. A provider key comes in on the console's
  * approval page and is sealed by the vault before anything stores it; a key a
  * reserved create minted is sealed by the engine and reaches only a person on
- * the reveal page.
+ * the reveal page. With split keys on, a reserved create makes no key: the
+ * person makes it on the reveal page, in their browser, with their passkey,
+ * and the server gets only its hash, public key, keyslot and tag, as for any
+ * key the console makes (plan step 8j).
  */
 import type { AuthState, CfAuth, CfAuthOperations, OperationStatus, OperationView } from "@maxceem/cf-auth";
 import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
@@ -50,7 +53,7 @@ import { readCustomAuth } from "../providers/passthrough.ts";
 import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
 import { cloudflareGatewayOrigin } from "../providers/destinations.ts";
 import { builtInProvider } from "../providers/index.ts";
-import { sealedForWriteSql, sealingRoot, serverKeyRefused, serverKeyWriteSql, splitKeyMode } from "../vault/split-keys.ts";
+import { sealedForWriteSql, sealingRoot, serverKeyWriteSql, splitKeyMode } from "../vault/split-keys.ts";
 import { vault } from "../vault/client.ts";
 import { requireConsoleSession, requireManage, type AdminVariables } from "./actor.ts";
 import { appRow, checkAppConfig, checkConversations, checkNewConnection, freshAppId, parseAppConfig, parseBody, requireApiKeyApp } from "./apps.ts";
@@ -658,13 +661,26 @@ async function execute(
   const { requestHash, ...record } = (executed.record ?? {}) as Record<string, unknown>;
   // A repeat runs nothing, so it is the record that says what was reserved.
   if (requestHash !== digest) throw mismatch();
-  const carriesKey = record.api_key !== null && typeof record.api_key === "object";
+  // A key to reveal, or with split keys on one the person makes on the reveal page.
+  const carriesKey = isRecord(record.api_key) || isRecord(record.key_to_make);
   return {
     id: executed.id,
     replayed: executed.replayed,
     record,
     revealable: carriesKey && (!executed.replayed || (await outcomeHeld(c.env, executed.id))),
   };
+}
+
+/** The name of an app-key app's first key. */
+const FIRST_KEY_NAME = "Initial key";
+
+/**
+ * A server-made key refused because split keys were turned on between the
+ * check and the write. The reservation is still open: the same call, sent
+ * again, leaves the key for the person to make on the reveal page.
+ */
+function turnedOnMeanwhile(): GatewayError {
+  return new GatewayError(409, "conflict", "Split keys were turned on meanwhile, so the server made no key. Send this call again: the person then makes the key in the console.");
 }
 
 export async function createReservedApp(c: AdminContext): Promise<Response> {
@@ -686,8 +702,8 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
     await checkConversations(c.env, actor.accountId, payload.config, null);
     // As `createApp`: every agent it lists is read from ElevenLabs (Fable, #275 round 1).
     await checkAgents(c.env, actor.accountId, payload.config, null);
-    // With split keys on, the server never makes the first key (plan step 8j): the app is made in the console.
-    if (apiKeyApp && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused();
+    // With split keys on, the server never makes the first key (plan step 8j): the person makes it on the reveal page.
+    const keyInBrowser = apiKeyApp && (await splitKeyMode(c.env, actor.accountId)) === "on";
     // The first key is not counted against the key ceiling, as v1, except
     // when the plan allows no keys at all.
     if (apiKeyApp && (await planCeiling(c.env, actor.accountId, "appKey")) === 0) {
@@ -695,24 +711,28 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
         data: { limit: 0, used: 0 },
       });
     }
-    return planCap(c.env, c.env.DB, actor.accountId, "app");
+    return { cap: await planCap(c.env, c.env.DB, actor.accountId, "app"), keyInBrowser };
   };
 
   if (handle === undefined) {
-    await (await liveChecks()).assertNotReached();
+    await (await liveChecks()).cap.assertNotReached();
     return reserve(c, "app.add", digest);
   }
 
   const { guardedInsert } = await cfAuth();
   const db = database(c.env.DB);
   let cap: PlanCap | undefined;
+  let serverKeyTried = false;
   const executed = await execute(
     c,
     "app.add",
     handle,
     digest,
     async (guard) => {
-      cap = await liveChecks();
+      const checked = await liveChecks();
+      cap = checked.cap;
+      const serverKey = apiKeyApp && !checked.keyInBrowser;
+      serverKeyTried = serverKey;
       const now = Date.now();
       const id = await freshAppId(c.env.DB, payload.name);
       const app = {
@@ -731,13 +751,18 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
           { id, accountId: actor.accountId, name: payload.name, config: payload.config, revision: 1, status: payload.status, createdAt: now, updatedAt: now },
           // Never an id an app has had (`freshAppId` checked; checked again in the write). With a first
           // key, only while split keys are not on, so Finish can't land between the check and the write.
-          and(guard, capCondition(cap), sql`NOT EXISTS (SELECT 1 FROM retired_app_id WHERE id = ${id})`, apiKeyApp ? serverKeyWriteSql(actor.accountId) : undefined)!,
+          and(guard, capCondition(cap), sql`NOT EXISTS (SELECT 1 FROM retired_app_id WHERE id = ${id})`, serverKey ? serverKeyWriteSql(actor.accountId) : undefined)!,
         ),
       ];
+      if (checked.keyInBrowser) {
+        // No key: the person makes the first one on the reveal page, so the record names only what to make.
+        const toMake = { name: FIRST_KEY_NAME };
+        return { statements, outcome: { app, key_to_make: toMake }, record: { app, api_key: null, key_to_make: toMake } };
+      }
       let key: { id: string; name: string; key: string; key_prefix: string; created_at: string } | null = null;
       if (apiKeyApp) {
         const generated = await generateApiKey();
-        key = { id: generated.id, name: "Initial key", key: generated.key, key_prefix: generated.keyPrefix, created_at: iso(now) };
+        key = { id: generated.id, name: FIRST_KEY_NAME, key: generated.key, key_prefix: generated.keyPrefix, created_at: iso(now) };
         // Written only if the app insert just before it wrote: the engine
         // completes only when this last statement wrote.
         statements.push(
@@ -756,7 +781,7 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
       };
     },
     async (error) => {
-      if (engineRefused(error, "conflict") && apiKeyApp && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused();
+      if (engineRefused(error, "conflict") && serverKeyTried && (await splitKeyMode(c.env, actor.accountId)) === "on") throw turnedOnMeanwhile();
       if (engineRefused(error, "conflict") && cap !== undefined) await cap.assertNotReached();
     },
   );
@@ -766,6 +791,7 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
     replayed: executed.replayed,
     app: executed.record.app,
     api_key: executed.record.api_key ?? null,
+    ...(isRecord(executed.record.key_to_make) ? { key_to_make: executed.record.key_to_make } : {}),
     ...(executed.revealable ? revealLink(c.env, executed.id) : {}),
   } as OperationResponse<"createReservedApp">);
 }
@@ -780,26 +806,34 @@ export async function createReservedAppKey(c: AdminContext): Promise<Response> {
   const liveChecks = async () => {
     consoleAt(c.env);
     requireApiKeyApp(await appRow(c.env.DB, actor.accountId, appId));
-    // With split keys on, the server never makes a key (plan step 8j): a person makes it in the console.
-    if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused();
-    return planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
+    // With split keys on, the server never makes a key (plan step 8j): the person makes it on the reveal page.
+    const keyInBrowser = (await splitKeyMode(c.env, actor.accountId)) === "on";
+    return { cap: await planCap(c.env, c.env.DB, actor.accountId, "appKey", appId), keyInBrowser };
   };
 
   if (handle === undefined) {
-    await (await liveChecks()).assertNotReached();
+    await (await liveChecks()).cap.assertNotReached();
     return reserve(c, "app.key.add", digest);
   }
 
   const { guardedInsert } = await cfAuth();
   const db = database(c.env.DB);
   let cap: PlanCap | undefined;
+  let serverKeyTried = false;
   const executed = await execute(
     c,
     "app.key.add",
     handle,
     digest,
     async (guard) => {
-      cap = await liveChecks();
+      const checked = await liveChecks();
+      cap = checked.cap;
+      if (checked.keyInBrowser) {
+        // Nothing is written: the person makes the key on the reveal page, so the record names only what to make.
+        const toMake = { name };
+        return { statements: [], outcome: { app_id: appId, key_to_make: toMake }, record: { app_id: appId, api_key: null, key_to_make: toMake } };
+      }
+      serverKeyTried = true;
       const now = Date.now();
       const generated = await generateApiKey();
       const key = { id: generated.id, name, key: generated.key, key_prefix: generated.keyPrefix, created_at: iso(now) };
@@ -818,7 +852,7 @@ export async function createReservedAppKey(c: AdminContext): Promise<Response> {
       return { statements: [statement], outcome: { app_id: appId, api_key: key }, record: { app_id: appId, api_key: KEY_METADATA(key) } };
     },
     async (error) => {
-      if (engineRefused(error, "conflict") && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused();
+      if (engineRefused(error, "conflict") && serverKeyTried && (await splitKeyMode(c.env, actor.accountId)) === "on") throw turnedOnMeanwhile();
       if (engineRefused(error, "conflict") && cap !== undefined) await cap.assertNotReached();
     },
   );
@@ -827,7 +861,8 @@ export async function createReservedAppKey(c: AdminContext): Promise<Response> {
     id: executed.id,
     replayed: executed.replayed,
     app_id: appId,
-    api_key: executed.record.api_key,
+    api_key: executed.record.api_key ?? null,
+    ...(isRecord(executed.record.key_to_make) ? { key_to_make: executed.record.key_to_make } : {}),
     ...(executed.revealable ? revealLink(c.env, executed.id) : {}),
   } as OperationResponse<"createReservedAppKey">);
 }
@@ -850,6 +885,7 @@ function publishedResult(record: unknown): OperationResponse<"getOperation">["re
     ...(isRecord(record.app) ? { app: record.app as never } : {}),
     ...(typeof record.app_id === "string" ? { app_id: record.app_id } : {}),
     ...(apiKey === null ? { api_key: null } : isRecord(apiKey) ? { api_key: KEY_METADATA(apiKey as never) } : {}),
+    ...(isRecord(record.key_to_make) && typeof record.key_to_make.name === "string" ? { key_to_make: { name: record.key_to_make.name } } : {}),
     ...(isRecord(record.provider) ? { provider: record.provider as never } : {}),
   };
 }
@@ -870,7 +906,7 @@ export async function getOperation(c: AdminContext): Promise<Response> {
     return c.json({ ...base, state, ...(status.state === "denied" ? { denied: true as const } : {}) } satisfies OperationResponse<"getOperation">);
   }
   const result = publishedResult(status.record);
-  const revealable = isReservedKindName(status.kind) && isRecord(result?.api_key) && (await outcomeHeld(c.env, status.id));
+  const revealable = isReservedKindName(status.kind) && (isRecord(result?.api_key) || isRecord(result?.key_to_make)) && (await outcomeHeld(c.env, status.id));
   return c.json({
     ...base,
     state: "completed",

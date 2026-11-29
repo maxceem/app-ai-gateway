@@ -5,7 +5,7 @@ import { currentSearch, setTabAccount, switchTabAccount, tabAccount } from "./ta
 import { stopPaymentConfirmation } from "./checkout-return";
 import { checkoutReturnAccount } from "./auth-redirect";
 import type { Session } from "./types";
-import { browserSupportsSplitKeys, newAppKey, newShare, withUnlockedRoot, type SplitKeys } from "./split-keys";
+import { browserSupportsSplitKeys, newAppKey, newPasskeySlot, newShare, planRotation, withUnlockedRoot, type SplitKeys } from "./split-keys";
 import {
   changePassword,
   plainlySignedOut,
@@ -393,7 +393,7 @@ export function useCreateAppKeyInBrowser(appId: string) {
   return useMutation({
     mutationFn: async ({ split, name }: InBrowser) => {
       // Sealed while the root is unlocked; the root is wiped before anything is sent.
-      const made = await withUnlockedRoot(split, (root, rootPublicKey) => newAppKey(root, split.account_id, rootPublicKey, name));
+      const made = await withUnlockedRoot(split, (root, rootPublicKey) => newAppKey(root, split.account_id, rootPublicKey, appId, name));
       await call("addSealedAppKey", { params: { app: appId }, body: made.body });
       return made.key;
     },
@@ -414,7 +414,7 @@ export function useCreateKeyShare(appId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async ({ split, name }: InBrowser) => {
-      const made = await withUnlockedRoot(split, (root, rootPublicKey) => newShare(root, split.account_id, rootPublicKey, name));
+      const made = await withUnlockedRoot(split, (root, rootPublicKey) => newShare(root, split.account_id, rootPublicKey, appId, name));
       await call("createAppKeyShare", { params: { app: appId }, body: made.body });
       return made.share;
     },
@@ -461,6 +461,47 @@ export function useFinishSplitKeys() {
 /** Turning off deletes the iOS shares, and after Finish the stored provider keys too. */
 export function useTurnOffSplitKeys() {
   return useSplitKeysMove((body: OperationRequest<"turnOffSplitKeys">) => call("turnOffSplitKeys", { body }), [["key-shares"], keys.providers]);
+}
+
+/** A passkey made in this browser, as `addPasskey` needs it: its public key only, its PRF output already wiped. */
+export interface NewPasskey {
+  credentialId: string;
+  name: string;
+  publicKey: string;
+}
+
+/** Adds a passkey: one that already unlocks seals the root to the new one here, with its tag. */
+export function useAddPasskey() {
+  return useSplitKeysMove(async ({ split, passkey }: { split: SplitKeys; passkey: NewPasskey }) => {
+    const body = await withUnlockedRoot(split, (root, rootPublicKey) => newPasskeySlot(root, split.account_id, rootPublicKey, passkey));
+    return call("addPasskey", { body });
+  });
+}
+
+/** Removes a passkey. The server never removes the last one that unlocks. */
+export function useRemovePasskey() {
+  return useSplitKeysMove((passkeyId: string) => call("removePasskey", { params: { passkey: passkeyId } }));
+}
+
+/**
+ * Builds a root rotation in this browser, right after a passkey unlocks the
+ * root, from the credentials read at that moment. Nothing is sent: the
+ * answer is the request, to be confirmed first. It holds no secret.
+ */
+export function usePlanRotation() {
+  return useMutation({
+    mutationFn: (split: SplitKeys) =>
+      withUnlockedRoot(split, (root, rootPublicKey, fresh) => planRotation(root, split.account_id, rootPublicKey, fresh.read.credentials), {
+        onlyOn: true,
+        alsoRead: () => call("listSplitKeyCredentials"),
+      }),
+    gcTime: 0,
+  });
+}
+
+/** Rotating removes the stored provider keys and revokes the credentials left out, so those are read again. */
+export function useRotateSplitKeyRoot() {
+  return useSplitKeysMove((body: OperationRequest<"rotateSplitKeyRoot">) => call("rotateSplitKeyRoot", { body }), [keys.appKeysPrefix, ["key-shares"], keys.providers]);
 }
 
 export type UserQuery = OperationQuery<"listAppUsers">;

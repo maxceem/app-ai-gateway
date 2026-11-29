@@ -379,7 +379,7 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Add an app key the browser made",
     description:
-      "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X25519 key pair from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key and that keyslot: the key itself and the root never reach the server. The key pair is HPKE's DeriveKeyPair over HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v1`. Counted toward the plan's ceiling on active keys per app. With `tag`, the key's root-made tag, the server stores the key only if the tag checks out; a key without one works, but loses its keyslot when the root is rotated.",
+      "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X25519 key pair from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key, that keyslot and the key's root-made tag (`tag`, which names the key's app): the key itself and the root never reach the server. The key pair is HPKE's DeriveKeyPair over HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v1`. Counted toward the plan's ceiling on active keys per app. The server stores the key only if its tag checks out.",
     security: "session",
     request: SealedAppKeyCreateRequestSchema,
     status: 201,
@@ -420,7 +420,7 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Add an iOS share the browser made",
     description:
-      "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X25519 key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key and that keyslot, and shows the share once, to put in the app's configuration. Shares count toward the plan's ceiling on active keys per app. To rotate one, ship an app version with a new share, then revoke the old one. With `tag`, the share's root-made tag, the server stores the share only if the tag checks out; a share without one works, but loses its keyslot when the root is rotated.",
+      "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X25519 key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key, that keyslot and the share's root-made tag (`tag`, which names the share's app), and shows the share once, to put in the app's configuration. Shares count toward the plan's ceiling on active keys per app. To rotate one, ship an app version with a new share, then revoke the old one. The server stores the share only if its tag checks out.",
     security: "session",
     request: KeyShareCreateRequestSchema,
     status: 201,
@@ -980,7 +980,7 @@ export const CATALOG = {
     tags: ["Admin applications"],
     summary: "Create an app once, in two calls",
     description:
-      "For an agent, which may retry but must create once, and must never see a key. Without `handle`, the document is checked as `createApp` checks it and the creation is reserved: nothing is created. With the same document and the answer's `handle`, the app is created, once; repeating that call answers the same app again, with `replayed: true`. An app-key app's first key is never in the answer: `reveal_url` names the console page where a person signed in as an owner or admin sees it once, within 15 minutes. On an account with split keys on, an app-key app is refused with `split_keys_unsupported`: it is made in the console.",
+      "For an agent, which may retry but must create once, and must never see a key. Without `handle`, the document is checked as `createApp` checks it and the creation is reserved: nothing is created. With the same document and the answer's `handle`, the app is created, once; repeating that call answers the same app again, with `replayed: true`. An app-key app's first key is never in the answer: `reveal_url` names the console page where a person signed in as an owner or admin sees it once, within 15 minutes. On an account with split keys on, the server makes no key: the app is created with none, the answer's `key_to_make` names the first key, and the person makes it on the page `reveal_url` names, in their browser with their passkey, within 15 minutes.",
     security: "management",
     request: ReservedAppRequestSchema,
     response: ReservedAppResponseSchema,
@@ -995,7 +995,7 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Create an app key once, in two calls",
     description:
-      "As `createReservedApp`, for another key of an app-key app. The key's value is never in the answer: `reveal_url` names the page where a person sees it once.",
+      "As `createReservedApp`, for another key of an app-key app. The key's value is never in the answer: `reveal_url` names the page where a person sees it once. On an account with split keys on, nothing is created: `api_key` is null, `key_to_make` names the key, and the person makes it on that page, in their browser with their passkey, within 15 minutes.",
     security: "management",
     request: ReservedAppKeyRequestSchema,
     response: ReservedAppKeyResponseSchema,
@@ -1024,7 +1024,7 @@ export const CATALOG = {
     tags: ["Admin operations"],
     summary: "Reveal the key an operation created, once",
     description:
-      "Console sign-in only, from the console's own page, by an owner or admin of the operation's account. Answers the key a reserved create made, once, within 15 minutes of its creation: a second reveal is `409 already_revealed`, and one after the window, or for a key revoked since, is `410 operation_expired`.",
+      "Console sign-in only, from the console's own page, by an owner or admin of the operation's account. Answers the key a reserved create made, once, within 15 minutes of its creation: a second reveal is `409 already_revealed`, and one after the window, or for a key revoked since, is `410 operation_expired`. With split keys on, a reserved create made no key: this answers `key_to_make` instead, once, and the page then makes the key in the browser (`addSealedAppKey`).",
     security: "session",
     response: RevealedOperationResponseSchema,
     responseDescription: "The key, shown this once.",

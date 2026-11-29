@@ -85,7 +85,9 @@ the account, the person, their role and the grant.
   send its \`handle\`: sending it can create a duplicate. A new key is never in
   the answer: when the answer has \`reveal_url\`, give it to the person, who
   sees the key once, signed in to the console. After the reveal window closes,
-  it is left out.
+  it is left out. When the account has split keys on, the answer has
+  \`key_to_make\` and no key was made: the person makes it on that page with
+  their passkey.
 
 ## Secrets
 

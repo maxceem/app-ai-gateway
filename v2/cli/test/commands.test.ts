@@ -883,3 +883,52 @@ test("the support preview shows control characters as codes and keeps line break
   assert.equal(result.code, 0, result.err);
   assert.deepEqual(sent, ["Line one\nLine \u001b[31mtwo"]);
 });
+
+test("app key add and app add with split keys on: the key is made in the console with the passkey, and agw never sees one", async () => {
+  const keys = await mkdtemp(join(tmpdir(), "agw-v2-"));
+  try {
+    const store = memoryStore(signedInState(URL_, "agw_oat_1"));
+    store.keyOutput = new StateStore(keys).keyOutput.bind(new StateStore(keys));
+    const opened: string[] = [];
+    const reveal = `${URL_}/v2/reveal/op_1`;
+    const handler = (path: string, options: RequestOptions) => {
+      const body = (options.body ?? {}) as { handle?: string };
+      if (path === "/v2/admin/apps/app_1/keys" || path === "/v2/admin/apps")
+        throw new CliError("split_keys_unsupported", "This account has split keys on.", "", 3, { status: 409 });
+      if (body.handle === undefined) return { state: "reserved", handle: "h_1", id: "op_1", expiresAt: "2026-11-20T10:15:00.000Z" };
+      assert.equal(body.handle, "h_1");
+      if (path === "/v2/admin/reserved/apps/app_1/keys")
+        return { state: "created", id: "op_1", replayed: false, app_id: "app_1", api_key: null, key_to_make: { name: "CI" }, reveal_url: reveal };
+      return { state: "created", id: "op_1", replayed: false, app: APP, api_key: null, key_to_make: { name: "Initial key" }, reveal_url: reveal };
+    };
+    const out = sinks();
+    const transport = fakeTransport(async (path, options) => ({ data: await handler(path, options) }));
+    const code = await main(["app", "key", "add", "app_1", "--name", "CI", "--key-output", join(keys, "ci.key"), "--json"], {
+      store,
+      transport,
+      stdout: out.stdout,
+      stderr: out.stderr,
+      io: { env: {}, clock: fakeClock(), openBrowser: async (url: string) => (opened.push(url), true) },
+      catalogCache: new MemoryCatalogCache(),
+    });
+    assert.equal(code, 0, out.err.text);
+    const { result } = JSON.parse(out.out.text);
+    assert.equal(result.key, null);
+    assert.equal(result.makeKeyAt, reveal);
+    assert.deepEqual(opened, [reveal]);
+    assert.deepEqual(
+      transport.calls.map((call) => call.path),
+      ["/v2/admin/apps/app_1/keys", "/v2/admin/reserved/apps/app_1/keys", "/v2/admin/reserved/apps/app_1/keys"],
+    );
+    // No key file is left behind: there is no key to write.
+    await assert.rejects(stat(join(keys, "ci.key")));
+
+    const added = await run(["app", "add", "--type", "server", "--name", "Backend", "--key-output", join(keys, "backend.key")], handler, store);
+    assert.equal(added.code, 0, added.err);
+    assert.match(added.out, /Make the key at:/);
+    assert.match(added.out, /op_1/);
+    await assert.rejects(stat(join(keys, "backend.key")));
+  } finally {
+    await rm(keys, { recursive: true, force: true });
+  }
+});

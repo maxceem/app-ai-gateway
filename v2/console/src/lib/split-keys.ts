@@ -13,8 +13,10 @@
  * how long a value stays in this page's memory.
  *
  * None of them is logged, stored, put in a URL or sent anywhere. The server
- * gets public keys, a key's hash and prefix, and keyslots: the root sealed to
- * a credential's public key.
+ * gets public keys, a key's hash and prefix, keyslots (the root sealed to a
+ * credential's public key) and root-made tags: signatures, made with the
+ * signing key the root gives, over what each keyslot is for. A new root made
+ * to rotate the old one is held the same way, for that one action.
  *
  * The crypto is the vault's own code (`@vault`, plain WebCrypto), so a keyslot
  * made here opens in the vault exactly as one the vault made, and the other
@@ -24,10 +26,12 @@
 import type { OperationRequest, OperationResponse } from "@contracts/catalog";
 import { deriveKeyPair, expand, extract, openBase, publicKeyOf } from "@vault/hpke.js";
 import { additionalData, secretContext } from "@vault/seal.js";
-import { credentialPublicKey, fromBase64Url, sealRootToCredential, toBase64Url } from "@vault/split.js";
+import { credentialPublicKey, fromBase64Url, newRoot, sealRootToCredential, toBase64Url } from "@vault/split.js";
+import { rootSigningKey, signRotation, tagCredential, tagMatches } from "@vault/tag.js";
 import { call } from "./api";
 
 export type SplitKeys = OperationResponse<"getSplitKeys">;
+export type SplitKeyCredential = OperationResponse<"listSplitKeyCredentials">["credentials"][number];
 export type SplitKeyMode = SplitKeys["mode"];
 type SlotKind = "api_key" | "ios_share" | "passkey";
 
@@ -277,8 +281,18 @@ async function sha256Hex(text: string): Promise<string> {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** A new app key, and what `addSealedAppKey` is sent for it. The key itself stays here. */
-export async function newAppKey(root: Uint8Array, accountId: string, rootPublicKey: string, name: string) {
+/**
+ * A credential's root-made tag (`@vault/tag.js`): proof that someone who held
+ * the root made its keyslot, which the server checks before storing it, and
+ * a rotation checks before it re-seals to it. An app key's or share's names
+ * its app.
+ */
+async function tagWith(root: Uint8Array, accountId: string, credentialId: string, kind: SlotKind, publicKey: string, appId: string | null): Promise<string> {
+  return tagCredential((await rootSigningKey(root)).privateKey, accountId, credentialId, kind, publicKey, appId);
+}
+
+/** A new app key of an app, and what `addSealedAppKey` is sent for it. The key itself stays here. */
+export async function newAppKey(root: Uint8Array, accountId: string, rootPublicKey: string, appId: string, name: string) {
   const key = `agw_${randomString(48, BASE62)}`;
   const id = `key_${randomString(20, BASE36)}`;
   const publicKey = await credentialPublicKey(key);
@@ -290,12 +304,13 @@ export async function newAppKey(root: Uint8Array, accountId: string, rootPublicK
     public_key: publicKey,
     sealed_root: await sealRootToCredential(root, publicKey, slotData(accountId, id, "api_key")),
     root_public_key: rootPublicKey,
+    tag: await tagWith(root, accountId, id, "api_key", publicKey, appId),
   };
   return { key, body };
 }
 
-/** A new iOS share, and what `createAppKeyShare` is sent for it. The share itself stays here. */
-export async function newShare(root: Uint8Array, accountId: string, rootPublicKey: string, name: string) {
+/** A new iOS share of an app, and what `createAppKeyShare` is sent for it. The share itself stays here. */
+export async function newShare(root: Uint8Array, accountId: string, rootPublicKey: string, appId: string, name: string) {
   const id = `shr_${randomString(20, BASE36)}`;
   const share = `${id}.${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
   const publicKey = await credentialPublicKey(share);
@@ -305,8 +320,104 @@ export async function newShare(root: Uint8Array, accountId: string, rootPublicKe
     public_key: publicKey,
     sealed_root: await sealRootToCredential(root, publicKey, slotData(accountId, id, "ios_share")),
     root_public_key: rootPublicKey,
+    tag: await tagWith(root, accountId, id, "ios_share", publicKey, appId),
   };
   return { share, body };
+}
+
+/**
+ * What `addPasskey` is sent for a passkey made in this browser: the root
+ * sealed to its public key, and its tag. Only its public key is needed here,
+ * so its PRF output was wiped as soon as that was made.
+ */
+export async function newPasskeySlot(
+  root: Uint8Array,
+  accountId: string,
+  rootPublicKey: string,
+  passkey: { credentialId: string; name: string; publicKey: string },
+): Promise<OperationRequest<"addPasskey">> {
+  const id = `psk_${randomString(20, BASE36)}`;
+  return {
+    id,
+    credential_id: passkey.credentialId,
+    name: passkey.name,
+    public_key: passkey.publicKey,
+    sealed_root: await sealRootToCredential(root, passkey.publicKey, slotData(accountId, id, "passkey")),
+    tag: await tagWith(root, accountId, id, "passkey", passkey.publicKey, null),
+    root_public_key: rootPublicKey,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Rotating the root
+
+/** A rotation as this browser built it: the request, and the credentials it keeps and leaves out. */
+export interface RotationPlan {
+  body: OperationRequest<"rotateSplitKeyRoot">;
+  kept: SplitKeyCredential[];
+  dropped: SplitKeyCredential[];
+}
+
+/**
+ * Builds a root rotation (`rotateSplitKeyRoot`) with the root this browser
+ * unlocked, from the credentials as just read:
+ *
+ * 1. each credential's tag is checked with the signing key derived here from
+ *    the unlocked root, never the stored signing key, so a credential planted
+ *    in the stored data is left out;
+ * 2. a new root is made here, and sealed to every credential that passed,
+ *    with a new tag from the new root;
+ * 3. the request is signed with the old root.
+ *
+ * The new root is wiped (best effort) before this returns: what it returns
+ * holds only public keys, keyslots and signatures. At least one passkey must
+ * pass, or nothing could unlock the new root.
+ */
+export async function planRotation(root: Uint8Array, accountId: string, rootPublicKey: string, credentials: readonly SplitKeyCredential[]): Promise<RotationPlan> {
+  const signing = await rootSigningKey(root);
+  const kept: SplitKeyCredential[] = [];
+  const dropped: SplitKeyCredential[] = [];
+  for (const credential of credentials) {
+    const valid = await tagMatches(signing.publicKey, credential.tag, accountId, credential.id, credential.kind, credential.public_key, credential.app_id);
+    (valid ? kept : dropped).push(credential);
+  }
+  if (!kept.some((credential) => credential.kind === "passkey")) {
+    throw new SplitKeyError("None of your passkeys checks out with your root, so a new root could not be unlocked. Nothing was changed.");
+  }
+  const next = await newRoot();
+  try {
+    const nextSigning = await rootSigningKey(next.privateKey);
+    const keyslots = [];
+    for (const credential of kept) {
+      keyslots.push({
+        kind: credential.kind,
+        id: credential.id,
+        sealed_root: await sealRootToCredential(next.privateKey, credential.public_key, slotData(accountId, credential.id, credential.kind)),
+        tag: await tagWith(next.privateKey, accountId, credential.id, credential.kind, credential.public_key, credential.app_id),
+      });
+    }
+    const signature = await signRotation(signing.privateKey, {
+      accountId,
+      rootPublicKey,
+      newRootPublicKey: next.publicKey,
+      newSigningPublicKey: nextSigning.publicKey,
+    });
+    return {
+      body: {
+        root_public_key: rootPublicKey,
+        new_root_public_key: next.publicKey,
+        new_signing_public_key: nextSigning.publicKey,
+        signature,
+        keyslots,
+        dropped: dropped.map((credential) => ({ kind: credential.kind, id: credential.id, app_id: credential.app_id, public_key: credential.public_key })),
+        remove_provider_keys: true,
+      },
+      kept,
+      dropped,
+    };
+  } finally {
+    next.privateKey.fill(0);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -324,7 +435,16 @@ export async function newShare(root: Uint8Array, accountId: string, rootPublicKe
  * split keys on or moving, and the root is checked against its
  * `root_public_key` before `make` sees it.
  */
-export async function withUnlockedRoot<T>(split: SplitKeys, make: (root: Uint8Array, rootPublicKey: string) => Promise<T>): Promise<T> {
+export async function withUnlockedRoot<T, Read = undefined>(
+  split: SplitKeys,
+  make: (root: Uint8Array, rootPublicKey: string, fresh: { state: SplitKeys; read: Read }) => Promise<T>,
+  options: {
+    /** Only once Finish has run, as rotating needs. */
+    onlyOn?: boolean;
+    /** Another read, made right after the prompt beside the state's, whose answer `make` gets. */
+    alsoRead?: () => Promise<Read>;
+  } = {},
+): Promise<T> {
   if (!splitKeysActive(split) || split.passkeys.length === 0) {
     throw new SplitKeyError("Split keys are off for this account, so there is nothing to unlock. Reload the page.");
   }
@@ -342,15 +462,17 @@ export async function withUnlockedRoot<T>(split: SplitKeys, make: (root: Uint8Ar
   try {
     const passkey = split.passkeys.find((entry) => entry.credential_id === credentialId);
     if (passkey === undefined) throw new SplitKeyError("That passkey is not one of this account's. Use the passkey that turned split keys on.");
-    const [unlocked, current] = await Promise.all([
+    const [unlocked, current, read] = await Promise.all([
       call("unlockPasskey", { params: { passkey: passkey.id } }),
       call("getSplitKeys"),
+      options.alsoRead === undefined ? (undefined as Read) : options.alsoRead(),
     ]);
     if (!splitKeysActive(current)) throw new SplitKeyError("Split keys were turned off meanwhile, so nothing was made. Reload the page.");
+    if (options.onlyOn === true && current.mode !== "on") throw new SplitKeyError("Split keys are not on now, so nothing was changed. Reload the page.");
     root = await openWithPasskeyKey(privateKey, unlocked.sealed_root, split.account_id, passkey.id);
     privateKey.fill(0);
     await checkRoot(root, current.root_public_key);
-    return await make(root, current.root_public_key!);
+    return await make(root, current.root_public_key!, { state: current, read });
   } finally {
     privateKey.fill(0);
     root?.fill(0);

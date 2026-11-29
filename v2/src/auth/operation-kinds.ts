@@ -18,6 +18,8 @@
  * - **Reserved creates** (`app.add.reserved`, `app.key.add.reserved`): one call
  *   reserves, a second executes it once, and a repeat answers what the first
  *   did. A key one creates reaches nobody but a person on the reveal page.
+ *   With split keys on, it creates no key: the person makes it there, in
+ *   their browser (plan step 8j).
  *
  * Imports nothing at run time but drizzle's `sql`, which the database layer
  * has loaded already.
@@ -162,9 +164,18 @@ export function gatewayOperationKinds(identity: () => CfAuth): OperationKind[] {
     // outcome with no key (an App Attest app) has nothing to reveal. cf-auth
     // drops an outcome that fails this, so a second try answers
     // `already_revealed`.
+    //
+    // With split keys on, the outcome names a key the person makes in the
+    // console instead (`key_to_make`), and holds no secret. The page spends
+    // it before it sends the key, so one reservation makes one key; it is
+    // handed over while its app is still there.
     deliverable: ({ record }) => {
-      const keyId = (record as { api_key?: { id?: unknown } | null } | null)?.api_key?.id;
-      return typeof keyId === "string" ? sql`exists (select 1 from app_key where id = ${keyId} and status = 'active')` : sql`0`;
+      const stored = record as { api_key?: { id?: unknown } | null; key_to_make?: unknown; app_id?: unknown; app?: { id?: unknown } } | null;
+      const keyId = stored?.api_key?.id;
+      if (typeof keyId === "string") return sql`exists (select 1 from app_key where id = ${keyId} and status = 'active')`;
+      const appId = stored?.app_id ?? stored?.app?.id;
+      if (isRecord(stored?.key_to_make) && typeof appId === "string") return sql`exists (select 1 from app where id = ${appId})`;
+      return sql`0`;
     },
   }));
   return [...browser, ...reserved];

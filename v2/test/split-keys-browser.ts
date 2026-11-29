@@ -84,11 +84,12 @@ export async function unlockWithPasskey(prf: Uint8Array, sealedRoot: string, acc
  * its id, hash, prefix, public key, keyslot and root-made tag. `slotAs` seals
  * the keyslot for another credential, to show such a keyslot never opens.
  * The tag names the key's app, so it is made only with `appId`; without one,
- * the key goes untagged, as the console sent it before phase 5.
+ * the key goes untagged, which the server refuses since phase 5. `keyId`
+ * picks the key's id.
  */
-export async function newAppKey(root: Uint8Array, accountId: string, slotAs?: { id?: string; kind?: SlotKind; appId?: string }) {
+export async function newAppKey(root: Uint8Array, accountId: string, slotAs?: { id?: string; kind?: SlotKind; appId?: string; keyId?: string }) {
   const key = `agw_${random(48, BASE62)}`;
-  const id = `key_${random(20, BASE36)}`;
+  const id = slotAs?.keyId ?? `key_${random(20, BASE36)}`;
   const publicKey = await credentialPublicKey(key);
   return {
     key,

@@ -207,7 +207,7 @@ export const SealedAppKeyCreateRequestSchema = z
     public_key: PublicKeySchema,
     sealed_root: SealedRootSchema,
     root_public_key: RootPublicKeySchema,
-    tag: TagSchema.optional(),
+    tag: TagSchema,
   })
   .strict()
   .meta({ id: "SealedAppKeyCreateRequest" });
@@ -233,7 +233,7 @@ export const KeyShareCreateRequestSchema = z
     public_key: PublicKeySchema,
     sealed_root: SealedRootSchema,
     root_public_key: RootPublicKeySchema,
-    tag: TagSchema.optional(),
+    tag: TagSchema,
   })
   .strict()
   .meta({ id: "KeyShareCreateRequest" });
