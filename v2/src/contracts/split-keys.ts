@@ -69,12 +69,8 @@ export const SplitKeyMoveAppSchema = z
   .object({
     app_id: z.string(),
     name: z.string(),
-    active_shares: z.number().int().meta({ description: "The app's active iOS shares." }),
-    exchanges_with_share: z.number().int().meta({
-      description: "Token exchanges since the move started that sent a share that opens its keyslot.",
-    }),
-    exchanges_without_share: z.number().int().meta({
-      description: "Token exchanges since the move started that sent no share, or one that does not open: installs of an app version that would stop working after Finish.",
+    active_shares: z.number().int().meta({
+      description: "The app's active iOS shares. After Finish a token exchange without one is refused, so the app needs a version that sends one first.",
     }),
   })
   .meta({ id: "SplitKeyMoveApp" });
@@ -92,7 +88,7 @@ export const SplitKeyMoveSchema = z
       description: "Active app keys without a keyslot yet. Finish revokes them, so they stop working: pass their ids to `finishSplitKeys`.",
     }),
     ios_apps: z.array(SplitKeyMoveAppSchema).meta({
-      description: "App Attest apps, and how many of their token exchanges sent the share. After Finish an exchange without one is refused.",
+      description: "App Attest apps, with their active iOS shares. After Finish a token exchange without a share is refused.",
     }),
   })
   .meta({ id: "SplitKeyMove" });

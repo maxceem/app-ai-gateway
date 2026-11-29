@@ -239,25 +239,6 @@ async function movingShare(env: Env, appId: string, accountId: string, share: st
   }
 }
 
-/**
- * One token exchange counted for the console's progress while the account
- * moves to split keys: with a share that opens its keyslot, or without. Only
- * while the move lasts, after the answer, on its own so a failure costs only
- * the count.
- */
-function countMovingExchange(db: D1Database, accountId: string, appId: string, withShare: boolean) {
-  return db
-    .prepare(
-      `INSERT INTO split_key_move_app (account_id, app_id, with_share, without_share)
-       SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM account_key_root WHERE account_id = ? AND mode = 'migrating')
-       ON CONFLICT (account_id, app_id) DO UPDATE SET
-         with_share = with_share + excluded.with_share,
-         without_share = without_share + excluded.without_share`,
-    )
-    .bind(accountId, appId, withShare ? 1 : 0, withShare ? 0 : 1, accountId)
-    .run();
-}
-
 const API_KEY_ISSUER: ExchangeHandler<"api_key_issuer"> = {
   authMethod: "api_key",
   tokenBody: () => ApiKeyTokenRequestSchema,
@@ -402,7 +383,6 @@ const APP_ATTEST: ExchangeHandler<"app_attest"> = {
         ]),
       ),
     );
-    if (key.splitKeyMode === "migrating" && accountId !== null) waitUntil(contained("auth_last_seen", countMovingExchange(env.DB, accountId, appId, shareId !== null)));
     const appleAccountId =
       appTransaction === undefined ? null : await appleAccount(appId, auth.app_attest.bundle_id, appTransaction);
     attempt.userId = userId;

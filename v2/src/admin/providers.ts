@@ -1049,7 +1049,7 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
     hint = secretHint(body.secret);
   } else if (keyAuthMoved && current.secret_blob !== null) {
     throw new GatewayError(400, "invalid_request", "secret: a new key header or format needs the key in the same request; a stored key is only ever sent the way it was saved");
-  } else if (to !== from && current.secret_blob !== null && current.secret_blob !== "") {
+  } else if (to !== from && current.secret_blob !== null) {
     if (to !== "") {
       throw new GatewayError(
         400,
@@ -1063,7 +1063,9 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
     if ((await sealingRoot(c.env, actor.accountId)) !== undefined) throw keyNeededToMove();
     blob = await vault(c.env).reseal("providerKey", identity(from, storedAuth), identity(to, newAuth), current.secret_blob);
   }
-  if (blob === null && cloudflare === null) throw keyNeeded();
+  // A direct connection already without its key (split keys turned off after Finish, phase 4) still takes
+  // other edits, and stays without it until the key is entered again.
+  if (blob === null && cloudflare === null && !(current.secret_blob === null && body.secret === undefined)) throw keyNeeded();
   const servingJson =
     body.servingProviders === undefined
       ? current.serving_providers_json

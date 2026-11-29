@@ -29,28 +29,19 @@ export function forgetEnrollments(): void {
   tried.clear();
 }
 
-/** The temporary root copy from a stored move, or null when there is none. */
-export function rootCopyOf(move: unknown): string | null {
-  if (typeof move === "string") {
-    try {
-      return rootCopyOf(JSON.parse(move) as unknown);
-    } catch {
-      return null;
-    }
-  }
-  const copy = (move as Partial<SplitKeyMove> | null)?.root_copy;
-  return typeof copy === "string" && copy !== "" ? copy : null;
-}
+/** How long the temporary root copy fills keyslots, as the vault seals it in (`vault/src/move.js`). */
+const ROOT_COPY_TTL_MS = 30 * 24 * 60 * 60_000;
 
 async function enroll(env: Env, accountId: string, apiKeyId: string, secret: string): Promise<void> {
   const root = await env.DB.prepare("SELECT public_key, migration_json FROM account_key_root WHERE account_id = ? AND mode = 'migrating'")
     .bind(accountId)
     .first<{ public_key: string; migration_json: string | null }>();
   // The account has moved on since the key was read: Finish or turn-off.
-  if (root === null) return;
-  const rootCopy = rootCopyOf(root.migration_json);
-  if (rootCopy === null) throw new Error("the account's move has no root copy");
-  const { publicKey, sealedRoot } = await vault(env).enrollKey(secret, [accountId, apiKeyId, "api_key"], rootCopy, root.public_key);
+  if (root === null || root.migration_json === null) return;
+  const move = JSON.parse(root.migration_json) as SplitKeyMove;
+  // Past the copy's own expiry the vault fills no keyslot: the key stays unenrolled, and Finish lists it.
+  if (move.started_at + ROOT_COPY_TTL_MS <= Date.now()) return;
+  const { publicKey, sealedRoot } = await vault(env).enrollKey(secret, [accountId, apiKeyId, "api_key"], move.root_copy, root.public_key);
   // Written only while the move is still the same one and the key is still this account's and active,
   // so a keyslot never lands after Finish, turn-off or a revoke. Another isolate's may have landed first.
   await env.DB.prepare(

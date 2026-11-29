@@ -145,10 +145,9 @@ function gatewayTokenAuth(exchange: TokenExchange, issuer: IssuerAuthentication 
         const id = shareId(share);
         const record = id === null ? null : await lookupActiveShareById(env, id);
         if (record === null || record.appId !== appId) {
-          // A token from a move to split keys that was turned off since: its share opens nothing any more,
-          // and nothing needs it, so the token goes on without it (phase 4). Read from D1 now, and only on
-          // this refusal, so a token is let through from the moment split keys are off.
-          if ((await splitKeyMode(env, accountId)) === "off") return identity;
+          // Unless split keys are on, nothing needs the share: a token from a move, or from before a turn-off,
+          // goes on without it (phase 4). Read from D1 now, and only on this refusal.
+          if ((await splitKeyMode(env, accountId)) !== "on") return identity;
           throw new GatewayError(401, "auth_required", "A valid gateway access token is required");
         }
         return { ...identity, keyShare: new KeyShare(share, record.slot) };

@@ -272,11 +272,10 @@ function connectionCredentials(connection: ConnectionRecord): SealedCredentials 
     });
     throw new GatewayError(502, "provider_unavailable", "The provider connection cannot be used as stored");
   }
-  // A key or Cloudflare token removed when split keys were turned off after Finish is an empty blob
-  // until it is entered again (plan step 8j, phase 4). A removed key keeps the connection unavailable
-  // even with a token, so it never quietly goes to keys stored in Cloudflare; a removed token is not sent.
+  // A Cloudflare token removed when split keys were turned off after Finish keeps its gateway, with an
+  // empty blob, until it is entered again: nothing is sent for it (plan step 8j, phase 4).
   const token = gateway === null || gateway.tokenBlob === "" ? null : gateway;
-  if (connection.secretBlob === "" || (connection.secretBlob === null && token === null)) {
+  if (connection.secretBlob === null && token === null) {
     throw new GatewayError(502, "provider_unavailable", "Provider credential is missing");
   }
   return {

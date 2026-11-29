@@ -472,12 +472,12 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Turn split keys on, with the first passkey",
     description:
-      "Starts the move to split keys (`mode` becomes `migrating`). The console registers a passkey with the PRF extension, evaluates it with the account's `prf_salt` (`getSplitKeys`), and sends the passkey's credential id, a name, and the X25519 public key it derives from the PRF output, which never reaches the server. The vault makes the account's root, seals it to that public key as the passkey's keyslot, and seals every provider key and Cloudflare token to the root, kept aside until Finish. While the account moves, every app key, iOS app and stored key keeps working as before: an app key gets its keyslot the first time a request brings it, and iOS apps need a version that sends a share. A temporary copy of the root, which the vault's key alone opens, is kept until Finish or turning off. A passkey belongs to the console's address: moving the console to another domain loses the unlock.",
+      "Starts the move to split keys (`mode` becomes `migrating`). The console registers a passkey with the PRF extension, evaluates it with the account's `prf_salt` (`getSplitKeys`), and sends the passkey's credential id, a name, and the X25519 public key it derives from the PRF output, which never reaches the server. The vault makes the account's root and seals it to that public key as the passkey's keyslot. While the account moves, the provider keys stay sealed as with split keys off, and every app key, iOS app and stored key keeps working as before: an app key gets its keyslot the first time a request brings it, and iOS apps need a version that sends a share. A temporary copy of the root, which the vault's key alone opens, is kept until Finish or turning off, and fills keyslots for 30 days at most. A passkey belongs to the console's address: moving the console to another domain loses the unlock.",
     security: "session",
     request: SplitKeysTurnOnRequestSchema,
     response: SplitKeysResponseSchema,
     responseDescription: "The account's split-key state, now `migrating`, with its first passkey.",
-    errors: { ...SPLIT_KEY_ERRORS, 409: "Split keys are already on for this account, or it is already moving to them (`conflict`).", 503: "A stored key could not be sealed to the root; nothing was changed (`service_unavailable`)." },
+    errors: { ...SPLIT_KEY_ERRORS, 409: "Split keys are already on for this account, or it is already moving to them (`conflict`)." },
   },
 
   finishSplitKeys: {
@@ -486,14 +486,14 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Finish the move to split keys",
     description:
-      "Ends the move (`mode` becomes `on`). The keys sealed to the root take the place of the ones the vault's key alone opens, and the temporary copy of the root is deleted. Every app key in `migration.unenrolled_api_keys` (`getSplitKeys`) is revoked, since it never got a keyslot, and an iOS app's token exchange without a share is refused from now on: pass the listed ids to confirm. This is the one step that stops credentials that used to work. A gateway token that carries its credential keeps working; one issued without it stops working until the app exchanges it again. A fal job still running then is no longer found, and keeps its estimated charge. A copy of the data or a restore point made before Finish still holds the temporary root copy.",
+      "Ends the move (`mode` becomes `on`). Every provider key and Cloudflare token is sealed to the root in place of the one the vault's key alone opens, and the temporary copy of the root is deleted. Every app key in `migration.unenrolled_api_keys` (`getSplitKeys`) is revoked, since it never got a keyslot, and an iOS app's token exchange without a share is refused from now on: pass the listed ids to confirm. This is the one step that stops credentials that used to work. A gateway token that carries its credential keeps working; one issued without it stops working until the app exchanges it again. A fal job still running then is no longer found, and keeps its estimated charge. A copy of the data or a restore point made before Finish still holds the temporary root copy.",
     security: "session",
     request: SplitKeysFinishRequestSchema,
     response: SplitKeysFinishResponseSchema,
     responseDescription: "Split keys are on, and the app keys revoked.",
     errors: {
       ...SPLIT_KEY_ERRORS,
-      409: "Split keys are off for this account (`split_keys_off`); Finish has run already, a key without a keyslot is not in the list, or a connection kept changing while it ran (`conflict`).",
+      409: "Split keys are off for this account (`split_keys_off`); Finish has run already, a key without a keyslot is not in the list, or a connection or key changed while it ran: read the state again and try again (`conflict`).",
       503: "A stored key could not be sealed to the root; nothing was changed (`service_unavailable`).",
     },
   },
@@ -504,7 +504,7 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Turn split keys off",
     description:
-      "Goes back to split keys off. The root, its temporary copy, every keyslot and the passkeys are deleted. The iOS shares are revoked before Finish and deleted after it; gateway tokens that carry one keep working without it. Before Finish nothing else changes: the keys the vault's key alone opens were never replaced, so every request keeps working. After Finish the stored provider keys and Cloudflare tokens open only with the root, so they are removed too, which needs `remove_provider_keys: true`. Every request through those connections then fails (`provider_unavailable`, the provider credential is missing) until each key is entered again, sealed as with split keys off. A connection that also goes through Cloudflare AI Gateway stays unavailable when only its token is entered again: it needs its key too, or `secret: null` saved to use the keys stored in Cloudflare. No Worker ever sees the root.",
+      "Goes back to split keys off. The root, its temporary copy, every keyslot and the passkeys are deleted. The iOS shares are deleted too; gateway tokens that carry one keep working without it. Before Finish nothing else changes: the keys the vault's key alone opens were never replaced, so every request keeps working. After Finish the stored provider keys and Cloudflare tokens open only with the root, so they are removed too, which needs `remove_provider_keys: true`. Every request through those connections then fails (`provider_unavailable`, the provider credential is missing) until each key is entered again, sealed as with split keys off. Other edits to such a connection, or deleting it, still work. A connection that goes through Cloudflare AI Gateway keeps its gateway: when only its token is entered again, your gateway uses the keys stored in Cloudflare, or the provider answers `401`. No Worker ever sees the root.",
     security: "session",
     request: SplitKeysTurnOffRequestSchema,
     response: SplitKeysResponseSchema,

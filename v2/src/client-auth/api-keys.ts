@@ -159,10 +159,7 @@ async function lookupCachedApiKey(
 ): Promise<ApiKeyRecord | null> {
   const now = Date.now();
   const cached = apiKeyCache.peek(cacheKey);
-  // A key read while its account moved to split keys, before it had a keyslot, is read again on each
-  // use until it has one (phase 4): its keyslot may have landed in another isolate, and once the move
-  // is finished the key opens nothing without it. Every other key is cached as before.
-  if (cached && cached.expiresAt > now && cached.value?.enrollIn == null) {
+  if (cached && cached.expiresAt > now) {
     // Re-storing on its own window keeps the cache in least-recently-used
     // order without moving the expiry a hit is serving under.
     apiKeyCache.set(cacheKey, cached.value, {

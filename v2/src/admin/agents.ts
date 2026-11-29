@@ -74,7 +74,8 @@ export async function checkAgents(env: Env, accountId: string, config: AppConfig
     // With split keys on, the connection's key opens only with an app's share, which a save never has, and
     // the main Worker must never see the key itself. No retry helps, so it is said plainly, never a 503. A
     // check run inside the vault is a follow-up (split keys, phase 2).
-    if ((await splitKeyMode(env, accountId)) !== "off") {
+    // While the account moves to split keys the key still opens with the KEK alone (phase 4).
+    if ((await splitKeyMode(env, accountId)) === "on") {
       log("info", "agent_check_split_keys", { slug });
       throw new GatewayError(
         409,
