@@ -7951,7 +7951,7 @@
             "type": "string",
             "maxLength": 512,
             "pattern": "^\\/(?![/\\\\])[^\\\\\\s]*$/u",
-            "description": "A console path to continue at once the link is opened, such as `/v2/apps`."
+            "description": "A console path to continue at once the link is opened, such as `/apps`."
           }
         },
         "additionalProperties": false

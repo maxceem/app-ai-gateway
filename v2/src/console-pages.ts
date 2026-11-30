@@ -7,11 +7,9 @@
  * lacks.
  *
  * The console's static files sit at the root too (`/assets/*`, `/favicon.svg`,
- * `/models.json`). None of them shares a first segment with a path the Worker
- * serves (`/v2`, `/v1`, `/mcp`, `/oauth`, `/.well-known`), and a test holds
- * that, so a file can never answer in place of the API.
+ * `/models.json`), apart from every path the Worker serves.
  */
-export const CONSOLE_PAGES = [
+const CONSOLE_PAGES = [
   "/",
   "/login",
   "/signup",
@@ -26,6 +24,9 @@ export const CONSOLE_PAGES = [
   "/apps/:app",
   "/apps/:app/:tab",
   "/providers",
+  // v1's sidebar addresses: the console sends them on to `/providers` and `/access`.
+  "/providers/:section",
+  "/keys",
   "/prices",
   "/billing",
   "/checkout",

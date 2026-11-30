@@ -138,7 +138,7 @@ Inside `v2/`:
 
 All optional, as Worker variables (see `src/auth/settings.ts`):
 
-- `CONSOLE_ORIGIN`: where the console is served. The OAuth issuer is this origin plus `/v2`. Without
+- `CONSOLE_ORIGIN`: where the console is served. It is also the OAuth issuer. Without
   it, the CLI and MCP clients cannot sign in. A deployment that sends email needs it too: the
   verification links open there. Without it, health reports `email: "misconfigured"` and sign-up
   with a password answers `email_unavailable`.

@@ -607,7 +607,7 @@ export async function deploymentSetup(ctx: Context, flags: Flags, deps: Deployme
   return {
     installed: true,
     ...result(record),
-    next: `Open ${url}/v2/ and sign up with ${allowedEmails.split(",")[0]}. Then run agw deployment connect --url ${url}.${mode === "kms" ? ` ${kmsNext(names)}` : ""}`,
+    next: `Open ${url}/ and sign up with ${allowedEmails.split(",")[0]}. Then run agw deployment connect --url ${url}.${mode === "kms" ? ` ${kmsNext(names)}` : ""}`,
   };
 }
 

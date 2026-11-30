@@ -51,16 +51,18 @@ function pathOn(url: string, value: unknown, name: string, nextAction?: string):
 }
 
 /**
- * The gateway's OAuth server, read from its metadata. A v1 gateway publishes
- * its metadata at the same address, so the gateway is first checked for being
- * a v1 one, which this agw cannot manage.
+ * The gateway's OAuth server, read from its metadata. A gateway that has no
+ * metadata is checked once for being a v1 gateway, which this agw cannot
+ * manage. A v1 gateway that does publish metadata doesn't know this agw's
+ * client, and its management API answers `/v2/admin/session` with a 404,
+ * which gets the same check.
  */
 export async function discover(transport: OAuthTransport, url: string): Promise<OAuthServer> {
-  await refuseOlderGateway(transport, url);
   let data: unknown;
   try {
     data = (await transport.request(url, DISCOVERY_PATH)).data;
   } catch (error) {
+    if (error instanceof CliError && error.details?.status === 404) await refuseOlderGateway(transport, url);
     if (error instanceof CliError && error.details?.status === 404)
       fail(
         "oauth_unavailable",

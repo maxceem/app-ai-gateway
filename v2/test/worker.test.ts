@@ -65,7 +65,7 @@ describe("the v2 Worker", () => {
   // own: the Worker hands it to the console's static files, which route it.
   // The test runs without a console build, so the files answer 404, but not
   // with the API's JSON.
-  it.each(["/", "/access", "/oauth/consent?id=x", "/device?user_code=ABCD-EFGH", "/settings/password", "/login/", "/settings/password/", "/apps", "/apps/my-app/limits", "/providers", "/prices", "/billing", "/checkout?plan=pro", "/approve/5ee48248-54f1", "/reveal/5ee48248-54f1", "/verify-email"])(
+  it.each(["/", "/access", "/oauth/consent?id=x", "/device?user_code=ABCD-EFGH", "/settings/password", "/login/", "/settings/password/", "/apps", "/apps/my-app/limits", "/providers", "/providers/gateways", "/keys", "/prices", "/billing", "/checkout?plan=pro", "/approve/5ee48248-54f1", "/reveal/5ee48248-54f1", "/verify-email"])(
     "hands a browser's %s to the console",
     async (path) => {
       const response = await exports.default.fetch(`https://gateway.test${path}`, {

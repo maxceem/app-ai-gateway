@@ -73,7 +73,7 @@ agw deployment setup --name my-gateway --email you@example.com
   stopped.
 - `--dry-run` shows what it would do and changes nothing.
 
-Then open `https://<name>.<subdomain>.workers.dev/v2/`, sign up with that
+Then open `https://<name>.<subdomain>.workers.dev/`, sign up with that
 email, and run `agw deployment connect --url` with the same address.
 
 **Vault modes.**
