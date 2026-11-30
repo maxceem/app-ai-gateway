@@ -252,11 +252,12 @@ export function planAction(
   // would be refused, and a checkout would buy a second subscription.
   if (actions?.resume && !free) return { intent: "change", label, variant, reason: RESUME_FIRST };
   // A paused subscription can be cancelled, but not moved to another plan.
-  if (actions?.cancel && !actions.change && !free) return { intent: "change", label, variant, reason: PAUSED };
+  const paused = subscriptionOf(access)?.status === "paused";
+  if (actions?.cancel && paused && !free) return { intent: "change", label, variant, reason: PAUSED };
   if (free) {
     return actions?.cancel
       ? { intent: "cancel", label, variant }
       : { intent: "cancel", label, variant, reason: "There is no paid subscription to leave." };
   }
-  return { intent: actions?.change ? "change" : "checkout", label, variant };
+  return { intent: actions?.cancel ? "change" : "checkout", label, variant };
 }

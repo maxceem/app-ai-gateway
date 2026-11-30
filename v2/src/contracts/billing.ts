@@ -175,7 +175,6 @@ export const PlanAllowanceSchema = z.object({
 export const SubscriptionActionsSchema = z.object({
   cancel: z.boolean().meta({ description: "A self-service subscription can be cancelled: at the end of its period, or at once while it is paused." }),
   resume: z.boolean().meta({ description: "A cancelled self-service subscription can be resumed, on its own plan and period." }),
-  change: z.boolean().meta({ description: "A live self-service subscription can move to another paid plan. Not while it is paused or cancelled." }),
   manual: z.boolean().meta({ description: "A grant made by hand, which no self-service action may change." }),
 });
 

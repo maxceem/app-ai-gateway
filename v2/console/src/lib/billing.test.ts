@@ -268,9 +268,9 @@ describe("planAction", () => {
 
   // What the gateway says about each subscription below. The console no
   // longer decides these, so the cases say which answer they are about.
-  const LIVE = { cancel: true, resume: false, change: true, manual: false };
-  const NONE = { cancel: false, resume: false, change: false, manual: false };
-  const MANUAL = { cancel: false, resume: false, change: false, manual: true };
+  const LIVE = { cancel: true, resume: false, manual: false };
+  const NONE = { cancel: false, resume: false, manual: false };
+  const MANUAL = { cancel: false, resume: false, manual: true };
   const on = (plan: BillingPlan, access: BillingAccess, actions = NONE) =>
     planAction(plan, CATALOG, access, actions);
 
@@ -318,7 +318,7 @@ describe("planAction", () => {
   });
 
   it("offers no other paid plan while a cancellation is scheduled: the subscription is resumed first", () => {
-    const RESUMABLE = { cancel: false, resume: true, change: false, manual: false };
+    const RESUMABLE = { cancel: false, resume: true, manual: false };
     const access = held("growth", subscription({ planKey: "growth", status: "cancelled", source: "paddle" }));
     expect(on(SCALE, access, RESUMABLE)).toMatchObject({ intent: "change", reason: "Resume your plan first, then change plan." });
     expect(on(STARTER, access, RESUMABLE)).toMatchObject({ intent: "change", reason: "Resume your plan first, then change plan." });
@@ -328,10 +328,9 @@ describe("planAction", () => {
   });
 
   it("offers a paused subscription a cancel, but no other paid plan", () => {
-    const PAUSED_ACTIONS = { cancel: true, resume: false, change: false, manual: false };
     const access = held("growth", subscription({ planKey: "growth", status: "paused", source: "paddle" }));
-    expect(on(SCALE, access, PAUSED_ACTIONS)).toMatchObject({ reason: "This subscription is paused. Resume it before changing it." });
-    expect(on(FREE, access, PAUSED_ACTIONS)).toEqual({ intent: "cancel", label: "Downgrade to Free", variant: "outline" });
+    expect(on(SCALE, access, LIVE)).toMatchObject({ reason: "This subscription is paused. Resume it before changing it." });
+    expect(on(FREE, access, LIVE)).toEqual({ intent: "cancel", label: "Downgrade to Free", variant: "outline" });
   });
 
   it("offers nothing, not even a checkout, beside a Lemon Squeezy subscription that has not lapsed", () => {

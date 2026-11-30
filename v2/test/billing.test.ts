@@ -217,7 +217,7 @@ describe("billing operations", () => {
       limits: { maxRequestsPerMonth: 100, maxApps: 3 },
       features: { conversationStorage: false },
       allowance: { used: 0, limit: 100, periodStart: period.periodStart, resetAt: period.resetAt },
-      actions: { cancel: true, resume: false, change: true, manual: false },
+      actions: { cancel: true, resume: false, manual: false },
     });
     const plans = await send(caller, "GET", "/v2/admin/billing/plans", undefined, hosted);
     expect(plans).toMatchObject({ status: 200, body: { plans: [{ planKey: "free" }, { planKey: "growth" }] } });
@@ -241,10 +241,10 @@ describe("billing operations", () => {
       expect(status.status).toBe(200);
       return status.body.actions;
     };
-    const none = { cancel: false, resume: false, change: false, manual: false };
-    expect(await actionsFor({})).toEqual({ cancel: true, resume: false, change: true, manual: false });
+    const none = { cancel: false, resume: false, manual: false };
+    expect(await actionsFor({})).toEqual({ ...none, cancel: true });
     expect(await actionsFor({ status: "cancelled" })).toEqual({ ...none, resume: true });
-    // A paused subscription can be cancelled (at once, by the provider), but not moved to another plan.
+    // A paused subscription can be cancelled (at once, by the provider). The console offers no change on it.
     expect(await actionsFor({ status: "paused" })).toEqual({ ...none, cancel: true });
     // A resume keeps the subscription's own period, so one without a period offers none.
     expect(await actionsFor({ status: "cancelled", billingPeriod: null })).toEqual(none);

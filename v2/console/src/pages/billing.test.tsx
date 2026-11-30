@@ -89,7 +89,6 @@ function actionsFor(access: BillingAccess) {
   return {
     cancel: selfService && live,
     resume: selfService && sub?.status === "cancelled" && sub.billingPeriod !== null,
-    change: selfService && live && sub?.status !== "paused",
     manual: sub?.source === "manual" && live,
   };
 }

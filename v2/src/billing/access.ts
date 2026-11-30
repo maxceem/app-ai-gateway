@@ -335,9 +335,6 @@ export function planFeatures(access: GatewayBillingAccess): PlanFeatureAccess {
 /** Subscription statuses the billing provider can still cancel at the end of the period. */
 const CANCELLABLE_STATUSES: ReadonlySet<string> = new Set(["on_trial", "active", "paused", "past_due"]);
 
-/** Subscription statuses that can move to another plan: not paused (resumed first) and not cancelled (resumed first). */
-const CHANGEABLE_STATUSES: ReadonlySet<string> = new Set(["on_trial", "active", "past_due"]);
-
 /**
  * What a person may do about the subscription from the console (v1's rule).
  * Keyed off the subscription, not the plan: an account on the free default
@@ -346,14 +343,13 @@ const CHANGEABLE_STATUSES: ReadonlySet<string> = new Set(["on_trial", "active", 
  */
 export function subscriptionActions(access: GatewayBillingAccess): SubscriptionActions {
   const subscription = access.state === "billed" ? access.subscription : null;
-  if (!subscription) return { cancel: false, resume: false, change: false, manual: false };
+  if (!subscription) return { cancel: false, resume: false, manual: false };
   // A no-card trial names its provider but has no subscription id, so there is nothing to change yet.
   const selfService = Boolean(subscription.subscriptionId) && subscription.source === SELF_SERVICE_BILLING_SOURCE;
   return {
     cancel: selfService && CANCELLABLE_STATUSES.has(subscription.status),
     // A resume keeps the subscription's own period, so one without a period has nothing to resume on.
     resume: selfService && subscription.status === "cancelled" && subscription.billingPeriod !== null,
-    change: selfService && CHANGEABLE_STATUSES.has(subscription.status),
     manual: subscription.source === "manual" && CANCELLABLE_STATUSES.has(subscription.status),
   };
 }
