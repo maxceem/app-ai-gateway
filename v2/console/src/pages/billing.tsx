@@ -19,10 +19,8 @@ import { PageHeader } from "@/components/field";
 import { GuardedButton } from "@/components/guarded-button";
 import { useConsoleSession } from "@/lib/console-session";
 import {
-  billedElsewhere,
   billingNotice,
   entitledPlan,
-  LEMON_SQUEEZY_NOTE,
   formatPrice,
   planAction,
   priceFor,
@@ -310,7 +308,7 @@ export function BillingPage() {
                 period={action.intent === "change" ? changePeriod : period}
                 action={action}
                 // Nothing is offered until the account's own plan has been read.
-                pending={startingCheckout || checkout.isPending || change.isPending || preparing || !status.isSuccess}
+                pending={startingCheckout || change.isPending || preparing || !status.isSuccess}
                 onAct={() => act(plan, action)}
               />
             );
@@ -428,10 +426,6 @@ function SubscriptionCard({
           cancelled subscription to resume, and one holding a paid plan through
           a manual grant has nothing to cancel.
         */}
-        {!pending && billedElsewhere(subscription) ? (
-          <p className="text-sm text-muted-foreground">{LEMON_SQUEEZY_NOTE}</p>
-        ) : null}
-
         {!pending && subscription ? (
           <div className="flex flex-wrap gap-2">
             {actions?.resume ? (

@@ -314,7 +314,7 @@ describe("BillingPage", () => {
     const answer = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (input, init) =>
       String(input).includes("/billing/checkout")
-        ? new Response(JSON.stringify({ error: { code: "billing_checkout_open", message: "A previous checkout is still open or being paid. Try again in a few minutes" } }), { status: 503 })
+        ? new Response(JSON.stringify({ error: { code: "billing_conflict", message: "A previous checkout is still open or being paid. Try again in a few minutes" } }), { status: 409 })
         : answer(input, init));
     renderBilling();
     await userEvent.click(await screen.findByRole("button", { name: /upgrade to Pro/i }));
@@ -437,14 +437,13 @@ describe("BillingPage", () => {
     });
   });
 
-  it("offers nothing on a Lemon Squeezy subscription, and says where it is managed", async () => {
-    stubBilling(billed(PAID_PLAN, subscription({ source: "lemon_squeezy" })));
+  it("offers a paused subscription only a cancel, even with the free plan held", async () => {
+    // A paused subscription gives no access, so the account is on the free default plan.
+    stubBilling(billed(FREE_PLAN, subscription({ status: "paused" })));
     renderBilling();
-    // Said once on the subscription card, and as the reason each plan card is off: no checkout is offered.
-    expect((await screen.findAllByText(/billed through Lemon Squeezy/)).length).toBeGreaterThan(0);
-    expect((screen.getByRole("button", { name: /upgrade to|downgrade to/i }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.queryByRole("button", { name: /cancel subscription/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /resume subscription/i })).toBeNull();
+    expect(await screen.findByRole("button", { name: /cancel subscription/i })).toBeTruthy();
+    const pro = (await screen.findByText("Pro")).closest("[data-slot=card]") as HTMLElement;
+    expect((within(pro).getByRole("button") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("says a paused subscription ends at once when it is cancelled", async () => {

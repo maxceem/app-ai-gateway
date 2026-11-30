@@ -24,20 +24,13 @@ export const BillingSubscriptionStatusSchema = z.enum([
 /**
  * Who bills the subscription. A plain string, not an enum: the billing service
  * may add a provider, and an account must never stop being read because of a
- * word this gateway does not know yet. A value it does not know offers no
- * self-service action.
+ * word this gateway does not know yet. Only `paddle` offers self-service
+ * actions; any other value offers none.
  */
 export const BillingSourceSchema = z.string().meta({
   description: "Who bills the subscription: `paddle`, `lemon_squeezy` or `manual` today. Others may be added; treat one you do not know as not self-service.",
 });
 
-/**
- * The only source whose subscriptions a person may cancel, resume or change
- * from the console. The billing service refuses any action on a Lemon Squeezy
- * subscription (`billing_subscription_other_provider`): it is managed from
- * Lemon Squeezy's own receipt email.
- */
-export const SELF_SERVICE_BILLING_SOURCE = "paddle";
 
 export const BillingPeriodSchema = z.enum(["month", "year"]);
 

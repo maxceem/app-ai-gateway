@@ -214,20 +214,22 @@ export interface PlanAction {
 
 const MANUALLY_MANAGED = "This plan was granted by hand. Ask support to change it.";
 const RESUME_FIRST = "Resume your plan first, then change plan.";
-const PAUSED = "This subscription is paused. Resume it before changing it.";
+const PAUSED = "This subscription is paused. Cancel it here and subscribe again, or contact support.";
+const NOT_CHANGEABLE_HERE = "Your current subscription can't be changed here. Contact support.";
 
-/** What the page says about a subscription the console cannot manage. */
-export const LEMON_SQUEEZY_NOTE =
-  "This subscription is billed through Lemon Squeezy. Manage it from the link in your Lemon Squeezy receipt email.";
+/** Subscription statuses that no longer bill: a plan can be bought again. */
+const ENDED_STATUSES: ReadonlySet<string> = new Set(["expired", "unpaid"]);
 
 /**
- * A Lemon Squeezy subscription that has not lapsed. The billing service bills
- * new subscriptions through Paddle and offers no action on these, so the page
- * offers none either, not even a checkout: that would make a second
+ * Whether a paid plan may be bought with a checkout: only with no
+ * subscription in use. A no-card trial has no subscription to keep, so it may
+ * buy one. A subscription still in use, a cancelled one in its paid period
+ * included, is resumed or changed instead: a checkout would make a second
  * subscription.
  */
-export function billedElsewhere(subscription: SubscriptionState | null): boolean {
-  return subscription?.source === "lemon_squeezy" && subscription.status !== "expired";
+function mayBuy(subscription: SubscriptionState | null): boolean {
+  if (subscription === null || ENDED_STATUSES.has(subscription.status)) return true;
+  return subscription.subscriptionId === null && subscription.status === "on_trial";
 }
 
 /** The button for one plan card, decided against the plan currently held (v1's rules). */
@@ -247,17 +249,18 @@ export function planAction(
   const variant = upgrade ? "default" : "outline";
   const label = `${upgrade ? "Upgrade" : "Downgrade"} to ${plan.name}`;
   if (actions?.manual) return { intent: free ? "cancel" : "change", label, variant, reason: MANUALLY_MANAGED };
-  if (billedElsewhere(subscriptionOf(access))) return { intent: free ? "cancel" : "change", label, variant, reason: LEMON_SQUEEZY_NOTE };
-  // A cancellation is scheduled: the only way on is to resume it. A change
-  // would be refused, and a checkout would buy a second subscription.
-  if (actions?.resume && !free) return { intent: "change", label, variant, reason: RESUME_FIRST };
-  // A paused subscription can be cancelled, but not moved to another plan.
-  const paused = subscriptionOf(access)?.status === "paused";
-  if (actions?.cancel && paused && !free) return { intent: "change", label, variant, reason: PAUSED };
   if (free) {
     return actions?.cancel
       ? { intent: "cancel", label, variant }
       : { intent: "cancel", label, variant, reason: "There is no paid subscription to leave." };
   }
-  return { intent: actions?.cancel ? "change" : "checkout", label, variant };
+  const subscription = subscriptionOf(access);
+  if (mayBuy(subscription)) return { intent: "checkout", label, variant };
+  // A cancellation is scheduled: the only way on is to resume it.
+  if (actions?.resume) return { intent: "change", label, variant, reason: RESUME_FIRST };
+  // A paused subscription can be cancelled, but not moved to another plan.
+  if (actions?.cancel && subscription?.status === "paused") return { intent: "change", label, variant, reason: PAUSED };
+  if (actions?.cancel) return { intent: "change", label, variant };
+  // Any other subscription in use: one the console offers nothing on.
+  return { intent: "change", label, variant, reason: NOT_CHANGEABLE_HERE };
 }

@@ -279,8 +279,8 @@ export async function changePlan(c: AdminContext): Promise<Response> {
       tenantId: accountId,
       planKey: input.planKey,
       billingPeriod: input.billingPeriod,
-      // What the person saw. The billing service checks both just before it
-      // calls the provider, and refuses a write on anything else.
+      // What the person saw. The billing service checks both as the call
+      // starts, and refuses a write on anything else.
       expectedSubscriptionId: input.subscriptionId,
       expectedPriceAmountCents: input.price.priceAmountCents,
     }),

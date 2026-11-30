@@ -477,10 +477,13 @@ describe("billing operations", () => {
         body: { error: { code: ours } },
       });
     }
-    // A resume can meet another subscription that already renews, or an open checkout billing could not close.
+    // A resume can meet another subscription that already renews. A resume
+    // from a page read before the subscription went, or stopped being
+    // cancelled, reads the page again.
     for (const [code, status, ours] of [
       ["billing_subscription_already_active", 409, "billing_conflict"],
-      ["billing_checkout_not_closed", 409, "billing_conflict"],
+      ["billing_subscription_not_found", 409, "subscription_changed"],
+      ["billing_subscription_not_cancelled", 409, "subscription_changed"],
     ] as const) {
       fake.state.fail = code;
       expect(await send(caller, "POST", "/v2/admin/billing/resume", { planKey: "growth", billingPeriod: "month", ...SHOWN }, fake.env), code).toMatchObject({

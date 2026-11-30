@@ -33,42 +33,40 @@ export interface BillingRuntime {
     successUrl?: string | undefined;
     cancelUrl?: string | undefined;
   }): Promise<BillingCheckoutResponse>;
-  changePlan(input: BillingPlanChangeInput): Promise<BillingChangeResponse>;
   /**
-   * A resume keeps the subscription's own plan, period and price, which may
-   * differ from today's catalog: it takes no price. Another plan or period is
-   * `billing_resume_plan_change` (409).
+   * A change. `expectedPriceAmountCents` is the amount the person saw in
+   * `listPlans` for this plan and period. Another amount is
+   * `billing_price_changed` (409).
    */
-  resumeSubscription(input: BillingResumeInput): Promise<BillingChangeResponse>;
-  cancelSubscription(input: { serviceId: string; tenantId: string } & ExpectedSubscription): Promise<BillingCancelResponse>;
+  changePlan(input: {
+    serviceId: string;
+    tenantId: string;
+    planKey: string;
+    billingPeriod: BillingPeriod;
+    expectedSubscriptionId?: string | null;
+    expectedPriceAmountCents?: number;
+  }): Promise<BillingChangeResponse>;
+  /**
+   * A resume, on the subscription's own plan and period. It keeps the
+   * subscription's own price, which may differ from today's catalog, so it
+   * takes none. Another plan or period is `billing_resume_plan_change` (409).
+   */
+  resumeSubscription(input: {
+    serviceId: string;
+    tenantId: string;
+    planKey: string;
+    billingPeriod: BillingPeriod;
+    expectedSubscriptionId?: string | null;
+  }): Promise<BillingChangeResponse>;
+  cancelSubscription(input: { serviceId: string; tenantId: string; expectedSubscriptionId?: string | null }): Promise<BillingCancelResponse>;
 }
 
-/**
- * The subscription the person saw, as `getTenantAccess` reported it. The
- * billing service refuses the call with `billing_subscription_changed` (409)
- * when the subscription it would act on has another id. `null` means the
- * person saw none. Checked only when it is sent.
+/*
+ * `expectedSubscriptionId` is the subscription the person saw, as
+ * `getTenantAccess` reported it; `null` means none. The billing service
+ * checks it, when it is sent, as the call starts, and refuses another
+ * subscription with `billing_subscription_changed` (409).
  */
-export interface ExpectedSubscription {
-  expectedSubscriptionId?: string | null;
-}
-
-/** A resume: the subscription's own plan and period. */
-export interface BillingResumeInput extends ExpectedSubscription {
-  serviceId: string;
-  tenantId: string;
-  planKey: string;
-  billingPeriod: BillingPeriod;
-}
-
-/**
- * A change. The price is the amount the person saw in `listPlans` for this
- * plan and period. The billing service refuses another amount with
- * `billing_price_changed` (409).
- */
-export interface BillingPlanChangeInput extends BillingResumeInput {
-  expectedPriceAmountCents?: number;
-}
 
 /** The binding, if this deployment has one. It is not in the tracked `wrangler.jsonc`, so not in `Env`. */
 export function billingBinding(env: Env): BillingRuntime | null {

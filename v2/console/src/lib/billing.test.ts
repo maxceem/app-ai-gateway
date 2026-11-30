@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   billingNotice,
   formatBillingDateTime,
-  LEMON_SQUEEZY_NOTE,
   planAction,
   priceFor,
   quotaMeter,
@@ -329,19 +328,18 @@ describe("planAction", () => {
 
   it("offers a paused subscription a cancel, but no other paid plan", () => {
     const access = held("growth", subscription({ planKey: "growth", status: "paused", source: "paddle" }));
-    expect(on(SCALE, access, LIVE)).toMatchObject({ reason: "This subscription is paused. Resume it before changing it." });
+    expect(on(SCALE, access, LIVE)).toMatchObject({ reason: "This subscription is paused. Cancel it here and subscribe again, or contact support." });
     expect(on(FREE, access, LIVE)).toEqual({ intent: "cancel", label: "Downgrade to Free", variant: "outline" });
   });
 
-  it("offers nothing, not even a checkout, beside a Lemon Squeezy subscription that has not lapsed", () => {
-    for (const status of ["active", "cancelled"] as const) {
-      const access = held("growth", subscription({ planKey: "growth", status, source: "lemon_squeezy" }));
-      for (const plan of [SCALE, STARTER, FREE]) {
-        expect(on(plan, access, NONE).reason, `${status} ${plan.planKey}`).toBe(LEMON_SQUEEZY_NOTE);
-      }
-    }
-    // Once it has lapsed, a plan is bought again through checkout.
-    expect(on(GROWTH, held("free", subscription({ status: "expired", source: "lemon_squeezy" })))).toMatchObject({ intent: "checkout" });
+  it("offers a checkout only when no subscription is in use", () => {
+    const CANNOT = "Your current subscription can't be changed here. Contact support.";
+    // A no-card trial has no subscription to keep, so it may buy a plan.
+    expect(on(GROWTH, held("free", subscription({ status: "on_trial", subscriptionId: null })))).toMatchObject({ intent: "checkout" });
+    expect(on(GROWTH, held("free", subscription({ status: "unpaid" })))).toMatchObject({ intent: "checkout" });
+    // A subscription still in use that the console offers nothing on is never bought over.
+    expect(on(SCALE, held("growth", subscription({ planKey: "growth", source: "some_new_provider" })))).toMatchObject({ reason: CANNOT });
+    expect(on(SCALE, held("growth", subscription({ planKey: "growth", status: "cancelled", billingPeriod: null })))).toMatchObject({ reason: CANNOT });
   });
 
   it("has nothing to leave when the free plan is already the one held", () => {
