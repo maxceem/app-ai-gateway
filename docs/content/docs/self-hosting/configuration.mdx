@@ -109,23 +109,6 @@ gateway's `RELAY_TICKET_PRIVATE_KEY`. Each checks session tickets with it on its
 own. It is not a secret. `agw deployment setup` sets it;
 `pnpm run secrets:setup-local` prints it for your profiles.
 
-### `RELAY_LOCATION_HINT`
-
-Optional, unset by default. Where new live sessions start: one of `wnam`,
-`enam`, `sam`, `weur`, `eeur`, `apac`, `apac-ne`, `apac-se`, `oc`, `afr` or `me`.
-Cloudflare treats it as a preference, not a promise.
-
-- Leave it out, and each session starts near the app that opened it.
-- Set it to the region your gateway and its D1 database are in, and the relay's
-  checks with the gateway no longer cross the world for apps far from that
-  region. Measured from Asia, those checks became about 0.6 s faster, but the
-  app's own connection to the relay often took about 0.5 s longer to open. So
-  whether the total is faster depends on the provider. The session's audio
-  then also travels to that region.
-
-A session stays where it started, so a change applies to new sessions only.
-The deploys refuse any other value.
-
 ### `RELAY_URL`
 
 On the gateway: the address apps open live sessions at. The deploy sets it from
@@ -510,7 +493,6 @@ is only logged, so the bound Worker cannot slow down or change a sign-up.
 | `SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION` | Vault | Variable | `1` |
 | `SECRET_VAULT_KMS_URL`, `SECRET_VAULT_KMS_TOKEN` | Vault | Secret | Required in `kms` mode |
 | `RELAY_TICKET_PUBLIC_KEY` | Vault and relay | Variable | Required, the same in both |
-| `RELAY_LOCATION_HINT` | Relay | Variable | Unset (near the app) |
 | `JWT_SECRET`, `BETTER_AUTH_SECRET`, `RELAY_TICKET_PRIVATE_KEY` | Gateway | Secret | Generated |
 | `RELAY_URL` | Gateway | Variable | Set by the deploy |
 | `CONSOLE_ORIGIN` | Gateway | Variable | Set by `agw`; otherwise unset (no OAuth) |

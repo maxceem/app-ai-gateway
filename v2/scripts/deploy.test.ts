@@ -52,14 +52,6 @@ test("a relay config without its code-update setting is refused", () => {
   assert.match(deployProblems(main, vault, shorter).join("\n"), /code_update_strategy/u);
 });
 
-test("a relay location hint is optional, and only a known one is taken", () => {
-  const { main, vault, relay } = tracked();
-  assert.equal(relay.vars?.RELAY_LOCATION_HINT, undefined);
-  const hinted = (value: unknown): WorkerConfig => ({ ...relay, vars: { ...relay.vars, RELAY_LOCATION_HINT: value } as WorkerConfig["vars"] });
-  for (const good of ["enam", "apac-ne", "apac-se"]) assert.deepEqual(deployProblems(main, vault, hinted(good)), []);
-  for (const bad of ["ENAM", "us-east", "", 1]) assert.match(deployProblems(main, vault, hinted(bad)).join("\n"), /RELAY_LOCATION_HINT/u);
-});
-
 test("bindings must name the Workers deployed with them", () => {
   const { main, vault, relay } = tracked();
   assert.match(deployProblems(main, { ...vault, name: "other-vault" }, relay).join("\n"), /VAULT binding/u);

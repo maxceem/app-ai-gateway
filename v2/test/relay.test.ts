@@ -29,13 +29,12 @@ function sessions() {
   return { used, namespace: namespace as unknown as DurableObjectNamespace };
 }
 
-const relayEnv = (namespace: DurableObjectNamespace, key: string | null = TEST_TICKET_PUBLIC_KEY, hint?: string) =>
+const relayEnv = (namespace: DurableObjectNamespace, key: string | null = TEST_TICKET_PUBLIC_KEY) =>
   ({
     SESSION: namespace,
     MAIN: {},
     VAULT: {},
     ...(key === null ? {} : { RELAY_TICKET_PUBLIC_KEY: key }),
-    ...(hint === undefined ? {} : { RELAY_LOCATION_HINT: hint }),
   }) as unknown as Parameters<typeof relay.fetch>[1];
 
 const connect = (ticket: string | null, upgrade = true) =>
@@ -104,18 +103,6 @@ describe("the relay's entry", () => {
     const response = await relay.fetch(connect(ticket), relayEnv(namespace));
     expect(await response.text()).toBe("from the session");
     expect(used).toEqual([`idFromName:${sessionId}`, "get"]);
-  });
-
-  it("starts a new session object where RELAY_LOCATION_HINT says, and as today without it or with a value it doesn't know (T42)", async () => {
-    const { ticket, sessionId } = await signed();
-    const hinted = sessions();
-    expect(await (await relay.fetch(connect(ticket), relayEnv(hinted.namespace, TEST_TICKET_PUBLIC_KEY, "enam"))).text()).toBe("from the session");
-    expect(hinted.used).toEqual([`idFromName:${sessionId}`, 'get:{"locationHint":"enam"}']);
-    for (const unknown of ["", "us-east", "ENAM"]) {
-      const plain = sessions();
-      await relay.fetch(connect(ticket), relayEnv(plain.namespace, TEST_TICKET_PUBLIC_KEY, unknown));
-      expect(plain.used).toEqual([`idFromName:${sessionId}`, "get"]);
-    }
   });
 
   it("takes each mode only its own way: an observed ticket over a WebSocket, a relayed one in a POST; and refuses with no key", async () => {
