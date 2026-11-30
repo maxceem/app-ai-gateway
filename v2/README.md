@@ -39,6 +39,7 @@ what is built so far.
 | `src/analytics/` | The optional `ANALYTICS` sign-up hook (`hook.ts`) and `MANAGEMENT_ANALYTICS` dataset (`management.ts`). Each file declares everything sent to or written to its binding. Unbound, nothing is read or sent. Never used on an app's own requests. |
 | `src/http/` | Reading request bodies with the 20 MiB limit, and the 10-second deadline on sign-in calls. |
 | `src/core/`, `src/apps/` | Errors, logs, isolate caches with stale fallback, the origin guard, and loading an app. |
+| `src/v1-apps/` | Apps built for v1: with `V1_APPS_BASE_PATH` set, v1's app routes are handed to v2's own handlers (see "Apps built for v1"). Kept apart so it can be deleted once no app calls v1's paths; its `index.ts` says what to delete. |
 | `test/` | Tests that run in the Workers runtime, and compile-time checks (`operation-types.ts`). |
 | `smoke/` | Checks against a live deployment; `smoke/mock/`, a mock OpenAI-compatible provider to call them against; `smoke/billing-mock/`, a mock of the hosted billing service for the test deployment; `smoke/mail-mock/`, which stands in for the email sender and sends nothing; and `smoke/helpdesk-mock/`, which stands in for the help desk and emails only through the mail mock. |
 
@@ -167,6 +168,30 @@ billing operations answer 404 and nothing is counted against a plan.
   `CONSOLE_ORIGIN` (or the gateway's own origin without one). The billing provider has no page
   for an abandoned checkout; the billing service keeps the console's billing page with it.
   A checkout page on a custom domain needs that domain in `BILLING_PAYMENT_HOSTS`.
+
+## Apps built for v1
+
+Installed iOS apps on Swift package 1.x, and server apps written for v1, call
+`/v1/apps/{app}/…`. One optional Worker variable lets this Worker answer them
+too, without a new release of those apps:
+
+- `V1_APPS_BASE_PATH`, unset by default: v1's paths are not answered.
+- `/v1-check` (or any other path): `/v1-check/v1/apps/{app}/…` is answered.
+  Point a test build of a v1 app at the base URL `https://<host>/v1-check`
+  to try v2 with it, while v1 keeps serving everyone else.
+- `/`: `/v1/apps/{app}/…` is answered, the paths v1 itself serves. Set it
+  when v1's traffic moves to this Worker, with a Worker route for
+  `/v1/apps/*` on a host shared with v1.
+
+The value is `/`, or a path of plain parts with no `/` at the end. The deploy
+refuses anything else; a value set in the dashboard that is not one leaves the
+routes off, and is logged once as `v1_apps_base_path_invalid`.
+
+Seven routes are answered: `auth/challenge`, `auth/register`, `auth/token`,
+`auth/failure`, `me`, `proxy/{provider}/…` and `endpoints/{slug}`. Each request
+goes to the same `/v2/apps/{app}/…` handler in this Worker, with every check
+v2 runs. Any other path under `/v1/apps/` answers v1's 404. The code is in
+`src/v1-apps/`, which lists what it translates and what to delete to remove it.
 
 ## Nightly maintenance
 

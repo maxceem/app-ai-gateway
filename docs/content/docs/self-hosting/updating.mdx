@@ -95,6 +95,11 @@ database**, beside v1:
    v2 Swift SDK.
 3. Delete v1 once no installed app calls it.
 
+Installed apps you can't update right away can be served by v2 at v1's
+paths: set [`V1_APPS_BASE_PATH`](/self-hosting/configuration#v1_apps_base_path)
+on the v2 gateway, try it with a test build, then send v1's `/v1/apps/*`
+traffic to v2. You can then delete v1 sooner.
+
 `agw deployment update` refuses a v1 gateway, and `agw` 2 manages v2 gateways
 only: keep agw 1.x for the v1 one until you delete it.
 

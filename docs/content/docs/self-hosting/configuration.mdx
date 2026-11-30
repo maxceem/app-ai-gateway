@@ -484,6 +484,42 @@ Not Track (which also leaves `country` empty), and keeps only these fields, each
 The call runs after the account is saved. Its result is ignored and a failure
 is only logged, so the bound Worker cannot slow down or change a sign-up.
 
+## Apps built for v1
+
+### `V1_APPS_BASE_PATH`
+
+Gateway variable, unset by default. Installed iOS apps on the Swift package
+1.x, and server apps written for v1, call your v1 gateway at
+`/v1/apps/{app}/…`. Set this variable to let the v2 gateway answer those
+paths too, so those apps keep working without a new release once their
+requests reach v2. Move your apps to v2 first: see
+[Moving from a v1 gateway](/self-hosting/updating#moving-from-a-v1-gateway).
+
+| Value | What the gateway answers |
+| --- | --- |
+| Unset | Nothing at v1's paths. |
+| `/v1-check`, or another path | `/v1-check/v1/apps/{app}/…`. Point a test build of an app at the base URL `https://YOUR-HOST/v1-check` to try v2 with it, while v1 keeps serving everyone else. |
+| `/` | `/v1/apps/{app}/…`, the paths v1 serves. Set it when you move v1's traffic to v2. On a host shared with v1, give the v2 gateway a Worker route for `/v1/apps/*`. |
+
+The value is `/`, or a path that starts with `/`, has no `/` at the end, and
+holds only letters, digits, `-`, `_`, `.` and `~` in each part. The deploys
+refuse any other value. One set in the dashboard that is not valid leaves
+v1's paths unanswered, and the gateway logs `v1_apps_base_path_invalid` once.
+
+Every request is checked exactly as a v2 request is: app keys, App Attest,
+signed requests and limits. A few things differ from v1:
+
+- The first request from an install that still holds a token from your v1
+  gateway is refused once with `401 auth_required`. The Swift package 1.x
+  sends it again with a new token when the app uses `withAuthorizedRequest`
+  or `withCurrentUserRequest`. An app that sends requests itself gets a new
+  token when its old one is due for renewal, within an hour at most, or the
+  next time it starts.
+- An app whose account has split keys on needs the Swift package 2.0. A 1.x
+  install's sign-in is refused with `401 auth_required`.
+- Your app's settings are the ones in v2. A route, model or Custom Endpoint
+  the move could not carry is refused as v2 refuses it.
+
 ## Summary
 
 | Name | Worker | Kind | Default |
@@ -512,6 +548,7 @@ is only logged, so the bound Worker cannot slow down or change a sign-up.
 | `MAINTENANCE_QUERY_BUDGET` | Gateway | Variable | `50` |
 | `MAINTENANCE_ROW_BUDGET` | Gateway | Variable | `20000` |
 | `TERMS_OF_SERVICE_URL`, `PRIVACY_POLICY_URL` | Gateway | Variable | Unset |
+| `V1_APPS_BASE_PATH` | Gateway | Variable | Unset (v1's app paths not answered) |
 | `MANAGEMENT_ANALYTICS` | Gateway | Analytics Engine binding | Unset (nothing recorded) |
 | `CONVERSATIONS` | Gateway | R2 bucket binding | Unset (conversation storage unavailable) |
 | `ANALYTICS` | Gateway | Service binding | Unset |
