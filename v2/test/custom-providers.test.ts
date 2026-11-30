@@ -892,6 +892,9 @@ describe("serving a custom provider", () => {
     expect(() => requestCredential(headers, auth, ["x-user"])).toThrow(/access token is required/);
     expect(() => requestCredential(new Headers({ "x-end-user-id": "agw_x" }), auth, ["x-end-user-id"])).toThrow(/access token is required/);
     expect(requestCredential(new Headers({ "x-api-key": "agw_key" }), auth, ["x-api-key"])).toEqual({ token: "agw_key", headerName: "x-api-key" });
+    // Several headers: the end-user header is skipped among SDK headers too, and the next one is read.
+    const both = new Headers({ "x-user": "agw_looks_like_a_key", "x-goog-api-key": "agw_key" });
+    expect(requestCredential(both, auth, ["authorization", "x-user", "x-goog-api-key"])).toEqual({ token: "agw_key", headerName: "x-goog-api-key" });
   });
 
   it("bills an xAI chat path at the connection's rate even when the answer reports its cost", async () => {

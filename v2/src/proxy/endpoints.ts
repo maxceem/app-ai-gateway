@@ -335,7 +335,7 @@ export async function endpointHandler(c: ProxyContext): Promise<Response> {
               new GatewayError(502, "provider_not_configured", `No provider connection ${target.provider} is set up for this app`),
             );
           }
-          keyHeaders.push(description.auth.header, keyAuth(connection, description, style).header);
+          keyHeaders.push(...clientKeyHeaders(description), keyAuth(connection, description, style).header);
           if (connection.status === "disabled") {
             const error = new GatewayError(502, "provider_disabled", `Provider connection ${target.provider} is disabled`);
             // Disabling is a deliberate pause: the chain goes on to its fallbacks.

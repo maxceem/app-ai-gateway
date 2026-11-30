@@ -1028,10 +1028,10 @@ async function sendAttemptsKeptFor(
     return new GatewayError(504, "provider_error", "Provider did not respond in time");
   };
   // The header each connection's key is sent in belongs to the gateway alone: a client's value in any of
-  // them, for any connection of the chain, never reaches any attempt. Its answers never pass it back
-  // either (`clientResponseHeaders` in `answer`).
+  // them, or in any header a client key is read from (`clientKeyHeaders`), for any connection of the
+  // chain, never reaches any attempt. Its answers never pass it back either (`clientResponseHeaders` in `answer`).
   const keyHeaders = [
-    ...attempts.flatMap((one) => [one.description.auth.header, keyAuth(one.connection, one.description, one.operation.style).header]),
+    ...attempts.flatMap((one) => [...clientKeyHeaders(one.description), keyAuth(one.connection, one.description, one.operation.style).header]),
     ...otherKeyHeaders,
   ].map((name) => name.toLowerCase());
   // The credentials the app sent: the one authentication verified, whatever header

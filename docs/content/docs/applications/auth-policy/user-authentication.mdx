@@ -119,13 +119,13 @@ On calls to the provider proxy, the gateway takes the gateway token from the
 first of these headers that has a value:
 
 1. `Authorization`;
-2. the connection's own key header, such as Anthropic's `x-api-key`, or the
-   header an official SDK sends its key in for an API the connection serves,
-   such as `x-api-key` for Anthropic Messages on Vercel AI Gateway;
-3. `token_header`, if set.
+2. the connection's own key header, such as Anthropic's `x-api-key`;
+3. `token_header`, if set;
+4. the key header of an
+   [SDK whose API the connection serves](/integrate/proxy#headers-your-app-sends).
 
-A Custom Endpoint uses its first connection's key headers in step 2. `/me` has no
-connection, so it skips step 2.
+A Custom Endpoint uses its first connection's key headers in steps 2 and 4.
+`/me` has no connection, so it skips both.
 
 The gateway does not try the next header if the first holds something else, so
 `token_header` works only when the headers before it are empty. With a provider
