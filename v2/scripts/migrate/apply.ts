@@ -28,6 +28,7 @@ export interface V2Config {
   readonly name: string;
   readonly compatibility_date?: string;
   readonly account_id?: string;
+  readonly placement?: unknown;
   readonly vars?: Record<string, unknown>;
   readonly r2_buckets?: readonly { readonly binding?: string; readonly bucket_name?: string }[];
   readonly d1_databases?: readonly { readonly binding?: string; readonly database_name?: string; readonly database_id?: string }[];
@@ -319,7 +320,6 @@ export async function withImportWorker<T>(configPath: string, v1Bucket: string |
   const runId = randomBytes(16).toString("hex");
   const folder = mkdtempSync(join(tmpdir(), "agw-v2-import-"));
   const workerConfig = join(folder, "wrangler.json");
-  const hint = config.vars?.LEDGER_LOCATION_HINT;
   writeFileSync(
     workerConfig,
     JSON.stringify({
@@ -328,13 +328,15 @@ export async function withImportWorker<T>(configPath: string, v1Bucket: string |
       // The one compatibility date, the v2 Worker's own.
       ...(config.compatibility_date === undefined ? {} : { compatibility_date: config.compatibility_date }),
       ...(config.account_id === undefined ? {} : { account_id: config.account_id }),
+      // Placed as the v2 Worker is: a ledger object starts near the request that first reaches it.
+      ...(config.placement === undefined ? {} : { placement: config.placement }),
       workers_dev: true,
       preview_urls: false,
       durable_objects: { bindings: [{ name: "ACCOUNT_LEDGER", class_name: "AccountLedger", script_name: config.name }] },
       ...(v1Bucket !== null && v2Bucket !== null
         ? { r2_buckets: [{ binding: "V1_CONVERSATIONS", bucket_name: v1Bucket }, { binding: "CONVERSATIONS", bucket_name: v2Bucket }] }
         : {}),
-      vars: { CUTOFF_SAFE_UNTIL: String(deadline), IMPORT_RUN_ID: runId, ...(typeof hint === "string" ? { LEDGER_LOCATION_HINT: hint } : {}) },
+      vars: { CUTOFF_SAFE_UNTIL: String(deadline), IMPORT_RUN_ID: runId },
     }),
     { mode: 0o600 },
   );

@@ -9,7 +9,7 @@ import { env } from "cloudflare:workers";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { AccountLedger, migrateLedger, NEXT_DUE_SQL, nextNightly } from "../src/do/AccountLedger.ts";
-import { ledgerLocationHint, ledgerObject } from "../src/ledger/database.ts";
+import { ledgerObject } from "../src/ledger/database.ts";
 import { LEDGER_SCHEMA } from "../src/ledger/schema.ts";
 import { allowLedgerWork, ledger, pauseLedgerWork } from "./helpers.ts";
 
@@ -282,11 +282,5 @@ describe("the ledger object", () => {
     expect(nextNightly(at("2026-11-25T02:00:00Z"), null)).toBe(at("2026-11-25T04:00:00Z"));
     expect(nextNightly(at("2026-11-25T09:00:00Z"), "2026-11-24")).toBe(at("2026-11-25T09:00:00Z"));
     expect(nextNightly(at("2026-11-25T09:00:00Z"), "2026-11-25")).toBe(at("2026-11-26T04:00:00Z"));
-  });
-
-  it("starts new objects where `LEDGER_LOCATION_HINT` says, and ignores a value Cloudflare does not know", () => {
-    expect(ledgerLocationHint({ LEDGER_LOCATION_HINT: "enam" } as unknown as Env)).toBe("enam");
-    expect(ledgerLocationHint({ LEDGER_LOCATION_HINT: "mars" } as unknown as Env)).toBeUndefined();
-    expect(ledgerLocationHint({} as unknown as Env)).toBeUndefined();
   });
 });
