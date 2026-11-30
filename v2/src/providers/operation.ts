@@ -961,7 +961,7 @@ export interface ProviderDescription {
     /**
      * Fields that bring a model list of their own, which the provider reads
      * before the request's model (Perplexity's Agent API `effort`,
-     * `profile` and `endpoint`): when one is sent and `list` is not, the
+     * `profile` and `preset`): when one is sent and `list` is not, the
      * gateway writes `list` as the request's judged model alone. A field the
      * request sends overrides the one it brings, so the provider uses only a
      * model the gateway judged (`src/proxy/alternatives.ts`).
