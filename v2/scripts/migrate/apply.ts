@@ -328,7 +328,9 @@ export async function withImportWorker<T>(configPath: string, v1Bucket: string |
       // The one compatibility date, the v2 Worker's own.
       ...(config.compatibility_date === undefined ? {} : { compatibility_date: config.compatibility_date }),
       ...(config.account_id === undefined ? {} : { account_id: config.account_id }),
-      // Placed as the v2 Worker is: a ledger object starts near the request that first reaches it.
+      // Placed as the v2 Worker is: a ledger object starts near the request that first reaches it. A fixed
+      // region, as the hosted deployment uses, holds from the first request. Smart Placement does not: a new
+      // Worker has no traffic to learn from yet, so its first ledgers may start near the machine running this.
       ...(config.placement === undefined ? {} : { placement: config.placement }),
       workers_dev: true,
       preview_urls: false,
