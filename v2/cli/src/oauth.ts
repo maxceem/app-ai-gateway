@@ -51,11 +51,11 @@ function pathOn(url: string, value: unknown, name: string, nextAction?: string):
 }
 
 /**
- * The gateway's OAuth server, read from its metadata. A gateway that has no
- * metadata is checked once for being a v1 gateway, which this agw cannot
- * manage. A v1 gateway that does publish metadata doesn't know this agw's
- * client, and its management API answers `/v2/admin/session` with a 404,
- * which gets the same check.
+ * The gateway's OAuth server, read from its metadata. v1 publishes its
+ * metadata at the same address, but never a device endpoint, which every v2
+ * gateway does. A gateway with no metadata, or none without a device
+ * endpoint, is checked once for being a v1 gateway, which this agw cannot
+ * manage.
  */
 export async function discover(transport: OAuthTransport, url: string): Promise<OAuthServer> {
   let data: unknown;
@@ -73,6 +73,7 @@ export async function discover(transport: OAuthTransport, url: string): Promise<
     throw error;
   }
   const meta = (data ?? {}) as Record<string, unknown>;
+  if (meta["device_authorization_endpoint"] === undefined) await refuseOlderGateway(transport, url);
   const issuer = url;
   if (meta["issuer"] !== issuer)
     fail("invalid_response", "The gateway's sign-in metadata names another issuer.", "Check the gateway URL.", 3);

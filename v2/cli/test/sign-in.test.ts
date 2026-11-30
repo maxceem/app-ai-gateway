@@ -75,6 +75,15 @@ test("a v1 gateway is named as one, and a gateway with no sign-in says so", asyn
   await assert.rejects(discover(fakeTransport(notFound), URL_), hasCode("oauth_unavailable"));
 });
 
+test("a v1 gateway, which publishes metadata at the same address but no device endpoint, is named as one", async () => {
+  const { device_authorization_endpoint: _device, ...v1Metadata } = METADATA;
+  const v1 = fakeTransport((path) =>
+    path === "/.well-known/oauth-authorization-server" ? { data: v1Metadata } : path === "/v1/cli/capabilities" ? { data: { serverVersion: "0.22.1" } } : notFound(),
+  );
+  await assert.rejects(discover(v1, URL_), hasCode("gateway_v1"));
+  await assert.rejects(contextFor(v1, { browserAvailable: () => false }).ctx.login(URL_), hasCode("gateway_v1"));
+});
+
 test("the device flow waits while pending, slows down when told to, and returns the tokens", async () => {
   const clock = fakeClock();
   const answers: FormResponse[] = [

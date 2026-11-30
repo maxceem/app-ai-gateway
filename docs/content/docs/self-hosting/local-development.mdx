@@ -74,7 +74,7 @@ are in `.dev.vars`. Google requires an exact OAuth callback URL, so for a
 gateway that always runs on `http://localhost:5173` register:
 
 ```text
-http://localhost:5173/v1/auth/callback/google
+http://localhost:5173/v2/auth/callback/google
 ```
 
 ### Changing local hosts
@@ -103,7 +103,7 @@ and the shared relay callback is not a valid redirect for them.
 
 Deployments that own a stable hostname leave `OAUTH_RELAY_URL` unset, which is
 the default. The gateway then registers and uses its own
-`<origin>/v1/auth/callback/google`.
+`<origin>/v2/auth/callback/google`.
 
 ## The documentation site
 

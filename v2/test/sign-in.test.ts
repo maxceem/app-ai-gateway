@@ -195,13 +195,18 @@ describe("console sign-in", () => {
       .bind(`s_${crypto.randomUUID()}`, now + 86_400_000, token, now - 60_000, now - 60_000, human.userId)
       .run();
     // As v1's Better Auth signs it: the token, a dot, and its HMAC-SHA256 under the secret in base64.
-    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.BETTER_AUTH_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const signature = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token)))));
+    const signedWith = async (secret: string) => {
+      const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      const signature = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token)))));
+      return `${name}=${encodeURIComponent(`${token}.${signature}`)}`;
+    };
     const name = human.cookie.split("=")[0]!;
     expect(name).toMatch(/^(__Secure-)?agw_identity_auth\.session_token$/u);
-    const session = await asConsole(`${name}=${encodeURIComponent(`${token}.${signature}`)}`, "/v2/admin/session");
+    const session = await asConsole(await signedWith(env.BETTER_AUTH_SECRET!), "/v2/admin/session");
     expect(session.status).toBe(200);
     expect(((await session.json()) as { session: { user: { id: string } } }).session.user.id).toBe(human.userId);
+    // Signed with another secret, the same session is refused: v2 must run with v1's.
+    expect((await asConsole(await signedWith("another-secret-with-at-least-32-bytes"), "/v2/admin/session")).status).toBe(401);
   });
 
   it("signs up with a password where the deployment admits the email, and the session reaches the management API", async () => {

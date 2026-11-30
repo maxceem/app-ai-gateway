@@ -5,9 +5,6 @@
  * other unknown path, such as an API path called the wrong way or a missing
  * file, stays a JSON 404. A test fails when the router gains a page this list
  * lacks.
- *
- * The console's static files sit at the root too (`/assets/*`, `/favicon.svg`,
- * `/models.json`), apart from every path the Worker serves.
  */
 const CONSOLE_PAGES = [
   "/",

@@ -5,8 +5,6 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-/** Where the console lives: at the root of its host, as v1's (plan section 9.1). */
-const BASE = "/";
 
 /**
  * The v2 Worker's price list, published beside the console as
@@ -31,7 +29,6 @@ function modelPrices(): Plugin {
 const WORKER_PATHS = ["/v2", "/mcp", "/oauth/authorize", "/oauth/token", "/oauth/revoke", "/oauth/device_authorization", "/.well-known"];
 
 export default defineConfig({
-  base: BASE,
   plugins: [react(), tailwindcss(), modelPrices()],
   resolve: {
     alias: {

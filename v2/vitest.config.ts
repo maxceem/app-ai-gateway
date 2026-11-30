@@ -161,7 +161,7 @@ const workers = (splitKeys: boolean) =>
             // A test-only ticket key (\`test/relay-keys.ts\`): \`<x>.<d>\`.
             RELAY_TICKET_PRIVATE_KEY: "UT0iL-macVGQntunvBGGJabK-ieqY-6yQtsovFkmEGU.qZrzCuwpthFVTEuYxPsSryqsfCjHpI-bAwHSFzgzy3o",
             BETTER_AUTH_SECRET: "test-better-auth-secret-with-at-least-32-bytes",
-            // The console and the OAuth issuer (`https://console.gateway.test/v2`).
+            // The console and the OAuth issuer (`https://console.gateway.test`).
             CONSOLE_ORIGIN: "https://console.gateway.test",
             TEST_MIGRATIONS: migrations,
             ...(splitKeys ? { TEST_SPLIT_KEYS: "1" } : {}),
