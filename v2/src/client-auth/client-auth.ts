@@ -39,21 +39,24 @@ export function authorizationCredential(headers: Headers): RequestCredential | n
 }
 
 /**
- * The credential, from `Authorization`, the provider's own key header (so an
- * official SDK pointed at the gateway works unchanged), or the app's issuer
- * token header. A provider key header is never read when it is a header the
- * gateway or this app reads identity or proof from: a value there is a user
- * id or a proof, and would otherwise be taken as the app key too.
+ * The credential, from `Authorization`, one of the provider's key headers (its
+ * own, and its SDKs', `clientKeyHeaders`, so an official SDK pointed at the
+ * gateway works unchanged), or the app's issuer token header. A provider key
+ * header is never read when it is a header the gateway or this app reads
+ * identity or proof from: a value there is a user id or a proof, and would
+ * otherwise be taken as the app key too.
  */
 export function requestCredential(
   headers: Headers,
   auth: ClientAuth,
-  providerAuthHeader: string | undefined,
+  providerAuthHeaders: readonly string[] = [],
 ): RequestCredential {
   const candidates: string[] = ["authorization"];
-  const provider = providerAuthHeader?.toLowerCase();
-  if (provider !== undefined && !candidates.includes(provider) && !GATEWAY_IDENTITY_HEADERS.has(provider) && !auth.identityHeaders.includes(provider)) {
-    candidates.push(provider);
+  for (const header of providerAuthHeaders) {
+    const provider = header.toLowerCase();
+    if (!candidates.includes(provider) && !GATEWAY_IDENTITY_HEADERS.has(provider) && !auth.identityHeaders.includes(provider)) {
+      candidates.push(provider);
+    }
   }
   if (auth.tokenHeader !== undefined && !candidates.includes(auth.tokenHeader)) candidates.push(auth.tokenHeader);
   for (const name of candidates) {
@@ -206,13 +209,13 @@ export async function authenticateRequest(input: {
   app: AppRecord;
   request: Request;
   body: () => Promise<Uint8Array>;
-  /** The provider description's key header, so a token sent there is found. */
-  providerAuthHeader?: string;
+  /** The provider's key headers (`clientKeyHeaders`), so a token sent in one is found. */
+  providerAuthHeaders?: readonly string[];
 }): Promise<AuthenticatedRequest> {
   const { env, app, request } = input;
   const headers = request.headers;
   const auth = clientAuth(app);
-  const credential = authorizationCredential(headers) ?? requestCredential(headers, auth, input.providerAuthHeader);
+  const credential = authorizationCredential(headers) ?? requestCredential(headers, auth, input.providerAuthHeaders);
   const identity = await auth.verifier(env, app, headers, credential)();
   if (identity.authMethod !== "attest" || !auth.verifiesEveryRequest) {
     return { identity, credential, assertionCounter: null };

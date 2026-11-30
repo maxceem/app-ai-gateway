@@ -12,6 +12,7 @@ import { listPrice } from "../src/pricing/prices.ts";
 import BUILT_IN_PRICES from "../src/pricing/models.json";
 import { priceTokens } from "../src/pricing/tokens.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
+import { clientKeyHeaders, SDK_KEY_HEADERS, type ProviderDescription } from "../src/providers/operation.ts";
 import { savedAlternativesProblem } from "../src/proxy/alternatives.ts";
 import { priceSources } from "../src/pricing/billability.ts";
 import { ProviderMatcher } from "../src/providers/matcher.ts";
@@ -24,7 +25,7 @@ const SECRET = "sk-test-provider-key-5678";
 async function setup(
   type: string,
   routing: Record<string, unknown>,
-  options: { baseUrl?: string } = {},
+  options: { baseUrl?: string; endUserHeader?: string } = {},
 ): Promise<{ appId: string; slug: string; key: string }> {
   await seedAccount();
   const id = crypto.randomUUID().replaceAll("-", "");
@@ -40,7 +41,7 @@ async function setup(
     .bind(id, ACCOUNT_ID, type, slug, type, blob, baseUrl, now, now)
     .run();
   const appId = await seedRoutedApp(
-    { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
+    { type: "api_key", end_user: { source: "header", header: options.endUserHeader ?? "x-end-user-id" } },
     { providers: { [slug]: routing } },
   );
   const { key } = await seedAppKey(appId);
@@ -855,6 +856,103 @@ describe("OpenRouter's other models", () => {
     expect(savedAlternativesProblem(description, operation, { models: [LUNA] }, LUNA, sources)).toBeNull();
     // Passed through: OpenRouter's own features are not judged.
     expect(savedAlternativesProblem(description, operation, { preset: "@preset/writer", tools: [{ type: "openrouter:fusion" }] }, LUNA, sources)).toBeNull();
+  });
+});
+
+/** A request with the app key only in `keyHeaders`, never in `Authorization`. */
+async function postWithKeyIn(path: string, keyHeaders: Record<string, string>, body: Record<string, unknown>, headers: Record<string, string> = {}) {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request(`${ORIGIN}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-end-user-id": "user-1", ...keyHeaders, ...headers },
+      body: JSON.stringify(body),
+    }),
+    env,
+    ctx,
+  );
+  const text = await response.text();
+  await waitOnExecutionContext(ctx);
+  return { response, text };
+}
+
+/** No header sent upstream holds the app key, in any form. */
+function expectKeyNotSent(headers: Headers, key: string) {
+  for (const [name, value] of headers) expect(value.includes(key), name).toBe(false);
+}
+
+describe("the key header an official SDK sends", () => {
+  const MESSAGE = { model: "anthropic/claude-haiku-4-5", max_tokens: 10, messages: [] };
+
+  it("lists a provider's own key header and the SDK header of each style it serves, once", () => {
+    expect(clientKeyHeaders(BUILT_IN_PROVIDERS.vercel!)).toEqual(["authorization", "x-api-key"]);
+    expect(clientKeyHeaders(BUILT_IN_PROVIDERS.anthropic!)).toEqual(["x-api-key"]);
+    // Gemini and OpenAI also serve the Messages path v1 served on every provider.
+    expect(clientKeyHeaders(BUILT_IN_PROVIDERS.gemini!)).toEqual(["x-goog-api-key", "x-api-key"]);
+    expect(clientKeyHeaders(BUILT_IN_PROVIDERS.openai!)).toEqual(["authorization", "x-api-key"]);
+    expect(clientKeyHeaders(BUILT_IN_PROVIDERS.openrouter!)).toEqual(["authorization"]);
+    expect(clientKeyHeaders(BUILT_IN_PROVIDERS.elevenlabs!)).toEqual(["xi-api-key"]);
+    // Worked out once per description.
+    expect(clientKeyHeaders(BUILT_IN_PROVIDERS.vercel!)).toBe(clientKeyHeaders(BUILT_IN_PROVIDERS.vercel!));
+    // Any provider that serves a style: a gateway with Gemini's API, say.
+    const gemini = BUILT_IN_PROVIDERS.gemini!;
+    const gateway: ProviderDescription = { ...gemini, auth: { header: "authorization", format: "Bearer {key}" } };
+    expect(clientKeyHeaders(gateway)).toEqual(["authorization", "x-goog-api-key", "x-api-key"]);
+    // The map agrees with the providers whose own API each style is.
+    const home: Record<string, readonly (keyof typeof SDK_KEY_HEADERS)[]> = {
+      openai: ["openai-chat", "openai-completions", "openai-responses", "openai-transcription", "openai-images", "openai-embeddings", "openai-speech"],
+      anthropic: ["anthropic-messages"],
+      gemini: ["gemini-generate", "gemini-embed"],
+      elevenlabs: ["elevenlabs-transcription"],
+      deepgram: ["deepgram-listen"],
+    };
+    expect(Object.values(home).flat().sort()).toEqual(Object.keys(SDK_KEY_HEADERS).sort());
+    for (const [type, styles] of Object.entries(home)) {
+      for (const style of styles) expect(SDK_KEY_HEADERS[style] ?? "authorization", style).toBe(BUILT_IN_PROVIDERS[type]!.auth.header);
+    }
+  });
+
+  it("reads the app key from x-api-key on Vercel's Messages API, as the Anthropic SDK sends it, and never sends it on", async () => {
+    const { appId, slug, key } = await setup("vercel", { operations: ["vercel.messages"] });
+    fetchSpy.mockResolvedValueOnce(Response.json({ model: "anthropic/claude-haiku-4-5", content: [], usage: { input_tokens: 10, output_tokens: 2 } }));
+    const { response, text } = await postWithKeyIn(`/v2/apps/${appId}/proxy/${slug}/v1/messages`, { "x-api-key": key }, MESSAGE, { "anthropic-version": "2023-06-01" });
+    expect(response.status, text).toBe(200);
+    const upstream = sent();
+    expect(upstream.url).toBe("https://ai-gateway.vercel.sh/v1/messages");
+    expect(upstream.headers.get("authorization")).toBe(`Bearer ${SECRET}`);
+    expect(upstream.headers.get("x-api-key")).toBeNull();
+    expectKeyNotSent(upstream.headers, key);
+  });
+
+  it("refuses the same call with no key, and sends nothing", async () => {
+    const { appId, slug } = await setup("vercel", { operations: ["vercel.messages"] });
+    const { response, text } = await postWithKeyIn(`/v2/apps/${appId}/proxy/${slug}/v1/messages`, {}, MESSAGE);
+    expect(response.status, text).toBe(401);
+    expect(JSON.parse(text)).toMatchObject({ error: { code: "auth_required" } });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("never takes the key from a header the app reads its end user from, even an SDK's key header", async () => {
+    const { appId, slug, key } = await setup("vercel", { operations: ["vercel.messages"] }, { endUserHeader: "x-api-key" });
+    const { response, text } = await postWithKeyIn(`/v2/apps/${appId}/proxy/${slug}/v1/messages`, { "x-api-key": key }, MESSAGE);
+    expect(response.status, text).toBe(401);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("still reads the key from Anthropic's and Gemini's own key headers on their own connections", async () => {
+    const anthropic = await setup("anthropic", { operations: ["anthropic.messages"] });
+    fetchSpy.mockResolvedValueOnce(Response.json({ model: "claude-sonnet-5", content: [], usage: { input_tokens: 10, output_tokens: 2 } }));
+    const messages = await postWithKeyIn(`/v2/apps/${anthropic.appId}/proxy/${anthropic.slug}/v1/messages`, { "x-api-key": anthropic.key }, { model: "claude-sonnet-5", max_tokens: 10, messages: [] });
+    expect(messages.response.status, messages.text).toBe(200);
+    expect(sent(0).headers.get("x-api-key")).toBe(SECRET);
+    expectKeyNotSent(sent(0).headers, anthropic.key);
+
+    const gemini = await setup("gemini", { operations: ["gemini.generate.v1beta"] });
+    fetchSpy.mockResolvedValueOnce(Response.json({ candidates: [], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 } }));
+    const generated = await postWithKeyIn(`/v2/apps/${gemini.appId}/proxy/${gemini.slug}/v1beta/models/gemini-3.5-flash:generateContent`, { "x-goog-api-key": gemini.key }, { contents: [] });
+    expect(generated.response.status, generated.text).toBe(200);
+    expect(sent(1).headers.get("x-goog-api-key")).toBe(SECRET);
+    expectKeyNotSent(sent(1).headers, gemini.key);
   });
 });
 

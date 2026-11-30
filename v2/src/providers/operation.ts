@@ -91,6 +91,29 @@ export const API_STYLES = [
 export type ApiStyle = (typeof API_STYLES)[number];
 
 /**
+ * The header each style's official SDK sends its key in, or null where it
+ * sends `Authorization`. An app may send its app key or gateway token there
+ * on any connection that serves the style (`clientKeyHeaders`), so the SDK
+ * works unchanged: the Anthropic SDK on a Vercel AI Gateway connection, say.
+ * Every style is listed, so a new style needs a decision here.
+ */
+export const SDK_KEY_HEADERS: Readonly<Record<ApiStyle, string | null>> = {
+  "openai-chat": null,
+  "openai-completions": null,
+  "openai-responses": null,
+  "anthropic-messages": "x-api-key",
+  "gemini-generate": "x-goog-api-key",
+  "openai-transcription": null,
+  "openai-images": null,
+  "openai-embeddings": null,
+  "gemini-embed": "x-goog-api-key",
+  "openai-speech": null,
+  "elevenlabs-transcription": "xi-api-key",
+  // Deepgram's SDK sends `Authorization: Token <key>`.
+  "deepgram-listen": null,
+};
+
+/**
  * A provider's own report of what a request cost, read from its response
  * (plan section 4.2, `price_source: provider_usd`). The readers are in
  * `../usage/cost-reports.ts`. An operation that has one can be served without
@@ -744,6 +767,28 @@ export type ReadingRules = Pick<
  */
 export function readingRules(description: ProviderDescription, operation: OperationDescription | undefined): ReadingRules {
   return operation?.rules ?? description;
+}
+
+const clientKeyHeaderLists = new WeakMap<ProviderDescription, readonly string[]>();
+
+/**
+ * The headers, besides `Authorization`, a client may send its app key or
+ * gateway token in on a request to a connection of this type: the type's own
+ * key header, and the SDK key header of each API style it serves
+ * (`SDK_KEY_HEADERS`). Lowercase, worked out once per description.
+ */
+export function clientKeyHeaders(description: ProviderDescription): readonly string[] {
+  let headers = clientKeyHeaderLists.get(description);
+  if (headers === undefined) {
+    const found = new Set<string>([description.auth.header.toLowerCase()]);
+    for (const operation of description.operations) {
+      const header = operation.style === undefined ? null : SDK_KEY_HEADERS[operation.style];
+      if (header !== null) found.add(header);
+    }
+    headers = [...found];
+    clientKeyHeaderLists.set(description, headers);
+  }
+  return headers;
 }
 
 /**

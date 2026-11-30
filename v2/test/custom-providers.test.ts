@@ -27,7 +27,7 @@ import { reportsCost } from "../src/pricing/prices.ts";
 import { meterCases } from "../src/pricing/units.ts";
 import { hasMeasure } from "../src/usage/observation.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
-import { readingRules, type OperationDescription } from "../src/providers/operation.ts";
+import { clientKeyHeaders, readingRules, type OperationDescription } from "../src/providers/operation.ts";
 import { clientAuth, requestCredential } from "../src/client-auth/client-auth.ts";
 import { openai } from "../src/providers/openai.ts";
 import { storedPassthrough } from "../src/providers/passthrough.ts";
@@ -862,12 +862,36 @@ describe("serving a custom provider", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("reads the app key from x-api-key on an Anthropic Messages path, as the Anthropic SDK sends it, whatever the connection's own key header", async () => {
+    const bearer = { header: "authorization", format: "Bearer {key}" };
+    expect(clientKeyHeaders(customDescription({ baseUrl: BASE, auth: bearer, paths: [{ method: "POST", path: "chat/completions", style: "openai-chat" }] }))).toEqual(["authorization"]);
+    const rates = { "local-llm": { input: 1_000_000_000, output: 2_000_000_000 } };
+    const { slug, appId, key } = await setup([{ method: "POST", path: "v1/messages", style: "anthropic-messages" }], ["custom.anthropic-messages"], BASE, rates, undefined, bearer);
+    fetchSpy.mockResolvedValueOnce(Response.json({ id: "m1", type: "message", model: "local-llm", content: [], usage: { input_tokens: 10, output_tokens: 2 } }));
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request(`${ORIGIN}/v2/apps/${appId}/proxy/${slug}/v1/messages`, {
+        method: "POST",
+        headers: { "x-api-key": key, "x-end-user-id": "user-1", "content-type": "application/json" },
+        body: JSON.stringify({ model: "local-llm", max_tokens: 10, messages: [] }),
+      }),
+      env,
+      ctx,
+    );
+    expect(response.status, await response.text()).toBe(200);
+    await waitOnExecutionContext(ctx);
+    const headers = new Headers(fetchSpy.mock.calls[0]![1]!.headers);
+    expect(headers.get("authorization")).toBe(`Bearer ${SECRET}`);
+    expect(headers.get("x-api-key")).toBeNull();
+    for (const [name, value] of headers) expect(value.includes(key), name).toBe(false);
+  });
+
   it("never reads the app key from a header the app reads its end user from, even when it is the provider's key header", async () => {
     const auth = clientAuth({ authentication: { type: "api_key", end_user: { source: "header", header: "x-user" } } } as never);
     const headers = new Headers({ "x-user": "agw_looks_like_a_key" });
-    expect(() => requestCredential(headers, auth, "x-user")).toThrow(/access token is required/);
-    expect(() => requestCredential(new Headers({ "x-end-user-id": "agw_x" }), auth, "x-end-user-id")).toThrow(/access token is required/);
-    expect(requestCredential(new Headers({ "x-api-key": "agw_key" }), auth, "x-api-key")).toEqual({ token: "agw_key", headerName: "x-api-key" });
+    expect(() => requestCredential(headers, auth, ["x-user"])).toThrow(/access token is required/);
+    expect(() => requestCredential(new Headers({ "x-end-user-id": "agw_x" }), auth, ["x-end-user-id"])).toThrow(/access token is required/);
+    expect(requestCredential(new Headers({ "x-api-key": "agw_key" }), auth, ["x-api-key"])).toEqual({ token: "agw_key", headerName: "x-api-key" });
   });
 
   it("bills an xAI chat path at the connection's rate even when the answer reports its cost", async () => {

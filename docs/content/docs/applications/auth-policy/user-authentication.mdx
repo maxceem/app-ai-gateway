@@ -119,10 +119,12 @@ On calls to the provider proxy, the gateway takes the gateway token from the
 first of these headers that has a value:
 
 1. `Authorization`;
-2. the connection's own key header, such as Anthropic's `x-api-key`;
+2. the connection's own key header, such as Anthropic's `x-api-key`, or the
+   header an official SDK sends its key in for an API the connection serves,
+   such as `x-api-key` for Anthropic Messages on Vercel AI Gateway;
 3. `token_header`, if set.
 
-A Custom Endpoint uses its first connection's key header in step 2. `/me` has no
+A Custom Endpoint uses its first connection's key headers in step 2. `/me` has no
 connection, so it skips step 2.
 
 The gateway does not try the next header if the first holds something else, so
