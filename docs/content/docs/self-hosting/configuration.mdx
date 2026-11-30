@@ -502,9 +502,9 @@ requests reach v2. Move your apps to v2 first: see
 | `/` | `/v1/apps/{app}/…`, the paths v1 serves. Set it when you move v1's traffic to v2. On a host shared with v1, give the v2 gateway a Worker route for `/v1/apps/*`. |
 
 The value is `/`, or a path that starts with `/`, has no `/` at the end, and
-holds only letters, digits, `-`, `_`, `.` and `~` in each part. The deploys
-refuse any other value. One set in the dashboard that is not valid leaves
-v1's paths unanswered, and the gateway logs `v1_apps_base_path_invalid` once.
+holds only letters, digits, `-`, `_`, `.` and `~` in each part. Any other
+value leaves v1's paths unanswered, and the gateway logs
+`v1_apps_base_path_invalid` once.
 
 Every request is checked exactly as a v2 request is: app keys, App Attest,
 signed requests and limits. A few things differ from v1:

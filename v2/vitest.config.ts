@@ -26,7 +26,6 @@ const SPLIT_KEY_FILES = [
   "test/streaming-voice.test.ts",
   "test/elevenlabs-agents.test.ts",
   "test/generic-live.test.ts",
-  "test/v1-apps.test.ts",
 ];
 
 /**

@@ -4,7 +4,6 @@
  */
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { V1_APPS_BASE_PATH, v1AppsBasePathProblem } from "../src/v1-apps/base-path.ts";
 
 /**
  * The keys that decide how Wrangler builds a Worker, not how it runs it. The
@@ -151,9 +150,6 @@ export function deployProblems(main: WorkerConfig, vault: WorkerConfig, relay: W
       );
     }
   }
-  // Where the gateway answers apps built for v1 (`src/v1-apps/`).
-  const v1Apps = v1AppsBasePathProblem(main.vars?.[V1_APPS_BASE_PATH]);
-  if (v1Apps !== null) problems.push(v1Apps);
   for (const [label, config] of [["gateway", main], ["relay", relay]] as const) {
     const leaked = Object.keys(config.vars ?? {}).filter((name) => name.startsWith("SECRET_VAULT_"));
     if (leaked.length > 0) problems.push(`Only the vault holds the vault's settings; remove ${leaked.join(", ")} from the ${label} config.`);

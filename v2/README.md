@@ -173,27 +173,11 @@ billing operations answer 404 and nothing is counted against a plan.
 
 ## Apps built for v1
 
-Installed iOS apps on Swift package 1.x, and server apps written for v1, call
-`/v1/apps/{app}/…`. One optional Worker variable lets this Worker answer them
-too, without a new release of those apps:
-
-- `V1_APPS_BASE_PATH`, unset by default: v1's paths are not answered.
-- `/v1-check` (or any other path): `/v1-check/v1/apps/{app}/…` is answered.
-  Point a test build of a v1 app at the base URL `https://<host>/v1-check`
-  to try v2 with it, while v1 keeps serving everyone else.
-- `/`: `/v1/apps/{app}/…` is answered, the paths v1 itself serves. Set it
-  when v1's traffic moves to this Worker, with a Worker route for
-  `/v1/apps/*` on a host shared with v1.
-
-The value is `/`, or a path of plain parts with no `/` at the end. The deploy
-refuses anything else; a value set in the dashboard that is not one leaves the
-routes off, and is logged once as `v1_apps_base_path_invalid`.
-
-Seven routes are answered: `auth/challenge`, `auth/register`, `auth/token`,
-`auth/failure`, `me`, `proxy/{provider}/…` and `endpoints/{slug}`. Each request
-goes to the same `/v2/apps/{app}/…` handler in this Worker, with every check
-v2 runs. Any other path under `/v1/apps/` answers v1's 404. The code is in
-`src/v1-apps/`, which lists what it translates and what to delete to remove it.
+`V1_APPS_BASE_PATH`, an optional Worker variable, lets this Worker answer the
+app routes of apps built for v1 (`/v1/apps/{app}/…`), below the path it names:
+`/v1-check` to try a test build, `/` for the switch. Unset, it is off. See
+"Apps built for v1" in `docs/content/docs/self-hosting/configuration.mdx`. The
+code is `src/v1-apps/`.
 
 ## Nightly maintenance
 
