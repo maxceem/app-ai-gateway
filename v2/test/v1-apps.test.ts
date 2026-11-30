@@ -11,6 +11,7 @@ import { assertionClientData, sha256 } from "../src/client-auth/app-assertion.ts
 import { PROOF_HEADER } from "../src/client-auth/request-proof.ts";
 import { withV1Apps } from "../src/v1-apps/index.ts";
 import { sealForTest } from "./split-keys.ts";
+import { cloudflareTokenIdentity } from "../src/providers/connections.ts";
 import {
   ACCOUNT_ID,
   attestAuthentication,
@@ -59,6 +60,28 @@ async function seedConnection(type = "openai"): Promise<string> {
      VALUES (?, ?, ?, ?, ?, 'active', ?, '9876', NULL, NULL, 1, 'usr_test', ?, ?)`,
   )
     .bind(id, ACCOUNT_ID, type, slug, type, blob, now, now)
+    .run();
+  return slug;
+}
+
+/**
+ * An OpenAI connection through Cloudflare AI Gateway with no key of its own,
+ * as the migration leaves a v1 connection that used Cloudflare's stored keys.
+ */
+async function seedCloudflareConnection(): Promise<string> {
+  await seedAccount();
+  const id = crypto.randomUUID().replaceAll("-", "");
+  const slug = `openai-cf-${id.slice(0, 6)}`;
+  const gateway = { accountId: "acct", gatewayId: "gw" };
+  const tokenBlob = await sealForTest("cloudflareGatewayToken", cloudflareTokenIdentity(ACCOUNT_ID, id, gateway), "cf-token-0042");
+  const setting = { account_id: gateway.accountId, gateway_id: gateway.gatewayId, token_blob: tokenBlob, token_hint: "0042" };
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO provider_connection
+      (id, account_id, type, slug, name, status, secret_blob, secret_hint, base_url, rates_json, cloudflare_gateway_json, revision, created_by, created_at, updated_at)
+     VALUES (?, ?, 'openai', ?, 'OpenAI via Cloudflare', 'active', NULL, NULL, NULL, NULL, ?, 1, 'usr_test', ?, ?)`,
+  )
+    .bind(id, ACCOUNT_ID, slug, JSON.stringify(setting), now, now)
     .run();
   return slug;
 }
@@ -204,25 +227,67 @@ describe("me", () => {
 });
 
 describe("sign-in", () => {
-  it("signs an install in as Swift 1.x does, and the token it gets serves the v1 proxy", async () => {
-    const slug = await seedConnection();
-    const appId = await seedRoutedApp(attestAuthentication({ verify_on: "every_request" }), { providers: { [slug]: { operations: ["openai.chat"] } } });
-    const install = await registerTestInstall(appId);
-    const issued = await postJson(`${BASE}/v1/apps/${appId}/auth/challenge`, {}, { "x-client-sdk": "app-ai-gateway-swift/1.9.0" });
-    expect(issued.status).toBe(200);
-    const { challenge, expires_in, accepts_app_transaction } = (await issued.json()) as { challenge: string; expires_in: number; accepts_app_transaction: boolean };
-    expect({ expires_in, accepts_app_transaction }).toEqual({ expires_in: 300, accepts_app_transaction: true });
-    const assertion = await testAssertion({ privateKey: install.privateKey, counter: 1, clientDataHash: await sha256(assertionClientData(appId, challenge, install.keyId)) });
-    // Swift 1.x sends no key share.
-    const exchanged = await postJson(`${BASE}/v1/apps/${appId}/auth/token`, { key_id: install.keyId, challenge, assertion: assertion.toString("base64") });
-    expect(exchanged.status).toBe(200);
-    const token = (await exchanged.json()) as { access_token: string; expires_in: number; verify_on: string };
-    expect(token).toMatchObject({ expires_in: 3600, verify_on: "every_request" });
-    fetchSpy.mockImplementation(async () => CHAT_OK());
-    expect((await signedCall(install, token.access_token, `${BASE}/v1/apps/${appId}/proxy/${slug}/v1/chat/completions`, { model: "gpt-4o-mini", messages: [] }, 2)).status).toBe(200);
-    // A device failure is recorded under its challenge.
-    const second = (await (await postJson(`${BASE}/v1/apps/${appId}/auth/challenge`, {})).json()) as { challenge: string };
-    const report = await postJson(`${BASE}/v1/apps/${appId}/auth/failure`, { challenge: second.challenge, step: "attest_key", error: { domain: "com.apple.devicecheck.error", code: 3 } });
+  // 1.7.0 and older send only X-App-Version, and no failure reports; their
+  // token exchange body is the same as 1.9.0's. Installed builds of 1.7.0
+  // verify App Attest at the token exchange only. A device sends its App Store
+  // transaction, signed over, because the challenge says it is read; one that
+  // does not verify is logged and the exchange goes on, as in v1.
+  it("signs an install in as Swift 1.7.0 and 1.9.0 do, and the token it gets serves the v1 proxy", async () => {
+    const clients: { headers: Record<string, string>; verifyOn: "token_exchange" | "every_request"; appTransaction?: string }[] = [
+      { headers: { "x-app-version": "3.1" }, verifyOn: "token_exchange", appTransaction: "not.an-apple.transaction" },
+      { headers: { "x-app-version": "3.1", "x-client-sdk": "app-ai-gateway-swift/1.9.0" }, verifyOn: "every_request" },
+    ];
+    for (const client of clients) {
+      const slug = await seedConnection();
+      const appId = await seedRoutedApp(attestAuthentication({ verify_on: client.verifyOn }), { providers: { [slug]: { operations: ["openai.chat"] } } });
+      const install = await registerTestInstall(appId);
+      const issued = await postJson(`${BASE}/v1/apps/${appId}/auth/challenge`, {}, client.headers);
+      expect(issued.status).toBe(200);
+      const { challenge, expires_in, accepts_app_transaction } = (await issued.json()) as { challenge: string; expires_in: number; accepts_app_transaction: boolean };
+      expect({ expires_in, accepts_app_transaction }).toEqual({ expires_in: 300, accepts_app_transaction: true });
+      const transactionHash = client.appTransaction === undefined ? undefined : (await sha256(new TextEncoder().encode(client.appTransaction))).toString("base64url");
+      const assertion = await testAssertion({ privateKey: install.privateKey, counter: 1, clientDataHash: await sha256(assertionClientData(appId, challenge, install.keyId, transactionHash)) });
+      // Swift 1.x sends no key share.
+      const exchange = { key_id: install.keyId, challenge, assertion: assertion.toString("base64"), ...(client.appTransaction === undefined ? {} : { app_transaction: client.appTransaction }) };
+      const exchanged = await postJson(`${BASE}/v1/apps/${appId}/auth/token`, exchange, client.headers);
+      expect(exchanged.status, client.verifyOn).toBe(200);
+      const token = (await exchanged.json()) as { access_token: string; expires_in: number; verify_on: string };
+      expect(token).toMatchObject({ expires_in: 3600, verify_on: client.verifyOn });
+      fetchSpy.mockImplementation(async () => CHAT_OK());
+      const path = `${BASE}/v1/apps/${appId}/proxy/${slug}/v1/chat/completions`;
+      const body = { model: "gpt-4o-mini", messages: [] };
+      const served =
+        client.verifyOn === "token_exchange"
+          ? await postJson(path, body, { authorization: `Bearer ${token.access_token}`, ...client.headers })
+          : await signedCall(install, token.access_token, path, body, 2);
+      expect(served.status, client.verifyOn).toBe(200);
+    }
+  });
+
+  it("records a device failure from Swift 1.8.0 and later under its challenge", async () => {
+    const appId = await seedRoutedApp(attestAuthentication(), {});
+    const issued = (await (await postJson(`${BASE}/v1/apps/${appId}/auth/challenge`, {})).json()) as { challenge: string };
+    const report = await postJson(`${BASE}/v1/apps/${appId}/auth/failure`, { challenge: issued.challenge, step: "attest_key", error: { domain: "com.apple.devicecheck.error", code: 3 } });
     expect(await report.json()).toEqual({ recorded: true });
+  });
+});
+
+describe("a route through Cloudflare AI Gateway", () => {
+  it("serves a provider call and a Custom Endpoint call through the gateway's address and token", async () => {
+    const slug = await seedCloudflareConnection();
+    const appId = await seedRoutedApp(SERVER_AUTH, { providers: { [slug]: { operations: ["openai.responses"], models: ["gpt-4o-mini"] } } });
+    const config = { authentication: SERVER_AUTH, routing: { providers: { [slug]: { operations: ["openai.responses"], models: ["gpt-4o-mini"] } } }, endpoints: { reply: { provider: slug, operation: "openai.responses", model: "gpt-4o-mini" } } };
+    await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), appId).run();
+    const { key } = await seedAppKey(appId);
+    fetchSpy.mockImplementation(async () => Response.json({ id: "resp_1", model: "gpt-4o-mini", output: [], usage: { input_tokens: 10, output_tokens: 2 } }));
+    const proxied = await postJson(`${BASE}/v1/apps/${appId}/proxy/${slug}/v1/responses`, { model: "gpt-4o-mini", input: "hi" }, appKeyHeaders(key));
+    expect(proxied.status).toBe(200);
+    const endpoint = await postJson(`${BASE}/v1/apps/${appId}/endpoints/reply`, { input: "hi" }, appKeyHeaders(key));
+    expect(endpoint.status).toBe(200);
+    expect(fetchSpy.mock.calls).toHaveLength(2);
+    for (const [input, init] of fetchSpy.mock.calls) {
+      expect(String(input)).toBe("https://gateway.ai.cloudflare.com/v1/acct/gw/openai/responses");
+      expect(new Headers(init?.headers).get("cf-aig-authorization")).toBe("Bearer cf-token-0042");
+    }
   });
 });
