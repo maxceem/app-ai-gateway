@@ -63,7 +63,7 @@ import { applyFieldSettings, compiledPassthrough, isPassthrough, PASSTHROUGH } f
 import { STANDARD_MODE } from "../usage/service-modes.ts";
 import { keyAuth, sealedUpstreamRequest } from "../providers/route.ts";
 import { vault, type SealedCallCredentials } from "../vault/client.ts";
-import { modelBodyField, readingRules, rewrittenModel, type OperationDescription, type ProviderDescription } from "../providers/operation.ts";
+import { clientKeyHeaders, modelBodyField, readingRules, rewrittenModel, type OperationDescription, type ProviderDescription } from "../providers/operation.ts";
 import type { Parts } from "../providers/path.ts";
 import { chargeId, safeCharge, type AttemptOutcome, type CallAttempt } from "./call-charge.ts";
 import { chargedAs, judgedAlternatives, pinnedModels, standingModel } from "./alternatives.ts";
@@ -187,8 +187,8 @@ export async function serveCaller(
   input: {
     readonly app: AppRecord;
     readonly startedAt: number;
-    /** The header of the provider the request names, where a client may send its key. */
-    readonly providerAuthHeader?: string;
+    /** The headers of the provider the request names, where a client may send its key (`clientKeyHeaders`). */
+    readonly providerAuthHeaders?: readonly string[];
     /** The connection a rejection event names; null when the request names none of this app's. */
     readonly providerSlug: string | null;
   },
@@ -201,7 +201,7 @@ export async function serveCaller(
     app,
     request: c.req.raw,
     body: readBody,
-    ...(input.providerAuthHeader === undefined ? {} : { providerAuthHeader: input.providerAuthHeader }),
+    ...(input.providerAuthHeaders === undefined ? {} : { providerAuthHeaders: input.providerAuthHeaders }),
   });
   const appVersion = c.req.header("x-app-version") ?? null;
   const facts: Caller["facts"] = { operation: null, model: null };
@@ -305,7 +305,7 @@ export async function proxyHandler(c: ProxyContext): Promise<Response> {
       startedAt,
       // The caller's text too: kept only when the app has that provider.
       providerSlug: routing === undefined ? UNRECOGNIZED : target.slug,
-      ...(description === null ? {} : { providerAuthHeader: description.auth.header }),
+      ...(description === null ? {} : { providerAuthHeaders: clientKeyHeaders(description) }),
     },
     async (caller) => {
       const { identity } = caller;
@@ -1028,10 +1028,10 @@ async function sendAttemptsKeptFor(
     return new GatewayError(504, "provider_error", "Provider did not respond in time");
   };
   // The header each connection's key is sent in belongs to the gateway alone: a client's value in any of
-  // them, for any connection of the chain, never reaches any attempt. Its answers never pass it back
-  // either (`clientResponseHeaders` in `answer`).
+  // them, or in any header a client key is read from (`clientKeyHeaders`), for any connection of the
+  // chain, never reaches any attempt. Its answers never pass it back either (`clientResponseHeaders` in `answer`).
   const keyHeaders = [
-    ...attempts.flatMap((one) => [one.description.auth.header, keyAuth(one.connection, one.description, one.operation.style).header]),
+    ...attempts.flatMap((one) => [...clientKeyHeaders(one.description), keyAuth(one.connection, one.description, one.operation.style).header]),
     ...otherKeyHeaders,
   ].map((name) => name.toLowerCase());
   // The credentials the app sent: the one authentication verified, whatever header

@@ -12,6 +12,7 @@
  */
 import { z } from "zod";
 import { BUILT_IN_PROVIDERS } from "../providers/index.ts";
+import { SDK_KEY_HEADERS } from "../providers/operation.ts";
 
 export const APP_ATTEST_ENVIRONMENTS = ["production", "development"] as const;
 export const APP_ATTEST_VERIFY_ON = ["every_request", "token_exchange"] as const;
@@ -83,10 +84,11 @@ export const GATEWAY_IDENTITY_HEADERS: ReadonlySet<string> = new Set([
   "x-conversation-storage",
 ]);
 
-/** Every built-in provider's key header, so a provider key is never read as a user id. */
-const PROVIDER_KEY_HEADERS: ReadonlySet<string> = new Set(
-  Object.values(BUILT_IN_PROVIDERS).map((provider) => provider.auth.header.toLowerCase()),
-);
+/** Every built-in provider's key header, and every SDK's (`SDK_KEY_HEADERS`), so a provider key is never read as a user id. */
+const PROVIDER_KEY_HEADERS: ReadonlySet<string> = new Set([
+  ...Object.values(BUILT_IN_PROVIDERS).map((provider) => provider.auth.header.toLowerCase()),
+  ...Object.values(SDK_KEY_HEADERS).filter((header) => header !== null),
+]);
 
 /**
  * Why an app's end-user or issuer token header cannot be saved: it is a

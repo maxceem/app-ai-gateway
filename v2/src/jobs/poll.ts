@@ -33,6 +33,7 @@ import { assertAppServes, loadRequestApp } from "../apps/app-records.ts";
 import { parseJson, readBounded } from "../core/bounded-body.ts";
 import { GatewayError } from "../core/errors.ts";
 import { connectionDescription, loadConnection } from "../providers/connections.ts";
+import { clientKeyHeaders } from "../providers/operation.ts";
 import { clientResponseHeaders, noStore } from "../proxy/headers.ts";
 import { ledgerDb } from "../ledger/database.ts";
 import { serveCaller, type ProxyContext } from "../proxy/serve.ts";
@@ -92,7 +93,7 @@ export function jobPollHandler(which: "status" | "result" | "cancel") {
         app,
         startedAt,
         providerSlug: ours ? claims.slug : null,
-        ...(description === null ? {} : { providerAuthHeader: description.auth.header }),
+        ...(description === null ? {} : { providerAuthHeaders: clientKeyHeaders(description) }),
       },
       async (caller) => {
         if (claims === null || !(await ownedBy(claims, app, caller.identity.userId))) throw unknownJob();

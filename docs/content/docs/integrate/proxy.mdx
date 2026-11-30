@@ -34,7 +34,10 @@ connection and the operation on its [Providers tab](/applications/provider-acces
 
 The app key or gateway token may also go in the provider's own key header, such
 as Anthropic's `x-api-key` or Gemini's `x-goog-api-key`, and `Bearer` is
-optional there. That is what lets a provider's SDK send it as its key.
+optional there. That is what lets a provider's SDK send it as its key. It may
+also go in the header an official SDK uses for an API the connection serves:
+`x-api-key` on any connection that serves Anthropic Messages, such as Vercel AI
+Gateway.
 
 None of these headers reaches the provider.
 

@@ -46,7 +46,7 @@ import {
   type ConnectionRecord,
   type SealedCredentials,
 } from "../providers/connections.ts";
-import type { ApiStyle, OperationDescription, ProviderDescription } from "../providers/operation.ts";
+import { clientKeyHeaders, type ApiStyle, type OperationDescription, type ProviderDescription } from "../providers/operation.ts";
 import { attemptCopy, declaredOperation, endpointOperation, endpointUpstream } from "../providers/endpoints.ts";
 import { keyAuth } from "../providers/route.ts";
 import type { CallAttempt } from "./call-charge.ts";
@@ -295,7 +295,7 @@ export async function endpointHandler(c: ProxyContext): Promise<Response> {
       startedAt,
       // An endpoint the app does not have is the caller's text: never stored.
       providerSlug: endpoint?.provider ?? UNRECOGNIZED,
-      ...(firstDescription === null ? {} : { providerAuthHeader: firstDescription.auth.header }),
+      ...(firstDescription === null ? {} : { providerAuthHeaders: clientKeyHeaders(firstDescription) }),
     },
     async (caller) => {
       if (endpoint === undefined) throw new GatewayError(404, "endpoint_not_found", `This app has no Custom Endpoint ${slug}`);
@@ -335,7 +335,7 @@ export async function endpointHandler(c: ProxyContext): Promise<Response> {
               new GatewayError(502, "provider_not_configured", `No provider connection ${target.provider} is set up for this app`),
             );
           }
-          keyHeaders.push(description.auth.header, keyAuth(connection, description, style).header);
+          keyHeaders.push(...clientKeyHeaders(description), keyAuth(connection, description, style).header);
           if (connection.status === "disabled") {
             const error = new GatewayError(502, "provider_disabled", `Provider connection ${target.provider} is disabled`);
             // Disabling is a deliberate pause: the chain goes on to its fallbacks.

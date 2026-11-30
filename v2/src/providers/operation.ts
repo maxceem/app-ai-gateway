@@ -91,6 +91,31 @@ export const API_STYLES = [
 export type ApiStyle = (typeof API_STYLES)[number];
 
 /**
+ * More headers the gateway also accepts an app key or gateway token in, on
+ * any connection that serves the style (`clientKeyHeaders`): where a style's
+ * official SDK puts its key, or null where it uses `Authorization`. So an SDK
+ * pointed at the gateway works unchanged, the Anthropic SDK on a Vercel AI
+ * Gateway connection, say. Older Anthropic TypeScript SDK releases send
+ * `x-api-key`; newer ones send `Authorization: Bearer` anyway. Every style is
+ * listed, so a new style needs a decision here.
+ */
+export const SDK_KEY_HEADERS: Readonly<Record<ApiStyle, string | null>> = {
+  "openai-chat": null,
+  "openai-completions": null,
+  "openai-responses": null,
+  "anthropic-messages": "x-api-key",
+  "gemini-generate": "x-goog-api-key",
+  "openai-transcription": null,
+  "openai-images": null,
+  "openai-embeddings": null,
+  "gemini-embed": "x-goog-api-key",
+  "openai-speech": null,
+  "elevenlabs-transcription": "xi-api-key",
+  // Deepgram's SDK sends `Authorization: Token <key>`.
+  "deepgram-listen": null,
+};
+
+/**
  * A provider's own report of what a request cost, read from its response
  * (plan section 4.2, `price_source: provider_usd`). The readers are in
  * `../usage/cost-reports.ts`. An operation that has one can be served without
@@ -744,6 +769,21 @@ export type ReadingRules = Pick<
  */
 export function readingRules(description: ProviderDescription, operation: OperationDescription | undefined): ReadingRules {
   return operation?.rules ?? description;
+}
+
+/**
+ * The headers, besides `Authorization`, a client may send its app key or
+ * gateway token in on a request to a connection of this type, lowercase: the
+ * type's own key header first, then the SDK key header of each API style it
+ * serves (`SDK_KEY_HEADERS`).
+ */
+export function clientKeyHeaders(description: ProviderDescription): readonly string[] {
+  const found = new Set<string>([description.auth.header.toLowerCase()]);
+  for (const operation of description.operations) {
+    const header = operation.style === undefined ? null : SDK_KEY_HEADERS[operation.style];
+    if (header !== null) found.add(header);
+  }
+  return [...found];
 }
 
 /**
