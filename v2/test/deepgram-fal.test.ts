@@ -144,7 +144,7 @@ describe("Deepgram operations and prices", () => {
     expect(mixed.candidates.map((candidate) => candidate.price.rates.per_minute).sort()).toEqual([4_300_000, 5_200_000]);
   });
 
-  it("works a request's billing facts out in one place, for the proxy and presets alike", () => {
+  it("works a request's billing facts out in one place, for the proxy and endpoints alike", () => {
     const op = deepgram.operations[0]!;
     const query = new URLSearchParams("model=nova-3&detect_language=true&multichannel=true&summarize=v2&keyterm=x");
     expect(requestFacts(op, { body: {}, query }, listPrice("deepgram", "nova-3"), {})).toEqual({

@@ -1,7 +1,7 @@
 /**
  * Whether, and how, the gateway can bill a model on an operation for an
  * account. This module is the only place that decides it. Saving an app
- * (routing, rewrites, presets) and serving a request both ask it, so the two
+ * (routing, rewrites, endpoints) and serving a request both ask it, so the two
  * can never disagree about what is billable.
  *
  * A model is billable on an operation when one of these holds:
@@ -36,7 +36,7 @@
  */
 import { hasPrefix, listedAs, type ListedModel } from "../providers/listing.ts";
 import { readingRules, rewrittenModel, type ApiStyle, type OperationDescription, type ProviderDescription } from "../providers/operation.ts";
-import { declaredOperation, presetOperation, streamingSibling } from "../providers/presets.ts";
+import { declaredOperation, endpointOperation, streamingSibling } from "../providers/endpoints.ts";
 import type { UsageObservation } from "../usage/observation.ts";
 import { isStandardMode, serviceModeName, STANDARD_MODE, type ServiceMode } from "../usage/service-modes.ts";
 import { MoneyError, rate } from "../money.ts";
@@ -401,18 +401,18 @@ export interface ReachableCall {
   readonly model: string;
   readonly bill: Billing;
   /**
-   * The service mode the call selects whatever the request says: a preset's
+   * The service mode the call selects whatever the request says: an endpoint's
    * `params`, read with its connection's region. Set only when it is not
    * standard; a request's own mode is never refused (`AGENTS.md`).
    */
   readonly mode?: ServiceMode;
 }
 
-/** A call an app lets through, and where it comes in: a proxy route, a preset target, or a model a request names besides its own. */
+/** A call an app lets through, and where it comes in: a proxy route, an endpoint target, or a model a request names besides its own. */
 export interface AppCall extends ReachableCall {
   /** The connection's slug. */
   readonly slug: string;
-  /** Where the call comes in, as `proxy`, `alternative` or `preset:<slug>:<target index>`. */
+  /** Where the call comes in, as `proxy`, `alternative` or `endpoint:<slug>:<target index>`. */
   readonly entry: string;
 }
 
@@ -584,25 +584,25 @@ export function resolveAlternative(
   return { kind: "admitted", operation, requested: named, model: named, bill };
 }
 
-/** Why serving leaves a preset target out of its chain: its connection has no operation for the preset, or, for a fallback, the model cannot be billed there. */
-export type PresetTargetResolution =
+/** Why serving leaves an endpoint target out of its chain: its connection has no operation for the endpoint, or, for a fallback, the model cannot be billed there. */
+export type EndpointTargetResolution =
   | { readonly kind: "refused"; readonly reason: "no_operation" }
   | { readonly kind: "refused"; readonly reason: "unbillable"; readonly operation: OperationDescription; readonly model: string; readonly bill: Billing }
   | ReachableCall;
 
 /**
- * How serving resolves one target of a preset's chain on its connection:
+ * How serving resolves one target of an endpoint's chain on its connection:
  *
- * - the operation is the one the target names, or the first of the preset's
- *   API style a preset can use (`presetOperation`); a caller asking for
+ * - the operation is the one the target names, or the first of the endpoint's
+ *   API style an endpoint can use (`endpointOperation`); a caller asking for
  *   Gemini's stream gets its streaming sibling (`streamingSibling`);
  * - the model is the target's own: an app's rewrites never apply;
- * - with `select`, the call carries the service mode the preset's `params`
+ * - with `select`, the call carries the service mode the endpoint's `params`
  *   select (`requestedServiceMode`), which saving judges (`callGap`);
- * - the first target is served even when its price has gone since the preset
+ * - the first target is served even when its price has gone since the endpoint
  *   was saved, and priced later; a fallback that cannot be billed is left out.
  */
-export function resolvePresetTarget(
+export function resolveEndpointTarget(
   description: ProviderDescription,
   style: ApiStyle,
   target: { readonly operation?: string | undefined; readonly model: string },
@@ -612,8 +612,8 @@ export function resolvePresetTarget(
     readonly streaming: boolean;
     readonly select?: { readonly params: Readonly<Record<string, unknown>>; readonly baseUrl: string | null } | undefined;
   },
-): PresetTargetResolution {
-  const chosen = presetOperation(description, style, target.operation, target.model);
+): EndpointTargetResolution {
+  const chosen = endpointOperation(description, style, target.operation, target.model);
   if (chosen === null) return { kind: "refused", reason: "no_operation" };
   const operation = (options.streaming && streamingSibling(description, chosen)) || chosen;
   const model = target.model;
@@ -697,7 +697,7 @@ export interface AppCallConfig {
     readonly providers: Readonly<Record<string, { readonly operations: readonly string[]; readonly models?: readonly string[] | undefined }>>;
     readonly model_rewrites?: Readonly<Record<string, string>> | undefined;
   };
-  readonly presets?:
+  readonly endpoints?:
     | Readonly<
         Record<
           string,
@@ -727,7 +727,7 @@ export const RESOLVED_CALLS = { count: 0 };
  *   model name a request to each can carry (`candidateModels`);
  * - each model a request may name besides its own (`resolveAlternative`,
  *   Vercel's fallback models);
- * - each preset target (`resolvePresetTarget`), on the operation it picks and
+ * - each endpoint target (`resolveEndpointTarget`), on the operation it picks and
  *   its streaming sibling, in the service mode its `params` select. A
  *   fallback serving cannot bill is included: serving would drop it without
  *   a word, so saving judges it (`callGap`) and refuses it.
@@ -779,10 +779,10 @@ export function reachableCalls(
       return found;
     });
   }
-  for (const [name, preset] of Object.entries(app.presets ?? {})) {
-    const style = declaredOperation(preset.operation)?.style;
+  for (const [name, endpoint] of Object.entries(app.endpoints ?? {})) {
+    const style = declaredOperation(endpoint.operation)?.style;
     if (style === undefined) continue;
-    const targets = [{ provider: preset.provider, operation: preset.operation as string | undefined, model: preset.model }, ...(preset.fallback ?? [])];
+    const targets = [{ provider: endpoint.provider, operation: endpoint.operation as string | undefined, model: endpoint.model }, ...(endpoint.fallback ?? [])];
     targets.forEach((target, index) => {
       const view = connection(target.provider);
       if (view === null) return;
@@ -790,11 +790,11 @@ export function reachableCalls(
         const found: AppCall[] = [];
         for (const streaming of [false, true]) {
           RESOLVED_CALLS.count += 1;
-          const select = preset.params === undefined ? undefined : { params: preset.params, baseUrl: view.baseUrl ?? null };
+          const select = endpoint.params === undefined ? undefined : { params: endpoint.params, baseUrl: view.baseUrl ?? null };
           // Every target as serving bills it once reached: serving leaves out a fallback it cannot bill without a word, so saving judges it instead.
-          const call = resolvePresetTarget(view.description, style, target, view.sources, { primary: true, streaming, select });
+          const call = resolveEndpointTarget(view.description, style, target, view.sources, { primary: true, streaming, select });
           if (call.kind !== "admitted" || found.some((one) => one.operation === call.operation)) continue;
-          found.push({ ...call, slug: target.provider, entry: `preset:${name}:${index}` });
+          found.push({ ...call, slug: target.provider, entry: `endpoint:${name}:${index}` });
         }
         return found;
       });

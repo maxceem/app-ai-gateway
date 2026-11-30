@@ -1,16 +1,16 @@
 ---
-title: Calling presets
-description: Send a request to a preset, and let the gateway choose the connection, model and settings.
+title: Calling Custom Endpoints
+description: Send a request to a Custom Endpoint, and let the gateway choose the connection, model and settings.
 ---
 
-A [preset](/applications/custom-endpoints) is a URL whose connection, operation
+A [Custom Endpoint](/applications/custom-endpoints) is a URL whose connection, operation
 and model are set on the gateway:
 
 ```text
-POST https://api.appaigateway.com/v2/apps/{app}/presets/{name}
+POST https://api.appaigateway.com/v2/apps/{app}/endpoints/{name}
 ```
 
-Only `POST` is served. A preset checks who is calling exactly as the
+Only `POST` is served. A Custom Endpoint checks who is calling exactly as the
 [provider proxy](/integrate/proxy#headers-your-app-sends) does, so it takes the
 same headers:
 
@@ -25,11 +25,11 @@ Limits, usage and errors work the same way.
 
 ## The body
 
-A preset may have [fallbacks](/applications/custom-endpoints#fallbacks): other
+A Custom Endpoint may have [fallbacks](/applications/custom-endpoints#fallbacks): other
 connections and models tried in turn. Each one tried is an **attempt**.
 
-Send a body in the format of the preset's operation, as its provider documents
-it. Leave out `model`: the gateway sets the preset's model for each attempt,
+Send a body in the format of the Custom Endpoint's operation, as its provider documents
+it. Leave out `model`: the gateway sets the Custom Endpoint's model for each attempt,
 in the body, the form, or Gemini's path. A model you send is replaced.
 
 | Operation's format | Example body |
@@ -42,14 +42,14 @@ in the body, the form, or Gemini's path. A model you send is replaced.
 | Embeddings | `{"input": "…"}` |
 | Transcription | A `multipart/form-data` upload with a `file` field |
 
-- The preset's **Fixed parameters** are merged into a JSON body, nested objects
+- The Custom Endpoint's **Fixed parameters** are merged into a JSON body, nested objects
   included, and win over your values. An upload gets no fixed parameters.
-- The preset's **Most output tokens** applies as on the proxy.
+- The Custom Endpoint's **Most output tokens** applies as on the proxy.
 - A transcription must be an upload with a `file` field, or it is refused with
   `400 invalid_request`. Its `response_format` follows the rules on the
   [proxy](/integrate/proxy#transcription).
 - An image edit may be an upload too. Every other format takes JSON only.
-- On an Anthropic Messages preset, the gateway sends
+- On an Anthropic Messages Custom Endpoint, the gateway sends
   `anthropic-version: 2023-06-01` if your request has no `anthropic-version`
   header. Yours wins when you send one.
 - Your URL's query is not sent to the provider, except `alt=sse` on Gemini,
@@ -59,21 +59,21 @@ The examples use an app key, for a server app with no signed-in users. For
 the other setups, change the headers as listed above.
 
 ```sh
-curl https://api.appaigateway.com/v2/apps/example-app-a1b2c3/presets/chat \
+curl https://api.appaigateway.com/v2/apps/example-app-a1b2c3/endpoints/chat \
   -H "Authorization: Bearer $APP_AI_GATEWAY_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"input":"Suggest a 500 kcal lunch."}'
 ```
 
 ```sh
-curl https://api.appaigateway.com/v2/apps/example-app-a1b2c3/presets/transcribe \
+curl https://api.appaigateway.com/v2/apps/example-app-a1b2c3/endpoints/transcribe \
   -H "Authorization: Bearer $APP_AI_GATEWAY_KEY" \
   -F file=@note.m4a
 ```
 
 ## The answer
 
-The answer is in the format of the provider that served it. When a preset falls
+The answer is in the format of the provider that served it. When a Custom Endpoint falls
 back from one provider to another, such as from OpenAI's Responses API to
 xAI's, the answer is the second provider's. Both have the same shape, but read
 the usage and any provider-only fields with care.
@@ -81,14 +81,14 @@ the usage and any provider-only fields with care.
 ## Streaming
 
 Stream as on the proxy: set `"stream": true` and read the event stream. On a
-Gemini `generateContent` preset, add `?alt=sse` to the preset's URL instead, as
+Gemini `generateContent` Custom Endpoint, add `?alt=sse` to its URL instead, as
 Gemini's own API does: the gateway calls Gemini's streaming method for you. On
 an iOS app that signs every request, the query is part of what is signed, so
 add it before you sign.
 
 A fallback is tried only when the attempt before it got no answer, a `429` or a
 `5xx`, so a stream that has started is never switched to another provider. One
-more case: if you turn off the preset's first connection, its requests go
+more case: if you turn off the Custom Endpoint's first connection, its requests go
 straight to the fallbacks, which may be on another provider. All
 attempts share one time limit for the provider's response headers: a fallback gets
 what is left of it. See [Limits on one request](/integrate/proxy#limits-on-one-request).
@@ -97,11 +97,11 @@ what is left of it. See [Limits on one request](/integrate/proxy#limits-on-one-r
 
 | Answer | Meaning |
 | --- | --- |
-| `404 preset_not_found` | The app has no preset with this name. |
+| `404 endpoint_not_found` | The app has no Custom Endpoint with this name. |
 | `404 not_found` | The method was not `POST`. |
-| `502 provider_not_configured` | The preset's first connection was removed, or none of its connections is left to serve it. |
-| `502 provider_disabled` | The preset's connection is turned off and it has no fallback left. |
-| `502 provider_unavailable` | The preset's first connection cannot serve its operation, or its key cannot be opened. |
+| `502 provider_not_configured` | The Custom Endpoint's first connection was removed, or none of its connections is left to serve it. |
+| `502 provider_disabled` | The Custom Endpoint's connection is turned off and it has no fallback left. |
+| `502 provider_unavailable` | The Custom Endpoint's first connection cannot serve its operation, or its key cannot be opened. |
 
 When every attempt fails, your app gets the result of the last attempt actually
 sent: that provider's own error, `502 provider_error` if the connection failed,

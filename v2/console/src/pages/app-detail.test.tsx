@@ -430,7 +430,7 @@ describe("AppDetailPage", () => {
 
   it("shows the first requests the gateway builds for the app, each ready to copy, with its notes", async () => {
     const curl = "curl 'https://gateway.test/v2/apps/my-app/proxy/openai/v1/chat/completions' \\\n  -H \"Authorization: Bearer $APP_AI_GATEWAY_KEY\"";
-    const described = 'POST https://gateway.test/v2/apps/my-app/presets/support\nContent-Type: application/json\n(The Swift SDK adds the gateway token and the App Attest proof.)\n\n{\n  "messages": []\n}';
+    const described = 'POST https://gateway.test/v2/apps/my-app/endpoints/support\nContent-Type: application/json\n(The Swift SDK adds the gateway token and the App Attest proof.)\n\n{\n  "messages": []\n}';
     stub({
       ...CHECK,
       [`GET ${APP_URL}/snippet`]: {
@@ -445,16 +445,16 @@ describe("AppDetailPage", () => {
               method: "POST",
               url: "https://gateway.test/v2/apps/my-app/proxy/openai/v1/chat/completions",
               model: "gpt-4o-mini",
-              caveat: "Uses this app's configured model gpt-4o-mini: it works if gpt-4o-mini supports this endpoint.",
+              caveat: "Uses this app's configured model gpt-4o-mini: it works if gpt-4o-mini supports this provider endpoint.",
               headers: {},
               text: curl,
             },
             {
-              preset: "support",
+              endpoint: "support",
               operation: "openai.chat",
               style: "openai-chat",
               method: "POST",
-              url: "https://gateway.test/v2/apps/my-app/presets/support",
+              url: "https://gateway.test/v2/apps/my-app/endpoints/support",
               model: null,
               headers: { "Content-Type": "application/json" },
               body: { messages: [] },
@@ -472,10 +472,10 @@ describe("AppDetailPage", () => {
     expect(within(chat).getByText("gpt-4o-mini")).toBeTruthy();
     expect(chat.querySelector("pre")!.textContent).toBe(curl);
     // The caveat is text beside the command, never in what is copied.
-    expect(within(chat).getByText(/it works if gpt-4o-mini supports this endpoint/u).tagName).toBe("P");
+    expect(within(chat).getByText(/it works if gpt-4o-mini supports this provider endpoint/u).tagName).toBe("P");
     // Without curl, the whole request as the gateway described it.
-    const preset = screen.getByRole("region", { name: "Preset support openai-chat" });
-    expect(preset.querySelector("pre")!.textContent).toBe(described);
+    const endpoint = screen.getByRole("region", { name: "Custom Endpoint support openai-chat" });
+    expect(endpoint.querySelector("pre")!.textContent).toBe(described);
     expect(screen.getByText("Set APP_AI_GATEWAY_KEY to one of this app's keys.")).toBeTruthy();
     await userEvent.click(within(chat).getByRole("button", { name: "Copy: openai openai-chat" }));
     expect(writeText).toHaveBeenCalledWith(curl);

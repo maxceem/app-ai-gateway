@@ -1,6 +1,6 @@
 /**
  * First requests for an app (`getAppSnippet`): built from its routes, its
- * presets and the operation descriptions, with a model serving admits, in
+ * endpoints and the operation descriptions, with a model serving admits, in
  * the body the proxy reads, and as curl that never holds a credential. The
  * generated requests are sent through the proxy, as an app would send them.
  */
@@ -160,7 +160,7 @@ describe("first requests for an app", () => {
       routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-5.4-pro"] } } },
     });
     const [example] = own.examples;
-    const caveat = "Uses this app's configured model gpt-5.4-pro: it works if gpt-5.4-pro supports this endpoint.";
+    const caveat = "Uses this app's configured model gpt-5.4-pro: it works if gpt-5.4-pro supports this provider endpoint.";
     expect(example).toMatchObject({ model: "gpt-5.4-pro", caveat });
     // Plain text beside the command, repeated in the notes; never part of what runs.
     expect(example!.text.startsWith("curl '")).toBe(true);
@@ -176,7 +176,7 @@ describe("first requests for an app", () => {
       routing: { providers: { [slug]: { operations: ["openai.chat"], models: [sample] } }, model_rewrites: { [sample]: "gpt-5.4-pro" } },
     });
     expect(examples).toEqual([
-      expect.objectContaining({ model: sample, caveat: `Uses this app's configured model ${sample}, sent as gpt-5.4-pro: it works if gpt-5.4-pro supports this endpoint.` }),
+      expect.objectContaining({ model: sample, caveat: `Uses this app's configured model ${sample}, sent as gpt-5.4-pro: it works if gpt-5.4-pro supports this provider endpoint.` }),
     ]);
   });
 
@@ -246,14 +246,14 @@ describe("first requests for an app", () => {
     expect(examples).toEqual([]);
     expect(notes).toContainEqual(`${slug}: anthropic.messages has no example: this app names its end user in anthropic-version, a header the request itself must send.`);
 
-    // The same for a preset that sends it.
-    const preset = await snippetFor(key, {
+    // The same for an endpoint that sends it.
+    const endpoint = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "header", header: "anthropic-version" } },
       routing: { providers: {} },
-      presets: { ask: { provider: slug, operation: "anthropic.messages", model: SAMPLE_MODELS["anthropic.messages"]! } },
+      endpoints: { ask: { provider: slug, operation: "anthropic.messages", model: SAMPLE_MODELS["anthropic.messages"]! } },
     });
-    expect(preset.examples).toEqual([]);
-    expect(preset.notes).toContainEqual("The preset ask has no example: this app names its end user in anthropic-version, a header the request itself must send.");
+    expect(endpoint.examples).toEqual([]);
+    expect(endpoint.notes).toContainEqual("The endpoint ask has no example: this app names its end user in anthropic-version, a header the request itself must send.");
   });
 
   it("skips a model whose path the gateway's own matcher would refuse, and asks for another", async () => {
@@ -279,17 +279,17 @@ describe("first requests for an app", () => {
     }
   });
 
-  it("gives a preset with fixed parameters a note, never a command", async () => {
+  it("gives an endpoint with fixed parameters a note, never a command", async () => {
     const key = await seedManagementKey();
     const slug = await provider(key);
     const { appId, examples, notes } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
       routing: { providers: { [slug]: { operations: ["openai.chat"] } } },
-      presets: { tuned: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini", params: { temperature: 0 } } },
+      endpoints: { tuned: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini", params: { temperature: 0 } } },
     });
-    expect(examples.map((example) => example.preset)).toEqual([undefined]);
+    expect(examples.map((example) => example.endpoint)).toEqual([undefined]);
     expect(notes).toContainEqual(
-      `The preset tuned sets fixed parameters, so it has no example here. Send its request as its provider's own API reference describes, without a model, to ${ORIGIN}/v2/apps/${appId}/presets/tuned.`,
+      `The endpoint tuned sets fixed parameters, so it has no example here. Send its request as its provider's own API reference describes, without a model, to ${ORIGIN}/v2/apps/${appId}/endpoints/tuned.`,
     );
   });
 
@@ -337,19 +337,19 @@ describe("first requests for an app", () => {
     expect(generate!.body).toEqual({ contents: [{ role: "user", parts: [{ text: "Hello!" }] }], generationConfig: { maxOutputTokens: 256 } });
   });
 
-  it("never asks for more output than the route or the preset allows", async () => {
+  it("never asks for more output than the route or the endpoint allows", async () => {
     const key = await seedManagementKey();
     const slug = await provider(key, { type: "anthropic", name: "Anthropic", slug: `anthropic-${crypto.randomUUID().slice(0, 6)}` });
     const { examples } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
       routing: { providers: { [slug]: { operations: ["anthropic.messages"], max_output_tokens: 128 } } },
-      presets: { short: { provider: slug, operation: "anthropic.messages", model: "claude-sonnet-4-5", max_output_tokens: 100 } },
+      endpoints: { short: { provider: slug, operation: "anthropic.messages", model: "claude-sonnet-4-5", max_output_tokens: 100 } },
     });
-    const [route, preset] = examples;
+    const [route, endpoint] = examples;
     expect(route).toMatchObject({ operation: "anthropic.messages", model: SAMPLE_MODELS["anthropic.messages"], headers: { "anthropic-version": "2023-06-01" } });
     expect(route!.body.max_tokens).toBe(128);
-    expect(preset).toMatchObject({ preset: "short", operation: "anthropic.messages", model: null });
-    expect(preset!.body.max_tokens).toBe(100);
+    expect(endpoint).toMatchObject({ endpoint: "short", operation: "anthropic.messages", model: null });
+    expect(endpoint!.body.max_tokens).toBe(100);
   });
 
   it("gives an image edit, fill-in-the-middle, ElevenLabs and a custom provider's path a note, never a command", async () => {
@@ -391,7 +391,7 @@ describe("first requests for an app", () => {
     }
   });
 
-  it("gives a custom provider's image-edit preset a note, never a command", async () => {
+  it("gives a custom provider's image-edit endpoint a note, never a command", async () => {
     const key = await seedManagementKey();
     const custom = await provider(key, {
       type: "custom",
@@ -405,22 +405,22 @@ describe("first requests for an app", () => {
     const { appId, examples, notes } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
       routing: { providers: { [custom]: { operations: ["custom.openai-images"] } } },
-      presets: { edit: { provider: custom, operation: "custom.openai-images", model: "img-model" } },
+      endpoints: { edit: { provider: custom, operation: "custom.openai-images", model: "img-model" } },
     });
     expect(examples).toEqual([]);
     expect(notes).toContainEqual(
-      `The preset edit has no example here. Send its request as its provider's own API reference describes, without a model, to ${ORIGIN}/v2/apps/${appId}/presets/edit.`,
+      `The endpoint edit has no example here. Send its request as its provider's own API reference describes, without a model, to ${ORIGIN}/v2/apps/${appId}/endpoints/edit.`,
     );
   });
 
-  it("gives no example on a disabled connection, for its routes and its presets, only a note", async () => {
+  it("gives no example on a disabled connection, for its routes and its endpoints, only a note", async () => {
     const key = await seedManagementKey();
     const created = await request(key, "POST", "/v2/admin/providers", { type: "openai", name: "OpenAI", slug: `off-${crypto.randomUUID().slice(0, 6)}`, secret: PROVIDER_KEY });
     const slug = created.body.provider.slug as string;
     const { appId } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
       routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
-      presets: { support: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini" } },
+      endpoints: { support: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini" } },
     });
     expect((await request(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, status: "disabled" })).status).toBe(200);
     const answer = await request(key, "GET", `/v2/admin/apps/${appId}/snippet`);
@@ -428,7 +428,7 @@ describe("first requests for an app", () => {
     expect(answer.body.notes).toEqual(
       expect.arrayContaining([
         `The route ${slug} uses the provider connection ${slug}, which is disabled: turn it on to get an example.`,
-        `The preset support uses the provider connection ${slug}, which is disabled: turn it on to get an example.`,
+        `The endpoint support uses the provider connection ${slug}, which is disabled: turn it on to get an example.`,
       ]),
     );
   });

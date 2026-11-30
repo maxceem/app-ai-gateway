@@ -207,24 +207,24 @@ export function withGatewayLinks(body: Record<string, unknown>, spec: JobSpec, l
   return out;
 }
 
-/** A job's own follow-up endpoints. */
-export type JobEndpoint = "status" | "result" | "cancel";
+/** A job's own follow-up requests. */
+export type JobFollowUp = "status" | "result" | "cancel";
 
 /**
- * The follow-up request for one of a job's endpoints. The one check that a
+ * The follow-up request of one kind for a job. The one check that a
  * job can be cancelled: an operation with no cancel request answers 404.
  */
-export function jobRequestFor(spec: JobSpec, which: JobEndpoint): JobRequest {
+export function jobRequestFor(spec: JobSpec, which: JobFollowUp): JobRequest {
   const request = which === "cancel" ? spec.cancel : spec[which];
   if (request === undefined) throw new GatewayError(404, "job_not_found", "This job cannot be cancelled");
   return request;
 }
 
 /**
- * The upstream URL of one of a job's endpoints, without a query: where
+ * The upstream URL of one of a job's follow-up requests, without a query: where
  * `fetchJob` sends that request, built from the signed claims alone.
  */
-export function jobEndpointUrl(context: JobContext, which: JobEndpoint, claims: Pick<JobClaims, "model" | "requestId">): string {
+export function jobFollowUpUrl(context: JobContext, which: JobFollowUp, claims: Pick<JobClaims, "model" | "requestId">): string {
   const request = jobRequestFor(context.spec, which);
   return upstreamUrl(context.connection, context.description, { hostKey: request.host ?? "main", path: jobRequestPath(request, claims), query: "" });
 }
@@ -233,20 +233,20 @@ export function jobEndpointUrl(context: JobContext, which: JobEndpoint, claims: 
  * The one rule for a provider's redirect on any job route (submit, status,
  * result). A provider's `Location` never reaches the app, for any 3xx status.
  * A redirect whose destination is exactly one of `allowed` (the same origin and
- * path) names that endpoint; any other redirect, a missing or unreadable
+ * path) names that follow-up; any other redirect, a missing or unreadable
  * `Location` included, is logged as `event` and refused with a provider
  * error. Null when the answer is not a redirect.
  */
 export function providerRedirect(
   response: Response,
   requestUrl: string,
-  allowed: ReadonlyArray<readonly [JobEndpoint, string]>,
+  allowed: ReadonlyArray<readonly [JobFollowUp, string]>,
   event: "job_poll_redirect_refused" | "job_submit_redirect_refused",
   facts: Readonly<Record<string, unknown>>,
-): JobEndpoint | null {
+): JobFollowUp | null {
   if (response.status < 300 || response.status > 399) return null;
   void response.body?.cancel().catch(() => undefined);
-  const which = endpointAt(response.headers.get("location"), requestUrl, allowed);
+  const which = followUpAt(response.headers.get("location"), requestUrl, allowed);
   if (which !== null) return which;
   log("warn", event, { ...facts, status: response.status });
   throw new GatewayError(502, "provider_error", "The provider answered with a redirect the gateway cannot follow");
@@ -258,7 +258,7 @@ export function providerRedirect(
  * included. A relative `Location` needs `requestUrl` to resolve; without one
  * it matches nothing.
  */
-function endpointAt(location: string | null, requestUrl: string, allowed: ReadonlyArray<readonly [JobEndpoint, string]>): JobEndpoint | null {
+function followUpAt(location: string | null, requestUrl: string, allowed: ReadonlyArray<readonly [JobFollowUp, string]>): JobFollowUp | null {
   if (location === null) return null;
   let target: URL;
   try {
@@ -278,28 +278,28 @@ function endpointAt(location: string | null, requestUrl: string, allowed: Readon
  * The `Location` a job answer that is not a redirect (a submit's 202, a
  * status or result answer) carries to the app. The provider's own never goes
  * on; when it pointed exactly at one of `allowed`, the gateway's link for that
- * endpoint takes its place.
+ * follow-up takes its place.
  */
 export function jobLocation(
   headers: Headers,
   upstream: Headers,
   requestUrl: string,
-  allowed: ReadonlyArray<readonly [JobEndpoint, string]>,
+  allowed: ReadonlyArray<readonly [JobFollowUp, string]>,
   links: GatewayLinks,
 ): void {
-  const which = endpointAt(upstream.get("location"), requestUrl, allowed);
+  const which = followUpAt(upstream.get("location"), requestUrl, allowed);
   headers.delete("location");
   if (which !== null) headers.set("location", links[which]);
 }
 
 /** This job's status and result URLs, the only places a poll's redirect may point. */
-export function jobRedirectTargets(context: JobContext, claims: Pick<JobClaims, "model" | "requestId">): ReadonlyArray<readonly [JobEndpoint, string]> {
-  return (["status", "result"] as const).map((which) => [which, jobEndpointUrl(context, which, claims)] as const);
+export function jobRedirectTargets(context: JobContext, claims: Pick<JobClaims, "model" | "requestId">): ReadonlyArray<readonly [JobFollowUp, string]> {
+  return (["status", "result"] as const).map((which) => [which, jobFollowUpUrl(context, which, claims)] as const);
 }
 
 /**
  * A poll's provider redirect turned into the gateway's own link for the same
- * endpoint; null when the answer is not a redirect. Any other redirect throws.
+ * follow-up; null when the answer is not a redirect. Any other redirect throws.
  */
 export function gatewayRedirect(response: Response, requestUrl: string, context: JobContext, claims: JobClaims, links: GatewayLinks): string | null {
   const which = providerRedirect(response, requestUrl, jobRedirectTargets(context, claims), "job_poll_redirect_refused", {
@@ -366,7 +366,7 @@ export interface JobKeys {
 export async function fetchJob(
   env: Env,
   context: JobContext,
-  which: JobEndpoint,
+  which: JobFollowUp,
   claims: JobClaims,
   userId: string | null,
   signal?: AbortSignal,
@@ -943,7 +943,7 @@ export const checkJob: OpenWorkHandler = async (env, item, { ledger, now, signal
   const status = await fetchJob(env, context, "status", claims, null, signal, "", keys);
   // A status that redirects to this job's own result means the job is done; any
   // other redirect is refused (logged), and the job is checked again later.
-  let moved: JobEndpoint | null;
+  let moved: JobFollowUp | null;
   try {
     moved = providerRedirect(status.response, status.url, jobRedirectTargets(context, claims), "job_poll_redirect_refused", {
       app: claims.appId,

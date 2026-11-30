@@ -4,8 +4,8 @@
  * `authentication` is ported from v1 with the same fields and rules.
  * `routing` says which provider connections an app may call, which of their
  * declared operations, which models, an output cap, and model rewrites (v1's
- * `routing.model_rewrites`). `presets` are v1's custom endpoints (plan
- * section 4.4), each with its fallback chain. `conversations` is v1's
+ * `routing.model_rewrites`). `endpoints` are Custom Endpoints, as in v1
+ * (plan section 4.4), each with its fallback chain. `conversations` is v1's
  * conversation storage (step 7), an optional key.
  *
  * Plain `zod`, so the console and the CLI can import it.
@@ -292,7 +292,7 @@ export const RoutingConfigSchema = z
      * A model a request names, and the model it is sent and billed as, for
      * every proxy call of the app (v1). The app's model list is judged on the
      * model the request names; the price on the model it becomes. One step
-     * only: a rewrite's target is never rewritten again. Presets name their
+     * only: a rewrite's target is never rewritten again. Endpoints name their
      * models themselves and are not rewritten. Written only when it has
      * one: an empty list is the default (`AGENTS.md`).
      */
@@ -303,17 +303,17 @@ export const RoutingConfigSchema = z
 export type ProviderRouting = z.output<typeof ProviderRoutingSchema>;
 export type RoutingConfig = z.output<typeof RoutingConfigSchema>;
 
-/** A preset's slug, as in `/v2/apps/{app}/presets/{slug}`. */
-export const PRESET_SLUG_PATTERN = /^[a-z0-9-]{1,64}$/;
+/** An endpoint's slug, as in `/v2/apps/{app}/endpoints/{slug}`. */
+export const ENDPOINT_SLUG_PATTERN = /^[a-z0-9-]{1,64}$/;
 
 const OperationNameSchema = z.string().trim().min(1).max(100);
 
 /**
- * One more provider connection and model a preset tries when the one before
- * failed (a fallback). Its operation must speak the preset's API style; left
+ * One more provider connection and model an endpoint tries when the one before
+ * failed (a fallback). Its operation must speak the endpoint's API style; left
  * out, it is the connection's first operation of that style.
  */
-const PresetFallbackSchema = z
+const EndpointFallbackSchema = z
   .object({
     provider: z.string().regex(PROVIDER_SLUG_PATTERN, { error: "must be a provider connection slug" }),
     operation: OperationNameSchema.optional(),
@@ -322,7 +322,7 @@ const PresetFallbackSchema = z
   .strict();
 
 /**
- * A preset: v1's custom endpoint (plan section 4.4). The app calls it by its
+ * A Custom Endpoint, as in v1 (plan section 4.4). The app calls it by its
  * slug and sends only the request's own content; the server names the
  * connection, the operation, the model, fixed parameters and an output cap.
  *
@@ -330,25 +330,25 @@ const PresetFallbackSchema = z
  * - `fallback` is tried in order when an attempt gets no answer, a 429 or a
  *   5xx. Every attempt is one charge; a failed one costs nothing (D13).
  */
-export const PresetSchema = z
+export const EndpointSchema = z
   .object({
     provider: z.string().regex(PROVIDER_SLUG_PATTERN, { error: "must be a provider connection slug" }),
     operation: OperationNameSchema,
     model: ModelNameSchema,
     params: z.record(z.string(), z.unknown()).optional(),
     max_output_tokens: z.number().int().positive().optional(),
-    fallback: z.array(PresetFallbackSchema).optional(),
+    fallback: z.array(EndpointFallbackSchema).optional(),
   })
   .strict();
 
-export const PresetsConfigSchema = z.record(
-  z.string().regex(PRESET_SLUG_PATTERN, { error: "is not a valid preset slug; use 1-64 characters from a-z, 0-9 and -" }),
-  PresetSchema,
+export const EndpointsConfigSchema = z.record(
+  z.string().regex(ENDPOINT_SLUG_PATTERN, { error: "is not a valid Custom Endpoint slug; use 1-64 characters from a-z, 0-9 and -" }),
+  EndpointSchema,
 );
 
-export type Preset = z.output<typeof PresetSchema>;
-export type PresetFallback = z.output<typeof PresetFallbackSchema>;
-export type PresetsConfig = z.output<typeof PresetsConfigSchema>;
+export type Endpoint = z.output<typeof EndpointSchema>;
+export type EndpointFallback = z.output<typeof EndpointFallbackSchema>;
+export type EndpointsConfig = z.output<typeof EndpointsConfigSchema>;
 
 /**
  * Whose month a `limits.per_user` budget is measured over: one install's, one
@@ -510,7 +510,7 @@ export const AppConfigSchema = z
     authentication: AuthenticationConfigSchema,
     routing: RoutingConfigSchema.prefault({}),
     limits: LimitsConfigSchema.prefault({}),
-    presets: PresetsConfigSchema.optional(),
+    endpoints: EndpointsConfigSchema.optional(),
     /** Conversation storage (step 7). Written only when it differs from its defaults. */
     conversations: ConversationsConfigSchema.optional(),
   })

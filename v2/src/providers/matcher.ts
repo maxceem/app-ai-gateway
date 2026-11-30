@@ -457,7 +457,7 @@ export class ProviderMatcher {
 
   /**
    * Where a declared operation is sent when the gateway builds the request
-   * itself (a preset, or a rewritten model in the path), with `parts` filling
+   * itself (an endpoint, or a rewritten model in the path), with `parts` filling
    * its template's parts. Null for an operation this provider does not
    * declare, a part `parts` leaves out, a `{name...}` value with an empty
    * segment, or a path that comes out with a dot segment.
@@ -542,15 +542,15 @@ function apiPrefixLength(segments: readonly TemplateSegment[], prefixes: readonl
 /**
  * Why a newly listed path is refused by the named-part rule (plan section
  * 4.5), or null: a `{name}` part may stand only where an id is, never where
- * an endpoint's name is. So, after the API prefix the listing starts with,
- * one fixed segment comes before the first part, and no two parts stand next
- * to each other. The prefix runs through a version segment among the first
+ * a provider endpoint's name is. So, after the API prefix the listing starts
+ * with, one fixed segment comes before the first part, and no two parts stand
+ * next to each other. The prefix runs through a version segment among the first
  * two (`v1`, `v1beta`, Groq's `openai/v1`, `api/v1`), or a declared one. A
  * listing is relative to the connection's base URL, so a custom provider at
  * `https://api.replicate.com/v1/` may list `predictions/{id}`. On OpenAI
  * `v1/files/{file_id}` and `v1/threads/{thread_id}/messages/{message_id}` are
  * allowed, `v1/{a}/{b}` and `v1/threads/{id}/{x}` are not; on Groq
- * `openai/v1/{endpoint}` is not. `prefixes` are a built-in provider's
+ * `openai/v1/{name}` is not. `prefixes` are a built-in provider's
  * (`apiPrefixesOf`), or none for a custom provider. Judged when saved only, so
  * a listing stored before keeps working.
  */
@@ -562,11 +562,11 @@ export function namedPartProblem(template: Template, prefixes: readonly (readonl
   if (first < prefixLength + 1) {
     const prefix = segments.slice(0, prefixLength).map((segment) => (segment as Extract<TemplateSegment, { kind: "literal" }>).value);
     const example = [...prefix, "files", "{file_id}"].join("/");
-    return `a {name} part may stand only where an id is, after the API version and an endpoint's fixed name; list the exact endpoint, such as ${example}`;
+    return `a {name} part may stand only where an id is, after the API version and a provider endpoint's fixed name; list the exact provider endpoint, such as ${example}`;
   }
   for (let index = first; index < segments.length - 1; index++) {
     if (segments[index]!.kind !== "literal" && segments[index + 1]!.kind !== "literal") {
-      return "two {name} parts may not stand next to each other; list the exact endpoint, such as v1/threads/{thread_id}/messages/{message_id}";
+      return "two {name} parts may not stand next to each other; list the exact provider endpoint, such as v1/threads/{thread_id}/messages/{message_id}";
     }
   }
   return null;

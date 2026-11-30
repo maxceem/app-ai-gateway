@@ -3,7 +3,7 @@
  * a provider the gateway does not know, at a base URL with the key in the
  * header its connection names. A path with an API style is metered by that
  * style at the connection's rates; a plain path is passed through. Saving
- * refuses a `{name}` part where an endpoint's name is, and an address the
+ * refuses a `{name}` part where a provider endpoint's name is, and an address the
  * origin guard does not allow. Everything is made through the management API and removed
  * afterwards.
  *
@@ -127,11 +127,11 @@ test("a path the custom provider does not list is refused, and nothing is sent",
   await expectResponse(response, 403, "response");
 });
 
-test("saving refuses a {name} part where an endpoint's name is, and addresses the origin guard does not allow", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+test("saving refuses a {name} part where a provider endpoint's name is, and addresses the origin guard does not allow", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const attempt = (fields: Record<string, unknown>) =>
     admin("POST", "/v2/admin/providers", { type: "custom", name: "Smoke refused", slug: uniqueSlug("smoke-custom-no"), secret: "sk-mock-smoke-custom-key", auth: AUTH, ...fields });
   for (const fields of [
-    // The base URL holds `v1`, so a part right after it stands where an endpoint's name is.
+    // The base URL holds `v1`, so a part right after it stands where a provider endpoint's name is.
     { baseUrl: "https://api.openai.com/v1/", passthrough: [{ method: "GET", path: "{thing}/details" }] },
     { baseUrl: "http://llm.example.com/" },
     { baseUrl: "https://10.0.0.8/" },

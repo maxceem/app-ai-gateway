@@ -30,7 +30,7 @@ A table over the same days, grouped one way:
 | **By price source** | Where each cost came from (see below) |
 | **By measurement** | How the gateway measured the usage |
 | **By operation** | Which kinds of request, such as `openai.responses` |
-| **By preset** | Each [preset](/applications/custom-endpoints) |
+| **By Custom Endpoint** | Each [Custom Endpoint](/applications/custom-endpoints) |
 | **By unit** | Tokens, images, seconds of audio and other units |
 | **By app version** | The `X-App-Version` header, so you can see whether a problem is one release |
 
@@ -107,7 +107,7 @@ measurement**:
 - `GET /v2/admin/apps/{app}/usage/timeseries` for the daily chart.
 - `GET /v2/admin/apps/{app}/usage/breakdown?by=model` where `by` is one of
   `model`, `provider`, `connection`, `status`, `unit`, `user`, `install`,
-  `operation`, `preset`, `price_source`, `measured` and `app_version`.
+  `operation`, `endpoint`, `price_source`, `measured` and `app_version`.
 - `GET /v2/admin/apps/{app}/charges` for the charges, filtered by `status`,
   `provider`, `connection`, `model`, `user`, `install`, `operation`,
   `price_source` and more, and paged with `before`.

@@ -81,7 +81,7 @@ wrong than to fail it.
   or change how the docs deploy.
 - Every typed API operation is declared once in `v2/src/contracts/catalog.ts`;
   the OpenAPI document, clients and server mounts derive from it. The proxy
-  and preset routes are outside the catalog: they follow the provider
+  and Custom Endpoint routes are outside the catalog: they follow the provider
   descriptions in `v2/src/providers/`. Never edit `v2/openapi/openapi.json`
   manually; run `pnpm run openapi:generate` in `v2/` instead.
 - Keep provider proxy bodies permissive: they preserve provider-native formats.

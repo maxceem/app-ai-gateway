@@ -23,8 +23,8 @@
  * Calls measured from the response body are served: today's LLM APIs, with
  * their transcription, image, embedding and speech APIs (step 3). A body is
  * JSON, or a multipart form (an upload), read by its content type. The app's
- * model rewrites apply here. Presets, with their fallback chains, are in
- * `./presets.ts`, and share the caller checks and the attempt loop.
+ * model rewrites apply here. Endpoints, with their fallback chains, are in
+ * `./endpoints.ts`, and share the caller checks and the attempt loop.
  * Each call's conversation is stored after its answer, where the app turned
  * conversation storage on (`storeConversation`, `../conversations/capture.ts`).
  */
@@ -176,7 +176,7 @@ export interface Caller {
 }
 
 /**
- * Checks who is calling, then runs `serve`. Shared by the proxy and presets:
+ * Checks who is calling, then runs `serve`. Shared by the proxy and endpoints:
  * the credential, the App Attest counter (used up first, never skipped), the
  * app version, the app key's last use, a blocked end user and the trace id.
  * From the moment the caller is known, every refusal is recorded as a
@@ -728,7 +728,7 @@ function formValues(form: FormData, wanted: ReadonlySet<string>): Map<string, Fi
 
 /**
  * The upload with some text fields set (`response_format`, a rewritten or a
- * preset's model), as v1 does: parsed whole, which copies it, only on this
+ * endpoint's model), as v1 does: parsed whole, which copies it, only on this
  * path, where the body must change, unless the fallback parsed it already.
  * fetch writes a fresh boundary for it.
  */
@@ -900,7 +900,7 @@ export interface PreparedAttempt {
   /** Built only when this attempt is sent, so a long chain never holds every target's body at once. */
   readonly body: () => OutgoingBody;
   readonly attempt: CallAttempt;
-  /** Headers set when the client sent none, such as the API version a preset's provider needs. */
+  /** Headers set when the client sent none, such as the API version an endpoint's provider needs. */
   readonly defaultHeaders?: Readonly<Record<string, string>>;
   /** A live-session mint (plan D4): never served from a cache, whatever its destination. */
   readonly liveTokenMint?: true;
@@ -993,7 +993,7 @@ export async function sendAttempts(
   c: ProxyContext,
   client: ClientSide,
   attempts: readonly [PreparedAttempt, ...PreparedAttempt[]],
-  /** The key headers of a chain's targets that are not attempts here (a disabled preset target): dropped too. */
+  /** The key headers of a chain's targets that are not attempts here (a disabled endpoint target): dropped too. */
   otherKeyHeaders: readonly string[] = [],
 ): Promise<Response> {
   // A job the provider may accept is accounted for even if the app goes away: from the
@@ -1078,7 +1078,7 @@ async function sendAttemptsKeptFor(
     } catch (error) {
       // With nothing tried before it and nothing after it, its failure is the answer.
       if (last && previous === null && failure === null) throw error;
-      log("warn", "preset_fallback_skipped", {
+      log("warn", "endpoint_fallback_skipped", {
         app: attempt.appId,
         providerSlug: connection.slug,
         code: error instanceof GatewayError ? error.code : "key_timeout",
@@ -1177,7 +1177,7 @@ async function sendAttemptsKeptFor(
       // the vault, it is left out, and a failed answer held before it is still the answer.
       if (error instanceof GatewayError && error.code === "provider_unavailable") {
         if (last && previous === null && failure === null) throw error;
-        log("warn", "preset_fallback_skipped", { app: attempt.appId, providerSlug: connection.slug, code: error.code });
+        log("warn", "endpoint_fallback_skipped", { app: attempt.appId, providerSlug: connection.slug, code: error.code });
         continue;
       }
       // The fallback was under way: the failed answer before it is charged and let go.
@@ -1428,7 +1428,7 @@ function storeConversation(
       identity: attempt.identity,
       appVersion: attempt.appVersion,
       clientTraceId: attempt.clientTraceId,
-      preset: attempt.preset ?? null,
+      endpoint: attempt.endpoint ?? null,
       route: `${attempt.providerSlug}/${prepared.path.replace(/^\//u, "")}`,
       provider: attempt.providerType,
       model: attempt.model,

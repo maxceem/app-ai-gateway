@@ -22,7 +22,7 @@ function charge(overrides: Partial<Charge> = {}): Charge {
     provider_type: "openai",
     provider_connection_id: "p1",
     operation: "openai.chat",
-    preset: null,
+    endpoint: null,
     model: "gpt-4o-mini",
     end_user_id: "user-1",
     install_id: null,

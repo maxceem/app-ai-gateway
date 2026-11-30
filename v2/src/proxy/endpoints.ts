@@ -1,15 +1,15 @@
 /**
- * Presets: `POST /v2/apps/{app}/presets/{slug}` (plan section 4.4, D13), v1's
- * custom endpoints.
+ * Custom Endpoints: `POST /v2/apps/{app}/endpoints/{slug}` (plan section 4.4,
+ * D13), as in v1.
  *
- * The app sends only its request's own content. The preset names the
+ * The app sends only its request's own content. The endpoint names the
  * provider connection, the operation, the model, fixed parameters and an
  * output cap, and a fallback chain of more connections and models to try.
  *
  * In order:
  *
  * 1. The caller is checked as on the proxy (`serveCaller`).
- * 2. The body is read once. A JSON body gets the preset's `params` merged in,
+ * 2. The body is read once. A JSON body gets the endpoint's `params` merged in,
  *    winning over the app's values. A transcription is a multipart upload,
  *    and so may an image edit be; an upload is parsed whole once, and each
  *    attempt sets its own model in it. Every other API takes JSON only.
@@ -17,7 +17,7 @@
  *    missing connection, an operation it cannot serve or a key that cannot
  *    be opened is refused, before anything is spent (a fallback's key is
  *    opened only when the chain reaches it); a
- *    model whose price has gone since the preset was saved is served and
+ *    model whose price has gone since the endpoint was saved is served and
  *    priced later. A fallback that cannot work is left out of the chain. A
  *    disabled first connection is a pause: the chain goes on to its
  *    fallbacks, and only with none left is it refused.
@@ -26,19 +26,19 @@
  *    answer, a 429 or a 5xx is followed by the next. Every attempt is one
  *    charge; a failed one costs nothing.
  *
- * A preset's models are its own: the app's model rewrites do not apply.
+ * An endpoint's models are its own: the app's model rewrites do not apply.
  * The client's query is never sent upstream, except Gemini's `alt=sse`,
  * which picks its streaming method (v1).
  */
 import { timedAdmission, timingsOf } from "./timing.ts";
 import { assertAppServes, loadRequestApp } from "../apps/app-records.ts";
-import { PRESET_SLUG_PATTERN, type Preset, type PresetFallback } from "../contracts/app-config.ts";
+import { ENDPOINT_SLUG_PATTERN, type Endpoint, type EndpointFallback } from "../contracts/app-config.ts";
 import { GatewayError } from "../core/errors.ts";
 import { timeOrderedId } from "../core/ids.ts";
 import { log } from "../core/log.ts";
 import { UNRECOGNIZED } from "../diagnostics/rejection-events.ts";
 import { admitRequest } from "../limits/admission.ts";
-import { priceSources, resolvePresetTarget } from "../pricing/billability.ts";
+import { priceSources, resolveEndpointTarget } from "../pricing/billability.ts";
 import {
   sealedCredentials,
   connectionDescription,
@@ -47,7 +47,7 @@ import {
   type SealedCredentials,
 } from "../providers/connections.ts";
 import type { ApiStyle, OperationDescription, ProviderDescription } from "../providers/operation.ts";
-import { attemptCopy, declaredOperation, presetOperation, presetUpstream } from "../providers/presets.ts";
+import { attemptCopy, declaredOperation, endpointOperation, endpointUpstream } from "../providers/endpoints.ts";
 import { keyAuth } from "../providers/route.ts";
 import type { CallAttempt } from "./call-charge.ts";
 import { judgedAlternatives, pinnedModels } from "./alternatives.ts";
@@ -68,7 +68,7 @@ import {
   type ProxyContext,
 } from "./serve.ts";
 
-/** Headers an API needs that a client calling a preset may not know to send (v1's `requiredHeaders`). */
+/** Headers an API needs that a client calling an endpoint may not know to send (v1's `requiredHeaders`). */
 const STYLE_HEADERS: Partial<Record<ApiStyle, Readonly<Record<string, string>>>> = {
   "anthropic-messages": { "anthropic-version": "2023-06-01" },
 };
@@ -77,7 +77,7 @@ function plainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Merges the preset's parameters over the app's body; the preset's values win, nested objects merged (v1). */
+/** Merges the endpoint's parameters over the app's body; the endpoint's values win, nested objects merged (v1). */
 export function deepMerge(base: Record<string, unknown>, overlay: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = { ...base };
   for (const [key, value] of Object.entries(overlay)) {
@@ -89,19 +89,19 @@ export function deepMerge(base: Record<string, unknown>, overlay: Record<string,
   return result;
 }
 
-/** The request as read once: a JSON body with the preset's parameters in, or an upload. */
-type PresetBody = { readonly kind: "json"; readonly body: Record<string, unknown> } | { readonly kind: "form"; readonly form: FormData };
+/** The request as read once: a JSON body with the endpoint's parameters in, or an upload. */
+type EndpointBody = { readonly kind: "json"; readonly body: Record<string, unknown> } | { readonly kind: "form"; readonly form: FormData };
 
 /** Whether the operation's request may be an upload besides JSON (`uploads`), as an image edit is. Transcription always takes one. */
 function takesUpload(operation: OperationDescription): boolean {
   return operation.uploads === true;
 }
 
-async function presetBody(caller: Caller, contentType: string, preset: Preset, style: ApiStyle, operation: OperationDescription): Promise<PresetBody> {
+async function endpointBody(caller: Caller, contentType: string, endpoint: Endpoint, style: ApiStyle, operation: OperationDescription): Promise<EndpointBody> {
   const bytes = await caller.readBody();
   if (style === "openai-transcription") {
     if (!contentType.toLowerCase().startsWith("multipart/form-data")) {
-      throw new GatewayError(400, "invalid_request", "This preset takes a multipart/form-data upload");
+      throw new GatewayError(400, "invalid_request", "This Custom Endpoint takes a multipart/form-data upload");
     }
     // Parsed whole, as v1 does: each attempt sets its own model in it.
     const form = await parseForm(bytes, contentType);
@@ -114,7 +114,7 @@ async function presetBody(caller: Caller, contentType: string, preset: Preset, s
   if (takesUpload(operation) && contentType.toLowerCase().startsWith("multipart/form-data")) {
     return { kind: "form", form: await parseForm(bytes, contentType) };
   }
-  return { kind: "json", body: deepMerge(jsonBody(bytes), preset.params ?? {}) };
+  return { kind: "json", body: deepMerge(jsonBody(bytes), endpoint.params ?? {}) };
 }
 
 /** A copy of an upload, so each attempt can set its own fields. Files are shared, not copied. */
@@ -143,16 +143,16 @@ class TargetProblem extends Error {
 export interface TargetInput {
   readonly slug: string;
   readonly caller: Caller;
-  readonly preset: Preset;
+  readonly endpoint: Endpoint;
   readonly style: ApiStyle;
-  readonly body: PresetBody;
+  readonly body: EndpointBody;
   /** The caller asked for Gemini's stream with `?alt=sse`. */
   readonly streaming: boolean;
   readonly connection: ConnectionRecord;
   readonly description: ProviderDescription;
   readonly credentials: () => Promise<SealedCredentials>;
-  readonly target: Pick<PresetFallback, "operation" | "model">;
-  /** The chain's first target, which is served even when its price has gone since the preset was saved. */
+  readonly target: Pick<EndpointFallback, "operation" | "model">;
+  /** The chain's first target, which is served even when its price has gone since the endpoint was saved. */
   readonly primary: boolean;
   readonly requestId: string;
   readonly seq: number;
@@ -161,15 +161,15 @@ export interface TargetInput {
 
 /** One target of the chain as an attempt ready to send, or a `TargetProblem`. Exported for the tests of its billing facts. */
 export function targetAttempt(input: TargetInput): PreparedAttempt {
-  const { connection, description, target, preset, style } = input;
-  // Resolved by the one rule saving runs too (`resolvePresetTarget`): the
+  const { connection, description, target, endpoint, style } = input;
+  // Resolved by the one rule saving runs too (`resolveEndpointTarget`): the
   // operation, its streaming sibling, and whether the target can be billed.
   // A first target whose price has gone since is still served, and priced
   // later (`unresolved`), as a listed model on the proxy is.
-  const call = resolvePresetTarget(description, style, target, priceSources(connection), { primary: input.primary, streaming: input.streaming });
+  const call = resolveEndpointTarget(description, style, target, priceSources(connection), { primary: input.primary, streaming: input.streaming });
   if (call.kind === "refused" && call.reason === "no_operation") {
     throw new TargetProblem(
-      new GatewayError(502, "provider_unavailable", `Provider connection ${connection.slug} cannot serve this preset's ${style} requests`),
+      new GatewayError(502, "provider_unavailable", `Provider connection ${connection.slug} cannot serve this Custom Endpoint's ${style} requests`),
     );
   }
   if (call.kind === "refused") {
@@ -181,7 +181,7 @@ export function targetAttempt(input: TargetInput): PreparedAttempt {
   }
   const { operation, model, bill } = call;
   const price = bill.price;
-  const upstream = presetUpstream(description, operation, model);
+  const upstream = endpointUpstream(description, operation, model);
   if (upstream === null) {
     throw new TargetProblem(new GatewayError(400, "invalid_request", `Model ${model} cannot be sent in ${operation.name}'s path`));
   }
@@ -195,7 +195,7 @@ export function targetAttempt(input: TargetInput): PreparedAttempt {
       if (location.in === "body") body[location.field] = model;
       // The path names the model; the body names none, as v1.
       else delete body.model;
-      // A field that brings its own models (an Agent API `effort`) is sent with the preset's model as its only one.
+      // A field that brings its own models (an Agent API `effort`) is sent with the endpoint's model as its only one.
       pinnedModels(description, operation, body, model);
       // Webhook fields, and fetch fields the operation does not need, never reach the provider.
       removeOutbound(operation, body, new URLSearchParams());
@@ -204,14 +204,14 @@ export function targetAttempt(input: TargetInput): PreparedAttempt {
     // Judged now, on a copy, so a refusal comes before admission. The body is built again when sent.
     const judged = shaped();
     refuseBackground(operation, judged);
-    applyOutputCap(operation, judged, preset.max_output_tokens);
-    // A preset fixes its model: another the provider could serve instead is
+    applyOutputCap(operation, judged, endpoint.max_output_tokens);
+    // An endpoint fixes its model: another the provider could serve instead is
     // allowed only when it is that same model.
     judgedAlternatives(description, operation, judged, { allowed: [model], sources: priceSources(connection), baseUrl: connection.baseUrl });
     fields = judged;
     build = () => {
       const body = shaped();
-      applyOutputCap(operation, body, preset.max_output_tokens);
+      applyOutputCap(operation, body, endpoint.max_output_tokens);
       requestStreamUsage(operation, body);
       pinServingProviders(description, connection.servingProviders, body);
       return { bytes: new TextEncoder().encode(JSON.stringify(body)), contentType: "application/json" };
@@ -235,7 +235,7 @@ export function targetAttempt(input: TargetInput): PreparedAttempt {
   }
   const mode = requestedServiceMode(description, operation, connection.baseUrl, fields, model);
   // What the meter takes from the request, and the values its rates depend on, as on the proxy.
-  // A preset sends no client query.
+  // An endpoint sends no client query.
   const facts = requestFacts(operation, { body: fields, query: new URLSearchParams() }, price?.price ?? null, input.caller.facts);
   const attempt: CallAttempt = {
     requestId: input.requestId,
@@ -248,7 +248,7 @@ export function targetAttempt(input: TargetInput): PreparedAttempt {
     providerSlug: connection.slug,
     operation: operation.name,
     model,
-    preset: input.slug,
+    endpoint: input.slug,
     price,
     reportsCost: bill.reportsCost,
     requestedMode: mode.mode,
@@ -271,21 +271,21 @@ export function targetAttempt(input: TargetInput): PreparedAttempt {
     body: build,
     attempt,
     ...(defaultHeaders === undefined ? {} : { defaultHeaders }),
-    // A preset's targets are calls: stored where the caller's request is.
+    // An endpoint's targets are calls: stored where the caller's request is.
     ...(input.caller.storesConversation && operation.lifecycle === "call" ? { storesConversation: true as const } : {}),
   };
 }
 
-export async function presetHandler(c: ProxyContext): Promise<Response> {
+export async function endpointHandler(c: ProxyContext): Promise<Response> {
   const startedAt = Date.now();
   const appId = c.req.param("app");
   if (!appId) throw new GatewayError(400, "invalid_request", "App id is required");
   const slug = c.req.param("slug") ?? "";
   const app = await loadRequestApp(c, appId);
   assertAppServes(c.env, app);
-  // Only a preset the app has is looked up further, as on the proxy.
-  const preset = PRESET_SLUG_PATTERN.test(slug) && Object.hasOwn(app.presets, slug) ? app.presets[slug] : undefined;
-  const first = preset === undefined ? null : await loadConnection(c.env, app.accountId, preset.provider);
+  // Only an endpoint the app has is looked up further, as on the proxy.
+  const endpoint = ENDPOINT_SLUG_PATTERN.test(slug) && Object.hasOwn(app.endpoints, slug) ? app.endpoints[slug] : undefined;
+  const first = endpoint === undefined ? null : await loadConnection(c.env, app.accountId, endpoint.provider);
   const firstDescription = first === null ? null : connectionDescription(first);
 
   return serveCaller(
@@ -293,30 +293,30 @@ export async function presetHandler(c: ProxyContext): Promise<Response> {
     {
       app,
       startedAt,
-      // A preset the app does not have is the caller's text: never stored.
-      providerSlug: preset?.provider ?? UNRECOGNIZED,
+      // An endpoint the app does not have is the caller's text: never stored.
+      providerSlug: endpoint?.provider ?? UNRECOGNIZED,
       ...(firstDescription === null ? {} : { providerAuthHeader: firstDescription.auth.header }),
     },
     async (caller) => {
-      if (preset === undefined) throw new GatewayError(404, "preset_not_found", `This app has no preset ${slug}`);
-      caller.facts.operation = preset.operation;
-      caller.facts.model = preset.model;
-      const declared = declaredOperation(preset.operation);
+      if (endpoint === undefined) throw new GatewayError(404, "endpoint_not_found", `This app has no Custom Endpoint ${slug}`);
+      caller.facts.operation = endpoint.operation;
+      caller.facts.model = endpoint.model;
+      const declared = declaredOperation(endpoint.operation);
       const style = declared?.style;
       if (declared === null || style === undefined) {
-        throw new GatewayError(502, "provider_unavailable", `The preset's operation ${preset.operation} is not served`);
+        throw new GatewayError(502, "provider_unavailable", `The Custom Endpoint's operation ${endpoint.operation} is not served`);
       }
       // The body is read as the first target's own operation reads it, never as the name's stand-in.
-      const resolved = (firstDescription === null ? null : presetOperation(firstDescription, style, preset.operation, preset.model)) ?? declared;
-      const body = await presetBody(caller, c.req.header("content-type") ?? "", preset, style, resolved);
+      const resolved = (firstDescription === null ? null : endpointOperation(firstDescription, style, endpoint.operation, endpoint.model)) ?? declared;
+      const body = await endpointBody(caller, c.req.header("content-type") ?? "", endpoint, style, resolved);
       const streaming = style === "gemini-generate" && new URL(c.req.url).searchParams.get("alt") === "sse";
       const requestId = timeOrderedId(startedAt);
 
-      const targets: (Pick<PresetFallback, "provider" | "operation" | "model">)[] = [
-        { provider: preset.provider, operation: preset.operation, model: preset.model },
-        ...(preset.fallback ?? []),
+      const targets: (Pick<EndpointFallback, "provider" | "operation" | "model">)[] = [
+        { provider: endpoint.provider, operation: endpoint.operation, model: endpoint.model },
+        ...(endpoint.fallback ?? []),
       ];
-      const connections = new Map<string, ConnectionRecord | null>([[preset.provider, first]]);
+      const connections = new Map<string, ConnectionRecord | null>([[endpoint.provider, first]]);
       const attempts: PreparedAttempt[] = [];
       // Every target's key header, a skipped one's too: no client value in any of them reaches any attempt.
       const keyHeaders: string[] = [];
@@ -354,7 +354,7 @@ export async function presetHandler(c: ProxyContext): Promise<Response> {
             targetAttempt({
               slug,
               caller,
-              preset,
+              endpoint,
               style,
               body,
               streaming,
@@ -377,9 +377,9 @@ export async function presetHandler(c: ProxyContext): Promise<Response> {
           // an output field over the cap, a transcription format). Logged
           // apart, so the monitor alerts on the first only.
           const refusedRequest = !(error instanceof TargetProblem) && problem instanceof GatewayError && problem.status < 500;
-          log("warn", refusedRequest ? "preset_fallback_refused_request" : "preset_fallback_skipped", {
+          log("warn", refusedRequest ? "endpoint_fallback_refused_request" : "endpoint_fallback_skipped", {
             app: app.id,
-            preset: slug,
+            endpoint: slug,
             providerSlug: target.provider,
             code: problem instanceof GatewayError ? problem.code : "internal_error",
           });
@@ -387,7 +387,7 @@ export async function presetHandler(c: ProxyContext): Promise<Response> {
       }
       const [head, ...rest] = attempts;
       if (head === undefined) {
-        throw paused ?? new GatewayError(502, "provider_not_configured", "No provider connection of this preset can serve it");
+        throw paused ?? new GatewayError(502, "provider_not_configured", "No provider connection of this Custom Endpoint can serve it");
       }
 
       await timedAdmission(timingsOf(c.req.raw), () =>

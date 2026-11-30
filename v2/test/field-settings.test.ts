@@ -93,7 +93,7 @@ describe("the named-part rule", () => {
     ["openai", "v1/{a}"],
     ["openai", "v1/{a}/{b}"],
     ["openai", "v1/threads/{id}/{x}"],
-    // The part would stand where an endpoint's name is, after a longer API prefix.
+    // The part would stand where a provider endpoint's name is, after a longer API prefix.
     ["groq", "openai/v1/{endpoint}"],
     ["gemini", "v1beta/openai/{endpoint}"],
     ["gemini", "v1alpha/{endpoint}"],
@@ -380,7 +380,7 @@ describe("saving a listing", () => {
   it("keeps any path on a host that is not the provider's own", async () => {
     expect((await create({ type: "openai", baseUrl: "https://llm.example.net/openai/v1/" })).status).toBe(201);
   });
-  it("refuses a built-in connection on another provider's host: its endpoints would get this provider's rules and prices", async () => {
+  it("refuses a built-in connection on another provider's host: its provider endpoints would get this provider's rules and prices", async () => {
     const { status, body } = await create({ type: "xai", baseUrl: "https://api.openai.com/" });
     expect(status).toBe(400);
     expect(body.error.message).toBe("baseUrl: api.openai.com is OpenAI's host; connect it as the openai provider type, or as a custom provider");

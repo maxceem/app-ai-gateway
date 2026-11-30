@@ -235,7 +235,7 @@ GET v1/live websocket $0.06/min
 - The method is `GET`, `POST`, `PUT`, `PATCH` or `DELETE`.
 - `{name}` stands for one segment, such as an ID, and two never stand next to
   each other. It comes after any API prefix the gateway knows, such as `v1` or
-  DeepSeek's `beta`, and at least one fixed segment, the endpoint's name. So OpenAI's
+  DeepSeek's `beta`, and at least one fixed segment, the provider endpoint's name. So OpenAI's
   `v1/files/{file_id}` can be listed, and so can `predictions/{id}` on a custom
   provider whose base URL ends in `/v1/`. `v1/{id}` cannot.
 - A price, such as `$0.002`, is charged for each answer the provider accepts.

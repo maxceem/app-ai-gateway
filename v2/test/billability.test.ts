@@ -106,12 +106,12 @@ describe("rewriteTargetBillable", () => {
 });
 
 describe("changesAgainst", () => {
-  const config = (routing: Record<string, unknown>, rewrites?: Record<string, string>, presets?: Record<string, unknown>) =>
-    ({ routing: { providers: routing, ...(rewrites ? { model_rewrites: rewrites } : {}) }, ...(presets ? { presets } : {}) }) as unknown as AppConfig;
+  const config = (routing: Record<string, unknown>, rewrites?: Record<string, string>, endpoints?: Record<string, unknown>) =>
+    ({ routing: { providers: routing, ...(rewrites ? { model_rewrites: rewrites } : {}) }, ...(endpoints ? { endpoints } : {}) }) as unknown as AppConfig;
   const stored: StoredEntries = {
     providers: { main: { operations: ["openai.chat"], models: ["house"] } },
     rewrites: { house: "gpt-4o-mini" },
-    presets: { quick: { provider: "main", operation: "openai.chat", model: "gpt-4o-mini" } },
+    endpoints: { quick: { provider: "main", operation: "openai.chat", model: "gpt-4o-mini" } },
   };
 
   it("judges nothing that is stored unchanged, so a price gone since never blocks a rename (3b F2, A1)", () => {
@@ -122,7 +122,7 @@ describe("changesAgainst", () => {
     ));
     expect(changes.routing("main")).toBe(false);
     expect(changes.rewrite("house")).toBe(false);
-    expect(changes.preset("quick")).toBe(false);
+    expect(changes.endpoint("quick")).toBe(false);
   });
 
   it("judges what is new or changed", () => {
@@ -139,7 +139,7 @@ describe("changesAgainst", () => {
   it("compares a route once, however many models it lists", () => {
     let reads = 0;
     const route = { operations: ["openai.chat"], get models() { reads += 1; return ["house"]; } };
-    const changes = changesAgainst({ providers: { main: route }, rewrites: {}, presets: {} }, config({ main: { operations: ["openai.chat"], models: ["house"] } }));
+    const changes = changesAgainst({ providers: { main: route }, rewrites: {}, endpoints: {} }, config({ main: { operations: ["openai.chat"], models: ["house"] } }));
     for (let index = 0; index < 5; index += 1) expect(changes.routing("main")).toBe(false);
     expect(reads).toBe(1);
   });
@@ -147,15 +147,15 @@ describe("changesAgainst", () => {
   it("calls a new entry changed without comparing it, however deep it is", () => {
     let deep: unknown = [];
     for (let level = 0; level < 4_000; level += 1) deep = [deep];
-    const changes = changesAgainst({ providers: {}, rewrites: {}, presets: {} }, config({}, undefined, { fresh: { params: { nested: deep } } }));
-    expect(changes.preset("fresh")).toBe(true);
+    const changes = changesAgainst({ providers: {}, rewrites: {}, endpoints: {} }, config({}, undefined, { fresh: { params: { nested: deep } } }));
+    expect(changes.endpoint("fresh")).toBe(true);
   });
 
   it("judges everything on create", () => {
-    const changes = changesAgainst({ providers: {}, rewrites: {}, presets: {} }, config({ main: { operations: [] } }, { a: "b" }, { p: {} }));
+    const changes = changesAgainst({ providers: {}, rewrites: {}, endpoints: {} }, config({ main: { operations: [] } }, { a: "b" }, { p: {} }));
     expect(changes.routing("main")).toBe(true);
     expect(changes.rewrite("a")).toBe(true);
-    expect(changes.preset("p")).toBe(true);
+    expect(changes.endpoint("p")).toBe(true);
   });
 });
 

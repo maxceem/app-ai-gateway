@@ -11,7 +11,7 @@ const SPLIT_KEY_FILES = [
   "test/auth-routes.test.ts",
   "test/proxy.test.ts",
   "test/passthrough.test.ts",
-  "test/presets.test.ts",
+  "test/endpoints.test.ts",
   "test/jobs.test.ts",
   "test/conversations.test.ts",
   "test/custom-providers.test.ts",

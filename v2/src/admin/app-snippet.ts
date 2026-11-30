@@ -20,7 +20,7 @@
  *   none, a note asks the person to pick one.
  * - It asks for a small output of its own, in the field the proxy writes a
  *   cap to (`applyOutputCap`).
- * - A preset is resolved to the operation its connection actually runs, and
+ * - An endpoint is resolved to the operation its connection actually runs, and
  *   judged the same way.
  * - An app called with a key gets curl that reads the credential from an
  *   environment variable (`./snippet-request.ts`). An iOS app gets each
@@ -34,7 +34,7 @@ import { describeConnection } from "../providers/connections.ts";
 import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
 import { modelBodyField, type ApiStyle, type OperationDescription, type ProviderDescription } from "../providers/operation.ts";
 import { readCustomAuth, readPassthrough } from "../providers/passthrough.ts";
-import { declaredOperation, presetOperation } from "../providers/presets.ts";
+import { declaredOperation, endpointOperation } from "../providers/endpoints.ts";
 import { applyOutputCap } from "../proxy/policy.ts";
 import { matcherFor } from "../proxy/serve.ts";
 import { priceSources, resolveCall, servedNow } from "../pricing/billability.ts";
@@ -68,7 +68,7 @@ const APP_VERSION = "1.0";
  * The well-known requests an example is written for, by API style: the body
  * without its model (`form` for an upload with the recording), the kind of
  * model our price list says serves it, and headers the API needs that a client
- * may not know to send, as the preset path adds them.
+ * may not know to send, as the endpoint path adds them.
  */
 interface StyleExample {
   readonly body: Readonly<Record<string, unknown>> | "form";
@@ -86,7 +86,7 @@ const STYLES: Partial<Readonly<Record<ApiStyle, StyleExample>>> = {
   "openai-transcription": { body: "form", kind: "transcription" },
 };
 
-/** The output an example asks for: small, and never above the route's or the preset's cap. */
+/** The output an example asks for: small, and never above the route's or the endpoint's cap. */
 const SAMPLE_OUTPUT_LIMIT = 256;
 
 /** Whether any text in `value` holds a control character, such as a line break: such a value never goes into a command. */
@@ -198,8 +198,8 @@ function filledPath(operation: OperationDescription, model: string): string {
 /**
  * The request to a covered operation at `url`: a form or JSON, as its style
  * says, with the model where the proxy reads it (`modelBodyField`); `model` is
- * null for a preset, which sends none. A JSON body asks for a small output of
- * its own, never above the route's or the preset's cap, in the field the
+ * null for an endpoint, which sends none. A JSON body asks for a small output of
+ * its own, never above the route's or the endpoint's cap, in the field the
  * proxy writes a cap to (`applyOutputCap`).
  */
 function requestFor(url: string, operation: OperationDescription, model: string | null, outputCap: number | undefined): SnippetRequest {
@@ -316,8 +316,8 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
    * character gets no command at all, only a note. A caveat is plain text
    * beside the command, never part of it.
    */
-  const add = (example: Pick<Example, "provider" | "preset" | "operation" | "style" | "model" | "caveat">, built: SnippetRequest) => {
-    const who = example.preset === undefined ? `${example.provider}: ${example.operation}` : `The preset ${example.preset}`;
+  const add = (example: Pick<Example, "provider" | "endpoint" | "operation" | "style" | "model" | "caveat">, built: SnippetRequest) => {
+    const who = example.endpoint === undefined ? `${example.provider}: ${example.operation}` : `The Custom Endpoint ${example.endpoint}`;
     // The end user's header must not be one the example itself sends. The gateway refuses the credential's and the content type as an end-user header.
     const own = new Set(Object.keys(built.headers).map((name) => name.toLowerCase()));
     const clash = Object.keys(caller.endUser).find((name) => own.has(name.toLowerCase()));
@@ -342,7 +342,7 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
       text: caller.credential === null ? requestText(request, caller.line) : curlCommand(request, caller.credential, caller.exchange),
     });
   };
-  /** The connection a route or preset names, when it can serve; otherwise a note says why. */
+  /** The connection a route or endpoint names, when it can serve; otherwise a note says why. */
   const usable = (slug: string, what: string): ConnectionRow | null => {
     const connection = connections.get(slug);
     if (connection === undefined) notes.push(`${what} names ${slug}, which is none of your provider connections, so it has no example.`);
@@ -379,7 +379,7 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
           operation: name,
           style: operation.style!,
           model,
-          ...(configured ? { caveat: `Uses this app's configured model ${as}: it works if ${sent} supports this endpoint.` } : {}),
+          ...(configured ? { caveat: `Uses this app's configured model ${as}: it works if ${sent} supports this provider endpoint.` } : {}),
         },
         requestFor(`${origin}/v2/apps/${row.id}/proxy/${slug}/${filledPath(operation, model)}`, operation, model, route.max_output_tokens),
       );
@@ -394,31 +394,31 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
     }
   }
 
-  for (const [slug, preset] of Object.entries(config.presets ?? {})) {
-    const connection = usable(preset.provider, `The preset ${slug}`);
+  for (const [slug, endpoint] of Object.entries(config.endpoints ?? {})) {
+    const connection = usable(endpoint.provider, `The Custom Endpoint ${slug}`);
     const description = connection === null ? null : describe(connection);
     if (connection === null || description === null) continue;
     // Fixed parameters are merged into the body: what it becomes cannot be known safe.
-    if (preset.params !== undefined && Object.keys(preset.params).length > 0) {
+    if (endpoint.params !== undefined && Object.keys(endpoint.params).length > 0) {
       notes.push(
-        `The preset ${slug} sets fixed parameters, so it has no example here. Send its request as its provider's own API reference describes, without a model, to ${origin}/v2/apps/${row.id}/presets/${slug}.`,
+        `The Custom Endpoint ${slug} sets fixed parameters, so it has no example here. Send its request as its provider's own API reference describes, without a model, to ${origin}/v2/apps/${row.id}/endpoints/${slug}.`,
       );
       continue;
     }
-    // The operation the preset's connection actually runs.
-    const style = declaredOperation(preset.operation)?.style;
-    const operation = style === undefined ? null : presetOperation(description, style, preset.operation, preset.model);
+    // The operation the endpoint's connection actually runs.
+    const style = declaredOperation(endpoint.operation)?.style;
+    const operation = style === undefined ? null : endpointOperation(description, style, endpoint.operation, endpoint.model);
     if (operation === null || !covered(description, operation)) {
-      notes.push(`The preset ${slug} has no example here. Send its request as its provider's own API reference describes, without a model, to ${origin}/v2/apps/${row.id}/presets/${slug}.`);
+      notes.push(`The Custom Endpoint ${slug} has no example here. Send its request as its provider's own API reference describes, without a model, to ${origin}/v2/apps/${row.id}/endpoints/${slug}.`);
       continue;
     }
     add(
-      { preset: slug, operation: operation.name, style: operation.style!, model: null },
-      requestFor(`${origin}/v2/apps/${row.id}/presets/${slug}`, { ...operation, match: { ...operation.match, method: "POST" } }, null, preset.max_output_tokens),
+      { endpoint: slug, operation: operation.name, style: operation.style!, model: null },
+      requestFor(`${origin}/v2/apps/${row.id}/endpoints/${slug}`, { ...operation, match: { ...operation.match, method: "POST" } }, null, endpoint.max_output_tokens),
     );
   }
 
-  if (Object.keys(config.routing.providers).length === 0 && Object.keys(config.presets ?? {}).length === 0) {
+  if (Object.keys(config.routing.providers).length === 0 && Object.keys(config.endpoints ?? {}).length === 0) {
     notes.push("This app has no provider routes yet. Add one in the console, or with agw app update, to get an example.");
   }
   return answer(examples, notes);

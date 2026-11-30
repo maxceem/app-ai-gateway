@@ -15,8 +15,8 @@ gateway; see [Moving from a v1 gateway](/self-hosting/updating#moving-from-a-v1-
 ## Steps
 
 1. Sign in to the v2 console, and check each app's settings.
-2. For each server app, check its routes, presets and model names, then change
-   its base URL to v2's.
+2. For each server app, check its routes, Custom Endpoints and model names,
+   then change its base URL to v2's.
 3. Ship a release of each iOS app with the Swift package 2.0.
 4. Install `agw` 2 and sign it in, and connect your MCP clients again.
 5. Before v1 shuts down, make sure no app still calls v1.
@@ -35,15 +35,11 @@ gateway; see [Moving from a v1 gateway](/self-hosting/updating#moving-from-a-v1-
 
 ## What changes for an app
 
-- **The address.** `/v1/apps/{app}/…` becomes `/v2/apps/{app}/…`. App IDs and
-  app keys stay the same.
-- **Custom endpoints are now presets.** A custom endpoint that v2 can serve
-  moves as a preset with the same name: `/v1/apps/{app}/endpoints/{slug}`
-  becomes `/v2/apps/{app}/presets/{slug}`. See
-  [Presets](/applications/custom-endpoints).
+- **The address.** `/v1/apps/{app}/…` becomes `/v2/apps/{app}/…`, for
+  Custom Endpoints too. App IDs and app keys stay the same.
 - **Check before you switch traffic.** The base URL alone isn't always
-  enough. Check the app's routes, presets and model names in the v2 console
-  first. On a Vercel AI Gateway connection, v1 could add a prefix to each
+  enough. Check the app's routes, Custom Endpoints and model names in the v2
+  console first. On a Vercel AI Gateway connection, v1 could add a prefix to each
   model name, such as `openai/`. v2 doesn't, so send the full name.
 - **iOS apps use the Swift package 2.0.** It calls v2 only, and 1.x calls v1
   only. Installs still on 1.x keep working through v1 until it shuts down.
@@ -65,8 +61,8 @@ gateway; see [Moving from a v1 gateway](/self-hosting/updating#moving-from-a-v1-
 - console logins with email and password, and links to Google sign-in;
 - management keys made in the console;
 - provider connections, with their keys and your own prices;
-- apps, with the settings v2 can hold: sign-in, providers, presets, limits,
-  model rewrites and conversation storage;
+- apps, with the settings v2 can hold: sign-in, providers, Custom Endpoints,
+  limits, model rewrites and conversation storage;
 - app keys, App Attest keys, and your apps' users, blocked ones included;
 - your usage history from the last 90 days, which budgets count, and stored
   conversations.
@@ -75,7 +71,7 @@ Temporary accounts made by the v1 CLI, and their apps, don't move.
 
 Some settings v2 can't hold as v1 did, so a few can change or be left out.
 After the move, open each app in the console and check its providers, routes
-and presets before you send traffic to v2.
+and Custom Endpoints before you send traffic to v2.
 
 ## What to do again
 

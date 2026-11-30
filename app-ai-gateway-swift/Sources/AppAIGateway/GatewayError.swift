@@ -76,8 +76,8 @@ public enum GatewayErrorCode: String, Codable, Sendable {
     case invalidRequest = "invalid_request"
     /// The model has no price the operation can charge.
     case pricingNotConfigured = "pricing_not_configured"
-    /// The app has no preset with this name.
-    case presetNotFound = "preset_not_found"
+    /// The app has no Custom Endpoint with this slug.
+    case endpointNotFound = "endpoint_not_found"
     /// No job with this id belongs to this app and user, or its connection
     /// was removed or now sends requests somewhere else.
     case jobNotFound = "job_not_found"
@@ -269,7 +269,7 @@ public struct GatewayError: Error, Sendable, LocalizedError {
 
     /// Reads a gateway rejection out of a response the caller sent itself.
     ///
-    /// ``AppAIGatewayClient`` signs proxy and preset requests but does not send
+    /// ``AppAIGatewayClient`` signs proxy and Custom Endpoint requests but does not send
     /// them, so a refusal on those routes — a quota rejection above all, with
     /// its ``data`` — arrives in the caller's own `URLSession` result. This is
     /// how to read one. Returns `nil` for a successful response, which is not a

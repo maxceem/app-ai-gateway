@@ -595,8 +595,8 @@ export interface OperationDescription {
   readonly style?: ApiStyle;
   /**
    * Added by `withV1Paths` (`./llm.ts`): a path v1 served by its shape alone,
-   * not one the provider documents. A preset with no operation named prefers
-   * the provider's own (`presetOperation`).
+   * not one the provider documents. An endpoint with no operation named prefers
+   * the provider's own (`endpointOperation`).
    */
   readonly v1Layout?: true;
   readonly policy?: RequestPolicy;
@@ -628,9 +628,9 @@ export interface OperationDescription {
    * The form of model id it serves, where a provider serves its own plain
    * names and other makers' `maker/model` ids at different paths: Perplexity's
    * Sonar `chat/completions` serves only its `sonar` names, its Agent and
-   * Orchestrator APIs only ids such as `openai/gpt-6.2-sol`. A preset target
+   * Orchestrator APIs only ids such as `openai/gpt-6.2-sol`. An endpoint target
    * with no operation named takes one that serves its model's form
-   * (`presetOperation`), and saving refuses a preset target that names one
+   * (`endpointOperation`), and saving refuses an endpoint target that names one
    * that does not. A direct call is sent where the app sent it. Any form when
    * left out.
    */
@@ -712,7 +712,7 @@ export interface OperationDescription {
   readonly rules?: ReadingRules;
   /**
    * Its request may also be a multipart upload, as an image edit is; it is
-   * JSON otherwise. A preset reads an upload only for such an operation.
+   * JSON otherwise. An endpoint reads an upload only for such an operation.
    */
   readonly uploads?: true;
   /**
@@ -851,7 +851,7 @@ export interface ProviderDescription {
   /**
    * The provider's API prefixes beyond the common ones (`COMMON_API_PREFIXES`
    * in `./matcher.ts`) that the version rule misses: leading segments its
-   * paths start with before an endpoint's name, with no version segment among
+   * paths start with before a provider endpoint's name, with no version segment among
    * the first two, such as DeepSeek's `beta`. A prefix through a version
    * segment (`v1`, `openai/v1`, `router/v1`) always counts, so it is not
    * declared. The named-part rule counts fixed segments after the prefix a
@@ -961,7 +961,7 @@ export interface ProviderDescription {
     /**
      * Fields that bring a model list of their own, which the provider reads
      * before the request's model (Perplexity's Agent API `effort`,
-     * `profile` and `preset`): when one is sent and `list` is not, the
+     * `profile` and `endpoint`): when one is sent and `list` is not, the
      * gateway writes `list` as the request's judged model alone. A field the
      * request sends overrides the one it brings, so the provider uses only a
      * model the gateway judged (`src/proxy/alternatives.ts`).
@@ -970,7 +970,7 @@ export interface ProviderDescription {
   };
   /**
    * Model names that are not a model but ask the provider to choose one
-   * (Perplexity's `perplexity/auto`). One the app's list or a preset names
+   * (Perplexity's `perplexity/auto`). One the app's list or an endpoint names
    * itself, or the app's own rewrite targets, is the customer's choice, and
    * is served. Otherwise, where the app limits its models, a request naming
    * one is served only when it names, in `alternativeModels`, the models the

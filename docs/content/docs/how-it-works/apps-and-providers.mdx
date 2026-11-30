@@ -11,11 +11,11 @@ call through the provider proxy names one app and one provider:
 https://api.appaigateway.com/v2/apps/{app}/proxy/{provider}/{provider_path}
 ```
 
-A call to a [preset](/applications/custom-endpoints) names the app and the
-preset instead, and the preset names the provider:
+A call to a [Custom Endpoint](/applications/custom-endpoints) names the app and the
+Custom Endpoint instead, and the Custom Endpoint names the provider:
 
 ```text
-https://api.appaigateway.com/v2/apps/{app}/presets/{preset}
+https://api.appaigateway.com/v2/apps/{app}/endpoints/{name}
 ```
 
 ## Providers are shared, apps choose
@@ -40,7 +40,7 @@ Each app has its own settings, one tab each:
 - **Providers**: which connections, operations and models it may use, and the
   most output tokens a request may ask for.
 - **Rewrites**: model names the gateway changes to others on the way through.
-- **Presets**: named requests whose connection, model and settings live on the
+- **Custom Endpoints**: named requests whose connection, model and settings live on the
   gateway.
 - **Limits**: requests per minute and per day, and a monthly budget, for each
   user and for the whole app.
@@ -65,7 +65,7 @@ app key still has to pass.
 2. It works out which user the call belongs to, if the app has users, and
    refuses a user you blocked.
 3. It checks what the call asks for. On the provider proxy: is this connection
-   allowed, this operation, this model? On a preset: does the preset exist? And
+   allowed, this operation, this model? On a Custom Endpoint: does it exist? And
    does the model have a price, so the cost can be counted?
 4. It checks the app's limits: each user's first, then the app's.
 5. It adds your provider key and sends the request to the provider. The body

@@ -275,7 +275,7 @@ function rulesOf(rules: ReadingRules): ReadingRules {
 /**
  * Every custom operation, at a stand-in path: what an operation of each name
  * is, wherever a connection lists it. For checks that read an operation by
- * name alone (a preset's style, a rewrite's target).
+ * name alone (an endpoint's style, a rewrite's target).
  */
 export const CUSTOM_OPERATIONS: readonly OperationDescription[] = CUSTOM_STYLES.map((style) => customOperation(style, style));
 

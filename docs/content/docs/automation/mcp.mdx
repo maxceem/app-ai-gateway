@@ -25,7 +25,7 @@ settings and show its example requests; do not send any AI request." It can do
 that with `check_app` and `get_app_snippet`.
 
 <Callout title="Self-hosting">
-  Use your console's address followed by `/v2/mcp`. The endpoint answers only
+  Use your console's address followed by `/v2/mcp`. The MCP server answers only
   on the console's address, never on a separate API host.
 </Callout>
 
@@ -160,7 +160,7 @@ that marker back: have the person make that change in the console or the CLI.
 
 Each answer has a short summary for the agent and the same body the API answers
 with. A refusal from a tool is an answer marked as an error, with the gateway's
-error code, its message, and what to do next. The endpoint itself answers HTTP
+error code, its message, and what to do next. The MCP server itself answers HTTP
 errors instead: `401` for a missing or invalid credential, `403` for a browser
 origin it does not serve, and `405` for `GET` or `DELETE`.
 

@@ -16,7 +16,7 @@ function appNaming(): App {
     config: {
       ...testApp().config,
       routing: { providers: { openai: { operations: ["openai.chat"], models: ["gpt-new", "gpt-old", "gpt-4"] } }, model_rewrites: { "gpt-4": "gpt-gone" } },
-      presets: { chat: { provider: "openai", operation: "openai.chat", model: "gpt-old" } },
+      endpoints: { chat: { provider: "openai", operation: "openai.chat", model: "gpt-old" } },
     },
   }) as unknown as App;
 }
@@ -24,7 +24,7 @@ function appNaming(): App {
 describe("the app page's notices", () => {
   it("names each model the app uses that is retiring or unlisted, with where it is used", () => {
     expect(retiringModels(appNaming(), [OPENAI] as never, PRICES as never)).toEqual([
-      { type: "openai", model: "gpt-old", where: ["allowed on openai", "preset chat"], retirementDate: "2027-01-15", unlistedSince: null },
+      { type: "openai", model: "gpt-old", where: ["allowed on openai", "Custom Endpoint chat"], retirementDate: "2027-01-15", unlistedSince: null },
       { type: "openai", model: "gpt-gone", where: ["rewrite from gpt-4"], retirementDate: null, unlistedSince: "2026-10-01" },
     ]);
   });

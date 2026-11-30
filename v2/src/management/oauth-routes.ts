@@ -17,7 +17,7 @@ import type { CfAuth, CfAuthOAuth } from "@maxceem/cf-auth";
 import { Hono, type Context } from "hono";
 import { CONSENT_PAGE_PATH, identityFor } from "../auth/identity.ts";
 import { allowedBrowserOrigins, consoleOrigin, V2_PATH } from "../auth/settings.ts";
-import { clientAddress, enforceEndpointRateLimit } from "../core/flood-limit.ts";
+import { clientAddress, enforceRouteRateLimit } from "../core/flood-limit.ts";
 import { GatewayError } from "../core/errors.ts";
 
 type OAuthEnv = { Bindings: Env; Variables: { identity: Promise<CfAuth> } };
@@ -134,7 +134,7 @@ const TOKEN_HEADERS = { "Cache-Control": "no-store", Pragma: "no-cache" } as con
 oauthRoutes.on(["GET", "OPTIONS"], OAUTH_PATHS.authorize, withOrigin(async (c, oauth) => {
   const address = clientAddress(c.req.raw);
   try {
-    await enforceEndpointRateLimit(c.env, "oauth_authorize", address);
+    await enforceRouteRateLimit(c.env, "oauth_authorize", address);
   } catch (error) {
     if (!(error instanceof GatewayError) || error.status !== 429) throw error;
     return errorPage(429, "too_many_requests", error.message, new Headers(error.headers));
@@ -267,7 +267,7 @@ oauthRoutes.on(["POST", "OPTIONS"], OAUTH_PATHS.revoke, withOrigin(async (c, oau
 oauthRoutes.on(["POST", "OPTIONS"], OAUTH_PATHS.deviceAuthorization, withOrigin(async (c, oauth) => {
   const address = clientAddress(c.req.raw);
   try {
-    await enforceEndpointRateLimit(c.env, "device_authorization", address);
+    await enforceRouteRateLimit(c.env, "device_authorization", address);
   } catch (error) {
     if (!(error instanceof GatewayError) || error.status !== 429) throw error;
     const headers = new Headers(error.headers);

@@ -33,7 +33,7 @@ function rewriteApplies(type: string, operations: readonly string[], from: strin
 
 /**
  * The models an app names with the connection types they are called through:
- * its allowed models, its presets and their fallbacks, and its rewrite
+ * its allowed models, its endpoints and their fallbacks, and its rewrite
  * targets, counted on each connection whose allowed models admit the source
  * and where an enabled operation applies them.
  * Each is looked up as our price list names it (`listedAs`), so a gateway's
@@ -57,10 +57,10 @@ function namedModels(app: App, providers: readonly ProviderConnection[]): { type
       if (rewriteApplies(type, entry.operations, from, to)) add(type, to, `rewrite from ${from}`);
     }
   }
-  for (const [slug, preset] of Object.entries(app.config.presets ?? {})) {
-    for (const target of [preset, ...(preset.fallback ?? [])]) {
+  for (const [slug, endpoint] of Object.entries(app.config.endpoints ?? {})) {
+    for (const target of [endpoint, ...(endpoint.fallback ?? [])]) {
       const type = typeOf.get(target.provider);
-      if (type !== undefined) add(type, target.model, `preset ${slug}`);
+      if (type !== undefined) add(type, target.model, `Custom Endpoint ${slug}`);
     }
   }
   return named;

@@ -265,7 +265,7 @@ const CHARGE_COLUMNS: Partial<Record<UsageDimension, string>> = {
   user: "end_user_id",
   install: "install_id",
   operation: "operation",
-  preset: "preset",
+  endpoint: "endpoint",
   price_source: "price_source",
   measured: "measured",
   app_version: "app_version",
@@ -402,7 +402,7 @@ export async function listAppCharges(c: AdminContext): Promise<Response> {
   }
   const { results } = await ledgerDb(c.env, actor.accountId).prepare(
     `SELECT id, kind, owner_type, owner_id, corrects_charge_id, correction_kind, status, http_status, error_code,
-            provider_type, provider_connection_id, operation, preset, model, end_user_id, install_id, cost_nano,
+            provider_type, provider_connection_id, operation, endpoint, model, end_user_id, install_id, cost_nano,
             measured, price_source, price_is_estimate, input_tokens, cached_input_tokens, cache_write_tokens,
             output_tokens, unit, units, session_ms, latency_ms, app_version, auth_method, client_trace_id,
             used_at, usage_day

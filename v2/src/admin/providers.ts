@@ -16,7 +16,7 @@
  *   gateway, so turning it on or off moves the key, by the rule above.
  * - Passthrough paths (plan section 4.5) are checked when saved: each must be
  *   a valid template, and a newly listed one must follow the named-part rule
- *   and not be a built-in endpoint (`passthroughJson`). There are no refused
+ *   and not be a built-in provider endpoint (`passthroughJson`). There are no refused
  *   paths: admin paths work too, if the customer lists them. A newly listed
  *   path the provider suggests safe defaults for gets them written in.
  * - A custom provider (type `custom`, `../providers/custom.ts`) needs its
@@ -393,7 +393,7 @@ interface CheckedListing {
  *   bills (`resolvePassthrough`, `callGap`);
  * - its field settings, if any, each name a field once (`checkedFields`);
  * - a path not listed before follows the named-part rule
- *   (`namedPartProblem`), and may not be a built-in endpoint: listed paths
+ *   (`namedPartProblem`), and may not be a built-in provider endpoint: listed paths
  *   are matched first, so it would take a declared operation's requests
  *   unmetered ("turn it on for the app instead"). That is judged where the
  *   provider reads the path, through a base URL or Cloudflare AI Gateway
@@ -428,7 +428,7 @@ export function passthroughJson(
   const known = shapesOf(before);
   const kept = shapesOf(stored);
   // A built-in connection's matcher and route, built once: which provider path a listing reaches decides
-  // its suggestion (through Cloudflare, the setting's prefix) and whether it is a built-in endpoint.
+  // its suggestion (through Cloudflare, the setting's prefix) and whether it is a built-in provider endpoint.
   const builtInMatcher = subject.kind === "builtIn" ? new ProviderMatcher(subject.description) : null;
   const builtInRoute = subject.kind === "builtIn" ? upstreamRoute(subject.description, subject) : DIRECT_ROUTE;
   const seen = new Set<string>();
@@ -521,7 +521,7 @@ export function passthroughJson(
   // A new API-style path is an operation the plain listings could now overlap: they are judged against it again.
   const styleAdded = checked.some((one) => one.listed.style !== undefined && one.isNew);
   // A custom provider on a built-in provider's host takes only two things from that provider (plan 4.5): its
-  // built-in endpoints are never listed as plain paths, which would serve them unmetered, and an API-style path
+  // built-in provider endpoints are never listed as plain paths, which would serve them unmetered, and an API-style path
   // reads answers by that provider's rules (`./providers/custom.ts`). Nothing else: no prices, regions or headers.
   const owner = subject.kind === "custom" ? knownHostOwner(subject.baseUrl) : null;
   const ownerMatcher = owner === null ? null : new ProviderMatcher(owner);
@@ -754,7 +754,7 @@ function baseUrlProblem(description: ProviderDescription, baseUrl: string): stri
   if (host === CLOUDFLARE_AI_GATEWAY_HOSTNAME) {
     return "Cloudflare AI Gateway is reached through the connection's cloudflareGateway setting, not a base URL";
   }
-  // Another built-in provider's host: its endpoints would be reached under this provider's rules and prices.
+  // Another built-in provider's host: its provider endpoints would be reached under this provider's rules and prices.
   const owner = knownHostOwner(baseUrl);
   if (owner !== null && owner.type !== description.type) {
     return `${host} is ${owner.label}'s host; connect it as the ${owner.type} provider type, or as a custom provider`;
@@ -1087,7 +1087,7 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
       upstreamRoute(oldDescription, { baseUrl: current.base_url, cloudflareGateway: storedCloudflareSetting }),
       upstreamRoute(newDescription, { baseUrl, cloudflareGateway: cloudflare }),
     );
-  // Another known provider's host behind the same path: its declared endpoints are judged against every listing again.
+  // Another known provider's host behind the same path: its declared provider endpoints are judged against every listing again.
   const ownerOf = (url: string | null) => (url === null ? null : (knownHostOwner(url)?.type ?? null));
   const ownerMoved = ownerOf(current.base_url) !== ownerOf(baseUrl);
   const authMoved = customSetting !== null && (storedAuth?.header !== customSetting.auth.header || storedAuth?.format !== customSetting.auth.format);

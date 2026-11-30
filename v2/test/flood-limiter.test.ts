@@ -6,9 +6,9 @@ import {
 } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ENDPOINT_RATE_LIMITS,
+  ROUTE_RATE_LIMITS,
   clientAddress,
-  enforceEndpointRateLimit,
+  enforceRouteRateLimit,
 } from "../src/core/flood-limit.ts";
 import type { FloodLimiter } from "../src/do/FloodLimiter";
 import worker from "../src/index.ts";
@@ -173,10 +173,10 @@ describe("FloodLimiter", () => {
       `endpoint-rate:test:invalid:${crypto.randomUUID()}`,
     );
     const messages = await runInDurableObject(limiter, async (instance) => {
-      const endpointLimiter = instance as FloodLimiter;
+      const counter = instance as FloodLimiter;
       const invalid = async (limit: number, windowMs: number) => {
         try {
-          await endpointLimiter.check({ limit, windowMs });
+          await counter.check({ limit, windowMs });
           return null;
         } catch (error) {
           return error instanceof Error ? error.message : String(error);
@@ -198,18 +198,18 @@ describe("FloodLimiter", () => {
   });
 });
 
-describe("enforceEndpointRateLimit", () => {
+describe("enforceRouteRateLimit", () => {
   it("names the policy that refused, with Retry-After", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(ANCHOR);
     const scopeId = `app:${crypto.randomUUID()}`;
     // Sent together to stay fast; the limiter counts each one atomically.
     await Promise.all(
-      Array.from({ length: ENDPOINT_RATE_LIMITS.app_auth_challenge.limit }, () =>
-        enforceEndpointRateLimit(env, "app_auth_challenge", scopeId),
+      Array.from({ length: ROUTE_RATE_LIMITS.app_auth_challenge.limit }, () =>
+        enforceRouteRateLimit(env, "app_auth_challenge", scopeId),
       ),
     );
-    const refusal = enforceEndpointRateLimit(env, "app_auth_challenge", scopeId);
+    const refusal = enforceRouteRateLimit(env, "app_auth_challenge", scopeId);
     await expect(refusal).rejects.toMatchObject({
       status: 429,
       code: "rate_limited",
@@ -217,7 +217,7 @@ describe("enforceEndpointRateLimit", () => {
       data: { scope: "app_auth_challenge", limit: 60, windowSeconds: 60, retryAfterSeconds: 50 },
     });
     // Another scope is counted on its own.
-    await expect(enforceEndpointRateLimit(env, "app_auth_challenge", `${scopeId}:other`)).resolves.toBeUndefined();
+    await expect(enforceRouteRateLimit(env, "app_auth_challenge", `${scopeId}:other`)).resolves.toBeUndefined();
   });
 
   it("answers a retryable 503 when the limiter object fails, not a 500", async () => {
@@ -225,7 +225,7 @@ describe("enforceEndpointRateLimit", () => {
       ...env,
       FLOOD_LIMITER: { getByName: () => ({ check: async () => { throw new Error("Exceeded allowed rows read in Durable Objects free tier."); } }) },
     } as unknown as Env;
-    await expect(enforceEndpointRateLimit(down, "app_auth_token", "app:x")).rejects.toMatchObject({
+    await expect(enforceRouteRateLimit(down, "app_auth_token", "app:x")).rejects.toMatchObject({
       status: 503,
       code: "service_unavailable",
       reason: "platform_unavailable",

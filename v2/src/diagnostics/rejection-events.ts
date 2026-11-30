@@ -29,7 +29,7 @@ export interface RejectionEventInput {
   readonly accountId: string;
   readonly reason: string;
   readonly scope: string | null;
-  /** A provider or preset the app has, or {@link UNRECOGNIZED}. */
+  /** A provider or endpoint the app has, or {@link UNRECOGNIZED}. */
   readonly providerSlug: string | null;
   /** The model the request named. Stored only when trusted, or when `modelKnown` says the gateway knows it. */
   readonly model: string | null;

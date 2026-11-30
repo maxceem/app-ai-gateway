@@ -96,7 +96,7 @@ export function serverTimingValue(timings: ServedTimings): string {
 }
 
 /**
- * The route middleware of every served route (proxy, presets, passthrough and
+ * The route middleware of every served route (proxy, endpoints, passthrough and
  * job polls): starts `auth`, and once the answer is ready, error answers
  * included, closes the step still open and sets the header, replacing any
  * the provider sent.

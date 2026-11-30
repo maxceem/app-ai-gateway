@@ -1,14 +1,14 @@
 /**
- * Which declared operations a preset can use (plan section 4.4).
+ * Which declared operations an endpoint can use (plan section 4.4).
  *
- * A preset's request is built by the gateway, never from the client's path,
+ * An endpoint's request is built by the gateway, never from the client's path,
  * so its operation must be one whose path the gateway can fill in alone: a
  * call measured from its answer, sent as a POST, whose path has no part other
  * than its model. Fallbacks may only link operations of the same API style
  * (section 4.1), so one usage reader reads whichever answers.
  *
- * Shared by saving an app (strict) and serving a preset (forgiving), so the
- * two never disagree on what a preset can be.
+ * Shared by saving an app (strict) and serving an endpoint (forgiving), so the
+ * two never disagree on what an endpoint can be.
  */
 import { CUSTOM_OPERATIONS } from "./custom.ts";
 import { BUILT_IN_PROVIDERS } from "./index.ts";
@@ -40,31 +40,31 @@ export function declaredOperation(name: string): OperationDescription | null {
   return CUSTOM_OPERATIONS.find((operation) => operation.name === name) ?? null;
 }
 
-/** Why `operation` of `description` cannot serve a preset, or null when it can. */
-export function presetOperationProblem(description: ProviderDescription, operation: OperationDescription): string | null {
+/** Why `operation` of `description` cannot serve an endpoint, or null when it can. */
+export function endpointOperationProblem(description: ProviderDescription, operation: OperationDescription): string | null {
   if (operation.lifecycle !== "call" || operation.meter.kind !== "response_json" || operation.style === undefined) {
-    return `${operation.name} cannot be a preset: only calls measured from their answer can be`;
+    return `${operation.name} cannot be a Custom Endpoint: only calls measured from their answer can be`;
   }
-  if (operation.match.method !== "POST") return `${operation.name} cannot be a preset: it is not a POST`;
+  if (operation.match.method !== "POST") return `${operation.name} cannot be a Custom Endpoint: it is not a POST`;
   const location = operation.model;
   if (location.in !== "body" && location.in !== "form" && location.in !== "path") {
-    return `${operation.name} cannot be a preset: it names no model the preset could set`;
+    return `${operation.name} cannot be a Custom Endpoint: it names no model the Custom Endpoint could set`;
   }
   const parts = matcherOf(description).templateParts(operation.name) ?? [];
   const extra = parts.filter((part) => location.in !== "path" || part !== location.part);
-  if (extra.length > 0) return `${operation.name} cannot be a preset: its path has parts other than the model`;
+  if (extra.length > 0) return `${operation.name} cannot be a Custom Endpoint: its path has parts other than the model`;
   return null;
 }
 
 /**
- * The operation a preset target uses on a connection of this type: the named
+ * The operation an endpoint target uses on a connection of this type: the named
  * one, or the provider's own one of `style`, one that serves `model` where
- * there is one. Null when there is none that can serve a preset, or the named
+ * there is one. Null when there is none that can serve an endpoint, or the named
  * one speaks another style.
  *
  * A named one is used as named, whatever model it is given: saving refuses
- * one that does not serve its model (`presetShape`), and serving never
- * starts refusing a preset that was saved.
+ * one that does not serve its model (`endpointShape`), and serving never
+ * starts refusing an endpoint that was saved.
  *
  * With no name, an operation that serves the model is taken (`servesModel`):
  * a Perplexity target with `openai/gpt-6.2-sol` goes to the Orchestrator API,
@@ -72,7 +72,7 @@ export function presetOperationProblem(description: ProviderDescription, operati
  * choice is made as if the model did not matter, so serving sends the
  * request where it always did; saving refuses such a target.
  */
-export function presetOperation(
+export function endpointOperation(
   description: ProviderDescription,
   style: ApiStyle,
   name: string | undefined,
@@ -93,7 +93,7 @@ export function presetOperation(
  * stand-in.
  */
 function chosenOperation(description: ProviderDescription, style: ApiStyle, name: string | undefined, model: string | null): OperationDescription | null {
-  const usable = (operation: OperationDescription) => operation.style === style && presetOperationProblem(description, operation) === null;
+  const usable = (operation: OperationDescription) => operation.style === style && endpointOperationProblem(description, operation) === null;
   if (name !== undefined) return description.operations.find((operation) => operation.name === name && usable(operation)) ?? null;
   const documented = description.operations.filter((operation) => operation.v1Layout !== true);
   const home = sharedFirstSegment(documented.map((operation) => operation.match.path));
@@ -120,8 +120,8 @@ function sharedFirstSegment(paths: readonly string[]): string | null {
   return firsts.size === 1 && only !== undefined && only !== "" ? only : null;
 }
 
-/** A preset as its shape is judged: what the contract's preset holds. */
-export interface PresetShape {
+/** An endpoint as its shape is judged: what the contract's endpoint holds. */
+export interface EndpointShape {
   readonly provider: string;
   readonly operation: string;
   readonly model: string;
@@ -130,57 +130,57 @@ export interface PresetShape {
   readonly fallback?: readonly { readonly provider: string; readonly operation?: string | undefined; readonly model: string }[] | undefined;
 }
 
-/** A connection as a preset's shape needs it: its type, and its description (null when the type is not supported). */
-export interface PresetConnection {
+/** A connection as an endpoint's shape needs it: its type, and its description (null when the type is not supported). */
+export interface EndpointConnection {
   readonly type: string;
   readonly description: ProviderDescription | null;
 }
 
-/** One target a preset tries: the preset itself (`where` is "") or a fallback (`fallback.<n>`), with the operation it uses. */
-export interface PresetTarget {
+/** One target an endpoint tries: the endpoint itself (`where` is "") or a fallback (`fallback.<n>`), with the operation it uses. */
+export interface EndpointTarget {
   readonly where: string;
   readonly provider: string;
   readonly model: string;
-  readonly connection: PresetConnection;
+  readonly connection: EndpointConnection;
   readonly operation: OperationDescription;
 }
 
 /**
- * Whether a preset has a shape the gateway can serve, by the rules the
+ * Whether an endpoint has a shape the gateway can serve, by the rules the
  * gateway saves it with, shared with the console so the two never differ:
- * its operation is one a preset can use; parameters only for a JSON request;
+ * its operation is one an endpoint can use; parameters only for a JSON request;
  * each target's connection exists and is supported, and has an operation of
- * the preset's API style a preset can use (the named one, when a target names
+ * the endpoint's API style an endpoint can use (the named one, when a target names
  * one); and an output cap only where the operation has output to cap.
  *
  * `connection` gives a connection by slug, or null when there is none. A
- * problem names its field inside the preset, such as `fallback.0.operation`.
+ * problem names its field inside the endpoint, such as `fallback.0.operation`.
  */
-export function presetShape(
-  preset: PresetShape,
-  connection: (slug: string) => PresetConnection | null,
-): { readonly ok: true; readonly style: ApiStyle; readonly declared: OperationDescription; readonly targets: readonly PresetTarget[] } | { readonly ok: false; readonly path: string; readonly message: string } {
-  const declared = declaredOperation(preset.operation);
+export function endpointShape(
+  endpoint: EndpointShape,
+  connection: (slug: string) => EndpointConnection | null,
+): { readonly ok: true; readonly style: ApiStyle; readonly declared: OperationDescription; readonly targets: readonly EndpointTarget[] } | { readonly ok: false; readonly path: string; readonly message: string } {
+  const declared = declaredOperation(endpoint.operation);
   const style = declared?.style;
-  if (declared === null || style === undefined) return { ok: false, path: "operation", message: `${preset.operation} is not an operation a preset can use` };
-  if (preset.params !== undefined && declared.model.in === "form") {
-    return { ok: false, path: "params", message: `a ${style} preset takes an upload; params apply only to JSON requests` };
+  if (declared === null || style === undefined) return { ok: false, path: "operation", message: `${endpoint.operation} is not an operation a Custom Endpoint can use` };
+  if (endpoint.params !== undefined && declared.model.in === "form") {
+    return { ok: false, path: "params", message: `a ${style} Custom Endpoint takes an upload; params apply only to JSON requests` };
   }
   const listed = [
-    { where: "", provider: preset.provider, operation: preset.operation as string | undefined, model: preset.model },
-    ...(preset.fallback ?? []).map((fallback, index) => ({ where: `fallback.${index}`, ...fallback })),
+    { where: "", provider: endpoint.provider, operation: endpoint.operation as string | undefined, model: endpoint.model },
+    ...(endpoint.fallback ?? []).map((fallback, index) => ({ where: `fallback.${index}`, ...fallback })),
   ];
-  const targets: PresetTarget[] = [];
+  const targets: EndpointTarget[] = [];
   for (const [index, target] of listed.entries()) {
     const at = (field: string) => (target.where === "" ? field : `${target.where}.${field}`);
     const found = connection(target.provider);
     if (found === null) return { ok: false, path: at("provider"), message: `no provider connection ${target.provider} exists` };
     const description = found.description;
     if (description === null) return { ok: false, path: at("provider"), message: `provider type ${found.type} is not supported` };
-    const operation = presetOperation(description, style, target.operation, target.model);
+    const operation = endpointOperation(description, style, target.operation, target.model);
     if (operation === null) {
       const named = target.operation === undefined ? undefined : description.operations.find((candidate) => candidate.name === target.operation);
-      if (target.operation === undefined) return { ok: false, path: at("provider"), message: `${found.type} has no ${style} operation a preset can use` };
+      if (target.operation === undefined) return { ok: false, path: at("provider"), message: `${found.type} has no ${style} operation a Custom Endpoint can use` };
       return {
         ok: false,
         path: at("operation"),
@@ -188,17 +188,17 @@ export function presetShape(
           named === undefined
             ? `${target.operation} is not an operation of ${found.type}`
             : named.style !== style
-              ? `${target.operation} is not a ${style} operation; a fallback must speak the preset's API style`
-              : (presetOperationProblem(description, named) ?? `${target.operation} cannot be a preset`),
+              ? `${target.operation} is not a ${style} operation; a fallback must speak the Custom Endpoint's API style`
+              : (endpointOperationProblem(description, named) ?? `${target.operation} cannot be a Custom Endpoint`),
       };
     }
     // Saving is strict where serving is forgiving: a target whose model no operation serves is refused.
     if (target.operation === undefined && chosenOperation(description, style, undefined, target.model) === null) {
-      return { ok: false, path: at("model"), message: `${found.type} has no ${style} operation a preset can use that serves ${target.model}` };
+      return { ok: false, path: at("model"), message: `${found.type} has no ${style} operation a Custom Endpoint can use that serves ${target.model}` };
     }
     const unserved = modelProblem(operation, target.model);
     if (unserved !== null) return { ok: false, path: at("model"), message: unserved };
-    if (index === 0 && preset.max_output_tokens !== undefined && operation.policy?.outputCap === undefined) {
+    if (index === 0 && endpoint.max_output_tokens !== undefined && operation.policy?.outputCap === undefined) {
       return { ok: false, path: "max_output_tokens", message: `${operation.name} has no output to cap` };
     }
     targets.push({ where: target.where, provider: target.provider, model: target.model, connection: found, operation });
@@ -207,7 +207,7 @@ export function presetShape(
 }
 
 /**
- * Gemini's streaming method for a `generateContent` operation, as a preset
+ * Gemini's streaming method for a `generateContent` operation, as an endpoint
  * called with `?alt=sse` asks for (v1): the operation of the same style at
  * the same path with `:streamGenerateContent`. Null when there is none.
  */
@@ -218,8 +218,8 @@ export function streamingSibling(description: ProviderDescription, operation: Op
   return description.operations.find((candidate) => candidate.style === operation.style && candidate.match.path === streaming) ?? null;
 }
 
-/** The path a preset target is sent to, with its model filled in where the path names it. */
-export function presetUpstream(
+/** The path an endpoint target is sent to, with its model filled in where the path names it. */
+export function endpointUpstream(
   description: ProviderDescription,
   operation: OperationDescription,
   model: string,

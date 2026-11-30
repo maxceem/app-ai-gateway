@@ -536,18 +536,18 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "get_app_snippet",
     title: "Get first requests for an app",
     description:
-      "Returns example requests the app can send today, built by the gateway from its routes and presets: one per API style each provider route serves, and one per preset, each with its URL, headers, model and body or upload, and a model serving admits. An app called with an app key gets each as a curl command that sends the key in a header, read from $APP_AI_GATEWAY_KEY; no key is ever in the answer. An iOS app gets each request described in full: it signs them with App Attest through the Swift SDK. Use it to show someone how to make an app's first call.",
+      "Returns example requests the app can send today, built by the gateway from its routes and Custom Endpoints: one per API style each provider route serves, and one per Custom Endpoint, each with its URL, headers, model and body or upload, and a model serving admits. An app called with an app key gets each as a curl command that sends the key in a header, read from $APP_AI_GATEWAY_KEY; no key is ever in the answer. An iOS app gets each request described in full: it signs them with App Attest through the Swift SDK. Use it to show someone how to make an app's first call.",
     operation: "getAppSnippet",
     cli: {
       command: "app snippet",
       summary: "Show first requests for an app, as curl where it can send them",
       args: ["app"],
-      view: { rows: "examples", columns: ["provider", "preset", "operation", "model"], notes: ["notes"], blocks: ["examples.*.text"], blockTitle: ["provider", "preset", "operation", "model"] },
+      view: { rows: "examples", columns: ["provider", "endpoint", "operation", "model"], notes: ["notes"], blocks: ["examples.*.text"], blockTitle: ["provider", "endpoint", "operation", "model"] },
     },
     summary: ({ app_id, examples }) =>
       examples.length === 0
         ? `No example requests for app ${app_id} yet; the notes say why.`
-        : `${plural(examples.length, "example request")} for app ${app_id}: ${listed(examples.map((example) => `${example.provider ?? `preset ${example.preset}`} ${example.style ?? example.operation}`))}.`,
+        : `${plural(examples.length, "example request")} for app ${app_id}: ${listed(examples.map((example) => `${example.provider ?? `Custom Endpoint ${example.endpoint}`} ${example.style ?? example.operation}`))}.`,
   }),
   {
     name: "validate_app",
@@ -576,11 +576,11 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "check_app",
     title: "Check whether an app is ready",
     description:
-      "Checks an app without sending any request: checks its stored configuration, and lists every provider connection its routes and presets name, with each connection's status. ready means the app is active and at least one connection its routes or presets use can be reached: one that is active, or, for a preset, a first connection turned off with an active fallback. It checks connection status only, not that a request will serve: only a successful app request confirms it. get_app_snippet builds example requests from the settings and sends none; it can be the starting point when the person has asked for a test. It does not try App Attest, sign-in or the provider keys, and says so in limitations.",
+      "Checks an app without sending any request: checks its stored configuration, and lists every provider connection its routes and Custom Endpoints name, with each connection's status. ready means the app is active and at least one connection its routes or Custom Endpoints use can be reached: one that is active, or, for a Custom Endpoint, a first connection turned off with an active fallback. It checks connection status only, not that a request will serve: only a successful app request confirms it. get_app_snippet builds example requests from the settings and sends none; it can be the starting point when the person has asked for a test. It does not try App Attest, sign-in or the provider keys, and says so in limitations.",
     operation: "checkApp",
     cli: { command: "app check", args: ["app"], view: { rows: "providers", columns: ["slug=Provider", "status", "id"], notes: ["limitations"] } },
     summary: (result) =>
-      `App ${result.app_id} is ${result.status} and ${result.ready ? "ready" : "not ready"}: ready depends on whether its routes and presets can reach a connection, not on how many are active. See each connection's status. No request was sent.`,
+      `App ${result.app_id} is ${result.status} and ${result.ready ? "ready" : "not ready"}: ready depends on whether its routes and Custom Endpoints can reach a connection, not on how many are active. See each connection's status. No request was sent.`,
   }),
   tool({
     name: "list_app_keys",
@@ -688,7 +688,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "get_usage_breakdown",
     title: "Get an app's usage by one dimension",
     description:
-      "Returns an app's usage grouped by one dimension over a day range (from, to), largest cost first. From day totals, over at most 400 days: model, provider, connection, status, unit. From the charges (kept 90 days), over at most 31 days: user, install, operation, preset, price_source, measured, app_version. Use it to find what drives an app's cost or failures.",
+      "Returns an app's usage grouped by one dimension over a day range (from, to), largest cost first. From day totals, over at most 400 days: model, provider, connection, status, unit. From the charges (kept 90 days), over at most 31 days: user, install, operation, endpoint, price_source, measured, app_version. Use it to find what drives an app's cost or failures.",
     operation: "getAppUsageBreakdown",
     cli: {
       command: "usage breakdown",

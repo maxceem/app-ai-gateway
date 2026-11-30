@@ -1,5 +1,5 @@
 /**
- * An app's model rewrites and presets, as v1's console edited them, each a
+ * An app's model rewrites and endpoints, as v1's console edited them, each a
  * form with one save. Both live in the app configuration, and every other
  * part of it is sent back as it was read.
  */
@@ -22,12 +22,12 @@ import { Problem } from "@/components/problem";
 import { usePatchForm } from "@/lib/save-app";
 import { LeaveGuard } from "@/components/leave-guard";
 import type { App, ProviderConnection } from "@/lib/types";
-import { PRESET_SLUG_PATTERN, PresetsConfigSchema, RoutingConfigSchema, type Preset } from "@contracts/app-config";
+import { ENDPOINT_SLUG_PATTERN, EndpointsConfigSchema, RoutingConfigSchema, type Endpoint } from "@contracts/app-config";
 import { sameJson } from "@contracts/canonical-json";
 import { CUSTOM_PROVIDER_TYPE, customDescription } from "@providers/custom";
 import { BUILT_IN_PROVIDERS } from "@providers/index";
 import type { ProviderDescription } from "@providers/operation";
-import { declaredOperation, presetOperationProblem, presetShape } from "@providers/presets";
+import { declaredOperation, endpointOperationProblem, endpointShape } from "@providers/endpoints";
 
 // ---------------------------------------------------------------------------
 // Model rewrites
@@ -75,7 +75,7 @@ export function RewritesTab({ app }: { app: App }) {
         <CardTitle className="text-sm">Model rewrites</CardTitle>
         <CardDescription>
           Send a request for one model to another, for every call of this app. The app may ask for the model on the left, and is
-          sent and billed as the model on the right. Presets name their models themselves and are not rewritten.
+          sent and billed as the model on the right. Custom Endpoints name their models themselves and are not rewritten.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -129,7 +129,7 @@ export function RewritesTab({ app }: { app: App }) {
 }
 
 // ---------------------------------------------------------------------------
-// Presets
+// Endpoints
 
 interface FallbackDraft {
   /** The stored fallback this row edits, kept whole so fields the form does not show survive. */
@@ -139,10 +139,10 @@ interface FallbackDraft {
   model: string;
 }
 
-interface PresetDraft {
+interface EndpointDraft {
   /** Which card this is while its name is edited. */
   key: number;
-  /** The stored preset this card edits, kept whole, or null for a new one. */
+  /** The stored endpoint this card edits, kept whole, or null for a new one. */
   original: Record<string, unknown> | null;
   slug: string;
   provider: string;
@@ -158,37 +158,37 @@ interface PresetDraft {
 /**
  * Whether a card is new or saves as something other than what is stored:
  * only those meet their operation's rules, as the gateway judges only new or
- * changed presets. Compared as saved, so reformatted parameters alone are no change.
+ * changed endpoints. Compared as saved, so reformatted parameters alone are no change.
  */
-function isChanged(draft: PresetDraft): boolean {
+function isChanged(draft: EndpointDraft): boolean {
   if (draft.original === null || draft.slug !== draft.originalSlug) return true;
   try {
-    return !sameJson(presetsOf([draft])?.[draft.slug], draft.original);
+    return !sameJson(endpointsOf([draft])?.[draft.slug], draft.original);
   } catch {
     // Parameters that do not parse are a change; their own problem says so.
     return true;
   }
 }
 
-type Presets = Record<string, Preset> | undefined;
+type Endpoints = Record<string, Endpoint> | undefined;
 
 /** Keys for cards added in this form; stored ones are keyed by position, so the same app reads the same drafts. */
 let nextKey = 1_000_000;
 
 const textOf = (value: unknown) => (value === undefined ? "" : JSON.stringify(value, null, 2));
 
-function draftsOf(stored: Presets): PresetDraft[] {
-  return Object.entries(stored ?? {}).map(([slug, preset], index) => ({
+function draftsOf(stored: Endpoints): EndpointDraft[] {
+  return Object.entries(stored ?? {}).map(([slug, endpoint], index) => ({
     key: index,
-    original: preset as unknown as Record<string, unknown>,
+    original: endpoint as unknown as Record<string, unknown>,
     originalSlug: slug,
     slug,
-    provider: preset.provider,
-    operation: preset.operation,
-    model: preset.model,
-    maxOutputTokens: preset.max_output_tokens === undefined ? "" : String(preset.max_output_tokens),
-    params: textOf(preset.params),
-    fallback: (preset.fallback ?? []).map((one) => ({
+    provider: endpoint.provider,
+    operation: endpoint.operation,
+    model: endpoint.model,
+    maxOutputTokens: endpoint.max_output_tokens === undefined ? "" : String(endpoint.max_output_tokens),
+    params: textOf(endpoint.params),
+    fallback: (endpoint.fallback ?? []).map((one) => ({
       original: one as unknown as Record<string, unknown>,
       provider: one.provider,
       operation: one.operation ?? "",
@@ -204,25 +204,25 @@ function edited(target: Record<string, unknown>, key: string, value: unknown) {
 }
 
 /**
- * The stored presets the drafts save as. Each preset and fallback starts from
+ * The stored endpoints the drafts save as. Each endpoint and fallback starts from
  * a copy of the stored object, and only the fields the person changed are
  * written, so a field this console does not show, or a stored empty list,
  * stays as it was. Call only for drafts with no problems.
  */
-function presetsOf(drafts: PresetDraft[]): Presets {
+function endpointsOf(drafts: EndpointDraft[]): Endpoints {
   if (drafts.length === 0) return undefined;
   return Object.fromEntries(
     drafts.map((draft) => {
       const original = draft.original ?? {};
-      const preset = structuredClone(original);
-      preset.provider = draft.provider;
-      preset.operation = draft.operation;
-      preset.model = draft.model.trim();
+      const endpoint = structuredClone(original);
+      endpoint.provider = draft.provider;
+      endpoint.operation = draft.operation;
+      endpoint.model = draft.model.trim();
       if (draft.maxOutputTokens !== (original.max_output_tokens === undefined ? "" : String(original.max_output_tokens))) {
-        edited(preset, "max_output_tokens", draft.maxOutputTokens.trim() === "" ? undefined : Number(draft.maxOutputTokens.trim()));
+        edited(endpoint, "max_output_tokens", draft.maxOutputTokens.trim() === "" ? undefined : Number(draft.maxOutputTokens.trim()));
       }
       if (draft.params !== textOf(original.params)) {
-        edited(preset, "params", draft.params.trim() === "" ? undefined : (JSON.parse(draft.params) as unknown));
+        edited(endpoint, "params", draft.params.trim() === "" ? undefined : (JSON.parse(draft.params) as unknown));
       }
       const fallback = draft.fallback.map((one) => {
         const row = structuredClone(one.original ?? {});
@@ -231,24 +231,24 @@ function presetsOf(drafts: PresetDraft[]): Presets {
         row.model = one.model.trim();
         return row;
       });
-      // Without fallbacks: a preset that had none keeps having none, a stored empty list stays as it was, and removing every row removes the list.
+      // Without fallbacks: an endpoint that had none keeps having none, a stored empty list stays as it was, and removing every row removes the list.
       const stored = original.fallback;
-      edited(preset, "fallback", fallback.length > 0 ? fallback : Array.isArray(stored) && stored.length === 0 ? stored : undefined);
-      return [draft.slug, preset as unknown as Preset];
+      edited(endpoint, "fallback", fallback.length > 0 ? fallback : Array.isArray(stored) && stored.length === 0 ? stored : undefined);
+      return [draft.slug, endpoint as unknown as Endpoint];
     }),
   );
 }
 
 /**
- * The operations of a connection a preset may use: a call measured from its
- * answer, a POST, naming its model where the preset can set it. The gateway
- * checks the rest when the preset is saved.
+ * The operations of a connection an endpoint may use: a call measured from its
+ * answer, a POST, naming its model where the endpoint can set it. The gateway
+ * checks the rest when the endpoint is saved.
  */
-export function presetOperations(connection: { type: string; baseUrl?: string | null; passthrough?: ProviderConnection["passthrough"] }): string[] {
+export function endpointOperations(connection: { type: string; baseUrl?: string | null; passthrough?: ProviderConnection["passthrough"] }): string[] {
   const description = describe(connection);
   if (description === null) return [];
-  // The gateway's own rule (`presetOperationProblem`), on the operations at the paths this connection really has.
-  const names = description.operations.filter((operation) => presetOperationProblem(description, operation) === null).map((operation) => operation.name);
+  // The gateway's own rule (`endpointOperationProblem`), on the operations at the paths this connection really has.
+  const names = description.operations.filter((operation) => endpointOperationProblem(description, operation) === null).map((operation) => operation.name);
   return [...new Set(names)];
 }
 
@@ -271,11 +271,11 @@ function hasNonFinite(value: unknown): boolean {
   return false;
 }
 
-/** What is wrong with one preset draft, by field, in words: the form's own rules, and the chosen operation's. */
-function presetProblems(draft: PresetDraft, slugs: string[], connections: ProviderConnection[]): Record<string, string> {
+/** What is wrong with one endpoint draft, by field, in words: the form's own rules, and the chosen operation's. */
+function endpointProblems(draft: EndpointDraft, slugs: string[], connections: ProviderConnection[]): Record<string, string> {
   const problems: Record<string, string> = {};
-  if (!PRESET_SLUG_PATTERN.test(draft.slug)) problems.slug = "Use 1 to 64 characters from a-z, 0-9 and -.";
-  else if (slugs.filter((slug) => slug === draft.slug).length > 1) problems.slug = "Another preset has this name.";
+  if (!ENDPOINT_SLUG_PATTERN.test(draft.slug)) problems.slug = "Use 1 to 64 characters from a-z, 0-9 and -.";
+  else if (slugs.filter((slug) => slug === draft.slug).length > 1) problems.slug = "Another Custom Endpoint has this name.";
   if (draft.provider === "") problems.provider = "Choose a provider.";
   if (draft.operation === "") problems.operation = "Choose an operation.";
   if (draft.model.trim() === "") problems.model = "Name the model.";
@@ -292,10 +292,10 @@ function presetProblems(draft: PresetDraft, slugs: string[], connections: Provid
   draft.fallback.forEach((one, index) => {
     if (one.provider === "" || one.model.trim() === "") problems[`fallback.${index}`] = "Choose a provider and name the model.";
   });
-  // The gateway's own shape rules (`presetShape`), for a new or changed preset only, as the gateway judges them.
+  // The gateway's own shape rules (`endpointShape`), for a new or changed endpoint only, as the gateway judges them.
   if (Object.keys(problems).length > 0 || !isChanged(draft)) return problems;
-  const preset = presetsOf([draft])![draft.slug]!;
-  const shape = presetShape(preset, (slug) => {
+  const endpoint = endpointsOf([draft])![draft.slug]!;
+  const shape = endpointShape(endpoint, (slug) => {
     const connection = connections.find((item) => item.slug === slug);
     return connection === undefined ? null : { type: connection.type, description: describe(connection) };
   });
@@ -307,26 +307,26 @@ function presetProblems(draft: PresetDraft, slugs: string[], connections: Provid
 }
 
 /**
- * Presets: v1's custom endpoints. The app calls a preset by its name and
- * sends only the request's content; the preset names the provider, the
+ * Custom Endpoints, as in v1. The app calls an endpoint by its name and
+ * sends only the request's content; the endpoint names the provider, the
  * model, fixed parameters, an output cap and what to try if the call fails.
  */
-export function PresetsTab({ app }: { app: App }) {
+export function EndpointsTab({ app }: { app: App }) {
   const { readOnly } = useConsoleSession();
   const providers = useProviders();
-  const form = usePatchForm<Presets, PresetDraft[]>(app, "/config/presets", (from) => from.config.presets, { toDraft: draftsOf, toStored: presetsOf });
+  const form = usePatchForm<Endpoints, EndpointDraft[]>(app, "/config/endpoints", (from) => from.config.endpoints, { toDraft: draftsOf, toStored: endpointsOf });
   const drafts = form.draft;
   const change = form.setDraft;
   const refused = form.refused;
-  const update = (key: number, next: Partial<PresetDraft>) => change(drafts.map((draft) => (draft.key === key ? { ...draft, ...next } : draft)));
+  const update = (key: number, next: Partial<EndpointDraft>) => change(drafts.map((draft) => (draft.key === key ? { ...draft, ...next } : draft)));
   const connections = providers.data?.providers ?? [];
   const slugs = drafts.map((draft) => draft.slug);
-  const problems = new Map(drafts.map((draft) => [draft.key, presetProblems(draft, slugs, connections)]));
+  const problems = new Map(drafts.map((draft) => [draft.key, endpointProblems(draft, slugs, connections)]));
   // The contract's own rules, each said under the field it is about. Fields this console does not
   // know, which a newer gateway may have written, are sent back as stored and left to the gateway.
   let schemaProblem: string | undefined;
   if ([...problems.values()].every((found) => Object.keys(found).length === 0)) {
-    for (const issue of PresetsConfigSchema.safeParse(presetsOf(drafts) ?? {}).error?.issues ?? []) {
+    for (const issue of EndpointsConfigSchema.safeParse(endpointsOf(drafts) ?? {}).error?.issues ?? []) {
       if (issue.code === "unrecognized_keys") continue;
       const [slug, field, position] = issue.path.map(String);
       const owner = drafts.find((draft) => draft.slug === slug);
@@ -341,16 +341,16 @@ export function PresetsTab({ app }: { app: App }) {
 
   const submit = async () => {
     if (!valid) return;
-    await form.save("Presets saved");
+    await form.save("Custom Endpoints saved");
   };
 
-  /** A refusal about a field of one preset, shown under that field. */
+  /** A refusal about a field of one endpoint, shown under that field. */
   const refusedAt = (slug: string, field: string): string | undefined => {
     if (!refused) return undefined;
-    const where = `presets.${slug}.${field}`;
+    const where = `endpoints.${slug}.${field}`;
     return refused.path === where || refused.path.startsWith(`${where}.`) ? refused.message : undefined;
   };
-  const refusedElsewhere = refused !== null && !drafts.some((draft) => refused.path.startsWith(`presets.${draft.slug}.`)) ? refused : null;
+  const refusedElsewhere = refused !== null && !drafts.some((draft) => refused.path.startsWith(`endpoints.${draft.slug}.`)) ? refused : null;
 
   if (providers.isPending) return <Skeleton className="h-24 w-full" />;
   if (providers.isError) {
@@ -368,7 +368,7 @@ export function PresetsTab({ app }: { app: App }) {
       <LeaveGuard dirty={form.dirty} />
       {form.stale ? <StaleDraftNotice onDiscard={form.discard} /> : null}
       <p className="text-sm text-muted-foreground">
-        The app calls a preset at <code className="text-xs">/v2/apps/{app.id}/presets/&lt;name&gt;</code>. Each try is one charge; a try
+        The app calls a Custom Endpoint at <code className="text-xs">/v2/apps/{app.id}/endpoints/&lt;name&gt;</code>. Each try is one charge; a try
         that fails costs nothing.
       </p>
       {connections.length === 0 ? (
@@ -376,7 +376,7 @@ export function PresetsTab({ app }: { app: App }) {
           <AlertTitle>No providers yet</AlertTitle>
           <AlertDescription>
             <span>
-              A preset calls one of your providers. <Link className="underline" to="/providers">Add a provider</Link> first.
+              A Custom Endpoint calls one of your providers. <Link className="underline" to="/providers">Add a provider</Link> first.
             </span>
           </AlertDescription>
         </Alert>
@@ -384,15 +384,15 @@ export function PresetsTab({ app }: { app: App }) {
       {drafts.map((draft) => {
         const found = problems.get(draft.key) ?? {};
         const connection = connections.find((item) => item.slug === draft.provider);
-        const operations = connection ? presetOperations(connection) : [];
+        const operations = connection ? endpointOperations(connection) : [];
         const style = declaredOperation(draft.operation)?.style;
         return (
           <Card key={draft.key}>
             <CardContent className="space-y-4">
               <div className="flex items-start justify-between gap-2">
-                <Field label="Name" htmlFor={`preset-slug-${draft.key}`} className="flex-1" hint="Lowercase letters, digits and -.">
+                <Field label="Name" htmlFor={`endpoint-slug-${draft.key}`} className="flex-1" hint="Lowercase letters, digits and -.">
                   <Input
-                    id={`preset-slug-${draft.key}`}
+                    id={`endpoint-slug-${draft.key}`}
                     value={draft.slug}
                     className="max-w-80 font-mono text-xs"
                     autoComplete="off"
@@ -406,7 +406,7 @@ export function PresetsTab({ app }: { app: App }) {
                   variant="ghost"
                   size="sm"
                   disabled={disabled}
-                  aria-label={`Remove preset ${draft.slug || "without a name"}`}
+                  aria-label={`Remove Custom Endpoint ${draft.slug || "without a name"}`}
                   onClick={() => change(drafts.filter((item) => item.key !== draft.key))}
                 >
                   <Trash2 className="size-4" />
@@ -414,18 +414,18 @@ export function PresetsTab({ app }: { app: App }) {
                 </Button>
               </div>
               <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="Provider" htmlFor={`preset-provider-${draft.key}`}>
+                <Field label="Provider" htmlFor={`endpoint-provider-${draft.key}`}>
                   <Select
                     value={draft.provider}
                     disabled={disabled}
                     onValueChange={(slug) => {
                       const next = connections.find((item) => item.slug === slug);
-                      const offered = next ? presetOperations(next) : [];
+                      const offered = next ? endpointOperations(next) : [];
                       // The chosen operation stays when the new provider has it too; otherwise the person chooses one, never another API picked for them.
                       update(draft.key, { provider: slug, operation: offered.includes(draft.operation) ? draft.operation : "" });
                     }}
                   >
-                    <SelectTrigger id={`preset-provider-${draft.key}`} className="w-full">
+                    <SelectTrigger id={`endpoint-provider-${draft.key}`} className="w-full">
                       <SelectValue placeholder="Choose" />
                     </SelectTrigger>
                     <SelectContent>
@@ -438,9 +438,9 @@ export function PresetsTab({ app }: { app: App }) {
                   </Select>
                   <Problem>{found.provider ?? refusedAt(draft.slug, "provider")}</Problem>
                 </Field>
-                <Field label="Operation" htmlFor={`preset-operation-${draft.key}`}>
+                <Field label="Operation" htmlFor={`endpoint-operation-${draft.key}`}>
                   <Select value={draft.operation} disabled={disabled || connection === undefined} onValueChange={(operation) => update(draft.key, { operation })}>
-                    <SelectTrigger id={`preset-operation-${draft.key}`} className="w-full">
+                    <SelectTrigger id={`endpoint-operation-${draft.key}`} className="w-full">
                       <SelectValue placeholder="Choose" />
                     </SelectTrigger>
                     <SelectContent>
@@ -454,9 +454,9 @@ export function PresetsTab({ app }: { app: App }) {
                   </Select>
                   <Problem>{found.operation ?? refusedAt(draft.slug, "operation")}</Problem>
                 </Field>
-                <Field label="Model" htmlFor={`preset-model-${draft.key}`}>
+                <Field label="Model" htmlFor={`endpoint-model-${draft.key}`}>
                   <Input
-                    id={`preset-model-${draft.key}`}
+                    id={`endpoint-model-${draft.key}`}
                     value={draft.model}
                     className="font-mono text-xs"
                     autoComplete="off"
@@ -467,9 +467,9 @@ export function PresetsTab({ app }: { app: App }) {
                 </Field>
               </div>
               <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="Most output tokens" htmlFor={`preset-max-${draft.key}`} hint="Optional.">
+                <Field label="Most output tokens" htmlFor={`endpoint-max-${draft.key}`} hint="Optional.">
                   <Input
-                    id={`preset-max-${draft.key}`}
+                    id={`endpoint-max-${draft.key}`}
                     inputMode="numeric"
                     value={draft.maxOutputTokens}
                     autoComplete="off"
@@ -478,9 +478,9 @@ export function PresetsTab({ app }: { app: App }) {
                   />
                   <Problem>{found.max_output_tokens ?? refusedAt(draft.slug, "max_output_tokens")}</Problem>
                 </Field>
-                <Field label="Fixed parameters (JSON)" htmlFor={`preset-params-${draft.key}`} className="sm:col-span-2" hint="Optional. Merged into each request, winning over the app's values.">
+                <Field label="Fixed parameters (JSON)" htmlFor={`endpoint-params-${draft.key}`} className="sm:col-span-2" hint="Optional. Merged into each request, winning over the app's values.">
                   <Textarea
-                    id={`preset-params-${draft.key}`}
+                    id={`endpoint-params-${draft.key}`}
                     value={draft.params}
                     placeholder={'{"temperature": 0.2}'}
                     className="min-h-20 font-mono text-xs"
@@ -494,11 +494,11 @@ export function PresetsTab({ app }: { app: App }) {
               <div className="space-y-2">
                 <p className="text-sm font-medium">If the call fails</p>
                 <p className="text-xs text-muted-foreground">
-                  Tried in order when a try gets no answer, a 429 or a 5xx. A fallback must speak the same API as the preset.
+                  Tried in order when a try gets no answer, a 429 or a 5xx. A fallback must speak the same API as the Custom Endpoint.
                 </p>
                 {draft.fallback.map((one, index) => {
                   const fallbackConnection = connections.find((item) => item.slug === one.provider);
-                  const fallbackOperations = (fallbackConnection ? presetOperations(fallbackConnection) : []).filter(
+                  const fallbackOperations = (fallbackConnection ? endpointOperations(fallbackConnection) : []).filter(
                     (name) => style === undefined || declaredOperation(name)?.style === style,
                   );
                   const setFallback = (next: Partial<FallbackDraft>) =>
@@ -586,7 +586,7 @@ export function PresetsTab({ app }: { app: App }) {
           </Card>
         );
       })}
-      {drafts.length === 0 ? <p className="text-sm text-muted-foreground">No presets yet.</p> : null}
+      {drafts.length === 0 ? <p className="text-sm text-muted-foreground">No Custom Endpoints yet.</p> : null}
       <Problem>{schemaProblem}</Problem>
       {refusedElsewhere ? (
         <Alert variant="destructive">
@@ -605,11 +605,11 @@ export function PresetsTab({ app }: { app: App }) {
           }
         >
           <Plus className="size-4" />
-          Add preset
+          Add Custom Endpoint
         </Button>
         <GuardedButton disabled={!form.dirty || form.stale || !valid || form.pending} onClick={() => void submit()}>
           {form.pending ? <Loader2 className="size-4 animate-spin" /> : null}
-          Save presets
+          Save Custom Endpoints
         </GuardedButton>
       </div>
     </div>

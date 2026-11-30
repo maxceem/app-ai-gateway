@@ -21,7 +21,7 @@ import type { SealedCredentials } from "../providers/connections.ts";
 import type { SessionMode, SessionSlot } from "../ledger/labels.ts";
 import type { SessionRow } from "../ledger/sessions.ts";
 import { vault, type CopyRequest } from "../vault/client.ts";
-import { declaredOperation } from "../providers/presets.ts";
+import { declaredOperation } from "../providers/endpoints.ts";
 import { base64url, fromBase64url, TICKET_VERSION, verifyTicket as verifyWithPublicKey, type Ticket } from "../../relay/src/ticket.js";
 
 export type { Ticket } from "../../relay/src/ticket.js";

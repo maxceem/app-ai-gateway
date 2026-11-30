@@ -45,7 +45,7 @@ function charge(fields: Partial<ChargeRow> & Pick<ChargeRow, "id" | "appId">): C
     providerType: "openai",
     providerConnectionId: null,
     operation: "test.op",
-    preset: null,
+    endpoint: null,
     model: "gpt-4o-mini",
     status: "ok",
     httpStatus: 200,

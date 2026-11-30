@@ -292,4 +292,7 @@ END`,
   // checkpoint, so a rate change mid-session never reprices it (`src/relay/session-price.ts`).
   // NULL: not saved yet; '': the model had no price; else the resolved price as JSON.
   ["ALTER TABLE `session` ADD COLUMN `rates_json` text"],
+  // Version 4: presets are Custom Endpoints again, as in v1, so a charge's
+  // `preset` column is now `endpoint`. No index or trigger names it.
+  ["ALTER TABLE `charge` RENAME COLUMN `preset` TO `endpoint`"],
 ];

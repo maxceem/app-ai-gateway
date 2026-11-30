@@ -631,7 +631,7 @@ describe("second review fixes", () => {
     const config = {
       authentication: { type: "api_key", end_user: { source: "none" } },
       routing: { providers: { [slug]: { operations: ["openai.chat"], future_option: true } } },
-      presets: {},
+      endpoints: {},
     };
     await env.DB.prepare(
       "INSERT INTO app(id, account_id, name, config_json, revision, status, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 'active', ?, ?)",
@@ -720,9 +720,9 @@ describe("server-timing (as v1)", () => {
     const disabled = await call(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, chatRequest(key, { model: "gpt-4o-mini", messages: [] }));
     expect(disabled.response.status).toBe(403);
     expect(entries(disabled.response).map(([name]) => name)).toEqual(["auth"]);
-    const preset = await call(`/v2/apps/${appId}/presets/anything`, chatRequest(key, { messages: [] }));
-    expect(preset.response.status).toBe(403);
-    expect(entries(preset.response).map(([name]) => name)).toEqual(["auth"]);
+    const endpoint = await call(`/v2/apps/${appId}/endpoints/anything`, chatRequest(key, { messages: [] }));
+    expect(endpoint.response.status).toBe(403);
+    expect(entries(endpoint.response).map(([name]) => name)).toEqual(["auth"]);
     const missing = await call(`/v2/apps/app_missing_${crypto.randomUUID().slice(0, 6)}/proxy/${slug}/v1/chat/completions`, chatRequest(key, { model: "gpt-4o-mini", messages: [] }));
     expect(missing.response.status).toBe(404);
     expect(entries(missing.response).map(([name]) => name)).toEqual(["auth"]);

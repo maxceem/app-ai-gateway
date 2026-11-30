@@ -91,7 +91,7 @@ agw 2 keeps most of agw 1.x's commands and flags. A few work differently:
   There is no separate `provider-gateway` command. Its token is never a flag:
   the person approving the browser step enters it.
 - `agw app snippet <app>` takes only the app. The gateway writes the examples
-  for every route and preset the app has (agw 1.x took `--language`,
+  for every route and Custom Endpoint the app has (agw 1.x took `--language`,
   `--provider`, `--endpoint` and `--output`).
 
 ## For contributors

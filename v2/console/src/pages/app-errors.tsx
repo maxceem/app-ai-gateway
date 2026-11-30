@@ -68,7 +68,7 @@ export const REJECTION_REASON_LABELS: Record<string, string> = {
   provider_disabled: "Provider turned off",
   pricing_not_configured: "Model has no price",
   max_output_tokens_exceeded: "Output limit exceeded",
-  preset_not_found: "Preset not found",
+  endpoint_not_found: "Custom Endpoint not found",
   payload_too_large: "Request too large",
 };
 

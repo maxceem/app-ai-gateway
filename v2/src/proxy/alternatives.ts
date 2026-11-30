@@ -1,7 +1,7 @@
 /**
  * Models a request names besides its own, which the provider may serve it
  * with instead (`alternativeModels`, Vercel's fallback models). The one place
- * they are judged and priced, for the proxy path and presets alike:
+ * they are judged and priced, for the proxy path and endpoints alike:
  *
  * - each is resolved by the rule saving runs too (`resolveAlternative`): the
  *   same model policy as the request's own model, and the same admission, or
@@ -12,7 +12,7 @@
  * - when the answer does not say which model served it, the request's own is
  *   charged, as an estimate, and logged;
  * - what the customer set is their choice: a model that has the provider
- *   choose, which the app's list or a preset names itself, stands as any
+ *   choose, which the app's list or an endpoint names itself, stands as any
  *   listed model, and so does the target of the app's own rewrite. Only the
  *   models the caller sends are judged.
  */
@@ -130,8 +130,8 @@ export function pinnedModels(description: ProviderDescription, operation: Operat
 }
 
 /**
- * The save-time rule for the models a preset's fixed parameters name besides
- * its own: each must be the preset's model, since a preset fixes it, and be
+ * The save-time rule for the models an endpoint's fixed parameters name besides
+ * its own: each must be the endpoint's model, since an endpoint fixes it, and be
  * one a call can be saved with (`callGap`: a price, or the provider's own cost
  * report). Null when they pass, or why not.
  */
@@ -152,7 +152,7 @@ export function savedAlternativesProblem(
     const call = resolveAlternative(operation, sources, named, new Set([model]), { asIfServed: true });
     if (call.kind === "refused") {
       return call.reason === "model_not_allowed"
-        ? `${field} names ${named}, but a preset fixes its model to ${model}`
+        ? `${field} names ${named}, but a Custom Endpoint fixes its model to ${model}`
         : `${field} names ${named}, which has no price that ${operation.name} can bill`;
     }
     if (callGap(call) !== null) return `${field} names ${named}, which has no price that ${operation.name} can bill`;
@@ -203,7 +203,7 @@ function refuseMiscasedModelKeys(description: ProviderDescription, operation: Op
 
 /**
  * Judges the models `body` names besides its own. `allowed` is the model
- * policy the request's own model passed: the app's list, or a preset's one
+ * policy the request's own model passed: the app's list, or an endpoint's one
  * model; without it, any model with a price.
  */
 export function judgedAlternatives(

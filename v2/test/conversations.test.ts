@@ -1028,16 +1028,16 @@ describe("conversation storage through the gateway", () => {
     expect(charge!.status).toBe("network_error");
   });
 
-  it("stores a preset's call as the provider received it, naming the preset", async () => {
+  it("stores an endpoint's call as the provider received it, naming the endpoint", async () => {
     const slug = await connection();
     const { appId, key } = await appWith({
       routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
-      presets: { meal: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini", params: { temperature: 0 } } },
+      endpoints: { meal: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini", params: { temperature: 0 } } },
       conversations: { store: true },
     });
     fetchSpy.mockImplementation(async () =>
       Response.json({ id: "c1", choices: [{ message: { role: "assistant", content: "ok" } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
-    const { response } = await call(`/v2/apps/${appId}/presets/meal`, {
+    const { response } = await call(`/v2/apps/${appId}/endpoints/meal`, {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "x-end-user-id": "user-1" },
       body: JSON.stringify({ messages: [{ role: "user", content: "two eggs" }], temperature: 1 }),

@@ -28,7 +28,7 @@ import { ledgerDb } from "../ledger/database.ts";
 import { closeSession } from "../ledger/sessions.ts";
 import { sessionRowOf, verifyTicket, type Ticket } from "./tickets.ts";
 import { deadlineOf } from "../../relay/src/ticket.js";
-import { declaredOperation } from "../providers/presets.ts";
+import { declaredOperation } from "../providers/endpoints.ts";
 import { WEBSOCKET } from "../providers/passthrough.ts";
 import { activateSessionLeases, releaseSessionLeases, type LeaseOwner } from "../limits/session-admission.ts";
 import type { SlotClaim } from "../do/session-slots.ts";

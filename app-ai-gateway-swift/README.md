@@ -61,14 +61,14 @@ for try await line in bytes.lines {
 }
 ```
 
-A preset is called the same way, with `preset:`. One in Gemini's format
-streams when its URL carries `alt=sse`: pass that query to the helper, which
+A Custom Endpoint is called the same way, with `endpointSlug:`. One in
+Gemini's format streams when its URL carries `alt=sse`: pass that query to the helper, which
 signs it with the rest of the URL. A query added to the request afterwards
 invalidates its proof.
 
 ```swift
 let (bytes, response) = try await gateway.withAuthorizedRequest(
-    preset: "gemini-chat",
+    endpointSlug: "gemini-chat",
     query: [URLQueryItem(name: "alt", value: "sse")],
     body: body,
     contentType: "application/json"
@@ -234,8 +234,6 @@ connection, the stop button and noisy places.
 - Every route moves from `/v1` to `/v2`. Signed requests sign the `/v2` path,
   so 2.0 works only with a gateway that serves `/v2`, and 1.x only with one
   that serves `/v1`.
-- Custom endpoints are presets: `endpointURL(slug:)` is `presetURL(name:)`,
-  and `endpointSlug:` is `preset:`.
 - New: `gatewayLink:` requests for a job's links, with redirects followed,
   one key per signed-in user, `signedInUserID:`, `invalidate()`, and the
   `attest_failed` recovery above.
@@ -257,13 +255,12 @@ connection, the stop button and noisy places.
   or on an app with signed-in users the app's id, `#` and a user's mark. Store
   each name apart. Removing a key with `nil` must throw when the removal
   fails, so a key meant to be gone is never read back.
-- `GatewayErrorCode` follows the gateway's v2 codes. Added:
-  `presetNotFound`, `jobNotFound`, `pricingNotConfigured`,
-  `maxOutputTokensExceeded`, `providerNotConfigured`, `providerDisabled`,
-  `providerUnavailable`, `notFound` and `serviceUnavailable`. Removed, since
-  v2 never sends them: `endpointNotFound`, `billingUnavailable`,
-  `unclaimedAccessExpired` and `accountExpired`. A code a release does not
-  know is `.unknown`, with the gateway's message.
+- `GatewayErrorCode` follows the gateway's v2 codes. Added: `jobNotFound`,
+  `pricingNotConfigured`, `maxOutputTokensExceeded`, `providerNotConfigured`,
+  `providerDisabled`, `providerUnavailable`, `notFound` and
+  `serviceUnavailable`. Removed, since v2 never sends them:
+  `billingUnavailable`, `unclaimedAccessExpired` and `accountExpired`. A code
+  a release does not know is `.unknown`, with the gateway's message.
 - `isRetryable` is `false` for a connection that is missing, turned off or
   unusable, although it arrives as a `502`, and for a spent budget
   (`appBudgetExhausted`) or plan allowance (`billingRequestQuotaExceeded`),
