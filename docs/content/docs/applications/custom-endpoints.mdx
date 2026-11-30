@@ -1,23 +1,23 @@
 ---
-title: Presets
+title: Custom Endpoints
 description: Keep the provider connection, model, settings and fallbacks on the gateway behind a stable name, so you can change them without an app release.
 ---
 
-A preset is a URL of your own whose connection, operation and model are set on
+A Custom Endpoint is a URL of your own whose connection, operation and model are set on
 the gateway, in the app's settings, not in your app's code:
 
 ```text
-POST https://api.appaigateway.com/v2/apps/{app}/presets/{name}
+POST https://api.appaigateway.com/v2/apps/{app}/endpoints/{name}
 ```
 
 The app sends only its request's own content. You decide, and can change at any
 time, which connection and model serve it, which settings are fixed, and what
-to fall back to when the provider fails. A preset does not depend on the app's
-**Providers** tab: the preset itself says what it may call.
+to fall back to when the provider fails. A Custom Endpoint does not depend on the app's
+**Providers** tab: the Custom Endpoint itself says what it may call.
 
 ## Adding one
 
-On the app's **Presets** tab, click **Add preset** and fill in:
+On the app's **Custom Endpoints** tab, click **Add Custom Endpoint** and fill in:
 
 - **Name**: 1 to 64 characters from `a-z`, `0-9` and `-`. It is the `{name}` at
   the end of the URL, so name it for what it does, such as `chat` or
@@ -36,12 +36,12 @@ On the app's **Presets** tab, click **Add preset** and fill in:
 - **Add fallback**: optional. More connections and models to try in order. See
   [Fallbacks](#fallbacks).
 
-Click **Save presets** to save.
+Click **Save Custom Endpoints** to save.
 
 ## Calling one
 
 ```sh
-curl https://api.appaigateway.com/v2/apps/example-app-a1b2c3/presets/chat \
+curl https://api.appaigateway.com/v2/apps/example-app-a1b2c3/endpoints/chat \
   -H "Authorization: Bearer $APP_AI_GATEWAY_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"input":"Say hello."}'
@@ -51,16 +51,16 @@ The request is checked exactly like a provider proxy request: a gateway token or
 an app key, plus `X-App-Version` with a gateway token. Limits, usage and the
 error format are the same. The answer keeps the serving provider's own format,
 and streams as it arrives. An unknown name is refused with
-`404 preset_not_found`. See [Calling presets](/integrate/endpoints).
+`404 endpoint_not_found`. See [Calling Custom Endpoints](/integrate/endpoints).
 
-The app's model rewrites do not apply to presets: a preset names its models
+The app's model rewrites do not apply to Custom Endpoints: a Custom Endpoint names its models
 itself.
 
 ## Fallbacks
 
-A preset's **targets** are its own connection and model, then each fallback in
+A Custom Endpoint's **targets** are its own connection and model, then each fallback in
 order. When a target gets no answer, a `429` or a `5xx`, the next one is tried.
-Each fallback must speak the same format as the preset's operation, such as
+Each fallback must speak the same format as the Custom Endpoint's operation, such as
 `xai.responses` behind `openai.responses`. Leave a fallback's operation empty to
 use the connection's first operation in that format.
 
@@ -79,12 +79,12 @@ left out of the chain.
 
 Every attempt is recorded as its own charge. What a failed or cut-off attempt
 costs is explained in [Usage and charges](/applications/usage#where-a-cost-comes-from).
-The app's **Usage** tab can group charges by preset.
+The app's **Usage** tab can group charges by Custom Endpoint.
 
 ## In the settings
 
 ```json
-"presets": {
+"endpoints": {
   "chat": {
     "provider": "openai",
     "operation": "openai.responses",
@@ -101,5 +101,5 @@ The app's **Usage** tab can group charges by preset.
 }
 ```
 
-The keys of `presets` are the names in the URL. `params`, `max_output_tokens` and
+The keys of `endpoints` are the names in the URL. `params`, `max_output_tokens` and
 `fallback` may be left out. A fallback's `operation` may be left out.

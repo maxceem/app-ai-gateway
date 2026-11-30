@@ -29,7 +29,7 @@
  *   report.
  * - **Rejection events** keep a model only when v2 knows it on that
  *   connection, and a provider only when the account has that connection or
- *   the app that preset; anything else is stored as `unrecognized`, as v2's
+ *   the app that endpoint; anything else is stored as `unrecognized`, as v2's
  *   own writer does. The app version is kept only when it is shaped like one.
  * - History of an account or app that is not in v2 has no owner there and
  *   is left out, counted in the report.
@@ -249,7 +249,7 @@ export function chargeOf(event: V1UsageEvent, customerRated: ReadonlyMap<string,
     provider_type: event.provider_type,
     provider_connection_id: event.provider_id,
     operation: operation ?? UNRECOGNIZED,
-    preset: event.endpoint_slug,
+    endpoint: event.endpoint_slug,
     model: event.model === "" ? null : event.model,
     status: failed?.status ?? (aborted ? "client_aborted" : "ok"),
     http_status: failed?.httpStatus ?? null,
@@ -283,7 +283,7 @@ export function chargeOf(event: V1UsageEvent, customerRated: ReadonlyMap<string,
 }
 
 /** v1's refusal reasons v2 names otherwise. */
-const RENAMED_REASONS: Readonly<Record<string, string>> = { endpoint_not_found: "preset_not_found", api_style_not_supported: "path_not_allowed" };
+const RENAMED_REASONS: Readonly<Record<string, string>> = { api_style_not_supported: "path_not_allowed" };
 const AUTH_EVENTS: ReadonlySet<string> = new Set(["challenge", "register", "token_exchange"]);
 
 /** Builds the history plan from a v1 export, for the owners `target` names. */
@@ -380,8 +380,8 @@ export function planHistory(db: DatabaseSync, context: HistoryContext, target: H
         if (reason !== event.reason) count(counts.changed, "rejection_reason_renamed", subject);
         const app = target.apps.get(event.app_id)!;
         const connection = event.provider_slug === null ? undefined : target.connections.get(accountId)?.get(event.provider_slug);
-        const preset = event.provider_slug !== null && app.config?.presets !== undefined && Object.hasOwn(app.config.presets, event.provider_slug);
-        const providerSlug = event.provider_slug === null || connection !== undefined || preset ? event.provider_slug : UNRECOGNIZED;
+        const endpoint = event.provider_slug !== null && app.config?.endpoints !== undefined && Object.hasOwn(app.config.endpoints, event.provider_slug);
+        const providerSlug = event.provider_slug === null || connection !== undefined || endpoint ? event.provider_slug : UNRECOGNIZED;
         let model = event.model;
         if (model !== null && !(connection !== undefined && knownModel(app.config?.routing.providers[event.provider_slug!] ?? {}, app.config?.routing.model_rewrites, priceSources(connection), model))) {
           model = UNRECOGNIZED;

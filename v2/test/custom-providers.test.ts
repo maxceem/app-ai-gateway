@@ -31,7 +31,7 @@ import { readingRules, type OperationDescription } from "../src/providers/operat
 import { clientAuth, requestCredential } from "../src/client-auth/client-auth.ts";
 import { openai } from "../src/providers/openai.ts";
 import { storedPassthrough } from "../src/providers/passthrough.ts";
-import { declaredOperation } from "../src/providers/presets.ts";
+import { declaredOperation } from "../src/providers/endpoints.ts";
 import { sealForTest, asConsoleCreate } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedAccount, seedAppKey, seedManagementKey, seedRoutedApp, ledger } from "./helpers.ts";
 
@@ -961,17 +961,17 @@ describe("serving a custom provider", () => {
     expect(await chargesOf(listedBoth.appId)).toEqual([expect.objectContaining({ model: "anthropic/claude-sonnet-4.5", price_source: "customer_rate", cost_nano: 4_500_000 })]);
   });
 
-  it("sends an image edit preset on a custom path as the upload it is", async () => {
+  it("sends an image edit endpoint on a custom path as the upload it is", async () => {
     const rates = { "local-img": { input: 1_000_000_000, output: 2_000_000_000, per_image: 40_000_000 } };
     const { appId, slug, key } = await setup([{ method: "POST", path: "v1/images/edits", style: "openai-images" }], ["custom.openai-images"], BASE, rates);
     const stored = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(appId).first<{ config_json: string }>();
-    const config = { ...JSON.parse(stored!.config_json), presets: { edit: { provider: slug, operation: "custom.openai-images", model: "local-img" } } };
+    const config = { ...JSON.parse(stored!.config_json), endpoints: { edit: { provider: slug, operation: "custom.openai-images", model: "local-img" } } };
     await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), appId).run();
     fetchSpy.mockResolvedValueOnce(Response.json({ data: [{}], usage: { generated_images: 1 } }));
     const form = new FormData();
     form.append("prompt", "a hat");
     form.append("image", new Blob([new Uint8Array(32)], { type: "image/png" }), "a.png");
-    const { response, text } = await send("POST", `/v2/apps/${appId}/presets/edit`, key, { body: form });
+    const { response, text } = await send("POST", `/v2/apps/${appId}/endpoints/edit`, key, { body: form });
     expect(response.status, text).toBe(200);
     const [url, init] = fetchSpy.mock.calls[0]!;
     expect(String(url)).toBe("https://llm.example.com/v1/v1/images/edits");
@@ -1012,7 +1012,7 @@ describe("serving a custom provider", () => {
     const stored = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(primary.appId).first<{ config_json: string }>();
     const config = {
       ...JSON.parse(stored!.config_json),
-      presets: {
+      endpoints: {
         chat: { provider: primary.slug, operation: "custom.openai-chat", model: "local-llm", fallback: [{ provider: fallback.slug, model: "local-llm" }] },
       },
     };
@@ -1020,7 +1020,7 @@ describe("serving a custom provider", () => {
     fetchSpy
       .mockResolvedValueOnce(Response.json({ error: { message: "down" } }, { status: 503 }))
       .mockResolvedValueOnce(Response.json({ id: "c1", choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
-    const { response, text } = await send("POST", `/v2/apps/${primary.appId}/presets/chat`, primary.key, {
+    const { response, text } = await send("POST", `/v2/apps/${primary.appId}/endpoints/chat`, primary.key, {
       body: JSON.stringify({ messages: [] }),
       headers: { "content-type": "application/json", "Idempotency-Key": "client-retry-1" },
     });
@@ -1034,7 +1034,7 @@ describe("serving a custom provider", () => {
     expect(second!.headers.get("x-api-key")).toBe(`Key ${SECRET}`);
   });
 
-  it("drops a disabled preset target's key header from the client's request too", async () => {
+  it("drops a disabled endpoint target's key header from the client's request too", async () => {
     const chat = [{ method: "POST", path: "chat/completions", style: "openai-chat" }];
     const disabled = await setup(chat, ["custom.openai-chat"], BASE, undefined, undefined, { header: "idempotency-key", format: "{key}" });
     await env.DB.prepare("UPDATE provider_connection SET status = 'disabled' WHERE slug = ?").bind(disabled.slug).run();
@@ -1042,11 +1042,11 @@ describe("serving a custom provider", () => {
     const stored = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(disabled.appId).first<{ config_json: string }>();
     const config = {
       ...JSON.parse(stored!.config_json),
-      presets: { chat: { provider: disabled.slug, operation: "custom.openai-chat", model: "local-llm", fallback: [{ provider: fallback.slug, model: "local-llm" }] } },
+      endpoints: { chat: { provider: disabled.slug, operation: "custom.openai-chat", model: "local-llm", fallback: [{ provider: fallback.slug, model: "local-llm" }] } },
     };
     await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), disabled.appId).run();
     fetchSpy.mockResolvedValueOnce(Response.json({ id: "c1", choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
-    const { response, text } = await send("POST", `/v2/apps/${disabled.appId}/presets/chat`, disabled.key, {
+    const { response, text } = await send("POST", `/v2/apps/${disabled.appId}/endpoints/chat`, disabled.key, {
       body: JSON.stringify({ messages: [] }),
       headers: { "content-type": "application/json", "IDEMPOTENCY-KEY": "client-retry-1" },
     });

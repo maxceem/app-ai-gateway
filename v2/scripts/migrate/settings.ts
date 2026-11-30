@@ -2,7 +2,7 @@
  * The settings half of the v1-to-v2 migration (plan section 9.1): the rows v2
  * needs before an app can call it. Accounts, logins, memberships and open
  * invitations; management keys; provider connections, with their keys sealed
- * again under v2's vault; apps, with their routing, presets, limits,
+ * again under v2's vault; apps, with their routing, endpoints, limits,
  * rewrites and conversation storage; app keys, App Attest keys, and the ids
  * of deleted apps.
  *
@@ -24,7 +24,7 @@
  * - A provider key, or a gateway token, is opened with v1's vault and sealed
  *   again with v2's, in memory only (`Resealer`).
  * - Whenever v2 cannot express exactly what v1 allowed, or cannot send to
- *   exactly the same URL (`addresses`), that route, path, preset or
+ *   exactly the same URL (`addresses`), that route, path, endpoint or
  *   connection is left out and reported. Nothing is approximated: the owner
  *   adds it back by hand after reading the report.
  * - Traffic and keys keep their destination. A base URL v2 cannot hold as it
@@ -59,7 +59,7 @@ import { BUILT_IN_PROVIDERS, builtInProvider } from "../../src/providers/index.t
 import { ProviderMatcher } from "../../src/providers/matcher.ts";
 import type { ApiStyle, HttpMethod, OperationDescription, ProviderDescription } from "../../src/providers/operation.ts";
 import { PASSTHROUGH } from "../../src/providers/passthrough.ts";
-import { presetOperationProblem, presetUpstream, streamingSibling } from "../../src/providers/presets.ts";
+import { endpointOperationProblem, endpointUpstream, streamingSibling } from "../../src/providers/endpoints.ts";
 import { upstreamUrl } from "../../src/providers/route.ts";
 import {
   V1_CLOUDFLARE_BASE,
@@ -547,7 +547,7 @@ async function moveConnection(
       notes.push({
         kind: "changed", code: "vercel_connection",
         subject,
-        what: `It was ${a(v1Description.label)} connection through Vercel AI Gateway (${gateway.name}). It is now a Vercel AI Gateway connection, with a copy of the gateway's token as its key. v1 put ${modelPrefix} before every model name on the way out. v2 sends the model name as the app sends it, so an installed app that sends names without ${modelPrefix} is refused until it sends ${modelPrefix}<model>. The connection's prices, its apps' model lists and rewrite targets, and its presets now use the full names. An app route with no model list is left out: v1's prefix kept it to ${modelPrefix} models, a limit v2 cannot hold.`,
+        what: `It was ${a(v1Description.label)} connection through Vercel AI Gateway (${gateway.name}). It is now a Vercel AI Gateway connection, with a copy of the gateway's token as its key. v1 put ${modelPrefix} before every model name on the way out. v2 sends the model name as the app sends it, so an installed app that sends names without ${modelPrefix} is refused until it sends ${modelPrefix}<model>. The connection's prices, its apps' model lists and rewrite targets, and its Custom Endpoints now use the full names. An app route with no model list is left out: v1's prefix kept it to ${modelPrefix} models, a limit v2 cannot hold.`,
         first: true,
       });
     } else {
@@ -948,7 +948,7 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
   };
 }
 
-// ---------------------------------------------------------------- presets
+// ---------------------------------------------------------------- endpoints
 
 interface V1Endpoint {
   provider: string;
@@ -960,12 +960,12 @@ interface V1Endpoint {
 }
 
 /**
- * The operation a preset target uses: one of the connection's preset
- * operations of the style whose URL, for this model, is the one v1's endpoint
- * posted to. Named explicitly, so a later change of v2's default never moves
+ * The operation an endpoint target uses: one of the connection's operations
+ * an endpoint can use, of the style whose URL, for this model, is the one
+ * v1's endpoint posted to. Named explicitly, so a later change of v2's default never moves
  * it. A reason instead when there is none.
  */
-function presetTarget(connections: ReadonlyMap<string, MovedConnection>, provider: string, v1Style: string, style: ApiStyle, model: string): { connection: MovedConnection; operation: string; model: string } | string {
+function endpointTarget(connections: ReadonlyMap<string, MovedConnection>, provider: string, v1Style: string, style: ApiStyle, model: string): { connection: MovedConnection; operation: string; model: string } | string {
   const connection = connections.get(provider);
   if (connection === undefined) return `the connection ${provider} was not moved`;
   if (model.trim() !== model) return `v1 sent its model ${JSON.stringify(model)} exactly as written, and v2 trims it`;
@@ -975,45 +975,45 @@ function presetTarget(connections: ReadonlyMap<string, MovedConnection>, provide
   if (v1Path === undefined) return `v1 had no ${v1Style} endpoint path for ${a(connection.description.label)} connection`;
   const v1Path_ = v1Path.replace("{model}", encodeURIComponent(wire));
   const v1 = v1Url(connection.v1, v1Path_);
-  // Where the Worker sends a preset call (`presetUpstream`), not where the proxy matcher reads a request.
+  // Where the Worker sends an endpoint call (`endpointUpstream`), not where the proxy matcher reads a request.
   const sent = (operation: OperationDescription) => {
-    const upstream = presetUpstream(connection.description, operation, wire);
+    const upstream = endpointUpstream(connection.description, operation, wire);
     return upstream === null ? null : v2Url(connection, upstream.host, upstream.path, false);
   };
   for (const operation of connection.description.operations) {
-    if (operation.style !== style || presetOperationProblem(connection.description, operation) !== null) continue;
+    if (operation.style !== style || endpointOperationProblem(connection.description, operation) !== null) continue;
     if (sent(operation) !== v1) continue;
-    // A Gemini preset called to stream goes to the same path with `:streamGenerateContent`, in v1 and v2 alike.
+    // A Gemini endpoint called to stream goes to the same path with `:streamGenerateContent`, in v1 and v2 alike.
     const sibling = streamingSibling(connection.description, operation);
     if (sibling !== null && sent(sibling) !== v1Url(connection.v1, v1Path_.replace(/:generateContent$/u, ":streamGenerateContent"))) continue;
     return { connection, operation: operation.name, model: wire };
   }
-  return `no ${style} operation of ${connection.description.label} posts to ${v1}, where v1 sent it.${repeatsNote([v1])} To keep it at v2's address, add the preset again in the console`;
+  return `no ${style} operation of ${connection.description.label} posts to ${v1}, where v1 sent it.${repeatsNote([v1])} To keep it at v2's address, add the Custom Endpoint again in the console`;
 }
 
-function presetsFor(app: V1App, endpoints: Record<string, V1Endpoint>, connections: ReadonlyMap<string, MovedConnection>, report: ReportLine[]): NonNullable<AppConfig["presets"]> {
+function endpointsFor(app: V1App, v1Endpoints: Record<string, V1Endpoint>, connections: ReadonlyMap<string, MovedConnection>, report: ReportLine[]): NonNullable<AppConfig["endpoints"]> {
   const subject = `app ${app.id}`;
-  const presets: NonNullable<AppConfig["presets"]> = {};
-  for (const [slug, endpoint] of Object.entries(endpoints)) {
+  const endpoints: NonNullable<AppConfig["endpoints"]> = {};
+  for (const [slug, endpoint] of Object.entries(v1Endpoints)) {
     const style = STYLE_OF_ENDPOINT[endpoint.api_style];
     if (style === undefined) {
-      report.push({ kind: "left_out", code: "preset_style", subject, what: `The endpoint ${slug} speaks ${endpoint.api_style}, which v2 presets do not, and was not moved. Calls to it are refused with preset_not_found.` });
+      report.push({ kind: "left_out", code: "endpoint_style", subject, what: `The Custom Endpoint ${slug} speaks ${endpoint.api_style}, which v2 Custom Endpoints do not, and was not moved. Calls to it are refused with endpoint_not_found.` });
       continue;
     }
-    const main = presetTarget(connections, endpoint.provider, endpoint.api_style, style, endpoint.model);
+    const main = endpointTarget(connections, endpoint.provider, endpoint.api_style, style, endpoint.model);
     if (typeof main === "string") {
-      report.push({ kind: "left_out", code: "preset_target", subject, what: `The endpoint ${slug} was not moved: ${main}. Calls to it are refused with preset_not_found.` });
+      report.push({ kind: "left_out", code: "endpoint_target", subject, what: `The Custom Endpoint ${slug} was not moved: ${main}. Calls to it are refused with endpoint_not_found.` });
       continue;
     }
     const fallback = (endpoint.fallback ?? []).flatMap((one) => {
-      const found = presetTarget(connections, one.provider, endpoint.api_style, style, one.model);
+      const found = endpointTarget(connections, one.provider, endpoint.api_style, style, one.model);
       if (typeof found === "string") {
-        report.push({ kind: "changed", code: "fallback_dropped", subject, what: `The endpoint ${slug}'s fallback to ${one.provider} (${one.model}) was dropped: ${found}.`, first: true });
+        report.push({ kind: "changed", code: "fallback_dropped", subject, what: `The Custom Endpoint ${slug}'s fallback to ${one.provider} (${one.model}) was dropped: ${found}.`, first: true });
         return [];
       }
       return [{ provider: one.provider, operation: found.operation, model: found.model }];
     });
-    presets[slug] = {
+    endpoints[slug] = {
       provider: endpoint.provider,
       operation: main.operation,
       model: main.model,
@@ -1022,7 +1022,7 @@ function presetsFor(app: V1App, endpoints: Record<string, V1Endpoint>, connectio
       ...(fallback.length > 0 ? { fallback } : {}),
     };
   }
-  return presets;
+  return endpoints;
 }
 
 // ---------------------------------------------------------------- apps
@@ -1181,7 +1181,7 @@ function finishApp(plan: AppPlan, connections: ReadonlyMap<string, MovedConnecti
   const subject = `app ${app.id}`;
   const authentication = v1.authentication as { type?: string } | undefined;
   const names = namesForV2(app, routes, plan.rewrites, report);
-  const presets = presetsFor(app, (v1.endpoints ?? {}) as Record<string, V1Endpoint>, connections, report);
+  const endpoints = endpointsFor(app, (v1.endpoints ?? {}) as Record<string, V1Endpoint>, connections, report);
   const limits = (v1.limits ?? {}) as { per_user?: V1Scope; per_app?: V1Scope };
   const config = {
     authentication: v1.authentication,
@@ -1190,7 +1190,7 @@ function finishApp(plan: AppPlan, connections: ReadonlyMap<string, MovedConnecti
       per_user: limitScope(limits.per_user, authentication?.type === "apple_app_attest" ? "apple_account" : "user"),
       per_app: limitScope(limits.per_app, null),
     },
-    ...(Object.keys(presets).length > 0 ? { presets } : {}),
+    ...(Object.keys(endpoints).length > 0 ? { endpoints } : {}),
   };
   const parsed = AppConfigSchema.safeParse(config);
   if (!parsed.success) {

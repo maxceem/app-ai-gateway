@@ -11,9 +11,10 @@
  *   API's `cost_usd`, worked out from them once on the server.
  * - "Requests" is "Charges": a correction changes a charge's cost and is never
  *   counted as one.
- * - v1's route, endpoint and cost source are v2's operation, preset and price
- *   source. v1's gateway, credential source, model author and service mode
- *   have no breakdown: v2 records none of them on a charge.
+ * - v1's route and cost source are v2's operation and price source. The
+ *   endpoint breakdown keeps v1's name. v1's gateway, credential source,
+ *   model author and service mode have no breakdown: v2 records none of
+ *   them on a charge.
  * - Pages go back with the `before` cursor the API hands out, not a numeric id.
  */
 import { useMemo, useState } from "react";
@@ -71,7 +72,7 @@ const BREAKDOWNS: { value: UsageDimension; label: string }[] = [
   { value: "price_source", label: "By price source" },
   { value: "measured", label: "By measurement" },
   { value: "operation", label: "By operation" },
-  { value: "preset", label: "By preset" },
+  { value: "endpoint", label: "By Custom Endpoint" },
   { value: "unit", label: "By unit" },
   { value: "app_version", label: "By app version" },
 ];
@@ -445,7 +446,7 @@ function ChargeRow({ charge, installs }: { charge: Charge; installs: boolean }) 
         <span className="block text-muted-foreground">{charge.provider_type}</span>
       </TableCell>
       <TableCell className="max-w-56 font-mono text-xs whitespace-normal text-muted-foreground">
-        {charge.preset ? <span className="block">{charge.preset} →</span> : null}
+        {charge.endpoint ? <span className="block">{charge.endpoint} →</span> : null}
         <span className="block">{charge.operation}</span>
         {charge.kind === "correction" ? (
           <Hint content={`Corrects charge ${charge.corrects_charge_id ?? "of its owner"}: a later figure changed its cost.`}>

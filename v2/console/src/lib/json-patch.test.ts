@@ -21,11 +21,11 @@ describe("diffOperations", () => {
   it("replaces the whole part when a change touches more fields than one request takes", () => {
     const before = { a: Object.fromEntries(Array.from({ length: 150 }, (_, index) => [`k${index}`, index])), b: { x: 1 } };
     const after = { a: Object.fromEntries(Array.from({ length: 150 }, (_, index) => [`k${index}`, index + 1])), b: { x: 2 } };
-    expect(diffOperations("/config/presets", before, after)).toEqual([{ op: "replace", path: "/config/presets", value: after }]);
+    expect(diffOperations("/config/endpoints", before, after)).toEqual([{ op: "replace", path: "/config/endpoints", value: after }]);
   });
 
   it("adds a part that was not there, and removes one that goes", () => {
-    expect(diffOperations("/config/presets", undefined, { quick: { model: "m" } })).toEqual([{ op: "add", path: "/config/presets", value: { quick: { model: "m" } } }]);
-    expect(diffOperations("/config/presets", { quick: { model: "m" } }, undefined)).toEqual([{ op: "remove", path: "/config/presets" }]);
+    expect(diffOperations("/config/endpoints", undefined, { quick: { model: "m" } })).toEqual([{ op: "add", path: "/config/endpoints", value: { quick: { model: "m" } } }]);
+    expect(diffOperations("/config/endpoints", { quick: { model: "m" } }, undefined)).toEqual([{ op: "remove", path: "/config/endpoints" }]);
   });
 });

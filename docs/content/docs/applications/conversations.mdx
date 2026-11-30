@@ -7,7 +7,7 @@ Usage shows what an app's calls cost. It cannot show whether the model
 understood the person: for that you need what was said and what came back. With
 conversation history on, the gateway keeps a copy of every call an app makes and
 the answer the app got back. You can download them to review, study, or turn into
-test cases. When a preset falls back, the failed answers it set aside are not
+test cases. When a Custom Endpoint falls back, the failed answers it set aside are not
 kept: those attempts show as charges on the app's **Usage** tab, and among the
 failed provider requests on its **Errors** tab.
 
@@ -39,7 +39,7 @@ Some things are recorded by their size instead of their content:
 - bodies that would make the record larger than 1,500,000 bytes. The largest
   are left out first, until the record fits, and the rest of the call is kept.
 
-Only calls are stored: requests to an app's allowed operations, and presets.
+Only calls are stored: requests to an app's allowed operations, and Custom Endpoints.
 These are never stored, though their usage is still recorded:
 
 - a [passthrough](/applications/provider-access#passthrough) call, including one

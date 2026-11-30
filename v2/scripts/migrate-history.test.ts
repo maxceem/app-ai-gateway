@@ -4,7 +4,7 @@
  * Cloudflare AI Gateway and Vercel AI Gateway, OpenRouter, Gemini and xAI
  * through Cloudflare, one custom price, apps that allow all providers or
  * pick some, one-model lists, plain passthrough paths (two with `clamp` or
- * `fixed_model`), OpenAI Responses and transcription presets, API keys and
+ * `fixed_model`), OpenAI Responses and transcription endpoints, API keys and
  * App Attest, and 90 days of history. No test reaches a deployment: the
  * ledger is a fresh one built from v2's own schema (`emptyLedgerDatabase`),
  * and v2's D1 a fresh one built from v2's migrations.
@@ -127,14 +127,14 @@ function fixture(seal: (secret: string, context: Record<string, string>) => Prom
   settings.push(provider("p3_gemini", "org_3", "gemini", "gemini", { provider_gateway_id: "g_cf3" }));
   settings.push(provider("p3_xai", "org_3", "xai", "xai", { provider_gateway_id: "g_cf3" }));
   settings.push(provider("p4_vercel", "org_4", "openai", "openai", { provider_gateway_id: "g_vercel4" }));
-  const presets = {
+  const endpoints = {
     endpoints: {
       think: { provider: "openai", model: "gpt-6.2-sol", kind: "text", api_style: "responses", params: { reasoning: { effort: "low" } } },
       ponder: { provider: "openai", model: "gpt-6.2-sol", kind: "text", api_style: "responses", params: { reasoning: { effort: "high" } } },
       listen: { provider: "openai", model: "gpt-4o-transcribe", kind: "transcription", api_style: "audio_transcription" },
     },
   };
-  plain(insert("app", { id: "app1", organization_id: "org_1", name: "Chat", auth_type: "api_key", config_json: v1App(apiKey({ source: "header", header: "x-end-user-id" }), "all", presets), created_at: "2026-09-21 00:00:00", updated_at: "2026-09-21 00:00:00" }));
+  plain(insert("app", { id: "app1", organization_id: "org_1", name: "Chat", auth_type: "api_key", config_json: v1App(apiKey({ source: "header", header: "x-end-user-id" }), "all", endpoints), created_at: "2026-09-21 00:00:00", updated_at: "2026-09-21 00:00:00" }));
   // Plain passthrough paths, and two paths with clamp or fixed_model.
   plain(insert("app", {
     id: "app2", organization_id: "org_1", name: "iOS", auth_type: "apple_app_attest", created_at: "2026-09-21 00:00:00", updated_at: "2026-09-21 00:00:00",
@@ -174,11 +174,11 @@ function fixture(seal: (secret: string, context: Record<string, string>) => Prom
     usage("ev_gone", { app_id: "gone", organization_id: "org_1" }),
     usage("ev_tmp", { app_id: "app_tmp", organization_id: "org_tmp" }),
     // Refusals and sign-ins.
-    insert("app_rejection_event", { event_id: "rj_preset", app_id: "app1", reason: "endpoint_not_found", provider_slug: "think", model: "gpt-6.2-sol", route: null, endpoint_slug: "think", app_version: "1.4.2", created_at: daysAgo(2) }),
+    insert("app_rejection_event", { event_id: "rj_endpoint", app_id: "app1", reason: "endpoint_not_found", provider_slug: "think", model: "gpt-6.2-sol", route: null, endpoint_slug: "think", app_version: "1.4.2", created_at: daysAgo(2) }),
     insert("app_rejection_event", { event_id: "rj_pasted", app_id: "app1", reason: "model_not_allowed", provider_slug: "openai", model: "sk-pasted-by-mistake", route: "openai/v1/responses", created_at: daysAgo(2) }),
     insert("app_rejection_event", { event_id: "rj_known", app_id: "app1", reason: "blocked_user", scope: "user", user_id: "end-b", provider_slug: "openai", model: "gpt-tuned", route: "openai/v1/responses", created_at: daysAgo(2) }),
     insert("app_rejection_event", { event_id: "rj_ghost", app_id: "app1", reason: "provider_not_configured", provider_slug: "my-secret-name", model: "gpt-6.2-sol", created_at: daysAgo(2) }),
-    // A name that is not an own preset, though every object has it.
+    // A name that is not an own endpoint, though every object has it.
     insert("app_rejection_event", { event_id: "rj_proto", app_id: "app1", reason: "endpoint_not_found", provider_slug: "constructor", model: null, created_at: daysAgo(2) }),
     insert("app_rejection_event", { event_id: "rj_style", app_id: "app5", reason: "api_style_not_supported", provider_slug: "gemini", model: null, route: "gemini/v1/messages", created_at: daysAgo(2) }),
     insert("app_rejection_event", { event_id: "rj_gone", app_id: "gone", reason: "blocked_user", created_at: daysAgo(2) }),
@@ -308,7 +308,7 @@ test("costs move once to nano-dollars, a paid one never free; ids, times and ide
   // SQLite's own time format reads as UTC: the day is v1's day.
   assert.equal(chargeRow(ledgers, "ev_cheap")!.usage_day, daysAgo(4).slice(0, 10));
   const list = chargeRow(ledgers, "ev_list")!;
-  assert.deepEqual([list.owner_type, list.owner_id, list.preset, list.end_user_id, list.app_version, list.operation], ["call", "ev_list", "think", "end-a", "1.4.2 (45)", "openai.responses"]);
+  assert.deepEqual([list.owner_type, list.owner_id, list.endpoint, list.end_user_id, list.app_version, list.operation], ["call", "ev_list", "think", "end-a", "1.4.2 (45)", "openai.responses"]);
   assert.equal(list.written_at, list.used_at, "v1's one time is both the usage time and the write time");
   // A version v2 would not store is not stored; the passthrough call names its operation.
   assert.equal(chargeRow(ledgers, "ev_aborted")!.app_version, null);
@@ -319,12 +319,12 @@ test("costs move once to nano-dollars, a paid one never free; ids, times and ide
 
 test("refusals keep a model or provider only where v2 knows it, else unrecognized; reasons take v2's names (7b-4)", () => {
   const rejection = (id: string) => [...ledgers.values()].flatMap((db) => db.prepare("SELECT * FROM app_rejection_event WHERE id = ?").all(id) as Record<string, unknown>[])[0];
-  assert.deepEqual([rejection("rj_preset")!.reason, rejection("rj_preset")!.provider_slug, rejection("rj_preset")!.account_id], ["preset_not_found", "think", "org_1"]);
+  assert.deepEqual([rejection("rj_endpoint")!.reason, rejection("rj_endpoint")!.provider_slug, rejection("rj_endpoint")!.account_id], ["endpoint_not_found", "think", "org_1"]);
   assert.equal(rejection("rj_pasted")!.model, "unrecognized");
   assert.equal(rejection("rj_known")!.model, "gpt-tuned", "a model with the connection's own price is known");
   assert.deepEqual([rejection("rj_ghost")!.provider_slug, rejection("rj_ghost")!.model], ["unrecognized", "unrecognized"]);
   assert.equal(rejection("rj_style")!.reason, "path_not_allowed");
-  assert.equal(rejection("rj_proto")!.provider_slug, "unrecognized", "an inherited name is no preset (Gemini Neon 6 on #289)");
+  assert.equal(rejection("rj_proto")!.provider_slug, "unrecognized", "an inherited name is no endpoint (Gemini Neon 6 on #289)");
   assert.equal(rejection("rj_gone"), undefined, "an app not in v2 has no owner for its diagnostics");
   const auth = ledgers.get("org_1")!.prepare("SELECT * FROM app_auth_event WHERE id = 'au_ok'").get() as Record<string, unknown>;
   assert.deepEqual([auth.account_id, auth.client_sdk, auth.app_version, auth.latency_ms], ["org_1", "app-ai-gateway-swift/1.4.0", "2.0.0", 40]);

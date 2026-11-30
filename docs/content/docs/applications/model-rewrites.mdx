@@ -11,7 +11,7 @@ the target's.
 A rewrite is how you move an app to a newer model without an app release: the
 app keeps asking for `gpt-5.4-mini`, and you point that name at a newer model.
 For a bigger change, such as another provider or fixed settings, use a
-[preset](/applications/custom-endpoints).
+[Custom Endpoint](/applications/custom-endpoints).
 
 To add one, click **Add rewrite**. In the first box, enter the name the app asks
 for. It can be a name of your own, such as `my-model`, that no provider has. In
@@ -31,7 +31,7 @@ It does not apply to:
 
 - operations whose model is fixed;
 - jobs, such as `fal.queue`, which run the model they name;
-- presets, which name their models themselves.
+- Custom Endpoints, which name their models themselves.
 
 It is one step only: its target is never rewritten again.
 

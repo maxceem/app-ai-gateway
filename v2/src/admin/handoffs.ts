@@ -42,7 +42,7 @@ import {
   ReservedAppRequestSchema,
 } from "../contracts/handoffs.ts";
 import { GatewayError } from "../core/errors.ts";
-import { enforceEndpointRateLimit } from "../core/flood-limit.ts";
+import { enforceRouteRateLimit } from "../core/flood-limit.ts";
 import { database } from "../db/index.ts";
 import { app as appTable, appKey as appKeyTable, providerConnection } from "../db/schema.ts";
 import { invalidateConnection, keyIdentity, keyOrigin, readCloudflareGateway } from "../providers/connections.ts";
@@ -193,7 +193,7 @@ async function openBrowserStep(c: AdminContext, kind: BrowserKind, review: Recor
   const engineKind = browserKindName(kind);
   const digest = await requestDigest(kind, review);
   const notice = await recentNotice(c.env, actor.accountId, engineKind, digest);
-  await enforceEndpointRateLimit(c.env, "operation", actor.accountId);
+  await enforceRouteRateLimit(c.env, "operation", actor.accountId);
   const { createOperationToken } = await cfAuth();
   const view = await (await engineOf(c)).open({
     kind: engineKind,
@@ -292,7 +292,7 @@ async function verifiedStep(c: PageContext, proof: string) {
   if (kind === null) throw new GatewayError(404, "not_found", "Nothing is waiting at this link");
   // Counted only after the proof is judged, so a stranger guessing at proofs
   // cannot lock the page out for its owner.
-  await enforceEndpointRateLimit(c.env, "submission", details.id);
+  await enforceRouteRateLimit(c.env, "submission", details.id);
   const row = await c.env.DB.prepare("SELECT organization_id, opener_user_id, payload FROM mgmt_operation WHERE id = ?")
     .bind(details.id)
     .first<{ organization_id: string | null; opener_user_id: string | null; payload: string | null }>();
@@ -615,7 +615,7 @@ async function reserve(c: AdminContext, kind: ReservedKind, digest: string): Pro
   const notice = await recentNotice(c.env, actor.accountId, engineKind, digest);
   // Counted as every operation an account starts is, so a loop that reserves
   // and never executes is held to the same pace as one that creates.
-  await enforceEndpointRateLimit(c.env, "operation", actor.accountId);
+  await enforceRouteRateLimit(c.env, "operation", actor.accountId);
   const reservation = await (await engineOf(c)).reserve({ kind: engineKind, opener: c.get("authState"), input: { requestHash: digest } });
   return c.json({
     state: "reserved",

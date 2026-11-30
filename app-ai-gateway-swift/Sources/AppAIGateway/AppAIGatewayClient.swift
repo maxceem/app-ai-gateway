@@ -409,27 +409,28 @@ public actor AppAIGatewayClient {
         )
     }
 
-    /// A preset, `/v2/apps/{app}/presets/{name}`. The connection, model and
-    /// any fixed parameters are set on the app, so the caller sends only the
-    /// body the preset's format expects, and the query that format documents:
-    /// `alt=sse` streams a preset in Gemini's format, as Gemini's own API does.
-    public func presetURL(name: String, query: [URLQueryItem] = []) -> URL {
-        let url = appURL("presets/\(name)")
+    /// A Custom Endpoint, `/v2/apps/{app}/endpoints/{slug}`. The connection, model
+    /// and any fixed parameters are set on the app, so the caller sends only the
+    /// body the Custom Endpoint's format expects, and the query that format
+    /// documents: `alt=sse` streams one in Gemini's format, as Gemini's own API
+    /// does.
+    public func endpointURL(slug: String, query: [URLQueryItem] = []) -> URL {
+        let url = appURL("endpoints/\(slug)")
         return query.isEmpty ? url : url.appending(queryItems: query)
     }
 
-    /// A request to a preset, ready to send. Signed over its body and URL
+    /// A request to a Custom Endpoint, ready to send. Signed over its body and URL
     /// exactly as the provider form is, where the app verifies App Attest on
     /// every request: pass the body and the query here, and change neither
     /// afterwards.
     public func authorizedRequest(
-        preset: String,
+        endpointSlug: String,
         query: [URLQueryItem] = [],
         method: String = "POST",
         body: Data? = nil,
         contentType: String? = nil
     ) async throws -> URLRequest {
-        try await built(url: presetURL(name: preset, query: query), method: method, body: body, contentType: contentType).request
+        try await built(url: endpointURL(slug: endpointSlug, query: query), method: method, body: body, contentType: contentType).request
     }
 
     /// A request to a link the gateway answered with, such as a job's status,
@@ -693,16 +694,16 @@ public actor AppAIGatewayClient {
         )
     }
 
-    /// Sends a request to a preset. See the `provider: String` form.
+    /// Sends a request to a Custom Endpoint. See the `provider: String` form.
     public func withAuthorizedRequest<Body: Sendable>(
-        preset: String,
+        endpointSlug: String,
         query: [URLQueryItem] = [],
         method: String = "POST",
         body: Data? = nil,
         contentType: String? = nil,
         send: @Sendable (URLRequest) async throws -> (Body, URLResponse)
     ) async throws -> (Body, URLResponse) {
-        let url = presetURL(name: preset, query: query)
+        let url = endpointURL(slug: endpointSlug, query: query)
         return try await recovering(send: send) {
             try await self.built(url: url, method: method, body: body, contentType: contentType)
         }

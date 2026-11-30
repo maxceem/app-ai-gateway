@@ -25,7 +25,7 @@ import { clientNetwork } from "../core/client-network.ts";
 import { CLIENT_SDK_HEADER, storedClientSdk } from "../core/client-sdk.ts";
 import { storedAppVersion } from "../core/app-version.ts";
 import { GatewayError, type ErrorCode, type GatewayErrorReason } from "../core/errors.ts";
-import { clientAddress, enforceEndpointRateLimit, type EndpointRateLimitName } from "../core/flood-limit.ts";
+import { clientAddress, enforceRouteRateLimit, type RouteRateLimitName } from "../core/flood-limit.ts";
 import { asGatewayError } from "../core/platform-errors.ts";
 import type { AppRecord } from "../core/types.ts";
 import { database } from "../db/index.ts";
@@ -182,10 +182,10 @@ async function recorded(
  * database write per request.
  */
 export function appAuthFloodLimit(
-  policy: Extract<EndpointRateLimitName, `app_auth_${string}`>,
+  policy: Extract<RouteRateLimitName, `app_auth_${string}`>,
 ): MiddlewareHandler<{ Bindings: Env; Variables: DeadlineVariables }> {
   return async (c, next) => {
-    await enforceEndpointRateLimit(c.env, policy, `${c.req.param("app") ?? ""}:${clientAddress(c.req.raw)}`);
+    await enforceRouteRateLimit(c.env, policy, `${c.req.param("app") ?? ""}:${clientAddress(c.req.raw)}`);
     await next();
   };
 }

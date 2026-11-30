@@ -209,11 +209,11 @@ before(async () => {
     app("files2-k11", "org_a", v1App(headerUser, { openai: { allowed_paths: [{ path: "v1/files", methods: ["GET", "POST"] }, "v1/realtime/client_secrets"], allowed_models: [] } })),
     // A Vercel model whose prefixed name another rewrite takes elsewhere.
     app("vercel-l12", "org_a", JSON.stringify({ ...JSON.parse(v1App(headerUser, {})), routing: { providers: { mode: "selected", selected: { "claude-vercel": { allowed_paths: ["v1/messages"], allowed_models: ["claude-fable-5-2"] } } }, model_rewrites: { "anthropic/claude-fable-5-2": "openai/gpt-6.2-sol" } } })),
-    // An exact Gemini path whose model the app rewrites, and a Gemini preset.
+    // An exact Gemini path whose model the app rewrites, and a Gemini endpoint.
     app("gem-m13", "org_a", JSON.stringify({ ...JSON.parse(v1App(headerUser, {}, { endpoints: { gen: { provider: "gem", model: "gemini-2.5-flash", kind: "text", api_style: "gemini_native" }, tuned: { provider: "gem", model: "tunedModels/my-model", kind: "text", api_style: "gemini_native" } } })), routing: { providers: { mode: "selected", selected: { gem: { allowed_paths: ["v1beta/models/gemini-2.5-flash:generateContent", "v1beta/models/gemini-3.5-flash:generateContent"], allowed_models: [] } } }, model_rewrites: { "gemini-2.5-flash": "gemini-4-neon" } } })),
     // Slash variants and a passthrough template.
     app("slashes-r18", "org_a", v1App(headerUser, { "openai-proxy": { allowed_paths: [{ path: "v1/files/data", methods: ["GET"] }, { path: "v1/files//data", methods: ["GET"] }, { path: "v1/files/name:{model}", methods: ["GET"] }], allowed_models: [] } })),
-    // Names v2 would trim: a model list, a rewrite key, a preset model.
+    // Names v2 would trim: a model list, a rewrite key, an endpoint model.
     app("spaced-s19", "org_a", JSON.stringify({ ...JSON.parse(v1App(headerUser, {}, { endpoints: { padded: { provider: "openai", model: " gpt-6.2-sol ", kind: "text", api_style: "responses" } } })), routing: { providers: { mode: "selected", selected: { "claude-vercel": { allowed_paths: ["v1/messages"], allowed_models: [" claude-fable-5-2 "] }, gem: { allowed_paths: ["v1beta/models/gemini-2.5-flash:generateContent"], allowed_models: [] } } }, model_rewrites: { " gemini-2.5-flash ": "gemini-4-neon" } } })),
     // Two passthrough sets on one connection, one app each: a tie.
     app("tie-p16", "org_a", v1App(headerUser, { "openai-proxy": { allowed_paths: [{ path: "v1/assistants", methods: ["GET"] }], allowed_models: [] } })),
@@ -440,8 +440,8 @@ test("a row through Vercel AI Gateway becomes a Vercel connection, with v1's pre
   assert.equal(vercel.serving_providers_json, JSON.stringify(["bedrock"]));
   assert.ok(readFirst(said("connection claude-vercel", /put anthropic\/ before every model name/u, "changed")));
   assert.deepEqual(config("chat-a1").routing.providers["claude-vercel"], { operations: ["vercel.messages"], models: ["anthropic/claude-fable-5-2"] });
-  assert.equal(config("chat-a1").presets.ask.model, "anthropic/claude-fable-5-2");
-  assert.equal(config("chat-a1").presets.ask.operation, "vercel.messages");
+  assert.equal(config("chat-a1").endpoints.ask.model, "anthropic/claude-fable-5-2");
+  assert.equal(config("chat-a1").endpoints.ask.operation, "vercel.messages");
   // A type v1 had no Vercel namespace for served nothing there.
   assert.equal(row("provider_connection", "p_vercel_groq"), undefined);
   said("connection groq-vercel", /v1 could not send a Groq row through Vercel AI Gateway/u, "left_out");
@@ -489,7 +489,7 @@ test("a passthrough template is left out: v2 decodes and encodes again what it c
   said("app slashes-r18", /the passthrough path v1\/files\/name:\{model\} was not moved: v2 decodes what its \{…\} part captures and encodes it again/u, "left_out");
 });
 
-test("a model name, rewrite or preset model v2 would spell differently is left out with its route (Sol round 4, item 1)", () => {
+test("a model name, rewrite or endpoint model v2 would spell differently is left out with its route (Sol round 4, item 1)", () => {
   // A Vercel route allowing " claude-fable-5-2 " would send another model in v2, which trims it.
   said("app spaced-s19", /On claude-vercel, the route was not moved: v1 matched its model list exactly, and v2 trims each name, which would change " claude-fable-5-2 "/u, "left_out");
   assert.equal(config("spaced-s19").routing.providers["claude-vercel"], undefined);
@@ -497,7 +497,7 @@ test("a model name, rewrite or preset model v2 would spell differently is left o
   said("app spaced-s19", /rewrite of " gemini-2\.5-flash " to "gemini-4-neon" was not moved: .*The routes that could carry it were left out with it: gem/u, "left_out");
   assert.equal(config("spaced-s19").routing.providers.gem, undefined);
   assert.equal(config("spaced-s19").routing.model_rewrites, undefined);
-  said("app spaced-s19", /The endpoint padded was not moved: v1 sent its model " gpt-6\.2-sol " exactly as written, and v2 trims it/u, "left_out");
+  said("app spaced-s19", /The Custom Endpoint padded was not moved: v1 sent its model " gpt-6\.2-sol " exactly as written, and v2 trims it/u, "left_out");
 });
 
 test("passthrough sets that tie go to the same set whatever the input order and locale (Sol round 4, item 4)", async () => {
@@ -554,11 +554,11 @@ test("a listed model whose v2 name a rewrite sends to another model than v1 did 
   assert.equal(config("vercel-l12").routing.providers["claude-vercel"], undefined);
 });
 
-test("a preset is matched where the Worker sends it, its streaming sibling too (Sol round 3, item 6)", () => {
-  assert.deepEqual(config("gem-m13").presets.gen, { provider: "gem", operation: "gemini.generate.v1beta", model: "gemini-2.5-flash" });
-  // A model with a / in it: v1 posted to …/models/tunedModels%2Fmy-model:generateContent, which presetUpstream builds too
+test("an endpoint is matched where the Worker sends it, its streaming sibling too (Sol round 3, item 6)", () => {
+  assert.deepEqual(config("gem-m13").endpoints.gen, { provider: "gem", operation: "gemini.generate.v1beta", model: "gemini-2.5-flash" });
+  // A model with a / in it: v1 posted to …/models/tunedModels%2Fmy-model:generateContent, which endpointUpstream builds too
   // and the proxy matcher refuses (Gemini Neon round 3, item 1).
-  assert.deepEqual(config("gem-m13").presets.tuned, { provider: "gem", operation: "gemini.generate.v1beta", model: "tunedModels/my-model" });
+  assert.deepEqual(config("gem-m13").endpoints.tuned, { provider: "gem", operation: "gemini.generate.v1beta", model: "tunedModels/my-model" });
 });
 
 test("a {model} that covers only part of the model name is left out (Sol 3)", () => {
@@ -598,11 +598,11 @@ test("an app's access to a connection left out is named on the app, which adding
   said("app chat-a1", /It allowed ghost, which no connection of its account has/u, "changed");
 });
 
-// ---------------------------------------------------------------- presets, limits, keys
+// ---------------------------------------------------------------- endpoints, limits, keys
 
-test("endpoints become presets on the operation that posts where v1 did; a fallback to a connection not moved is dropped (Sol, Gemini Neon 3)", () => {
-  const presets = config("chat-a1").presets;
-  assert.deepEqual(presets.summary, {
+test("v1 Custom Endpoints move to the operation that posts where v1 did; a fallback to a connection not moved is dropped (Sol, Gemini Neon 3)", () => {
+  const endpoints = config("chat-a1").endpoints;
+  assert.deepEqual(endpoints.summary, {
     provider: "openai",
     operation: "openai.responses",
     model: "gpt-6.2-sol",
@@ -611,7 +611,7 @@ test("endpoints become presets on the operation that posts where v1 did; a fallb
     fallback: [{ provider: "claude-vercel", operation: "vercel.responses", model: "anthropic/claude-fable-5-2" }],
   });
   // v1 posted Groq transcriptions to openai/v1/audio/transcriptions: the operation that does too, named explicitly.
-  assert.equal(presets.listen.operation, "groq.transcription.openai");
+  assert.equal(endpoints.listen.operation, "groq.transcription.openai");
   assert.ok(readFirst(said("app chat-a1", /summary's fallback to gemini \(gemini-4-neon\) was dropped/u, "changed")));
 });
 

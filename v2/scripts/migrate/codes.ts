@@ -91,10 +91,10 @@ export const REPORT_CODES = {
   fixed_model: "v1 used a fixed model for requests to a path that named none. v2 refuses a request that names no model.",
   clamp: "v1 capped output in another field than v2 does for this operation.",
 
-  // Presets (v1 endpoints).
-  preset_style: "An endpoint of an API style v2 presets do not speak is not moved.",
-  preset_target: "An endpoint v2 cannot send where v1 sent it is not moved.",
-  fallback_dropped: "An endpoint's fallback v2 cannot send where v1 sent it is dropped.",
+  // Custom Endpoints.
+  endpoint_style: "A Custom Endpoint of an API style v2 Custom Endpoints do not speak is not moved.",
+  endpoint_target: "A Custom Endpoint v2 cannot send where v1 sent it is not moved.",
+  fallback_dropped: "A Custom Endpoint's fallback v2 cannot send where v1 sent it is dropped.",
 
   // History.
   history_account_missing: "History of an account that is not in v2 has no owner there, and is not moved.",

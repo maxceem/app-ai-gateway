@@ -128,11 +128,11 @@ address.
 
 ## Rate limiting
 
-The gateway limits its own sign-in endpoints on every deployment, including a
+The gateway limits its own sign-in routes on every deployment, including a
 `workers.dev` one that has no zone to attach a rule to. The counters live in a
 Durable Object, so one count holds across every place the Worker runs.
 
-| Endpoint | Limit | Counted by |
+| Route | Limit | Counted by |
 | --- | --- | --- |
 | `POST /v2/auth/sign-in/email` | 10 per minute | client address |
 | `POST /v2/auth/sign-in/email` | 10 per 10 minutes | the email address in the body |
@@ -143,7 +143,7 @@ Durable Object, so one count holds across every place the Worker runs.
 | `POST /v2/apps/{app}/auth/failure` | 60 per minute | app and client address |
 
 Sign-in is counted twice because the two counts stop different things. The
-count per address stops one client hammering the endpoint. The count per email
+count per address stops one client hammering the route. The count per email
 address stops many addresses working through one password together.
 
 The app sign-in routes need no credential by design, so each is counted per app

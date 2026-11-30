@@ -86,7 +86,7 @@ export const emailPendingVerification = sqliteTable("email_pending_verification"
 export type AppStatus = "active" | "disabled";
 
 /**
- * An app. Its settings (allowed providers and operations, presets, limits,
+ * An app. Its settings (allowed providers and operations, endpoints, limits,
  * authentication) are one JSON document, checked when it is saved. Its shape
  * is defined with the management API in step 1a part 3.
  */

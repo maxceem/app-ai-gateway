@@ -116,7 +116,7 @@ async function readApp(env: Env, appId: string): Promise<AppRecord> {
     authentication: config.authentication,
     routing: config.routing,
     limits: config.limits,
-    presets: config.presets ?? {},
+    endpoints: config.endpoints ?? {},
     conversations: config.conversations?.store === true ? config.conversations : null,
     accountPending: "accountPending" in row && Boolean(row.accountPending),
   };

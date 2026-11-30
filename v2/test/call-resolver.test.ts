@@ -16,7 +16,7 @@ import {
   reachableCalls,
   resolveAlternative,
   resolveCall,
-  resolvePresetTarget,
+  resolveEndpointTarget,
 } from "../src/pricing/billability.ts";
 import { keyCandidates, PRICE_LIST, reportsCost, servedModes, type CustomerRates, type ModelPrice } from "../src/pricing/prices.ts";
 import { priceInServedMode } from "../src/pricing/tokens.ts";
@@ -177,27 +177,27 @@ describe("what serving reaches, and only that (PR #199 round 5)", () => {
     expect(matcher.upstreamFor("fal.run", { model: "fal-ai//dev" })).toBeNull();
   });
 
-  it("resolves a preset target as serving does: its operation, the streaming sibling, a fallback left out (F4)", () => {
+  it("resolves an endpoint target as serving does: its operation, the streaming sibling, a fallback left out (F4)", () => {
     const gemini = BUILT_IN_PROVIDERS.gemini!;
     const sources = priceSources({ type: "gemini", rates: null });
     const target = { operation: "gemini.generate.v1beta", model: "gemini-2.5-flash" };
-    expect(resolvePresetTarget(gemini, "gemini-generate", target, sources, { primary: true, streaming: false })).toMatchObject({
+    expect(resolveEndpointTarget(gemini, "gemini-generate", target, sources, { primary: true, streaming: false })).toMatchObject({
       kind: "admitted",
       operation: { name: "gemini.generate.v1beta" },
     });
-    expect(resolvePresetTarget(gemini, "gemini-generate", target, sources, { primary: true, streaming: true })).toMatchObject({
+    expect(resolveEndpointTarget(gemini, "gemini-generate", target, sources, { primary: true, streaming: true })).toMatchObject({
       kind: "admitted",
       operation: { name: "gemini.stream.v1beta" },
     });
     const unpriced = { operation: "gemini.generate.v1beta", model: "no-such-model" };
-    expect(resolvePresetTarget(gemini, "gemini-generate", unpriced, sources, { primary: true, streaming: false })).toMatchObject({ kind: "admitted" });
-    expect(resolvePresetTarget(gemini, "gemini-generate", unpriced, sources, { primary: false, streaming: false })).toMatchObject({
+    expect(resolveEndpointTarget(gemini, "gemini-generate", unpriced, sources, { primary: true, streaming: false })).toMatchObject({ kind: "admitted" });
+    expect(resolveEndpointTarget(gemini, "gemini-generate", unpriced, sources, { primary: false, streaming: false })).toMatchObject({
       kind: "refused",
       reason: "unbillable",
     });
-    expect(resolvePresetTarget(gemini, "openai-chat", target, sources, { primary: true, streaming: false })).toEqual({ kind: "refused", reason: "no_operation" });
+    expect(resolveEndpointTarget(gemini, "openai-chat", target, sources, { primary: true, streaming: false })).toEqual({ kind: "refused", reason: "no_operation" });
     // Saving reaches both of a Gemini target's operations.
-    const app = { routing: { providers: {} }, presets: { p: { provider: "main", ...target } } };
+    const app = { routing: { providers: {} }, endpoints: { p: { provider: "main", ...target } } };
     const calls = reachableCalls(app, () => ({ sources, description: gemini })).calls;
     expect(calls.map((call) => call.operation.name)).toEqual(["gemini.generate.v1beta", "gemini.stream.v1beta"]);
   });

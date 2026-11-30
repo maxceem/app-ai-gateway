@@ -27,7 +27,7 @@ export type ImportRow = Readonly<Record<string, ImportValue>>;
 /** The charge table's columns, all of them: an imported charge names each. */
 export const CHARGE_IMPORT_COLUMNS = [
   "id", "kind", "account_id", "app_id", "end_user_id", "install_id", "apple_account_id", "app_key_id",
-  "owner_type", "owner_id", "seq", "provider_type", "provider_connection_id", "operation", "preset", "model",
+  "owner_type", "owner_id", "seq", "provider_type", "provider_connection_id", "operation", "endpoint", "model",
   "status", "http_status", "error_code", "cost_nano", "measured", "price_source", "price_is_estimate",
   "input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens", "unit", "units",
   "measures_json", "rates_json", "session_ms", "correction_kind", "corrects_charge_id", "latency_ms",

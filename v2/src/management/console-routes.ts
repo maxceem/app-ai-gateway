@@ -37,7 +37,7 @@ import type { OperationResponse } from "../contracts/catalog.ts";
 import { honoPath } from "../contracts/client-catalog.ts";
 import { CATALOG, type OperationName } from "../contracts/catalog.ts";
 import { GatewayError } from "../core/errors.ts";
-import { clientAddress, enforceEndpointRateLimit } from "../core/flood-limit.ts";
+import { clientAddress, enforceRouteRateLimit } from "../core/flood-limit.ts";
 import { activeAccounts } from "../admin/access.ts";
 import { parseBody } from "../admin/apps.ts";
 import { conversationsBucket } from "../conversations/storage.ts";
@@ -193,7 +193,7 @@ consoleRoutes.post(path("lookupDeviceCode"), handle(async (c) => {
     userCode,
     // A code is eight characters, so looking one up is counted per network
     // address: the only way a guess can be tried.
-    rateLimit: () => enforceEndpointRateLimit(c.env, "user_code", clientAddress(c.req.raw)),
+    rateLimit: () => enforceRouteRateLimit(c.env, "user_code", clientAddress(c.req.raw)),
   });
   if (found === null) throw new GatewayError(404, "not_found", "No sign-in is waiting for this code. Check it, or start again in the CLI.");
   return c.json(found satisfies OperationResponse<"lookupDeviceCode">);
@@ -258,7 +258,7 @@ consoleRoutes.post(path("sendVerificationEmail"), handle(async (c) => {
     log("error", "verification_email_unconfigured", { reason: setup.problem });
     throw new GatewayError(503, "email_unavailable", "This deployment cannot send email yet: its email settings are incomplete");
   }
-  await enforceEndpointRateLimit(c.env, "verification_email", user.id);
+  await enforceRouteRateLimit(c.env, "verification_email", user.id);
   // `assertConsoleOrigin` has checked this origin is the console's.
   await sendVerificationEmail(c.env, new URL(c.req.url).origin, { id: user.id, email: user.email }, returnTo ?? null);
   return c.json({ status: "sent", email: user.email } satisfies OperationResponse<"sendVerificationEmail">);

@@ -17,7 +17,7 @@
 import { invalidateAccountApps } from "../apps/app-records.ts";
 import { errorFacts } from "../core/error-facts.ts";
 import { GatewayError } from "../core/errors.ts";
-import { enforceEndpointRateLimit } from "../core/flood-limit.ts";
+import { enforceRouteRateLimit } from "../core/flood-limit.ts";
 import { log } from "../core/log.ts";
 import { secretStrongEnough } from "../core/secret-strength.ts";
 import { emailSender, emailSetup } from "../email/sender.ts";
@@ -233,7 +233,7 @@ export async function sendFirstVerificationEmail(
 ): Promise<void> {
   if (emailSetup(env).state === "off") return;
   try {
-    await enforceEndpointRateLimit(env, "verification_email", user.id);
+    await enforceRouteRateLimit(env, "verification_email", user.id);
     await sendVerificationEmail(env, consoleOrigin, { id: user.id, email: user.email }, returnTo);
   } catch (error) {
     log("warn", "verification_email_not_sent", { error: errorFacts(error) });

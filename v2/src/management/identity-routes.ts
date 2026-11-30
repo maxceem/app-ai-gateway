@@ -20,7 +20,7 @@ import { consoleReturnPath, personToVerify, sendFirstVerificationEmail } from ".
 import { consoleOrigin, registrationAllowed, V2_PATH } from "../auth/settings.ts";
 import { emailVerificationRequired } from "../core/account-standing.ts";
 import { GatewayError } from "../core/errors.ts";
-import { clientAddress, enforceEndpointRateLimit } from "../core/flood-limit.ts";
+import { clientAddress, enforceRouteRateLimit } from "../core/flood-limit.ts";
 import { log } from "../core/log.ts";
 import { emailSetup } from "../email/sender.ts";
 
@@ -133,13 +133,13 @@ identityRoutes.all(`${IDENTITY_BASE_PATH}/*`, async (c) => {
   const post = c.req.method === "POST";
   if (post && c.req.path === PASSWORD_SIGN_IN_PATH) {
     // The address first and always, even for a body that names no account.
-    await enforceEndpointRateLimit(c.env, "sign_in_address", clientAddress(request));
+    await enforceRouteRateLimit(c.env, "sign_in_address", clientAddress(request));
     const email = await submittedEmail(request);
-    if (email) await enforceEndpointRateLimit(c.env, "sign_in_email", email);
+    if (email) await enforceRouteRateLimit(c.env, "sign_in_email", email);
   }
   const signUp = post && c.req.path === PASSWORD_SIGN_UP_PATH;
   if (signUp) {
-    await enforceEndpointRateLimit(c.env, "sign_up_address", clientAddress(request));
+    await enforceRouteRateLimit(c.env, "sign_up_address", clientAddress(request));
     if (!registrationAllowed(c.env, await submittedEmail(request))) throw registrationDisabled();
     // A password sign-in here would wait for a link this deployment cannot send
     // or that could not open: refuse it until the email settings are complete,

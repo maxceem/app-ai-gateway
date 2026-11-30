@@ -324,7 +324,7 @@ export const CATALOG = {
     tags: ["Admin applications"],
     summary: "Check whether an app is ready to serve requests",
     description:
-      "Checks the stored config as an update would, and lists every provider connection its routes and presets name, with its status (a disabled one as disabled, a deleted one as missing). `ready` means the app is active and at least one connection its routes or presets use can be reached: one that is active, or, for a preset, a first connection turned off with an active fallback. It checks connection status only, not that a request will serve: only a successful app request confirms it. The example requests (`getAppSnippet`) are built from the settings and send nothing; they can be the starting point when the person has asked for a test. It sends no provider request, and `limitations` says what it did not try. A stored config that would no longer be accepted answers `400` with the reason.",
+      "Checks the stored config as an update would, and lists every provider connection its routes and Custom Endpoints name, with its status (a disabled one as disabled, a deleted one as missing). `ready` means the app is active and at least one connection its routes or Custom Endpoints use can be reached: one that is active, or, for a Custom Endpoint, a first connection turned off with an active fallback. It checks connection status only, not that a request will serve: only a successful app request confirms it. The example requests (`getAppSnippet`) are built from the settings and send nothing; they can be the starting point when the person has asked for a test. It sends no provider request, and `limitations` says what it did not try. A stored config that would no longer be accepted answers `400` with the reason.",
     security: "management",
     response: AppCheckResponseSchema,
     responseDescription: "What the check found, and what it did not try.",
@@ -721,7 +721,7 @@ export const CATALOG = {
     tags: ["Admin usage"],
     summary: "Get an app's usage by one dimension",
     description:
-      "Totals grouped by one dimension, largest cost first. model, provider, connection, status and unit come from the day totals, over a range of at most 400 days. user, install, operation, preset, price_source, measured and app_version come from the charges, kept 90 days, over a range of at most 31 days. A correction groups under its own price_source and measured, so a charge priced later shows its first price_source with no cost and the price's with the cost. v1's provider_slug is connection here (its label is the slug), cost_source is price_source, route is operation and endpoint is preset. v1's provider_gateway, credential_source, model_author and service_mode have no breakdown: v2 records none of them on a charge.",
+      "Totals grouped by one dimension, largest cost first. model, provider, connection, status and unit come from the day totals, over a range of at most 400 days. user, install, operation, endpoint, price_source, measured and app_version come from the charges, kept 90 days, over a range of at most 31 days. A correction groups under its own price_source and measured, so a charge priced later shows its first price_source with no cost and the price's with the cost. v1's provider_slug is connection here (its label is the slug), cost_source is price_source, route is operation, and endpoint keeps its name. v1's provider_gateway, credential_source, model_author and service_mode have no breakdown: v2 records none of them on a charge.",
     security: "management",
     query: UsageBreakdownQuerySchema,
     response: UsageBreakdownResponseSchema,
@@ -827,7 +827,7 @@ export const CATALOG = {
     tags: ["Admin applications"],
     summary: "Get first requests for an app",
     description:
-      "Example requests the app can send today, built from its routes and presets and the operation descriptions: one per API style each provider route serves, and one per preset. An app called with an app key gets each as a curl command that reads the key from `$APP_AI_GATEWAY_KEY`; it never holds a key. An iOS app signs every request with App Attest, which curl cannot do: it gets the requests without curl, and the Swift SDK comes with Swift examples.",
+      "Example requests the app can send today, built from its routes and Custom Endpoints and the operation descriptions: one per API style each provider route serves, and one per Custom Endpoint. An app called with an app key gets each as a curl command that reads the key from `$APP_AI_GATEWAY_KEY`; it never holds a key. An iOS app signs every request with App Attest, which curl cannot do: it gets the requests without curl, and the Swift SDK comes with Swift examples.",
     security: "management",
     response: AppSnippetResponseSchema,
     responseDescription: "The example requests, and notes on sending them.",

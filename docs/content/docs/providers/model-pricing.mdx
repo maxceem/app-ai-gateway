@@ -12,7 +12,7 @@ the cost itself. A request for a model with neither:
 - is refused with `403 path_not_allowed` on fal, whose paths name the model,
   even when the app lists the model by name;
 - on other providers, is still served when the model is one the app lists by
-  name, or a preset's first target, and its price went away after it was
+  name, or a Custom Endpoint's first target, and its price went away after it was
   allowed.
 
 See [Models](/applications/provider-access#models) for the rules.
@@ -196,5 +196,5 @@ A request is never refused because its mode has no price. It is served and
 priced at the closest known price, never below the standard price, and marked
 as an estimate: `price_is_estimate` on the charge, and **≈** before its cost in
 the console. To price it exactly, add that mode to your price. A
-[preset](/applications/custom-endpoints) that sets a mode with no price is
+[Custom Endpoint](/applications/custom-endpoints) that sets a mode with no price is
 refused when you save it.

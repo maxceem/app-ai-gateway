@@ -16,12 +16,12 @@ App AI Gateway sits between a person's apps and AI providers such as OpenAI,
 Anthropic and Gemini. The person adds each provider key once, as a **provider
 connection** with a slug. Each **app** has a permanent ID and its own settings:
 how it signs in, which connections, provider operations and models it may use,
-presets, limits on its users, and whether its conversations are kept. With
+Custom Endpoints, limits on its users, and whether its conversations are kept. With
 `{API}` as the API address from the table below, apps call:
 
 - `{API}/v2/apps/{app}/proxy/{slug}/{provider_path}`, with the provider's own
   request format;
-- `{API}/v2/apps/{app}/presets/{name}`, for a preset.
+- `{API}/v2/apps/{app}/endpoints/{name}`, for a Custom Endpoint.
 
 See [Apps and providers](/how-it-works/apps-and-providers).
 
@@ -147,7 +147,7 @@ These apply however you connect: CLI, MCP or API.
 6. Run `agw app check <app> --json`. It tests no provider key, device, sign-in
    or subscription.
    - `ready` means the app is active and at least one connection its routes or
-     presets use can be reached: one that is active, or, for a preset, a first
+     Custom Endpoints use can be reached: one that is active, or, for a Custom Endpoint, a first
      connection turned off with an active fallback. It checks connection status
      only, not that a request will serve.
    - Read each connection's `status`, and tell the person about any that is
@@ -324,8 +324,8 @@ Cloudflare and Vercel AI Gateway in [their guide](/providers/gateways).
 | `POST /v2/admin/apps` | `{ name, config, status? }` | Answers `app`, and for a server app its key in plain text. Agents use the reserved create instead |
 | `PUT /v2/admin/apps/{app}` | `{ name, config, status?, revision }` | Replaces the whole app |
 | `PATCH /v2/admin/apps/{app}` | `{ revision, operations }` | JSON Patch `add`, `replace` or `remove` under `/name`, `/status` or `/config` |
-| `GET /v2/admin/apps/{app}/check` | | `ready`, and each connection the app's routing and presets name, with its `status`. `ready` is a connection-status check, not proof a request will serve |
-| `GET /v2/admin/apps/{app}/snippet` | | Example requests for the app's routes and presets, with no credential in them |
+| `GET /v2/admin/apps/{app}/check` | | `ready`, and each connection the app's routing and Custom Endpoints name, with its `status`. `ready` is a connection-status check, not proof a request will serve |
+| `GET /v2/admin/apps/{app}/snippet` | | Example requests for the app's routes and Custom Endpoints, with no credential in them |
 | `DELETE /v2/admin/apps/{app}?confirm={app}` | | For good: its keys, users and App Attest keys go; its usage history stays |
 | `GET /v2/admin/apps/{app}/keys` | | Server apps only |
 | `POST /v2/admin/apps/{app}/keys` | `{ name }` | Answers the key once |
@@ -334,10 +334,10 @@ Cloudflare and Vercel AI Gateway in [their guide](/providers/gateways).
 `status` is `active` or `disabled`. A disabled app refuses every request with
 `403 app_disabled`, and keeps everything.
 
-The snippet leaves some things out, by design. A preset with fixed parameters
+The snippet leaves some things out, by design. A Custom Endpoint with fixed parameters
 gets only a note with its URL, when its first connection is an active connection
 the snippet can describe. A route or
-preset whose connection is disabled or missing gets a note saying so, with no
+Custom Endpoint whose connection is disabled or missing gets a note saying so, with no
 example.
 
 ## Application configuration reference
@@ -350,7 +350,7 @@ choices; this is the shape.
   "authentication": { … },
   "routing": { … },
   "limits": { … },
-  "presets": { … },
+  "endpoints": { … },
   "conversations": { … }
 }
 ```
@@ -429,21 +429,21 @@ means no limit, and is the default.
 app, per-user request limits count per install. See
 [Limits and blocking](/how-it-works/limits) and [Limits](/applications/limits).
 
-### `presets`
+### `endpoints`
 
-Keyed by name. A preset serves without an entry for its connections in
+Keyed by name. A Custom Endpoint serves without an entry for its connections in
 `routing.providers`.
 
 | Key | Meaning |
 | --- | --- |
 | `provider` | A connection slug |
-| `operation` | The provider operation it sends, such as `openai.responses`. `agw provider types`, `list_provider_types` and `GET /v2/admin/provider-types` list candidates, but not every operation suits a preset (a job does not): validate the draft before choosing one |
+| `operation` | The provider operation it sends, such as `openai.responses`. `agw provider types`, `list_provider_types` and `GET /v2/admin/provider-types` list candidates, but not every operation suits a Custom Endpoint (a job does not): validate the draft before choosing one |
 | `model` | The model. Needs a price, unless the provider reports its cost |
-| `params` | Optional. Merged into each JSON request, winning over the app's values. Refused on a preset that takes an upload, such as transcription |
+| `params` | Optional. Merged into each JSON request, winning over the app's values. Refused on a Custom Endpoint that takes an upload, such as transcription |
 | `max_output_tokens` | Optional. Refused where the operation has no output to cap |
-| `fallback` | Optional. A list of `{ provider, model, operation? }` tried in order after no answer, a `429` or a `5xx`. Each speaks the same format. Left out, `operation` is the connection's first operation of that format that a preset can use |
+| `fallback` | Optional. A list of `{ provider, model, operation? }` tried in order after no answer, a `429` or a `5xx`. Each speaks the same format. Left out, `operation` is the connection's first operation of that format that a Custom Endpoint can use |
 
-See [Presets](/applications/custom-endpoints).
+See [Custom Endpoints](/applications/custom-endpoints).
 
 ### `conversations`
 
@@ -463,7 +463,7 @@ policy. See [Conversation history](/applications/conversations).
 | Field | Rule |
 | --- | --- |
 | Connection slugs | `^[a-z0-9][a-z0-9-]{0,62}$` |
-| Preset names | `^[a-z0-9-]{1,64}$` |
+| Custom Endpoint names | `^[a-z0-9-]{1,64}$` |
 | Provider operation names | Not empty after trimming, at most 100 characters |
 | Model names | Not empty after trimming, at most 200 characters |
 | `operations`, `models` | When present, not empty, and no value twice |
@@ -490,7 +490,7 @@ A server app whose backend names its users, with one OpenAI model:
 }
 ```
 
-An iOS app with Firebase sign-in, a RevenueCat check and a preset:
+An iOS app with Firebase sign-in, a RevenueCat check and a Custom Endpoint:
 
 ```json
 {
@@ -516,7 +516,7 @@ An iOS app with Firebase sign-in, a RevenueCat check and a preset:
     "limits": {
       "per_user": { "requests": { "per_minute": 20, "per_day": 500 }, "spending": { "monthly_nano": 5000000000 } }
     },
-    "presets": {
+    "endpoints": {
       "chat": {
         "provider": "openai",
         "operation": "openai.responses",

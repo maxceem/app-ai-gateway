@@ -12,7 +12,7 @@ export const CONFIG_REJECTION_REASONS: ReadonlySet<string> = new Set([
   "provider_disabled",
   "pricing_not_configured",
   "max_output_tokens_exceeded",
-  "preset_not_found",
+  "endpoint_not_found",
 ]);
 
 /** Every refusal recorded as a rejection event, as v1's list. */
@@ -29,7 +29,7 @@ export const REJECTION_REASONS: ReadonlySet<string> = new Set([
 
 /**
  * What a refusal records instead of a requested model the gateway does not
- * know (`knownModel`), or a provider or preset the app does not have: those
+ * know (`knownModel`), or a provider or endpoint the app does not have: those
  * are the caller's text, and a key or a prompt put there by mistake must
  * never be stored or shown.
  *

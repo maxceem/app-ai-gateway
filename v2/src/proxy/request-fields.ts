@@ -242,7 +242,7 @@ export interface RequestFacts {
 
 /**
  * The one place a request's billing facts are worked out from its operation,
- * its fields (body and query) and its price, for the proxy and presets alike.
+ * its fields (body and query) and its price, for the proxy and endpoints alike.
  * An option billed on top at a price the gateway lacks is logged here.
  */
 export function requestFacts(
@@ -330,7 +330,7 @@ function setOwn(target: Record<string, unknown>, key: string, value: unknown): v
 
 /**
  * Removes an operation's outbound form fields from a form about to be sent,
- * whatever path built it (the proxy rebuilding an upload, a preset copying
+ * whatever path built it (the proxy rebuilding an upload, an endpoint copying
  * one). A no-op on a form without them.
  */
 export function removeOutboundForm(operation: OperationDescription, form: FormData): void {

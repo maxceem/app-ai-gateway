@@ -129,7 +129,7 @@ What your app's model list checks on OpenRouter:
   same way. Each must be on your list. The request is charged as the model
   that answered. A `models` list sent with no `model` must start with a model
   that can be billed, since OpenRouter tries it first.
-- A router such as `openrouter/auto`, or a saved preset as the model
+- A router such as `openrouter/auto`, or a saved OpenRouter preset as the model
   (`@preset/...`), is a model name like any other. When your app lists its
   models, it's served if the list names it and refused if it doesn't. When
   your app lists no models, it's served. A target of one of your app's rewrites
@@ -156,10 +156,10 @@ what those extra calls cost.
 A few models are on one of the two only: `perplexity/sonar` is on the Agent
 API only, `openai/gpt-5.4-mini` on the Orchestrator API only.
 
-A preset fallback that names no operation goes to the path that serves its
+A Custom Endpoint fallback that names no operation goes to the path that serves its
 model's name: Sonar's for a Sonar name, the Orchestrator API for Chat
 Completions or Messages, and the Agent API for Responses, unless only the
-Orchestrator API serves the model. A preset whose model
+Orchestrator API serves the model. A Custom Endpoint whose model
 no path of its kind serves, or that names an operation that does not serve its
 model, is refused when you save it.
 
@@ -180,7 +180,7 @@ Orchestrator API. The charge is for the model that served the request.
   or `models`. `perplexity/auto` with a `routing` block is charged as the
   model that answered. With no `routing` block, it is served at your price
   for it when your app lists it, one of your app's rewrites names it, a
-  preset names it, or your app lists no models; when a request names it and
+  Custom Endpoint names it, or your app lists no models; when a request names it and
   your app lists other models only, it is refused.
 
 One-hour cache writes on the Orchestrator API (`prompt_cache_options.ttl:

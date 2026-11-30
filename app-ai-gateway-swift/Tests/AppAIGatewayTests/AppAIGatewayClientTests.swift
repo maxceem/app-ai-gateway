@@ -237,10 +237,10 @@ struct AppAIGatewayClientTests {
         )
     }
 
-    /// A preset sets the connection and model on the app, so the URL carries
+    /// A Custom Endpoint sets the connection and model on the app, so the URL carries
     /// only its name and the request is otherwise identical to a proxy call.
     @Test
-    func presetRequestsUseThePresetURL() async throws {
+    func endpointRequestsUseTheEndpointURL() async throws {
         MockURLProtocol.handler = { request in
             response(request, status: 200, body: #"{"access_token":"gateway-token","expires_in":3600}"#)
         }
@@ -254,19 +254,19 @@ struct AppAIGatewayClientTests {
             session: session()
         )
         #expect(
-            await client.presetURL(name: "chat").absoluteString
-                == "https://gateway.test/v2/apps/test-app/presets/chat"
+            await client.endpointURL(slug: "chat").absoluteString
+                == "https://gateway.test/v2/apps/test-app/endpoints/chat"
         )
-        let request = try await client.authorizedRequest(preset: "transcribe")
-        #expect(request.url?.absoluteString == "https://gateway.test/v2/apps/test-app/presets/transcribe")
+        let request = try await client.authorizedRequest(endpointSlug: "transcribe")
+        #expect(request.url?.absoluteString == "https://gateway.test/v2/apps/test-app/endpoints/transcribe")
         #expect(request.httpMethod == "POST")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer gateway-token")
         #expect(request.value(forHTTPHeaderField: "X-App-Version") != nil)
     }
 
-    /// A base URL with a path prefix keeps it, for presets and the proxy alike.
+    /// A base URL with a path prefix keeps it, for Custom Endpoints and the proxy alike.
     @Test
-    func presetAndProxyURLsSharePrefixHandling() async {
+    func endpointAndProxyURLsSharePrefixHandling() async {
         let client = AppAIGatewayClient(
             appID: "calorie-tracker",
             baseURL: URL(string: "https://gateway.test/base")!,
@@ -277,8 +277,8 @@ struct AppAIGatewayClientTests {
             session: session()
         )
         #expect(
-            await client.presetURL(name: "chat").absoluteString
-                == "https://gateway.test/base/v2/apps/calorie-tracker/presets/chat"
+            await client.endpointURL(slug: "chat").absoluteString
+                == "https://gateway.test/base/v2/apps/calorie-tracker/endpoints/chat"
         )
         #expect(
             await client.proxyURL(provider: "openai", providerPath: "v1/responses").absoluteString
@@ -300,7 +300,7 @@ struct AppAIGatewayClientTests {
     @Test
     func v2CodesDecodeFromTheGatewayEnvelope() {
         for (wire, code) in [
-            ("preset_not_found", GatewayErrorCode.presetNotFound),
+            ("endpoint_not_found", GatewayErrorCode.endpointNotFound),
             ("job_not_found", .jobNotFound),
             ("pricing_not_configured", .pricingNotConfigured),
             ("max_output_tokens_exceeded", .maxOutputTokensExceeded),
@@ -312,7 +312,7 @@ struct AppAIGatewayClientTests {
         ] {
             #expect(GatewayErrorCode(rawValue: wire) == code)
         }
-        for removed in ["endpoint_not_found", "unclaimed_access_expired", "account_expired", "billing_unavailable"] {
+        for removed in ["unclaimed_access_expired", "account_expired", "billing_unavailable"] {
             #expect(GatewayErrorCode(rawValue: removed) == nil)
         }
     }
@@ -626,7 +626,7 @@ struct AppAIGatewayClientTests {
 
     @Test
     func anApplicationBudgetRejectionCarriesItsScopeAndRetryInstant() throws {
-        let url = URL(string: "https://gateway.test/v2/apps/a/presets/chat")!
+        let url = URL(string: "https://gateway.test/v2/apps/a/endpoints/chat")!
         let http = HTTPURLResponse(
             url: url,
             statusCode: 429,
@@ -708,7 +708,7 @@ struct AppAIGatewayClientTests {
     /// JSON has one number type, so a count may arrive written either way.
     @Test
     func quotaCountsReadBackWhicheverWayJSONWroteThem() throws {
-        let url = URL(string: "https://gateway.test/v2/apps/a/presets/chat")!
+        let url = URL(string: "https://gateway.test/v2/apps/a/endpoints/chat")!
         let http = HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: ["X-AGW-Error": "marked"])!
         let error = try #require(GatewayError(
             response: http,
@@ -1442,7 +1442,7 @@ struct AppAIGatewayClientTests {
         )
 
         #expect(try await client.gatewayAccessToken() == "agw_machine-key")
-        let request = try await client.authorizedRequest(preset: "chat")
+        let request = try await client.authorizedRequest(endpointSlug: "chat")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer agw_machine-key")
         #expect(request.value(forHTTPHeaderField: "X-End-User-ID") == "customer-42")
         #expect(networkCalls.snapshot() == 0)
@@ -1707,7 +1707,7 @@ struct AppAIGatewayClientTests {
         #expect(signed.hash == expected)
 
         // Each request is signed afresh: a proof is good for one send.
-        let second = try await client.authorizedRequest(preset: "chat", body: body)
+        let second = try await client.authorizedRequest(endpointSlug: "chat", body: body)
         #expect(second.value(forHTTPHeaderField: "X-AppAttest-Proof") != proof)
     }
 
@@ -1718,26 +1718,26 @@ struct AppAIGatewayClientTests {
         let signatures = SignatureLog()
         let client = numberedTokenClient(tokens: LockedCounter(), signatures: signatures)
         #expect(
-            await client.presetURL(name: "gemini", query: [URLQueryItem(name: "alt", value: "sse")]).absoluteString
-                == "https://gateway.test/v2/apps/test-app/presets/gemini?alt=sse"
+            await client.endpointURL(slug: "gemini", query: [URLQueryItem(name: "alt", value: "sse")]).absoluteString
+                == "https://gateway.test/v2/apps/test-app/endpoints/gemini?alt=sse"
         )
         let body = Data(#"{"contents":[]}"#.utf8)
         let transport = FakeTransport(statuses: [200])
         _ = try await client.withAuthorizedRequest(
-            preset: "gemini",
+            endpointSlug: "gemini",
             query: [URLQueryItem(name: "alt", value: "sse")],
             body: body,
             send: transport.send
         )
         let sent = try #require(transport.snapshot().first)
-        #expect(sent.url?.absoluteString == "https://gateway.test/v2/apps/test-app/presets/gemini?alt=sse")
+        #expect(sent.url?.absoluteString == "https://gateway.test/v2/apps/test-app/endpoints/gemini?alt=sse")
         let proof = try #require(sent.value(forHTTPHeaderField: "X-AppAttest-Proof"))
         let parts = proof.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         let signed = try #require(signatures.snapshot().last)
         #expect(signed.hash == AppAIGatewayClient.requestClientData(
             appID: "test-app",
             method: "POST",
-            pathAndQuery: "/v2/apps/test-app/presets/gemini?alt=sse",
+            pathAndQuery: "/v2/apps/test-app/endpoints/gemini?alt=sse",
             body: body,
             token: "token-1",
             timestamp: try #require(Int(parts[1])),
@@ -2287,14 +2287,14 @@ struct AppAIGatewayClientTests {
         )
         let transport = FakeTransport(statuses: [401, 200])
         let (_, response) = try await client.withAuthorizedRequest(
-            preset: "chat",
+            endpointSlug: "chat",
             body: Data("{}".utf8),
             send: transport.send
         )
         #expect((response as? HTTPURLResponse)?.statusCode == 200)
         let sent = transport.snapshot()
         #expect(sent.count == 2)
-        #expect(sent.allSatisfy { $0.url?.absoluteString == "https://gateway.test/v2/apps/test-app/presets/chat" })
+        #expect(sent.allSatisfy { $0.url?.absoluteString == "https://gateway.test/v2/apps/test-app/endpoints/chat" })
         #expect(sent[0].value(forHTTPHeaderField: "Authorization") == "Bearer token-1")
         #expect(sent[0].value(forHTTPHeaderField: "X-AppAttest-Proof") == nil)
         #expect(sent[1].value(forHTTPHeaderField: "Authorization") == "Bearer token-2")
@@ -2397,7 +2397,7 @@ struct AppAIGatewayClientTests {
         let body = Data(#"{"model":"gpt-5.6-sol","input":"hi"}"#.utf8)
         let built = [
             try await client.authorizedRequest(provider: .openai, providerPath: "v1/responses", body: body),
-            try await client.authorizedRequest(preset: "chat", body: body),
+            try await client.authorizedRequest(endpointSlug: "chat", body: body),
             try await client.currentUserRequest(),
         ]
 
@@ -2461,7 +2461,7 @@ struct AppAIGatewayClientTests {
         )
         let me = try await direct.currentUserRequest()
         #expect(me.value(forHTTPHeaderField: "X-Client-SDK") == ClientSDK.headerValue)
-        let endpoint = try await direct.authorizedRequest(preset: "chat")
+        let endpoint = try await direct.authorizedRequest(endpointSlug: "chat")
         #expect(endpoint.value(forHTTPHeaderField: "X-Client-SDK") == ClientSDK.headerValue)
     }
 

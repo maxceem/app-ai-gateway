@@ -133,7 +133,7 @@ or a hash in the signed text that does not match it is refused.
 ## 4. Sign each request
 
 Send the gateway token, and your app's version, with every request to the
-provider proxy, presets and jobs:
+provider proxy, Custom Endpoints and jobs:
 
 ```http
 Authorization: Bearer <access_token>
@@ -234,5 +234,5 @@ limits, today's requests, the month's spend and whether they are blocked. See
 Once signed in, an iOS app calls the gateway like any other app:
 
 - [Calling the provider proxy](/integrate/proxy)
-- [Calling presets](/integrate/endpoints)
+- [Calling Custom Endpoints](/integrate/endpoints)
 - [Jobs](/applications/jobs)

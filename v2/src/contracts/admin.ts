@@ -552,9 +552,9 @@ export const AppCheckResponseSchema = z
       )
       .meta({
         description:
-          "Every provider connection the app's routing or presets name, presets' fallbacks included. A disabled one is listed as disabled, and one that was deleted as missing, with a null id.",
+          "Every provider connection the app's routing or Custom Endpoints name, Custom Endpoints' fallbacks included. A disabled one is listed as disabled, and one that was deleted as missing, with a null id.",
       }),
-    ready: z.boolean().meta({ description: "`ready` means the app is active and at least one connection its routes or presets use can be reached: one that is active, or, for a preset, a first connection turned off with an active fallback. It checks connection status only, not that a request will serve: only a successful app request confirms it. The example requests (`getAppSnippet`) are built from the settings and send nothing; they can be the starting point when the person has asked for a test." }),
+    ready: z.boolean().meta({ description: "`ready` means the app is active and at least one connection its routes or Custom Endpoints use can be reached: one that is active, or, for a Custom Endpoint, a first connection turned off with an active fallback. It checks connection status only, not that a request will serve: only a successful app request confirms it. The example requests (`getAppSnippet`) are built from the settings and send nothing; they can be the starting point when the person has asked for a test." }),
     limitations: z.array(z.string()).meta({ description: "What this check did not exercise, one sentence each." }),
   })
   .meta({ id: "AppCheckResponse" });
@@ -734,7 +734,7 @@ export const ConversationFileQuerySchema = z.object({
 
 /**
  * One first request an app can send: to a provider route, one per API style
- * of a small set of well-known requests the route serves, or to a preset.
+ * of a small set of well-known requests the route serves, or to an endpoint.
  * Anything else gets a note in the answer instead. Built by the gateway from
  * the operation descriptions, so the console and the CLI show the same
  * request. No credential is ever part of it.
@@ -743,19 +743,19 @@ export const AppSnippetExampleSchema = z
   .object({
     /** The provider connection's slug, for a request to a provider route. */
     provider: z.string().optional(),
-    /** The preset's slug, for a request to a preset. */
-    preset: z.string().optional(),
+    /** The endpoint's slug, for a request to an endpoint. */
+    endpoint: z.string().optional(),
     /** The operation it is served as, such as `openai.chat`. */
     operation: z.string(),
     /** The operation's API style, such as `openai-chat`. */
     style: z.string(),
     method: z.string(),
     url: z.string(),
-    /** The model it names; null for a preset, which names its own. */
+    /** The model it names; null for an endpoint, which names its own. */
     model: z.string().nullable(),
     /**
      * Set when the model is the app's own rather than a sample known to work
-     * here, such as "works if <model> supports this endpoint". Plain text to
+     * here, such as "works if <model> supports this provider endpoint". Plain text to
      * show beside the example, never part of `text`; the notes repeat it.
      */
     caveat: z.string().optional(),

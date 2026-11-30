@@ -60,7 +60,7 @@ import { SignInTab } from "@/pages/app-auth";
 import { AppNotices } from "@/components/app-notices";
 import { LeaveGuard } from "@/components/leave-guard";
 import { ErrorsTab } from "@/pages/app-errors";
-import { PresetsTab, RewritesTab } from "@/pages/app-models";
+import { EndpointsTab, RewritesTab } from "@/pages/app-models";
 import { CONVERSATION_RETENTION_DAYS } from "@contracts/app-config";
 
 /** The Usage tab carries the chart library, so it loads only when opened. */
@@ -80,7 +80,7 @@ const TABS: Tab[] = [
   { slug: "sign-in", label: "Sign-in" },
   { slug: "providers", label: "Providers" },
   { slug: "rewrites", label: "Rewrites" },
-  { slug: "presets", label: "Presets" },
+  { slug: "endpoints", label: "Custom Endpoints" },
   { slug: "limits", label: "Limits" },
   { slug: "users", label: "Users" },
   { slug: "jobs", label: "Jobs" },
@@ -220,7 +220,7 @@ export function AppDetailPage() {
         {active.slug === "sign-in" ? <SignInTab app={data} /> : null}
         {active.slug === "providers" ? <ProvidersTab app={data} /> : null}
         {active.slug === "rewrites" ? <RewritesTab app={data} /> : null}
-        {active.slug === "presets" ? <PresetsTab app={data} /> : null}
+        {active.slug === "endpoints" ? <EndpointsTab app={data} /> : null}
         {active.slug === "limits" ? <LimitsTab app={data} /> : null}
         {active.slug === "users" ? <UsersTab app={data} /> : null}
         {active.slug === "jobs" ? <JobsTab app={data} /> : null}
@@ -358,7 +358,7 @@ export function FirstRequests({ app, base }: { app: App; base: string }) {
         ) : (
           <>
             {snippet.data.examples.map((example) => (
-              <SnippetExample key={`${example.provider ?? ""}/${example.preset ?? ""}/${example.style ?? example.operation}`} example={example} />
+              <SnippetExample key={`${example.provider ?? ""}/${example.endpoint ?? ""}/${example.style ?? example.operation}`} example={example} />
             ))}
             {snippet.data.notes.map((note) => (
               <p key={note} className="text-xs break-words text-muted-foreground">{note}</p>
@@ -373,7 +373,7 @@ export function FirstRequests({ app, base }: { app: App; base: string }) {
 function SnippetExample({ example }: { example: AppSnippetExample }) {
   // The gateway's own text: curl for an app called with a key, the whole request for an iOS app.
   const kind = example.style ?? example.operation;
-  const title = example.preset !== undefined ? `Preset ${example.preset}` : example.provider ?? "";
+  const title = example.endpoint !== undefined ? `Custom Endpoint ${example.endpoint}` : example.provider ?? "";
   return (
     <CommandBlock
       label={`${title} ${kind}`}

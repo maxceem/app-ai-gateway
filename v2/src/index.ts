@@ -7,8 +7,8 @@
  *
  * It serves app sign-in, `/me`, provider requests
  * (`/v2/apps/{app}/proxy/{provider}/...`, outside the catalog because they
- * follow the provider descriptions) and presets
- * (`/v2/apps/{app}/presets/{slug}`, whose bodies follow their provider's API
+ * follow the provider descriptions) and endpoints
+ * (`/v2/apps/{app}/endpoints/{slug}`, whose bodies follow their provider's API
  * style) itself. The management API, people's
  * sign-in, the OAuth server and the console's pages are loaded on first use
  * (`./management/app.ts`), and so is the MCP endpoint (`./mcp/app.ts`). The
@@ -28,7 +28,7 @@ import { clientCallDeadline, type DeadlineVariables } from "./http/deadline.ts";
 import { serverTiming } from "./proxy/timing.ts";
 import { appAuthFloodLimit, challengeHandler, failureHandler, registerHandler, tokenHandler } from "./routes/auth.ts";
 import { meHandler } from "./routes/me.ts";
-import { presetHandler } from "./proxy/presets.ts";
+import { endpointHandler } from "./proxy/endpoints.ts";
 import { proxyHandler, type ProxyContext } from "./proxy/serve.ts";
 import { jobCancelHandler, jobResultHandler, jobStatusHandler, pollNoStore } from "./jobs/poll.ts";
 import { lazyRoutes } from "./http/lazy.ts";
@@ -138,7 +138,7 @@ app.all("/v2/apps/:app/proxy/:provider/*", serverTiming, proxyHandler);
 app.get(routePath("getJobStatus"), serverTiming, pollNoStore, jobStatusHandler);
 app.get(routePath("getJobResult"), serverTiming, pollNoStore, jobResultHandler);
 app.put(routePath("cancelJob"), serverTiming, pollNoStore, jobCancelHandler);
-app.post("/v2/apps/:app/presets/:slug", serverTiming, presetHandler);
+app.post("/v2/apps/:app/endpoints/:slug", serverTiming, endpointHandler);
 // A live session's start: checks, slots, then the ticket for the relay (plan
 // section 4.3). Loaded on first use, so it adds nothing to a call's cold start.
 const startSession = async (c: ProxyContext) => (await import("./relay/start-session.ts")).startSessionHandler(c);

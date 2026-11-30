@@ -248,7 +248,7 @@ export function useAppCheck(appId: string) {
   return useQuery({ queryKey: keys.appCheck(appId), queryFn: () => call("checkApp", { params: { app: appId } }) });
 }
 
-/** The app's first requests, as the gateway builds them from its routes and presets. */
+/** The app's first requests, as the gateway builds them from its routes and Custom Endpoints. */
 export function useAppSnippet(appId: string) {
   return useQuery({ queryKey: keys.appSnippet(appId), queryFn: () => call("getAppSnippet", { params: { app: appId } }) });
 }

@@ -1,6 +1,6 @@
 /**
  * The two route middlewares that rewrite an answer's headers after the
- * handler: `serverTiming` (proxy, presets, passthrough and job polls) and
+ * handler: `serverTiming` (proxy, endpoints, passthrough and job polls) and
  * `pollNoStore` (job polls). Hono copies an old answer's headers onto a new
  * one it is given, so each clears the old answer first; otherwise the
  * provider's own header would come back over the gateway's.

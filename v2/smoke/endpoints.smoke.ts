@@ -1,11 +1,11 @@
 /**
- * Model rewrites and presets with fallback chains through a live v2
+ * Model rewrites and Custom Endpoints with fallback chains through a live v2
  * deployment (plan step 3b):
  *
  * - a rewritten model is sent and billed as the model it is rewritten to;
- * - a preset whose first connection fails with 503 answers from its
+ * - an endpoint whose first connection fails with 503 answers from its
  *   fallback, and writes two charges, the failed one with no cost;
- * - a preset whose first connection answers 400 is not retried: the error is
+ * - an endpoint whose first connection answers 400 is not retried: the error is
  *   passed through, and one charge is written;
  * - a Perplexity fallback with a maker/model id is sent to Perplexity's
  *   Orchestrator API, not to Sonar's `chat/completions` (the mock answers
@@ -41,7 +41,7 @@ before(async () => {
   for (const [name, slug] of Object.entries(slugs) as [keyof typeof slugs, string][]) {
     const created = await admin("POST", "/v2/admin/providers", {
       type: "openai",
-      name: `Smoke presets ${name}`,
+      name: `Smoke Custom Endpoints ${name}`,
       slug,
       secret: "sk-mock-smoke-key",
       baseUrl: urls[name],
@@ -51,7 +51,7 @@ before(async () => {
   }
   const perplexity = await admin("POST", "/v2/admin/providers", {
     type: "perplexity",
-    name: "Smoke presets perplexity",
+    name: "Smoke Custom Endpoints perplexity",
     slug: perplexitySlug,
     secret: "sk-mock-smoke-key",
     baseUrl: mock,
@@ -59,14 +59,14 @@ before(async () => {
   expectStatus(perplexity, 201, "created");
   providerIds.push(checkId(perplexity.body.provider?.id, "the provider"));
   const app = await admin("POST", "/v2/admin/apps", {
-    name: "Smoke presets",
+    name: "Smoke Custom Endpoints",
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
       routing: {
         providers: { [slugs.working]: { operations: ["openai.chat"], models: ["house-model"] } },
         model_rewrites: { "house-model": "gpt-4o-mini" },
       },
-      presets: {
+      endpoints: {
         chain: { provider: slugs.busy, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: slugs.working, model: "gpt-4o-mini" }] },
         strict: { provider: slugs.refusing, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: slugs.working, model: "gpt-4o-mini" }] },
         maker: { provider: slugs.busy, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: perplexitySlug, model: "openai/gpt-6.2-sol" }] },
@@ -113,9 +113,9 @@ test("a rewritten model is sent and billed as its target", { skip, timeout: TEST
   check(usage.cost_nano > 0, "billed at the rewritten model's price");
 });
 
-test("a preset falls back after a 503: two charges, the failed one with no cost", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+test("a Custom Endpoint falls back after a 503: two charges, the failed one with no cost", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const user = `fallback-${run}`;
-  const answer = await post(`/v2/apps/${appId}/presets/chain`, { messages: [{ role: "user", content: "hi" }] }, user);
+  const answer = await post(`/v2/apps/${appId}/endpoints/chain`, { messages: [{ role: "user", content: "hi" }] }, user);
   expectStatus(answer, 200, "answer");
   const usage = await usageOf(user, 2);
   same(usage.charges, 2, "usage.charges is not 2");
@@ -123,10 +123,10 @@ test("a preset falls back after a 503: two charges, the failed one with no cost"
   check(usage.cost_nano > 0, "usage.cost_nano > 0");
 });
 
-test("a preset is not retried after a 400: the error is passed through, one charge", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+test("a Custom Endpoint is not retried after a 400: the error is passed through, one charge", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const user = `strict-${run}`;
-  const answer = await post(`/v2/apps/${appId}/presets/strict`, { messages: [{ role: "user", content: "hi" }] }, user);
-  expectStatus(answer, 400, "the preset call");
+  const answer = await post(`/v2/apps/${appId}/endpoints/strict`, { messages: [{ role: "user", content: "hi" }] }, user);
+  expectStatus(answer, 400, "the Custom Endpoint call");
   expectCode(answer.body, "mock_failure", "the provider's error");
   const usage = await usageOf(user, 1);
   same(usage.charges, 1, "usage.charges is not 1");
@@ -136,7 +136,7 @@ test("a preset is not retried after a 400: the error is passed through, one char
 
 test("a Perplexity fallback with a maker/model id goes to the Orchestrator API", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const user = `maker-${run}`;
-  const answer = await post(`/v2/apps/${appId}/presets/maker`, { messages: [{ role: "user", content: "hi" }] }, user);
+  const answer = await post(`/v2/apps/${appId}/endpoints/maker`, { messages: [{ role: "user", content: "hi" }] }, user);
   // Sent to Sonar's chat/completions instead, the mock would answer 404.
   expectStatus(answer, 200, "answer");
   check(answer.body.model === "openai/gpt-6.2-sol", "the answer is not from the fallback's model");
@@ -148,16 +148,16 @@ test("a Perplexity fallback with a maker/model id goes to the Orchestrator API",
 // A request the app's own settings refuse is answered as before and shows up
 // as a refusal sample, so a developer can see what their app asked for (v1's
 // endpoints.smoke.ts). Samples are one a minute per caller and reason.
-test("a preset the app does not have is refused and recorded as a refusal sample", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+test("a Custom Endpoint the app does not have is refused and recorded as a refusal sample", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const user = `missing-${run}`;
-  const answer = await post(`/v2/apps/${appId}/presets/smoke-missing-${run}`, { messages: [{ role: "user", content: "hi" }] }, user);
-  expectStatus(answer, 404, "the preset call");
-  expectCode(answer.body, "preset_not_found", "a missing preset");
+  const answer = await post(`/v2/apps/${appId}/endpoints/smoke-missing-${run}`, { messages: [{ role: "user", content: "hi" }] }, user);
+  expectStatus(answer, 404, "the Custom Endpoint call");
+  expectCode(answer.body, "endpoint_not_found", "a missing Custom Endpoint");
   const sample = await poll(async () => {
-    const found = await admin("GET", `/v2/admin/apps/${appId}/rejection-events?reason=preset_not_found&user=${encodeURIComponent(user)}`);
+    const found = await admin("GET", `/v2/admin/apps/${appId}/rejection-events?reason=endpoint_not_found&user=${encodeURIComponent(user)}`);
     expectStatus(found, 200, "found");
     return found.body.events[0] as { reason: string; user_id: string | null } | undefined;
   }, "no refusal sample was recorded within a minute");
-  same(sample.reason, "preset_not_found", "sample.reason is not \"preset_not_found\"");
+  same(sample.reason, "endpoint_not_found", "sample.reason is not \"endpoint_not_found\"");
   same(sample.user_id, user, "sample.user_id is not user");
 });

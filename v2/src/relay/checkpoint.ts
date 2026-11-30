@@ -405,7 +405,7 @@ export function sliceCharge(ticket: Ticket, slice: SliceInput, price: SlicePrice
     providerType: ticket.providerType,
     providerConnectionId: ticket.connection,
     operation: ticket.operation,
-    preset: null,
+    endpoint: null,
     model: ticket.model,
     status: "ok",
     httpStatus: null,

@@ -26,7 +26,7 @@ function validatedPolicy(policy: FloodLimitPolicy): FloodLimitPolicy {
 }
 
 /**
- * A fixed-window abuse counter for one endpoint subject.
+ * A fixed-window abuse counter for one route subject.
  *
  * The Worker chooses a stable object from a SHA-256 digest of the subject, so
  * raw IP addresses and account identifiers never become Durable Object names.

@@ -66,7 +66,7 @@ app.
 | `app_budget_exhausted` | 429 | A monthly budget on the app is spent. `data.scope` is `apple_account`, `install`, `user` or `app` | Wait for next month, or raise the budget |
 | `session_limit` | 429 | A new live session would pass a limit on sessions starting or open. `data.scope` is `user` or `app`, and `data.kind` is `conversational` or `streaming`. See [Limits on sessions](/integrate/live-sessions#limits-on-sessions) | Close a session the user no longer needs, or wait `Retry-After` seconds |
 | `max_output_tokens_exceeded` | 403 | The request asks for more output than the app allows | Ask for less |
-| `payload_too_large` | 413 | The body is too large: over 20 MiB on a proxy or preset request, or over 256 KiB on a sign-in call | Send less |
+| `payload_too_large` | 413 | The body is too large: over 20 MiB on a proxy or Custom Endpoint request, or over 256 KiB on a sign-in call | Send less |
 
 See [Limits and blocking](/how-it-works/limits) for how they are counted.
 
@@ -77,7 +77,7 @@ See [Limits and blocking](/how-it-works/limits) for how they are counted.
 | `path_not_allowed` | 403 | The app does not allow this operation, or the gateway does not know this path for the provider | Use an allowed path, or allow the operation on the app's **Providers** tab |
 | `model_not_allowed` | 403 | The model is not in the app's models list | Use an allowed model |
 | `pricing_not_configured` | 400 | The model has no price the operation can charge | Use a priced model, or add a price. See [Model pricing](/providers/model-pricing) |
-| `preset_not_found` | 404 | The app has no preset with this name | Check the name |
+| `endpoint_not_found` | 404 | The app has no Custom Endpoint with this name | Check the name |
 | `job_not_found` | 404 | No job with this ID belongs to this app and user, or its connection was removed or now sends requests somewhere else | Use the links the gateway answered with, and check the connection |
 | `app_not_found` | 404 | No app has this ID | Check the app ID |
 | `app_disabled` | 403 | The app is turned off on its **Settings** tab | Nothing on the device fixes it |
@@ -92,7 +92,7 @@ See [Limits and blocking](/how-it-works/limits) for how they are counted.
 | `provider_unavailable` | 502 | The connection cannot be used as stored, for example its key could not be opened | Check the connection in the console |
 | `provider_error` | 502 | The connection to the provider failed, or a job check got no response headers within 30 seconds | Try again with backoff, unless it was a job submission |
 | `provider_error` | 502 | A job submission the provider accepted gave no usable job ID, for example because its body took over 30 seconds | Do not resend it. See below |
-| `provider_error` | 504 | On a proxy or preset request, the provider sent no response headers before the time limit. See [Limits on one request](/integrate/proxy#limits-on-one-request) | Try again with backoff, unless it was a job submission |
+| `provider_error` | 504 | On a proxy or Custom Endpoint request, the provider sent no response headers before the time limit. See [Limits on one request](/integrate/proxy#limits-on-one-request) | Try again with backoff, unless it was a job submission |
 
 ## The gateway itself
 

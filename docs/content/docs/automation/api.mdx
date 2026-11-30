@@ -74,10 +74,9 @@ The guides for each area explain the fields: [Add a provider key](/providers/add
 described field by field in the
 [configuration reference](/automation/agent-manual#application-configuration-reference).
 
-The generated API reference on this site still describes the earlier version
-of the gateway. The OpenAPI document for this version is generated from the
-same contracts the gateway runs, as `v2/openapi/openapi.json` in the
-repository; the gateway does not serve it yet.
+The API reference on this site is generated from the same contracts the
+gateway runs. The OpenAPI document is in the repository, as
+`v2/openapi/openapi.json`. The gateway does not serve it yet.
 
 ## Check before you write
 
@@ -88,9 +87,9 @@ an existing app. Both save nothing, and need only the **Read only** grant. Send
 revision when saving a change to an existing app.
 
 `GET /v2/admin/apps/{app}/check` lists every connection the app's routes and
-presets name, with its status. `ready` means the app is active and at least one
-connection its routes or presets use can be reached: one that is active, or,
-for a preset, a first connection turned off with an active fallback. It checks
+Custom Endpoints name, with its status. `ready` means the app is active and at least one
+connection its routes or Custom Endpoints use can be reached: one that is active, or,
+for a Custom Endpoint, a first connection turned off with an active fallback. It checks
 connection status only, not that a request will serve. It sends no provider
 request, so it does not test a key, a device or a sign-in. Only a successful app request confirms the app serves. The example
 requests from `GET /v2/admin/apps/{app}/snippet` are built from the settings

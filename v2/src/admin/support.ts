@@ -20,7 +20,7 @@ import type { GatewayBillingAccess } from "../contracts/billing.ts";
 import { consoleOrigin, hostedDeployment, setting } from "../auth/settings.ts";
 import { errorFacts } from "../core/error-facts.ts";
 import { GatewayError } from "../core/errors.ts";
-import { enforceEndpointRateLimit } from "../core/flood-limit.ts";
+import { enforceRouteRateLimit } from "../core/flood-limit.ts";
 import { log } from "../core/log.ts";
 import { helpdeskBinding, type HelpdeskChannel, type HelpdeskTicketResult } from "../helpdesk/contract.ts";
 import type { AdminVariables } from "./actor.ts";
@@ -110,7 +110,7 @@ export async function sendSupportMessage(c: AdminContext): Promise<Response> {
   }
   const plan = access !== null && access.state === "billed" ? access.plan : null;
 
-  await enforceEndpointRateLimit(c.env, "support_message", actor.userId);
+  await enforceRouteRateLimit(c.env, "support_message", actor.userId);
 
   const name = state.user?.name?.trim();
   const accountName = state.organization?.name?.trim();

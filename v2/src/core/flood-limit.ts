@@ -6,7 +6,7 @@ import { serviceUnavailable } from "./platform-errors.ts";
 const encoder = new TextEncoder();
 
 /**
- * One endpoint abuse policy: how often, over what, and how to say so.
+ * One route abuse policy: how often, over what, and how to say so.
  *
  * `action` names what the caller did too often and `sharedBy` what the counter
  * is taken over. Those two carry the whole difference between a limit the
@@ -14,7 +14,7 @@ const encoder = new TextEncoder();
  * already spent, which is the first thing a person needs in order to decide
  * what to do — and a bare count cannot tell them either.
  */
-interface EndpointRateLimit {
+interface RouteRateLimit {
   limit: number;
   windowMs: number;
   action: string;
@@ -22,7 +22,7 @@ interface EndpointRateLimit {
 }
 
 /**
- * Every abuse policy this gateway enforces on its own endpoints.
+ * Every abuse policy this gateway enforces on its own routes.
  *
  * Each key is also the prefix of the subject it counts, so one name identifies
  * a policy here, in the Durable Object that counts it, and in the `scope` a
@@ -31,9 +31,9 @@ interface EndpointRateLimit {
  *
  * These are not a plan allowance and not an application's own limits. Nothing
  * here is bought, sold or configured by anyone, and neither quota system reads
- * this table: it exists only to stop one caller from hammering one endpoint.
+ * this table: it exists only to stop one caller from hammering one route.
  */
-export const ENDPOINT_RATE_LIMITS = {
+export const ROUTE_RATE_LIMITS = {
   app_auth_challenge: {
     limit: 60,
     windowMs: 60_000,
@@ -59,7 +59,7 @@ export const ENDPOINT_RATE_LIMITS = {
     sharedBy: "everyone sharing your network address",
   },
   // Password sign-in is counted twice: the address counter stops one client
-  // hammering the endpoint, and the email counter stops a spread of addresses
+  // hammering the route, and the email counter stops a spread of addresses
   // grinding through one account's passwords (v1's limits).
   sign_in_address: {
     limit: 10,
@@ -139,9 +139,9 @@ export const ENDPOINT_RATE_LIMITS = {
     action: "look up a sign-in code",
     sharedBy: "everyone sharing your network address",
   },
-} as const satisfies Record<string, EndpointRateLimit>;
+} as const satisfies Record<string, RouteRateLimit>;
 
-export type EndpointRateLimitName = keyof typeof ENDPOINT_RATE_LIMITS;
+export type RouteRateLimitName = keyof typeof ROUTE_RATE_LIMITS;
 
 /**
  * The caller's address, as the only header that cannot be set by the caller.
@@ -220,18 +220,18 @@ async function subjectDigest(subject: string): Promise<string> {
 
 
 /**
- * Enforces a gateway endpoint's fixed-window abuse policy for one subject.
+ * Enforces a gateway route's fixed-window abuse policy for one subject.
  *
  * `scopeId` is whatever the policy counts over — a network address, an account,
  * one pending operation — and never reaches the Durable Object's name in the
  * clear, because the digest below is what the object is named after.
  */
-export async function enforceEndpointRateLimit(
+export async function enforceRouteRateLimit(
   env: Env,
-  name: EndpointRateLimitName,
+  name: RouteRateLimitName,
   scopeId: string,
 ): Promise<void> {
-  const policy = ENDPOINT_RATE_LIMITS[name];
+  const policy = ROUTE_RATE_LIMITS[name];
   const subject = `${name}:${scopeId}`;
   const objectName = `endpoint-rate:${await subjectDigest(subject)}`;
   let result: Awaited<ReturnType<ReturnType<Env["FLOOD_LIMITER"]["getByName"]>["check"]>>;

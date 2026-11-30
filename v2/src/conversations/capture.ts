@@ -64,8 +64,8 @@ export interface CaptureInput {
   readonly identity: GatewayIdentity;
   readonly appVersion: string | null;
   readonly clientTraceId: string | null;
-  /** The preset the call came through, if any (v1's endpoint). */
-  readonly preset: string | null;
+  /** The Custom Endpoint the call came through, if any. */
+  readonly endpoint: string | null;
   /** `<connection slug>/<provider path>`, as v1's route. */
   readonly route: string;
   /** The provider type. */
@@ -207,7 +207,7 @@ async function capture(env: Env, input: CaptureInput): Promise<void> {
     input.identity.installId,
     input.appVersion,
     input.clientTraceId,
-    input.preset,
+    input.endpoint,
     input.route,
     input.model,
     sentRequest.contentType,
@@ -236,7 +236,7 @@ async function capture(env: Env, input: CaptureInput): Promise<void> {
     installId: field("install_id", input.identity.installId),
     appVersion: field("app_version", input.appVersion),
     clientTraceId: field("trace_id", input.clientTraceId),
-    endpointSlug: field("endpoint", input.preset),
+    endpointSlug: field("endpoint", input.endpoint),
     route: field("route", input.route) ?? OMITTED_FIELD,
     provider: input.provider,
     model: field("model", input.model) ?? OMITTED_FIELD,
