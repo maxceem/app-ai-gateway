@@ -64,6 +64,8 @@ Inside `v2/`:
   `V2_MOCK_CLOUDFLARE=1`, set only for a deployment built with the mock as Cloudflare's stand-in.
   The billing checks need `V2_BILLING_MOCK=1`, set only for a deployment bound to `smoke/billing-mock/`.
   The relay checks need `V2_RELAY_URL`, the `RELAY_URL` the deploy gave the gateway.
+  The v1 app checks (`smoke/v1-apps.smoke.ts`) need `V2_V1_APPS_BASE_PATH`, the deployment's
+  `V1_APPS_BASE_PATH`.
   The ElevenLabs agent call checks also need `V2_MOCK_REACHABLE=1`, set only when the gateway can reach
   the mock outside an app request. With the mock on `workers.dev`, that takes the vault flag in
   "Test deployment settings"; without it, Cloudflare refuses those calls (error 1042).
