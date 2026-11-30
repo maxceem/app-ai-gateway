@@ -17,7 +17,7 @@ import { accountNotifierFor } from "../analytics/hook.ts";
 import { requestIdOf } from "../core/request-id.ts";
 import { createIdentity, IDENTITY_BASE_PATH, oauthRelayOrigin } from "../auth/identity.ts";
 import { consoleReturnPath, personToVerify, sendFirstVerificationEmail } from "../auth/email-verification.ts";
-import { consoleOrigin, registrationAllowed, V2_PATH } from "../auth/settings.ts";
+import { consoleOrigin, registrationAllowed } from "../auth/settings.ts";
 import { emailVerificationRequired } from "../core/account-standing.ts";
 import { GatewayError } from "../core/errors.ts";
 import { clientAddress, enforceRouteRateLimit } from "../core/flood-limit.ts";
@@ -27,7 +27,7 @@ import { emailSetup } from "../email/sender.ts";
 export const identityRoutes = new Hono<{ Bindings: Env; Variables: { identity: Promise<CfAuth> } }>();
 
 /** Where the console serves its sign-in page. */
-const CONSOLE_LOGIN_PATH = `${V2_PATH}/login`;
+const CONSOLE_LOGIN_PATH = "/login";
 const SOCIAL_SIGN_IN_PATH = `${IDENTITY_BASE_PATH}/sign-in/social`;
 const PASSWORD_SIGN_IN_PATH = `${IDENTITY_BASE_PATH}/sign-in/email`;
 const PASSWORD_SIGN_UP_PATH = `${IDENTITY_BASE_PATH}/sign-up/email`;

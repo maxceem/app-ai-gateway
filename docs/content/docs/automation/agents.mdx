@@ -13,7 +13,7 @@ private file, never in the conversation.
 | Your agent can use | Start here |
 | --- | --- |
 | A terminal in your project | The [CLI](/automation/cli). It writes a server app's key to a private file. |
-| A remote MCP server | Add `https://console.appaigateway.com/v2/mcp` to the client and approve it in your browser. See [MCP server](/automation/mcp). New app keys are shown to you on a page. |
+| A remote MCP server | Add `https://console.appaigateway.com/mcp` to the client and approve it in your browser. See [MCP server](/automation/mcp). New app keys are shown to you on a page. |
 | Only HTTP requests | The [management API](/automation/api), with a management key from your secret store. |
 
 For a review or an investigation, give the agent the **Read only** grant: on
@@ -21,7 +21,7 @@ the approval page when the CLI or an MCP client signs in, or when you create a
 management key. Give it **Manage** when it should change things.
 
 <Callout title="Self-hosting">
-  Use your console's address followed by `/v2/mcp`, or connect the CLI with
+  Use your console's address followed by `/mcp`, or connect the CLI with
   `agw deployment connect --url https://YOUR-CONSOLE`.
 </Callout>
 

@@ -105,7 +105,7 @@
       "ConsoleSession": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "agw2_identity_auth.session_token",
+        "name": "agw_identity_auth.session_token",
         "description": "The console's sign-in. Management calls with it must also send x-console-request: 1. Console page calls must come from the console's own origin."
       }
     },
@@ -7951,7 +7951,7 @@
             "type": "string",
             "maxLength": 512,
             "pattern": "^\\/(?![/\\\\])[^\\\\\\s]*$/u",
-            "description": "A console path to continue at once the link is opened, such as `/v2/apps`."
+            "description": "A console path to continue at once the link is opened, such as `/apps`."
           }
         },
         "additionalProperties": false

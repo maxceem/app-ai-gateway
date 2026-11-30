@@ -136,7 +136,7 @@ export const ConsoleReturnPathSchema = z
   .string()
   .max(512)
   .regex(/^\/(?![/\\])[^\\\s]*$/u)
-  .meta({ description: "A console path to continue at once the link is opened, such as `/v2/apps`." });
+  .meta({ description: "A console path to continue at once the link is opened, such as `/apps`." });
 
 export const SendVerificationEmailRequestSchema = z
   .object({ returnTo: ConsoleReturnPathSchema.optional() })

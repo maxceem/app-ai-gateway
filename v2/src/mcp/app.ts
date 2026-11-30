@@ -1,5 +1,5 @@
 /**
- * The MCP endpoint, `/v2/mcp`, as an app the entry module mounts lazily, so
+ * The MCP endpoint, `/mcp` as v1's, as an app the entry module mounts lazily, so
  * the tool table and the MCP SDK are evaluated by the first MCP request in an
  * isolate, never by a provider request (v1's `src/routes/mcp.ts`, ported).
  *
@@ -28,7 +28,7 @@ import { serveMcp } from "./server.ts";
 
 type McpEnv = { Bindings: Env; Variables: { identity: Promise<CfAuth> } };
 
-export const MCP_PATH = "/v2/mcp";
+export const MCP_PATH = "/mcp";
 
 
 /**

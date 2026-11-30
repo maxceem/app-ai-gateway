@@ -1,7 +1,7 @@
 /**
- * The v2 console on a live deployment (step 2d, parts 1 and 2): its pages load on the
- * console's host under `/v2`, with their script and styles, and are never
- * framed. A page with no file of its own, such as the sign-in page, gets the
+ * The v2 console on a live deployment (step 2d, parts 1 and 2): its pages load at the
+ * root of the console's host, as v1's did, with their script and styles, and
+ * are never framed. A page with no file of its own, such as the sign-in page, gets the
  * console's document, which routes it in the browser.
  *
  *   V2_CONSOLE_URL=https://console.example.com \
@@ -18,7 +18,7 @@ const noConsole = consoleUrl === "" ? "V2_CONSOLE_URL is needed" : false;
 const page = (path: string) =>
   fetch(new URL(path, consoleUrl), { headers: { accept: "text/html,application/xhtml+xml" }, redirect: "manual" });
 
-/** The console's document: its root element and the script it loads from `/v2/assets/`. */
+/** The console's document: its root element and the script it loads from `/assets/`. */
 async function assertConsoleDocument(response: Response): Promise<string> {
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /text\/html/u);
@@ -26,13 +26,13 @@ async function assertConsoleDocument(response: Response): Promise<string> {
   assert.equal(response.headers.get("content-security-policy"), "frame-ancestors 'none'");
   const html = await response.text();
   assert.match(html, /<div id="root"><\/div>/u);
-  const script = /<script type="module" crossorigin src="(\/v2\/assets\/[^"]+\.js)"/u.exec(html)?.[1];
-  assert.ok(script, "the document loads its script from /v2/assets/");
+  const script = /<script type="module" crossorigin src="(\/assets\/[^"]+\.js)"/u.exec(html)?.[1];
+  assert.ok(script, "the document loads its script from /assets/");
   return script;
 }
 
-test("the console loads on its host under /v2", { skip: noConsole }, async () => {
-  const script = await assertConsoleDocument(await page("/v2/"));
+test("the console loads at the root of its host", { skip: noConsole }, async () => {
+  const script = await assertConsoleDocument(await page("/"));
   const bundle = await fetch(new URL(script, consoleUrl));
   assert.equal(bundle.status, 200);
   assert.match(bundle.headers.get("content-type") ?? "", /javascript/u);
@@ -41,7 +41,7 @@ test("the console loads on its host under /v2", { skip: noConsole }, async () =>
 });
 
 test("the console's pages get its document", { skip: noConsole }, async () => {
-  for (const path of ["/v2/login", "/v2/oauth/consent?id=x", "/v2/device", "/v2/apps", "/v2/apps/some-app/limits", "/v2/providers", "/v2/prices"]) {
+  for (const path of ["/login", "/oauth/consent?id=x", "/device", "/apps", "/apps/some-app/limits", "/providers", "/prices", "/billing", "/checkout"]) {
     await assertConsoleDocument(await page(path));
   }
 });
@@ -62,14 +62,14 @@ test("the gateway says its release, for the CLI", { skip: noConsole }, async () 
 });
 
 test("the price list is published beside the console, readable from anywhere", { skip: noConsole }, async () => {
-  const response = await fetch(new URL("/v2/models.json", consoleUrl));
+  const response = await fetch(new URL("/models.json", consoleUrl));
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("access-control-allow-origin"), "*");
   assert.ok(typeof (await response.json()) === "object");
 });
 
-test("a missing file under /v2 stays the API's JSON 404, even for a browser", { skip: noConsole }, async () => {
-  const response = await page("/v2/assets/missing.js");
+test("a missing file stays the API's JSON 404, even for a browser", { skip: noConsole }, async () => {
+  const response = await page("/assets/missing.js");
   assert.equal(response.status, 404);
   assert.match(response.headers.get("content-type") ?? "", /application\/json/u);
 });

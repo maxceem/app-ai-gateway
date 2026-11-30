@@ -16,7 +16,7 @@ import { fakeClock, fakeTransport, hasCode, memoryStore, signedInState, sinks } 
  */
 
 const URL_ = "https://console.gw.example";
-const ISSUER = `${URL_}/v2`;
+const ISSUER = URL_;
 
 const METADATA = {
   issuer: ISSUER,
@@ -28,10 +28,10 @@ const METADATA = {
 
 const SERVER: OAuthServer = {
   issuer: ISSUER,
-  authorize: "/v2/oauth/authorize",
-  token: "/v2/oauth/token",
-  revoke: "/v2/oauth/revoke",
-  device: "/v2/oauth/device_authorization",
+  authorize: "/oauth/authorize",
+  token: "/oauth/token",
+  revoke: "/oauth/revoke",
+  device: "/oauth/device_authorization",
 };
 
 const SESSION = {
@@ -55,11 +55,11 @@ const notFound = () => {
 };
 
 test("discovery refuses metadata naming another issuer or an endpoint on another origin", async () => {
-  const answer = (meta: object) => fakeTransport((path) => (path === "/.well-known/oauth-authorization-server/v2" ? { data: meta } : notFound()));
+  const answer = (meta: object) => fakeTransport((path) => (path === "/.well-known/oauth-authorization-server" ? { data: meta } : notFound()));
   assert.deepEqual(await discover(answer(METADATA), URL_), SERVER);
-  await assert.rejects(discover(answer({ ...METADATA, issuer: "https://evil.example/v2" }), URL_), hasCode("invalid_response"));
+  await assert.rejects(discover(answer({ ...METADATA, issuer: "https://evil.example" }), URL_), hasCode("invalid_response"));
   await assert.rejects(
-    discover(answer({ ...METADATA, token_endpoint: "https://evil.example/v2/oauth/token" }), URL_),
+    discover(answer({ ...METADATA, token_endpoint: "https://evil.example/oauth/token" }), URL_),
     hasCode("invalid_response"),
   );
 });
@@ -73,6 +73,15 @@ test("a v1 gateway is named as one, and a gateway with no sign-in says so", asyn
     return true;
   });
   await assert.rejects(discover(fakeTransport(notFound), URL_), hasCode("oauth_unavailable"));
+});
+
+test("a v1 gateway, which publishes metadata at the same address but no device endpoint, is named as one", async () => {
+  const { device_authorization_endpoint: _device, ...v1Metadata } = METADATA;
+  const v1 = fakeTransport((path) =>
+    path === "/.well-known/oauth-authorization-server" ? { data: v1Metadata } : path === "/v1/cli/capabilities" ? { data: { serverVersion: "0.22.1" } } : notFound(),
+  );
+  await assert.rejects(discover(v1, URL_), hasCode("gateway_v1"));
+  await assert.rejects(contextFor(v1, { browserAvailable: () => false }).ctx.login(URL_), hasCode("gateway_v1"));
 });
 
 test("the device flow waits while pending, slows down when told to, and returns the tokens", async () => {
@@ -92,8 +101,8 @@ test("the device flow waits while pending, slows down when told to, and returns 
         data: {
           device_code: "dc",
           user_code: "KMXT-4R9Q",
-          verification_uri: `${URL_}/v2/device`,
-          verification_uri_complete: `${URL_}/v2/device?user_code=KMXT-4R9Q`,
+          verification_uri: `${URL_}/device`,
+          verification_uri_complete: `${URL_}/device?user_code=KMXT-4R9Q`,
           expires_in: 600,
           interval: 5,
         },
@@ -114,7 +123,7 @@ test("the device flow waits while pending, slows down when told to, and returns 
 test("the device flow stops on a decline, on an expired code, and on a page off the gateway's origin", async () => {
   const opened = (extra: object = {}): FormResponse => ({
     status: 200,
-    data: { device_code: "dc", user_code: "AAAA-BBBB", verification_uri: `${URL_}/v2/device`, expires_in: 30, interval: 5, ...extra },
+    data: { device_code: "dc", user_code: "AAAA-BBBB", verification_uri: `${URL_}/device`, expires_in: 30, interval: 5, ...extra },
   });
   const run = (answer: FormResponse, first = opened()) =>
     deviceLogin(fakeTransport(notFound, (path) => (path === SERVER.device ? first : answer)), URL_, SERVER, "manage", () => {}, fakeClock());
@@ -157,7 +166,7 @@ function contextFor(transport: ReturnType<typeof fakeTransport>, io: Partial<Con
 test("a browser sign-in sends a PKCE challenge, checks the issuer, and stores the tokens it exchanges the code for", async () => {
   let challenge = "";
   const transport = fakeTransport(
-    (path) => (path === "/.well-known/oauth-authorization-server/v2" ? { data: METADATA } : path === "/v2/admin/session" ? { data: SESSION } : notFound()),
+    (path) => (path === "/.well-known/oauth-authorization-server" ? { data: METADATA } : path === "/v2/admin/session" ? { data: SESSION } : notFound()),
     (path, fields) => {
       assert.equal(path, SERVER.token);
       assert.equal(fields["grant_type"], "authorization_code");
@@ -168,7 +177,7 @@ test("a browser sign-in sends a PKCE challenge, checks the issuer, and stores th
     },
   );
   const hand = handLoopback((url) => {
-    assert.equal(url.pathname, "/v2/oauth/authorize");
+    assert.equal(url.pathname, "/oauth/authorize");
     assert.equal(url.searchParams.get("client_id"), "agw-cli");
     assert.equal(url.searchParams.get("code_challenge_method"), "S256");
     assert.equal(url.searchParams.get("resource"), ISSUER);
@@ -189,8 +198,8 @@ test("a browser sign-in sends a PKCE challenge, checks the issuer, and stores th
 });
 
 test("a browser sign-in answered by another issuer, or declined, stores nothing", async () => {
-  const transport = fakeTransport((path) => (path === "/.well-known/oauth-authorization-server/v2" ? { data: METADATA } : notFound()), () => tokens(1));
-  const other = contextFor(transport, handLoopback(() => ({ code: "c", iss: "https://evil.example/v2" })));
+  const transport = fakeTransport((path) => (path === "/.well-known/oauth-authorization-server" ? { data: METADATA } : notFound()), () => tokens(1));
+  const other = contextFor(transport, handLoopback(() => ({ code: "c", iss: "https://evil.example" })));
   await assert.rejects(other.ctx.login(URL_), hasCode("login_failed"));
   assert.equal(other.store.held.active, null);
   const declined = contextFor(transport, handLoopback(() => ({ error: "access_denied", description: null })));
@@ -200,7 +209,7 @@ test("a browser sign-in answered by another issuer, or declined, stores nothing"
 });
 
 test("a browser sign-in nobody approves stops waiting with exit 5", async () => {
-  const transport = fakeTransport((path) => (path === "/.well-known/oauth-authorization-server/v2" ? { data: METADATA } : notFound()), () => tokens(1));
+  const transport = fakeTransport((path) => (path === "/.well-known/oauth-authorization-server" ? { data: METADATA } : notFound()), () => tokens(1));
   // The browser opens but never answers; the deadline fires at once instead of after five minutes.
   const silent: Loopback = { redirect: "http://127.0.0.1:43210/callback", callback: new Promise<Callback>(() => {}), answer: () => {}, close: async () => {} };
   let cancelled = 0;
@@ -269,11 +278,11 @@ test("each failed sign-in's hint names no other command; gateway errors, redirec
   const WAIT = "Wait until the gateway is available, then run the same command again.";
   const deviceOpened = (extra: object = {}): FormResponse => ({
     status: 200,
-    data: { device_code: "dc", user_code: "AAAA-BBBB", verification_uri: "%ORIGIN%/v2/device", expires_in: 30, interval: 5, ...extra },
+    data: { device_code: "dc", user_code: "AAAA-BBBB", verification_uri: "%ORIGIN%/device", expires_in: 30, interval: 5, ...extra },
   });
   for (const start of starts) {
     const target = start.target;
-    const issuer = `${target}/v2`;
+    const issuer = target;
     const metadata = (device = true) => ({
       issuer,
       authorization_endpoint: `${issuer}/oauth/authorize`,
@@ -285,7 +294,7 @@ test("each failed sign-in's hint names no other command; gateway errors, redirec
     type Get = (path: string) => { data: unknown } | Promise<never> | never;
     const failure = async (form: (path: string) => FormResponse | Promise<FormResponse>, io: object = {}, device = true, get?: Get) => {
       const transport = fakeTransport(
-        get ?? ((path) => (path === "/.well-known/oauth-authorization-server/v2" ? { data: metadata(device) } : notFound())),
+        get ?? ((path) => (path === "/.well-known/oauth-authorization-server" ? { data: metadata(device) } : notFound())),
         async (path) => JSON.parse(JSON.stringify(await form(path)).replaceAll("%ORIGIN%", target)) as FormResponse,
       );
       const out = sinks();
@@ -310,8 +319,8 @@ test("each failed sign-in's hint names no other command; gateway errors, redirec
       ["discovery JSON 503", failure(() => tokens(1), noBrowser, true, unavailable), WAIT],
       ["discovery 503 connection_failed", failure(() => tokens(1), noBrowser, true, unavailableAsUnreachable), WAIT],
       ["discovery unreachable", failure(() => tokens(1), noBrowser, true, unreachable), "Check connectivity and the URL, then run the same command again."],
-      ["session check 401", failure((path) => (path === "/v2/oauth/device_authorization" ? deviceOpened() : tokens(1)), noBrowser, true, (path) => (path === "/.well-known/oauth-authorization-server/v2" ? { data: metadata() } : unauthorized())), ACCESS],
-      ["token exchange unreachable", failure((path) => (path === "/v2/oauth/device_authorization" ? deviceOpened() : unreachable()), noBrowser), "Check connectivity and the URL, then run the same command again."],
+      ["session check 401", failure((path) => (path === "/oauth/device_authorization" ? deviceOpened() : tokens(1)), noBrowser, true, (path) => (path === "/.well-known/oauth-authorization-server" ? { data: metadata() } : unauthorized())), ACCESS],
+      ["token exchange unreachable", failure((path) => (path === "/oauth/device_authorization" ? deviceOpened() : unreachable()), noBrowser), "Check connectivity and the URL, then run the same command again."],
     ];
     for (const [what, pending, expected] of around) check(await pending, expected, `${start.name}: ${what}`);
     if (usesBrowser) {
@@ -329,7 +338,7 @@ test("each failed sign-in's hint names no other command; gateway errors, redirec
       for (const [what, pending, expected] of cases) check(await pending, expected, `${start.name}: ${what}`);
     }
     // The device flow: chosen by the flags, or because this machine has no browser.
-    const device = (answer: FormResponse, first = deviceOpened()) => (path: string) => (path === "/v2/oauth/device_authorization" ? first : answer);
+    const device = (answer: FormResponse, first = deviceOpened()) => (path: string) => (path === "/oauth/device_authorization" ? first : answer);
     const deviceCases: [string, Promise<CliError>, string][] = [
       ["unusable body", failure(device(tokens(1), { status: 200, data: {} }), noBrowser), AGAIN],
       ["sign-in page off the origin", failure(device(tokens(1), deviceOpened({ verification_uri: "https://evil.example/device" })), noBrowser), AGAIN],
@@ -339,7 +348,7 @@ test("each failed sign-in's hint names no other command; gateway errors, redirec
       ["poll 403 access_denied", failure(device({ status: 403, data: { error: "access_denied" } }), noBrowser), ACCESS],
       ["poll 503", failure(device({ status: 503, data: { error: "temporarily_unavailable" } }), noBrowser), WAIT],
       ["start refused", failure(device(tokens(1), { status: 400, data: { error: "invalid_client" } }), noBrowser), AGAIN],
-      ["poll redirected", failure((path) => (path === "/v2/oauth/device_authorization" ? deviceOpened() : refusal(path)), noBrowser), "Fix the gateway's address, then run the same command again."],
+      ["poll redirected", failure((path) => (path === "/oauth/device_authorization" ? deviceOpened() : refusal(path)), noBrowser), "Fix the gateway's address, then run the same command again."],
       ["no code endpoint", failure(() => tokens(1), noBrowser, false), `On a machine with a browser, run agw deployment connect --url with this gateway's address:\n${target}`],
     ];
     for (const [what, pending, expected] of deviceCases) check(await pending, expected, `${start.name}: device ${what}`);
@@ -348,8 +357,8 @@ test("each failed sign-in's hint names no other command; gateway errors, redirec
 
 test("a sign-in whose state file cannot be saved says to move it aside and run the same command again", async () => {
   const transport = fakeTransport(
-    (path) => (path === "/.well-known/oauth-authorization-server/v2" ? { data: METADATA } : path === "/v2/admin/session" ? { data: SESSION } : notFound()),
-    (path) => (path === "/v2/oauth/device_authorization" ? { status: 200, data: { device_code: "dc", user_code: "AAAA-BBBB", verification_uri: `${URL_}/v2/device`, expires_in: 30, interval: 5 } } : tokens(1)),
+    (path) => (path === "/.well-known/oauth-authorization-server" ? { data: METADATA } : path === "/v2/admin/session" ? { data: SESSION } : notFound()),
+    (path) => (path === "/oauth/device_authorization" ? { status: 200, data: { device_code: "dc", user_code: "AAAA-BBBB", verification_uri: `${URL_}/device`, expires_in: 30, interval: 5 } } : tokens(1)),
   );
   const store = memoryStore();
   store.update = async () => {
@@ -364,15 +373,15 @@ test("a sign-in whose state file cannot be saved says to move it aside and run t
 });
 
 test("a hosted sign-in whose state file cannot be saved says to run the same command again", async () => {
-  const issuer = `${CLOUD}/v2`;
+  const issuer = CLOUD;
   const transport = fakeTransport(
     (path) =>
-      path === "/.well-known/oauth-authorization-server/v2"
+      path === "/.well-known/oauth-authorization-server"
         ? { data: { issuer, authorization_endpoint: `${issuer}/oauth/authorize`, token_endpoint: `${issuer}/oauth/token`, revocation_endpoint: `${issuer}/oauth/revoke`, device_authorization_endpoint: `${issuer}/oauth/device_authorization` } }
         : path === "/v2/admin/session"
           ? { data: SESSION }
           : notFound(),
-    (path) => (path === "/v2/oauth/device_authorization" ? { status: 200, data: { device_code: "dc", user_code: "AAAA-BBBB", verification_uri: `${CLOUD}/v2/device`, expires_in: 30, interval: 5 } } : tokens(1)),
+    (path) => (path === "/oauth/device_authorization" ? { status: 200, data: { device_code: "dc", user_code: "AAAA-BBBB", verification_uri: `${CLOUD}/device`, expires_in: 30, interval: 5 } } : tokens(1)),
   );
   const store = memoryStore();
   store.update = async () => {
@@ -386,10 +395,10 @@ test("a hosted sign-in whose state file cannot be saved says to run the same com
 
 test("without a browser, sign-in uses the device flow and shows its code on stderr", async () => {
   const transport = fakeTransport(
-    (path) => (path === "/.well-known/oauth-authorization-server/v2" ? { data: METADATA } : path === "/v2/admin/session" ? { data: SESSION } : notFound()),
+    (path) => (path === "/.well-known/oauth-authorization-server" ? { data: METADATA } : path === "/v2/admin/session" ? { data: SESSION } : notFound()),
     (path) =>
       path === SERVER.device
-        ? { status: 200, data: { device_code: "dc", user_code: "WXYZ-1234", verification_uri: `${URL_}/v2/device`, expires_in: 600, interval: 5 } }
+        ? { status: 200, data: { device_code: "dc", user_code: "WXYZ-1234", verification_uri: `${URL_}/device`, expires_in: 600, interval: 5 } }
         : tokens(2),
   );
   const { ctx, store, out } = contextFor(transport, { browserAvailable: () => false, listen: async () => assert.fail("nothing listens") });
@@ -405,7 +414,7 @@ test("an access token about to expire is renewed once, under the lock, and the n
   const store = memoryStore(signedInState(URL_, "agw_oat_old", soon));
   let refreshes = 0;
   const transport = fakeTransport(notFound, (path, fields) => {
-    assert.equal(path, "/v2/oauth/token");
+    assert.equal(path, "/oauth/token");
     assert.equal(fields["grant_type"], "refresh_token");
     assert.equal(fields["refresh_token"], "agw_ort_test");
     refreshes++;
@@ -538,8 +547,8 @@ test("every token endpoint refusal keeps its error code and exit code, also in d
     [503, "temporarily_unavailable", { poll: ["temporarily_unavailable", 3, WAIT], ...same(["temporarily_unavailable", 3, WAIT]), renewal: ["temporarily_unavailable", 3, WAIT], status: ["temporarily_unavailable", 3] }],
     [500, null, { poll: ["http_500", 3, WAIT], ...same(["http_500", 3, WAIT]), renewal: ["http_500", 3, WAIT], status: ["http_500", 3] }],
   ];
-  const get = (path: string) => (path === "/.well-known/oauth-authorization-server/v2" ? { data: METADATA } : notFound());
-  const opened: FormResponse = { status: 200, data: { device_code: "dc", user_code: "AAAA-BBBB", verification_uri: `${URL_}/v2/device`, expires_in: 30, interval: 5 } };
+  const get = (path: string) => (path === "/.well-known/oauth-authorization-server" ? { data: METADATA } : notFound());
+  const opened: FormResponse = { status: 200, data: { device_code: "dc", user_code: "AAAA-BBBB", verification_uri: `${URL_}/device`, expires_in: 30, interval: 5 } };
   const io = { env: {}, browserAvailable: () => true, clock: fakeClock() };
   const failure = (pending: Promise<unknown>): Promise<CliError> =>
     pending.then(
@@ -611,7 +620,7 @@ test("logout revokes the refresh token, and forgets the sign-in only once the ga
   const store = memoryStore(signedInState(URL_, "agw_oat_1"));
   const sent: Record<string, string>[] = [];
   const ok = fakeTransport(notFound, (path, fields) => {
-    assert.equal(path, "/v2/oauth/revoke");
+    assert.equal(path, "/oauth/revoke");
     sent.push(fields);
     return { status: 200, data: {} };
   });

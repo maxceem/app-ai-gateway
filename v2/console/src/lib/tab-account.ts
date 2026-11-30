@@ -1,5 +1,5 @@
 import { CONSOLE_ACCOUNT_HEADER } from "@contracts/access";
-import { CHECKOUT_PATH, consoleUrl, isAccountId, LINKED_ACCOUNT_PARAM, routerPath } from "./auth-redirect";
+import { CHECKOUT_PATH, isAccountId, LINKED_ACCOUNT_PARAM, routerPath } from "./auth-redirect";
 
 /**
  * The account this browser tab acts in.
@@ -90,7 +90,7 @@ export function switchTabAccount(accountId: string | null): void {
     const rest = search.toString();
     window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest === "" ? "" : `?${rest}`}${window.location.hash ?? ""}`);
   }
-  if (routerPath(window.location.pathname) === CHECKOUT_PATH) window.location.replace(consoleUrl("/billing"));
+  if (routerPath(window.location.pathname) === CHECKOUT_PATH) window.location.replace("/billing");
   else window.location.reload();
 }
 

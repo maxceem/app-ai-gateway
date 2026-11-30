@@ -337,7 +337,7 @@ describe("a Keys page link for another account (Sol, #284 rounds 2 and 3)", () =
     const reload = vi.fn();
     const real = window.location;
     vi.stubGlobal("location", { get href() { return real.href; }, get pathname() { return real.pathname; }, get search() { return real.search; }, get origin() { return real.origin; }, reload });
-    at("/v2/apps/my-app/keys?account_id=acct-2");
+    at("/apps/my-app/keys?account_id=acct-2");
     const api = stub({
       "GET /v2/admin/session": sessionWith([{ id: "acct-2", name: "Beta" }]),
       "POST /v2/admin/accounts/select": { body: { session: testSession({ account: { id: "acct-2", name: "Beta" } }) } },
@@ -349,12 +349,12 @@ describe("a Keys page link for another account (Sol, #284 rounds 2 and 3)", () =
     await waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(api.sent("POST /v2/admin/accounts/select")).toEqual([{ accountId: "acct-2" }]);
     // The reload shows the app's Keys tab, on the new account, with the link's account gone from the address.
-    expect(real.pathname).toBe("/v2/apps/my-app/keys");
+    expect(real.pathname).toBe("/apps/my-app/keys");
     expect(real.search).toBe("");
   });
 
   it("tells anyone else the link is for another account, and shows none of its keys", async () => {
-    at("/v2/apps/my-app/keys?account_id=acct-9");
+    at("/apps/my-app/keys?account_id=acct-9");
     const api = stub({ "GET /v2/admin/session": sessionWith([]) });
     renderTab("keys");
     expect(await screen.findByText("This link is for another account")).toBeTruthy();
@@ -363,7 +363,7 @@ describe("a Keys page link for another account (Sol, #284 rounds 2 and 3)", () =
   });
 
   it("is ignored on every other page of the app", async () => {
-    at("/v2/apps/my-app/overview?account_id=acct-9");
+    at("/apps/my-app/overview?account_id=acct-9");
     stub({ "GET /v2/admin/session": sessionWith([]) });
     renderTab("overview");
     expect(await screen.findByRole("heading", { name: testApp().name })).toBeTruthy();

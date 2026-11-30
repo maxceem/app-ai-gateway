@@ -42,15 +42,15 @@ describe("signUpWithPassword", () => {
   it("names where the verification link continues: the page the person was headed for (Sol 7b-7 round 2)", async () => {
     const body = stubSignUp();
     await signUpWithPassword({ name: "A", email: "a@example.test", password: "secret-password" }, "/apps/my-app/usage");
-    expect(body()).toMatchObject({ email: "a@example.test", callbackURL: "/v2/apps/my-app/usage" });
+    expect(body()).toMatchObject({ email: "a@example.test", callbackURL: "/apps/my-app/usage" });
   });
 
   it("names the landing page for no destination or an unsafe one", async () => {
     const body = stubSignUp();
     await signUpWithPassword({ name: "A", email: "a@example.test", password: "secret-password" });
     await signUpWithPassword({ name: "A", email: "a@example.test", password: "secret-password" }, "//evil.example");
-    expect(body(0)).toMatchObject({ callbackURL: "/v2/apps" });
-    expect(body(1)).toMatchObject({ callbackURL: "/v2/apps" });
+    expect(body(0)).toMatchObject({ callbackURL: "/apps" });
+    expect(body(1)).toMatchObject({ callbackURL: "/apps" });
   });
 });
 
@@ -61,8 +61,8 @@ describe("startGoogleSignIn", () => {
 
     expect(socialBody(fetchMock)).toMatchObject({
       provider: "google",
-      callbackURL: "/v2/apps",
-      errorCallbackURL: "/v2/login",
+      callbackURL: "/apps",
+      errorCallbackURL: "/login",
     });
   });
 
@@ -72,8 +72,8 @@ describe("startGoogleSignIn", () => {
 
     // A failed Google sign-in must not cost the operator their destination.
     expect(socialBody(fetchMock)).toMatchObject({
-      callbackURL: "/v2/apps/my-app/usage",
-      errorCallbackURL: "/v2/login?from=%2Fapps%2Fmy-app%2Fusage",
+      callbackURL: "/apps/my-app/usage",
+      errorCallbackURL: "/login?from=%2Fapps%2Fmy-app%2Fusage",
     });
   });
 
@@ -83,8 +83,8 @@ describe("startGoogleSignIn", () => {
 
     // The return path arrives from the URL, so it is sanitized, not trusted.
     expect(socialBody(fetchMock)).toMatchObject({
-      callbackURL: "/v2/apps",
-      errorCallbackURL: "/v2/login",
+      callbackURL: "/apps",
+      errorCallbackURL: "/login",
     });
   });
 
@@ -92,7 +92,7 @@ describe("startGoogleSignIn", () => {
     const fetchMock = stubSocial();
     await startGoogleSignIn("//evil.example");
 
-    expect(socialBody(fetchMock)).toMatchObject({ callbackURL: "/v2/apps" });
+    expect(socialBody(fetchMock)).toMatchObject({ callbackURL: "/apps" });
   });
 
   it("navigates to the provider URL", async () => {

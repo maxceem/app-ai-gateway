@@ -12,6 +12,7 @@ export const REPORT_CODES = {
   people_unnamed: "People and service identities that belong to no moved account are not moved.",
   invitations_closed: "Invitations already answered or ended are not moved.",
   google_tokens: "Google sign-ins move without Google's own tokens, which v2 does not use.",
+  sessions_ended: "Console sign-ins that have ended, or whose person is not moved, are not moved.",
   sign_ins: "CLI sign-ins and MCP connections are not moved: each signs in to v2 once more.",
   accounts_unverified: "v1 refused these accounts while email verification was on. v2 has no activation step, so they serve in v2.",
   split_keys_off: "Every moved account starts with split keys off, as a new account does.",

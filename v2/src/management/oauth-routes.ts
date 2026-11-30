@@ -1,12 +1,12 @@
 /**
  * The OAuth server for the CLI and MCP clients, on the console's host: the
  * discovery documents, and the authorization, token, revocation and device
- * authorization endpoints. The issuer is the console origin plus `/v2`, so:
+ * authorization endpoints. The issuer is the console origin, as v1's, so:
  *
- * - `GET /.well-known/oauth-authorization-server/v2`
- * - `GET /.well-known/oauth-protected-resource/v2` (and `/v2/mcp`)
- * - `GET /v2/oauth/authorize`, `POST /v2/oauth/token`, `POST /v2/oauth/revoke`,
- *   `POST /v2/oauth/device_authorization`
+ * - `GET /.well-known/oauth-authorization-server`
+ * - `GET /.well-known/oauth-protected-resource` (and `/mcp`)
+ * - `GET /oauth/authorize`, `POST /oauth/token`, `POST /oauth/revoke`,
+ *   `POST /oauth/device_authorization`
  *
  * cf-auth decides every one of them. What is here is the HTTP around it: the
  * host, the browser origin, statuses, headers, the flood limits and the
@@ -16,7 +16,7 @@
 import type { CfAuth, CfAuthOAuth } from "@maxceem/cf-auth";
 import { Hono, type Context } from "hono";
 import { CONSENT_PAGE_PATH, identityFor } from "../auth/identity.ts";
-import { allowedBrowserOrigins, consoleOrigin, V2_PATH } from "../auth/settings.ts";
+import { allowedBrowserOrigins, consoleOrigin } from "../auth/settings.ts";
 import { clientAddress, enforceRouteRateLimit } from "../core/flood-limit.ts";
 import { GatewayError } from "../core/errors.ts";
 
@@ -25,17 +25,17 @@ type OAuthContext = Context<OAuthEnv>;
 
 export const oauthRoutes = new Hono<OAuthEnv>();
 
-/** Every path this module serves, as cf-auth's `routePaths()` names them for a `/v2` issuer. */
+/** Every path this module serves, as cf-auth's `routePaths()` names them for an issuer at the origin's root. */
 export const OAUTH_PATHS = {
-  authorizationServerMetadata: `/.well-known/oauth-authorization-server${V2_PATH}`,
+  authorizationServerMetadata: "/.well-known/oauth-authorization-server",
   protectedResourceMetadata: [
-    { resourcePath: "", path: `/.well-known/oauth-protected-resource${V2_PATH}` },
-    { resourcePath: "/mcp", path: `/.well-known/oauth-protected-resource${V2_PATH}/mcp` },
+    { resourcePath: "", path: "/.well-known/oauth-protected-resource" },
+    { resourcePath: "/mcp", path: "/.well-known/oauth-protected-resource/mcp" },
   ],
-  authorize: `${V2_PATH}/oauth/authorize`,
-  token: `${V2_PATH}/oauth/token`,
-  revoke: `${V2_PATH}/oauth/revoke`,
-  deviceAuthorization: `${V2_PATH}/oauth/device_authorization`,
+  authorize: "/oauth/authorize",
+  token: "/oauth/token",
+  revoke: "/oauth/revoke",
+  deviceAuthorization: "/oauth/device_authorization",
 } as const;
 
 /** The largest form body the token, revocation or device endpoint reads. Real ones are a few hundred bytes. */
@@ -127,7 +127,7 @@ const AUTHORIZE_HEADERS = { "Cache-Control": "no-store", "Referrer-Policy": "no-
 const TOKEN_HEADERS = { "Cache-Control": "no-store", Pragma: "no-cache" } as const;
 
 /**
- * `GET /v2/oauth/authorize`. Counted per network address before cf-auth reads
+ * `GET /oauth/authorize`. Counted per network address before cf-auth reads
  * it, since a request naming a metadata document makes it fetch one. The
  * consent page gets the browser proof in the fragment, so it never reaches a log.
  */
@@ -240,7 +240,7 @@ function tooLarge(): Response {
 }
 
 /**
- * `POST /v2/oauth/token`: the code exchange, the refresh, and the device
+ * `POST /oauth/token`: the code exchange, the refresh, and the device
  * grant's polls. A refresh presented again too soon is `429 slow_down` with
  * `Retry-After`.
  */
@@ -252,7 +252,7 @@ oauthRoutes.on(["POST", "OPTIONS"], OAUTH_PATHS.token, withOrigin(async (c, oaut
   return Response.json(result.body, { status: result.status, headers });
 }));
 
-/** `POST /v2/oauth/revoke` (RFC 7009): either token ends the whole connection. `agw logout` calls it. */
+/** `POST /oauth/revoke` (RFC 7009): either token ends the whole connection. `agw logout` calls it. */
 oauthRoutes.on(["POST", "OPTIONS"], OAUTH_PATHS.revoke, withOrigin(async (c, oauth) => {
   const body = await formBody(c);
   if (body instanceof Response) return body;
@@ -261,7 +261,7 @@ oauthRoutes.on(["POST", "OPTIONS"], OAUTH_PATHS.revoke, withOrigin(async (c, oau
 }));
 
 /**
- * `POST /v2/oauth/device_authorization` (RFC 8628): a CLI with no browser
+ * `POST /oauth/device_authorization` (RFC 8628): a CLI with no browser
  * asks for a code to show. Counted per network address first.
  */
 oauthRoutes.on(["POST", "OPTIONS"], OAUTH_PATHS.deviceAuthorization, withOrigin(async (c, oauth) => {

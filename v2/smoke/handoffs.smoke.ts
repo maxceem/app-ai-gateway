@@ -56,7 +56,7 @@ test("a provider step opens with a console link, shows what it asks, and can be 
   assert.equal(opened.status, 201, JSON.stringify(opened.body));
   const url = new URL(opened.body.url);
   assert.equal(url.origin, consoleOrigin);
-  assert.equal(url.pathname, `/v2/approve/${opened.body.id}`);
+  assert.equal(url.pathname, `/approve/${opened.body.id}`);
   const proof = url.hash.slice(1);
 
   const pending = await admin("GET", `/v2/admin/operations/${opened.body.id}`);
@@ -126,7 +126,7 @@ test("an app is created once from a reservation, and its key is never in an answ
   assert.equal(created.body.replayed, false);
   appId = created.body.app.id;
   assert.equal(created.body.api_key.key, undefined);
-  assert.equal(created.body.reveal_url, `${consoleOrigin}/v2/reveal/${reserved.body.id}`);
+  assert.equal(created.body.reveal_url, `${consoleOrigin}/reveal/${reserved.body.id}`);
 
   const repeated = await admin("POST", "/v2/admin/reserved/apps", { ...document, handle: reserved.body.handle });
   assert.equal(repeated.body.replayed, true);
@@ -145,7 +145,7 @@ test("an app is created once from a reservation, and its key is never in an answ
 });
 
 test("the approval and reveal pages load on the console's host", { skip }, async () => {
-  for (const path of ["/v2/approve/smoke", "/v2/reveal/smoke"]) {
+  for (const path of ["/approve/smoke", "/reveal/smoke"]) {
     const response = await fetch(new URL(path, consoleOrigin), { headers: { accept: "text/html,application/xhtml+xml" } });
     assert.equal(response.status, 200, path);
     assert.equal(response.headers.get("content-security-policy"), "frame-ancestors 'none'");

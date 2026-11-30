@@ -78,7 +78,7 @@ test("a sign-up is sent a verification link, and its apps serve requests once it
   check(link !== undefined, "the email carried no link");
   const url = new URL(link);
   same(url.origin, origin, "the link does not open the console");
-  same(url.pathname, "/v2/verify-email", "the link does not open the verify page");
+  same(url.pathname, "/verify-email", "the link does not open the verify page");
   // The token travels in the fragment, which no request carries, so no log keeps it.
   same(url.search, "", "the link carries a query string");
   const token = new URLSearchParams(url.hash.slice(1)).get("token");

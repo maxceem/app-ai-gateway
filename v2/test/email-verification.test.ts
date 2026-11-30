@@ -260,7 +260,7 @@ describe("verification links", () => {
     await sendVerificationEmail(verifying, CONSOLE, { id: owner.userId, email: owner.email }, "/v2/apps");
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ to: owner.email, from: { email: "gateway@example.test", name: "App AI Gateway" } });
-    expect(sent[0]!.text).toContain(`${CONSOLE}/v2/verify-email#token=`);
+    expect(sent[0]!.text).toContain(`${CONSOLE}/verify-email#token=`);
     const token = tokenFrom(sent[0]!);
 
     const confirm = () => call("/v2/console/email-verification/confirm", { environment: verifying, headers: { origin: CONSOLE }, json: { token } });

@@ -337,7 +337,7 @@ export async function loadManagement(): Promise<void> {
   const { default: management } = await import("../src/management/app.ts");
   // The sign-in library does more of its loading on its first request.
   await management.fetch(new Request("https://console.gateway.test/v2/auth/get-session"), env);
-  await management.fetch(new Request("https://console.gateway.test/.well-known/oauth-authorization-server/v2"), env);
+  await management.fetch(new Request("https://console.gateway.test/.well-known/oauth-authorization-server"), env);
 }
 
 /** How long {@link loadManagement} may take. */

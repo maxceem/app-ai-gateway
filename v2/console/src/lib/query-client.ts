@@ -1,6 +1,6 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { isUnauthorized } from "./api";
-import { AUTH_PATHS, consoleUrl, isRetryableError, loginUrlFor, routerPath } from "./auth-redirect";
+import { AUTH_PATHS, isRetryableError, loginUrlFor, routerPath } from "./auth-redirect";
 import { keys } from "./queries";
 
 export interface ConsoleQueryClientOptions {
@@ -11,13 +11,13 @@ export interface ConsoleQueryClientOptions {
 }
 
 function browserRedirect(url: string) {
-  window.history.pushState({}, "", consoleUrl(url));
+  window.history.pushState({}, "", url);
   // React Router's declarative API listens for history events rather than
   // pushes, so the navigation has to be announced explicitly.
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
-/** Where the browser is, as a router path: below the console's `/v2` base. */
+/** Where the browser is, as a router path. */
 function browserPath() {
   return { pathname: routerPath(window.location.pathname), search: window.location.search };
 }

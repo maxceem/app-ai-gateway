@@ -38,6 +38,18 @@ export interface V1Login {
   updated_at: number;
 }
 
+/** A console sign-in. Its token is a live credential: it is written only to the private settings file. */
+export interface V1Session {
+  id: Text;
+  expires_at: number;
+  token: Text;
+  created_at: number;
+  updated_at: number;
+  ip_address: Nullable<Text>;
+  user_agent: Nullable<Text>;
+  user_id: Text;
+}
+
 export interface V1Account {
   id: Text;
   name: Text;
@@ -235,6 +247,8 @@ export interface V1EndUser {
 export interface V1Settings {
   users: V1User[];
   logins: V1Login[];
+  /** Console sign-ins, so people stay signed in across the switch. */
+  sessions: V1Session[];
   accounts: V1Account[];
   members: V1Member[];
   invitations: V1Invitation[];
@@ -352,6 +366,7 @@ export function readV1Settings(db: DatabaseSync): V1Settings {
   return {
     users: rows(db, "mgmt_user"),
     logins: rows(db, "mgmt_user_account"),
+    sessions: rows(db, "mgmt_user_session"),
     accounts: rows(db, "mgmt_organization"),
     members: rows(db, "mgmt_organization_user"),
     invitations: rows(db, "mgmt_organization_invitation"),

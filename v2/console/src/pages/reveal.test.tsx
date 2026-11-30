@@ -21,7 +21,7 @@ function status(overrides: Record<string, unknown> = {}) {
         app: { id: "weather-k3j9", name: "Weather", revision: 1, status: "active" },
         api_key: { id: "key_1", name: "Default key", key_prefix: "agw_reve", created_at: "2026-10-01T10:00:00.000Z" },
       },
-      reveal_url: `https://console.example.test/v2/reveal/${OPERATION_ID}`,
+      reveal_url: `https://console.example.test/reveal/${OPERATION_ID}`,
       ...overrides,
     },
   };

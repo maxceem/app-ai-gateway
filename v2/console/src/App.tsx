@@ -75,6 +75,9 @@ function AuthenticatedConsole() {
           <Route path="/apps/:appId" element={<Navigate to={DEFAULT_APP_TAB} replace />} />
           <Route path="/apps/:appId/:tab" element={<AppDetailPage />} />
           <Route path="/providers" element={<ProvidersPage />} />
+          {/* v1's sidebar addresses, which people may have bookmarked. */}
+          <Route path="/providers/:section" element={<Navigate to="/providers" replace />} />
+          <Route path="/keys" element={<Navigate to="/access" replace />} />
           <Route path="/prices" element={<PricesPage />} />
           <Route path="/access" element={<AccessPage />} />
           {capabilities.data.billing ? <Route path="/billing" element={<BillingPage />} /> : null}
@@ -103,10 +106,7 @@ function PublicOnly({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-/**
- * Every route is below the console's `/v2` base (the router's `basename`),
- * so `/login` here is `/v2/login` in the address bar.
- */
+/** Every route is at the root of the console's host, as v1's: `/login` here is `/login` in the address bar. */
 export default function App() {
   return (
     <TooltipProvider>

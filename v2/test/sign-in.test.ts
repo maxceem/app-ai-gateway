@@ -17,7 +17,7 @@ beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
 
 const CONSOLE = "https://console.gateway.test";
 const API = "https://gateway.test";
-const ISSUER = `${CONSOLE}/v2`;
+const ISSUER = CONSOLE;
 
 interface Call {
   method?: string;
@@ -129,7 +129,7 @@ describe("lazy loading", () => {
 });
 
 describe("OAuth discovery", () => {
-  it("publishes the issuer on /v2, with the device flow, on the console's host only", async () => {
+  it("publishes the issuer at the console origin, with the device flow, on the console's host only", async () => {
     const response = await call(OAUTH_PATHS.authorizationServerMetadata);
     expect(response.status).toBe(200);
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
@@ -185,6 +185,30 @@ describe("OAuth discovery", () => {
 });
 
 describe("console sign-in", () => {
+  // At release v2 serves v1's host with v1's BETTER_AUTH_SECRET, and the
+  // migration copies v1's session rows, so a console sign-in made on v1 stays.
+  it("signs a person in with a session cookie v1 signed and the session row the migration copied", async () => {
+    const human = await seedHuman();
+    const token = `v1-session-${crypto.randomUUID()}`;
+    const now = Date.now();
+    await env.DB.prepare("INSERT INTO mgmt_user_session (id, expires_at, token, created_at, updated_at, ip_address, user_agent, user_id) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)")
+      .bind(`s_${crypto.randomUUID()}`, now + 86_400_000, token, now - 60_000, now - 60_000, human.userId)
+      .run();
+    // As v1's Better Auth signs it: the token, a dot, and its HMAC-SHA256 under the secret in base64.
+    const signedWith = async (secret: string) => {
+      const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      const signature = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token)))));
+      return `${name}=${encodeURIComponent(`${token}.${signature}`)}`;
+    };
+    const name = human.cookie.split("=")[0]!;
+    expect(name).toMatch(/^(__Secure-)?agw_identity_auth\.session_token$/u);
+    const session = await asConsole(await signedWith(env.BETTER_AUTH_SECRET!), "/v2/admin/session");
+    expect(session.status).toBe(200);
+    expect(((await session.json()) as { session: { user: { id: string } } }).session.user.id).toBe(human.userId);
+    // Signed with another secret, the same session is refused: v2 must run with v1's.
+    expect((await asConsole(await signedWith("another-secret-with-at-least-32-bytes"), "/v2/admin/session")).status).toBe(401);
+  });
+
   it("signs up with a password where the deployment admits the email, and the session reaches the management API", async () => {
     const email = `new-${crypto.randomUUID().slice(0, 8)}@example.com`;
     const signUp = (environment: Env) =>
@@ -196,7 +220,7 @@ describe("console sign-in", () => {
     const admitted = await signUp({ ...env, ALLOWED_REGISTRATION_EMAILS: email } as Env);
     expect(admitted.status).toBe(200);
     const cookie = admitted.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ");
-    expect(cookie).toContain("agw2_identity_auth.session_token=");
+    expect(cookie).toContain("agw_identity_auth.session_token=");
 
     const session = await asConsole(cookie, "/v2/admin/session");
     expect(session.status).toBe(200);
@@ -343,7 +367,7 @@ describe("each console tab keeps its own account", () => {
 describe("CLI sign-in without a browser (device flow)", () => {
   it("waits for a person, then gives the CLI a token that can be revoked", async () => {
     const device = await startDevice();
-    expect(device.verification_uri).toBe(`${CONSOLE}/v2/device`);
+    expect(device.verification_uri).toBe(`${CONSOLE}/device`);
     const pending = await pollDevice(device.device_code);
     expect(pending.status).toBe(400);
     expect(((await pending.json()) as { error: string }).error).toBe("authorization_pending");
@@ -424,7 +448,7 @@ describe("CLI sign-in with a browser (loopback code flow)", () => {
     const authorize = await call(`${OAUTH_PATHS.authorize}?${query}`);
     expect(authorize.status).toBe(302);
     const consent = new URL(authorize.headers.get("location")!, CONSOLE);
-    expect(consent.pathname).toBe("/v2/oauth/consent");
+    expect(consent.pathname).toBe("/oauth/consent");
     const id = consent.searchParams.get("id")!;
     const proof = consent.hash.slice(1);
 

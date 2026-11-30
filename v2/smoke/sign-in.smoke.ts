@@ -1,6 +1,6 @@
 /**
  * People's sign-in against a live v2 deployment (step 2b): the OAuth
- * discovery documents on `/v2`, a CLI sign-in without a browser up to the
+ * discovery documents at the console's root, as v1's, a CLI sign-in without a browser up to the
  * point where it waits for a person, and a management key still working.
  *
  *   V2_BASE_URL=https://api.example.com \
@@ -20,10 +20,10 @@ const consoleUrl = process.env.V2_CONSOLE_URL ?? "";
 const managementKey = process.env.V2_MANAGEMENT_KEY ?? "";
 const noConsole = consoleUrl === "" ? "V2_CONSOLE_URL is needed" : false;
 
-const issuer = () => `${new URL(consoleUrl).origin}/v2`;
+const issuer = () => new URL(consoleUrl).origin;
 
-test("the OAuth server is published on /v2 of the console's host", { skip: noConsole }, async () => {
-  const response = await fetch(new URL("/.well-known/oauth-authorization-server/v2", consoleUrl));
+test("the OAuth server is published at the root of the console's host", { skip: noConsole }, async () => {
+  const response = await fetch(new URL("/.well-known/oauth-authorization-server", consoleUrl));
   assert.equal(response.status, 200);
   const metadata = (await response.json()) as Record<string, unknown>;
   assert.equal(metadata.issuer, issuer());
@@ -31,7 +31,7 @@ test("the OAuth server is published on /v2 of the console's host", { skip: noCon
   assert.equal(metadata.device_authorization_endpoint, `${issuer()}/oauth/device_authorization`);
   assert.deepEqual(metadata.code_challenge_methods_supported, ["S256"]);
 
-  const resource = await fetch(new URL("/.well-known/oauth-protected-resource/v2", consoleUrl));
+  const resource = await fetch(new URL("/.well-known/oauth-protected-resource", consoleUrl));
   assert.equal(resource.status, 200);
   assert.equal(((await resource.json()) as Record<string, unknown>).resource, issuer());
 });
@@ -46,7 +46,7 @@ test("a CLI sign-in without a browser waits for a person", { skip: noConsole }, 
   assert.equal(started.headers.get("cache-control"), "no-store");
   const device = (await started.json()) as Record<string, any>;
   assert.match(device.user_code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/u);
-  assert.equal(device.verification_uri, `${new URL(consoleUrl).origin}/v2/device`);
+  assert.equal(device.verification_uri, `${new URL(consoleUrl).origin}/device`);
 
   // A CLI waits the interval before its first poll.
   await new Promise((resolve) => setTimeout(resolve, device.interval * 1_000 + 200));

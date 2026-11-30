@@ -73,7 +73,7 @@ export function createOpenAPIDocument() {
   registry.openAPIRegistry.registerComponent("securitySchemes", "ConsoleSession", {
     type: "apiKey",
     in: "cookie",
-    name: "agw2_identity_auth.session_token",
+    name: "agw_identity_auth.session_token",
     description:
       "The console's sign-in. Management calls with it must also send x-console-request: 1. Console page calls must come from the console's own origin.",
   });

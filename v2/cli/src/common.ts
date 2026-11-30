@@ -5,7 +5,8 @@ import type { CliErrorDetails } from "./errors.ts";
 export { VERSION } from "./manifest.ts";
 /**
  * The hosted gateway. The CLI talks to a gateway's console host: its OAuth
- * server, its tool list and its management API all answer there, under `/v2`.
+ * server (at the root), its tool list and its management API (under `/v2`)
+ * all answer there.
  */
 export const CLOUD = "https://console.appaigateway.com";
 

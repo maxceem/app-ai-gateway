@@ -53,7 +53,7 @@ function authPost(environment: Env, path: string, body: Record<string, unknown>,
 }
 
 async function startGoogle(environment: Env): Promise<{ response: Response; url: URL }> {
-  const response = await authPost(environment, "sign-in/social", { provider: "google", callbackURL: "/v2/apps", errorCallbackURL: "/v2/login" });
+  const response = await authPost(environment, "sign-in/social", { provider: "google", callbackURL: "/apps", errorCallbackURL: "/login" });
   expect(response.status, await response.clone().text()).toBe(200);
   return { response, url: new URL(((await response.clone().json()) as { url: string }).url) };
 }
@@ -232,7 +232,7 @@ function stubGoogleExchange(email: string, subject: string) {
 
 /** Starts Google's redirect flow and comes back to the callback, as the browser would. */
 async function googleRedirect(environment: Env, email: string, subject: string): Promise<Response> {
-  const started = await authPost(environment, "sign-in/social", { provider: "google", callbackURL: `${API}/v2/apps`, errorCallbackURL: "/v2/login" });
+  const started = await authPost(environment, "sign-in/social", { provider: "google", callbackURL: `${API}/apps`, errorCallbackURL: "/login" });
   expect(started.status, await started.clone().text()).toBe(200);
   const state = new URL(((await started.clone().json()) as { url: string }).url).searchParams.get("state")!;
   const cookie = started.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ");
@@ -252,14 +252,14 @@ describe("Google's redirect callback", () => {
     const environment = withGoogle({ ALLOWED_REGISTRATION_EMAILS: email });
     const callback = await googleRedirect(environment, email, subject);
     expect(callback.status).toBe(302);
-    expect(callback.headers.get("location")).toBe(`${API}/v2/apps`);
+    expect(callback.headers.get("location")).toBe(`${API}/apps`);
     expect(startsSession(callback)).toBe(true);
     expect(await signInsOf(email)).toEqual({ users: 1, providers: ["google"] });
     vi.restoreAllMocks();
 
     const again = await googleRedirect(environment, email, subject);
     expect(again.status).toBe(302);
-    expect(again.headers.get("location")).toBe(`${API}/v2/apps`);
+    expect(again.headers.get("location")).toBe(`${API}/apps`);
     expect(startsSession(again)).toBe(true);
     expect(await signInsOf(email)).toEqual({ users: 1, providers: ["google"] });
 
@@ -278,7 +278,7 @@ describe("Google's redirect callback", () => {
     const email = unique("redirect-unlisted");
     const callback = await googleRedirect(withGoogle({ ALLOWED_REGISTRATION_EMAILS: "someone-else@example.test" }), email, `sub-${crypto.randomUUID()}`);
     expect(callback.status).toBe(302);
-    expect(callback.headers.get("location")).toBe("/v2/login?error=registration_disabled");
+    expect(callback.headers.get("location")).toBe("/login?error=registration_disabled");
     expect(callback.headers.getSetCookie().some((value) => value.includes("Max-Age=0"))).toBe(true);
     expect(startsSession(callback)).toBe(false);
     expect((await signInsOf(email)).users).toBe(0);

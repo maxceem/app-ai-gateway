@@ -290,8 +290,8 @@ describe("billing operations", () => {
       tenantId: accountId,
       planKey: "growth",
       billingPeriod: "month",
-      successUrl: `${CONSOLE}/v2/apps?checkout=success&plan=growth&account=${encodeURIComponent(accountId)}`,
-      cancelUrl: `${CONSOLE}/v2/billing`,
+      successUrl: `${CONSOLE}/apps?checkout=success&plan=growth&account=${encodeURIComponent(accountId)}`,
+      cancelUrl: `${CONSOLE}/billing`,
     });
     // The status reads the billing service every time: the plan bought shows at once.
     fake.state.access = growth();

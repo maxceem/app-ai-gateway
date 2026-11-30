@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/place-headers.mjs",
+    "build": "vite build",
     "typecheck": "tsgo --noEmit",
     "test": "vitest run"
   },

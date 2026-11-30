@@ -1,4 +1,5 @@
-// The v2 gateway Worker. It runs beside v1 until v1 shuts down, under `/v2/*`.
+// The v2 gateway Worker. Its API is under `/v2`; its console, MCP and OAuth
+// server are at the root, where v1 had them.
 // A deployment's own name, database id and domains go in a gitignored
 // `wrangler.<profile>.jsonc` next to this file, never here.
 {
@@ -10,7 +11,7 @@
   "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   "workers_dev": true,
   // The console, built by `pnpm --filter @app-ai-gateway/console-v2 build`
-  // into `console/dist/v2/`, so its files answer `/v2/...`. A path with no
+  // into `console/dist/`, so its files answer at the root, as v1's. A path with no
   // file reaches the Worker, which answers the console's page for a browser
   // (`src/index.ts`) and JSON for everything else.
   "assets": {

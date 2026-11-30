@@ -56,10 +56,10 @@ function recording(write: (point: AnalyticsEngineDataPoint) => void = () => {}, 
       return Reflect.get(target, property, receiver);
     },
   }) as Env;
-  /** A request to the API's host, or to the console's for a path under `/v2/mcp` or a console call. */
+  /** A request to the API's host, or to the console's for a path under `/mcp` or a console call. */
   const send = async (path: string, init: RequestInit & { base?: string } = {}) => {
     const ctx = createExecutionContext();
-    const base = init.base ?? (path.startsWith("/v2/mcp") ? CONSOLE : API);
+    const base = init.base ?? (path.startsWith("/mcp") ? CONSOLE : API);
     const response = await worker.fetch(new Request(`${base}${path}`, init), runtime, ctx);
     await waitOnExecutionContext(ctx);
     return response;
@@ -111,7 +111,7 @@ beforeAll(async () => {
   // The first call is checked too, so the path that loads the SDK is still covered.
   const { points, send } = recording();
   const owner = await account();
-  const response = await send("/v2/mcp", toolCall("list_apps", {}, key(owner.key)));
+  const response = await send("/mcp", toolCall("list_apps", {}, key(owner.key)));
   expect(response.status).toBe(200);
   expect(points).toEqual([expect.objectContaining({ account: owner.accountId, channel: "mcp", tool: "list_apps", outcome: "ok", status: 200 })]);
 }, LOAD_MANAGEMENT_TIMEOUT_MS);
@@ -276,7 +276,7 @@ describe("management analytics", () => {
     ];
     for (const [headers, reason] of cases) {
       const mcp = recording();
-      const response = await mcp.send("/v2/mcp", toolCall("list_apps", {}, headers));
+      const response = await mcp.send("/mcp", toolCall("list_apps", {}, headers));
       expect(response.status, reason).toBe(401);
       expect(mcp.points, reason).toEqual([expect.objectContaining({ channel: "mcp", reason })]);
     }
@@ -330,7 +330,7 @@ describe("management analytics", () => {
   it("records an MCP tool call once, with the client's declared name, and not the operation it runs", async () => {
     const { points, send } = recording();
     const owner = await account();
-    const response = await send("/v2/mcp", toolCall("list_apps", {}, { ...key(owner.key), "cf-ray": RAY }));
+    const response = await send("/mcp", toolCall("list_apps", {}, { ...key(owner.key), "cf-ray": RAY }));
     expect(response.status).toBe(200);
     expect(points).toEqual([expect.objectContaining({
       account: owner.accountId,
@@ -349,7 +349,7 @@ describe("management analytics", () => {
   it("records a refused MCP tool call by the refusal's code, though the answer is a tool result", async () => {
     const { points, send } = recording();
     const owner = await account();
-    const response = await send("/v2/mcp", toolCall("get_app", { app: "no-such-app" }, key(owner.key)));
+    const response = await send("/mcp", toolCall("get_app", { app: "no-such-app" }, key(owner.key)));
     expect(response.status).toBe(200);
     expect(points).toEqual([expect.objectContaining({ channel: "mcp", tool: "get_app", outcome: "refused", status: 404 })]);
     expect(points[0]!.code).toMatch(/not_found$/u);
@@ -357,7 +357,7 @@ describe("management analytics", () => {
 
   it("records the MCP bearer gate's refusal", async () => {
     const { points, send } = recording();
-    const response = await send("/v2/mcp", toolCall("list_apps", {}, { "user-agent": "claude-code/2.3.1", "cf-ray": RAY }));
+    const response = await send("/mcp", toolCall("list_apps", {}, { "user-agent": "claude-code/2.3.1", "cf-ray": RAY }));
     expect(response.status).toBe(401);
     expect(points).toEqual([expect.objectContaining({
       account: "",
@@ -386,7 +386,7 @@ describe("management analytics", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const { points, send } = recording(undefined, { DB: unreachable });
-    const response = await send("/v2/mcp", toolCall("list_apps", {}, key(owner.key)));
+    const response = await send("/mcp", toolCall("list_apps", {}, key(owner.key)));
     expect(response.status).toBeGreaterThanOrEqual(500);
     const { error } = (await response.json()) as { error: { code: string } };
     expect(points).toEqual([expect.objectContaining({
@@ -480,7 +480,7 @@ describe("management analytics", () => {
     const request = toolCall("list_apps", {}, key(owner.key));
     const body = JSON.parse(request.body as string);
     body.params._meta["io.modelcontextprotocol/clientInfo"] = { name: "sk-example-secret", version: "my-api-key" };
-    await send("/v2/mcp", { ...request, body: JSON.stringify(body) });
+    await send("/mcp", { ...request, body: JSON.stringify(body) });
     expect(points).toEqual([expect.objectContaining({ client: "other", clientVersion: null })]);
   });
 });

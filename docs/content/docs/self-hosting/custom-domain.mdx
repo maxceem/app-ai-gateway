@@ -1,6 +1,6 @@
 ---
 title: Custom domain and rate limiting
-description: Serve the gateway and the relay on your own hostnames, share a host with a v1 gateway, and see the limits that bound abuse.
+description: Serve the gateway and the relay on your own hostnames, move a host from a v1 gateway, and see the limits that bound abuse.
 ---
 
 A `workers.dev` address works, but it belongs to no zone of yours, so there is
@@ -8,9 +8,9 @@ nowhere to attach a WAF rule. Serving the gateway on a domain you own in
 Cloudflare gives you one, and lets you refuse a flood before it starts a
 Worker. The gateway's own rate limits, further down, run either way.
 
-Everything the gateway serves is under `/v2`: the API, the console
-(`/v2/login`), sign-in (`/v2/auth/*`), MCP (`/v2/mcp`) and OAuth
-(`/v2/oauth/*`), plus two `/.well-known/.../v2` addresses for MCP sign-in.
+The API is under `/v2`. The console's pages (such as `/login`), MCP (`/mcp`)
+and its sign-in (`/oauth/*` and `/.well-known/oauth-*`) are at the root of the
+host.
 
 ## Serve the gateway on a custom domain
 
@@ -71,60 +71,18 @@ start a session after that use the new address.
 A session is a WebSocket on `/v2/relay/session`; the relay answers its health
 check on `/v2/relay/healthz` and a JSON `404` for everything else.
 
-## Share a host with a v1 gateway
+## Move a host from a v1 gateway
 
-v2 can run on the same hostname as a v1 gateway while you move your apps.
-Give the v2 gateway Worker routes, not a custom domain, on that host. Routes run
-before the v1 custom domain, so v1 needs no change:
-
-- `gateway.example.com/v2` and `gateway.example.com/v2/*`;
-- `gateway.example.com/.well-known/oauth-authorization-server/v2`;
-- `gateway.example.com/.well-known/oauth-protected-resource/v2` and
-  `gateway.example.com/.well-known/oauth-protected-resource/v2/*`.
-
-```jsonc title="wrangler.prod.jsonc (the gateway's)"
-{
-  "routes": [
-    { "pattern": "gateway.example.com/v2", "zone_name": "example.com" },
-    { "pattern": "gateway.example.com/v2/*", "zone_name": "example.com" },
-    { "pattern": "gateway.example.com/.well-known/oauth-authorization-server/v2", "zone_name": "example.com" },
-    { "pattern": "gateway.example.com/.well-known/oauth-protected-resource/v2", "zone_name": "example.com" },
-    { "pattern": "gateway.example.com/.well-known/oauth-protected-resource/v2/*", "zone_name": "example.com" }
-  ],
-  "vars": { "CONSOLE_ORIGIN": "https://gateway.example.com" }
-}
-```
-
-**For a gateway installed with `agw`**, add the same five routes to the
-gateway Worker in the dashboard (**Settings → Domains & Routes → Add route**),
-and set its `CONSOLE_ORIGIN` to `https://gateway.example.com`.
-`agw deployment update` leaves routes and variables as they are.
-
-v1 keeps `/v1`, `/mcp`, `/oauth/*` and its own `/.well-known/oauth-*`
-addresses. Without the two `/.well-known/.../v2` routes, the CLI and MCP
-clients cannot find v2's sign-in.
+v2 uses the same browser addresses as v1: the console's pages, `/mcp`,
+`/oauth/*` and `/.well-known/oauth-*`. So v2 can't share a hostname with a v1
+gateway. Either give v2 its own hostname, or move the hostname from the v1
+Worker to the v2 Worker in one step.
 
 <Callout type="warn" title="Let /v2 through your WAF rules">
-  If a WAF rule on that host blocks every path outside `/v1/`, as the v1 guide
-  suggested for an API host, it blocks v2 too. Before you move any app, change
-  it so it still lets through everything it allowed for v1, and also `/v2`,
-  everything under `/v2/`, and the OAuth discovery routes above.
+  If a WAF rule on an API host blocks every path outside `/v1/`, as the v1
+  guide suggested, it blocks v2 too. Change it to let through `/v2` and
+  everything under `/v2/` as well.
 </Callout>
-
-For example, a rule that blocked everything outside `/v1/` becomes:
-
-```txt
-(http.host eq "gateway.example.com"
-  and not starts_with(http.request.uri.path, "/v1/")
-  and http.request.uri.path ne "/v2"
-  and not starts_with(http.request.uri.path, "/v2/")
-  and http.request.uri.path ne "/.well-known/oauth-authorization-server/v2"
-  and http.request.uri.path ne "/.well-known/oauth-protected-resource/v2"
-  and not starts_with(http.request.uri.path, "/.well-known/oauth-protected-resource/v2/"))
-```
-
-A `workers.dev` address can't route by path, so there v2 always has its own
-address.
 
 ## Rate limiting
 

@@ -118,8 +118,8 @@ async function listedTools(testEnv: Env): Promise<string[]> {
   return ((await response.json()) as { tools: { name: string }[] }).tools.map((tool) => tool.name);
 }
 
-/** As the console sends it: the page as the browser shows it, below the console's `/v2` base. */
-const MESSAGE = { kind: "bug", message: "Streams stop halfway.", page: "/v2/apps/demo/usage" };
+/** As the console sends it: the page as the browser shows it. */
+const MESSAGE = { kind: "bug", message: "Streams stop halfway.", page: "/apps/demo/usage" };
 
 describe("support", () => {
   it("is advertised only where billing, a help desk and an inbox are all configured", async () => {
@@ -144,7 +144,7 @@ describe("support", () => {
       customer: { email: human.email, userId: human.userId },
       account: { tenantId: human.accountId, plan: "Pro" },
       channel: "console",
-      page: `${CONSOLE}/v2/apps/demo/usage`,
+      page: `${CONSOLE}/apps/demo/usage`,
     });
   });
 
