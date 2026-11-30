@@ -33,9 +33,32 @@ export interface BillingRuntime {
     successUrl?: string | undefined;
     cancelUrl?: string | undefined;
   }): Promise<BillingCheckoutResponse>;
-  changePlan(input: { serviceId: string; tenantId: string; planKey: string; billingPeriod: BillingPeriod }): Promise<BillingChangeResponse>;
-  resumeSubscription(input: { serviceId: string; tenantId: string; planKey: string; billingPeriod: BillingPeriod }): Promise<BillingChangeResponse>;
-  cancelSubscription(input: { serviceId: string; tenantId: string }): Promise<BillingCancelResponse>;
+  changePlan(input: BillingPlanChangeInput): Promise<BillingChangeResponse>;
+  resumeSubscription(input: BillingPlanChangeInput): Promise<BillingChangeResponse>;
+  cancelSubscription(input: { serviceId: string; tenantId: string } & ExpectedSubscription): Promise<BillingCancelResponse>;
+}
+
+/**
+ * The subscription the person saw, as `getTenantAccess` reported it. The
+ * billing service refuses the call with `billing_subscription_changed` (409)
+ * when the subscription it would act on has another id. `null` means the
+ * person saw none. Checked only when it is sent.
+ */
+export interface ExpectedSubscription {
+  expectedSubscriptionId?: string | null;
+}
+
+/**
+ * A change or a resume. The price is the amount the person saw in
+ * `listPlans` for this plan and period. The billing service refuses another
+ * amount with `billing_price_changed` (409).
+ */
+export interface BillingPlanChangeInput extends ExpectedSubscription {
+  serviceId: string;
+  tenantId: string;
+  planKey: string;
+  billingPeriod: BillingPeriod;
+  expectedPriceAmountCents?: number;
 }
 
 /** The binding, if this deployment has one. It is not in the tracked `wrangler.jsonc`, so not in `Env`. */

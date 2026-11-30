@@ -31,7 +31,6 @@ import {
   BillingCheckoutRequestSchema,
   BillingResumeRequestSchema,
   PLAN_LIMIT_KEYS,
-  type BillingPeriod,
   type GatewayBillingAccess,
   type PlanAllowance,
   type PlanLimits,
@@ -145,8 +144,14 @@ function consoleReturnUrls(c: AdminContext, planKey: string, accountId: string):
   };
 }
 
-/** The billing provider's hosts, where a checkout or payment page may be: Lemon Squeezy's unless set. */
-const DEFAULT_PAYMENT_HOSTS = ["lemonsqueezy.com"];
+/**
+ * The billing providers' hosts, where a checkout or payment page may be, unless
+ * `BILLING_PAYMENT_HOSTS` is set: Lemon Squeezy's, and Paddle's customer
+ * portal, live and sandbox, where a payment method is confirmed. A Paddle
+ * checkout opens on the billing service's own page, so its host is never a
+ * default: the deployment names it.
+ */
+const DEFAULT_PAYMENT_HOSTS = ["lemonsqueezy.com", "customer-portal.paddle.com", "sandbox-customer-portal.paddle.com"];
 
 /** `BILLING_PAYMENT_HOSTS`: a comma-separated list of hosts; each also covers its subdomains. */
 function paymentHosts(env: Env): string[] {
@@ -192,32 +197,21 @@ export function paymentPage(env: Env, url: string): string {
   return parsed.toString();
 }
 
-/** The subscription the console showed when the dialog opened. */
-interface ShownSubscription {
-  readonly subscriptionId: string | null;
-  readonly subscriptionUpdatedAt: string | null;
+/**
+ * What the person saw when the dialog opened, for the billing service to
+ * check just before it calls the provider: the subscription's id (`null` for
+ * none) and, for a change or a resume, the price's amount. The billing service
+ * refuses a write on anything else (`billing_subscription_changed`,
+ * `billing_price_changed`), answered here as 409 `subscription_changed` and
+ * `price_changed`. The check lives only there, so a write costs no extra
+ * billing read here.
+ */
+function expectedSubscription(shown: { readonly subscriptionId: string | null }) {
+  return { expectedSubscriptionId: shown.subscriptionId };
 }
 
-/**
- * The subscription a write acts on is the one the console showed when the
- * dialog opened: the same id, unchanged since (`updatedAt` moves with every
- * change the billing service makes to it: status, period, plan). It is read
- * afresh from the billing service: one replaced or changed since is refused
- * before anything is asked of it (Sol 7b-8). Billing that cannot be read
- * answers 503, as any settings write does.
- */
-async function requireShownSubscription(c: AdminContext, accountId: string, shown: ShownSubscription): Promise<void> {
-  const access = await readBillingForConsole(c.env, accountId);
-  if (access.state !== "billed") {
-    throw new GatewayError(503, "billing_unavailable", "The subscription could not be read; try again shortly");
-  }
-  const current = access.subscription;
-  const same =
-    (current?.subscriptionId ?? null) === shown.subscriptionId &&
-    (current?.updatedAt ?? null) === shown.subscriptionUpdatedAt;
-  if (!same) {
-    throw new GatewayError(409, "subscription_changed", "The subscription changed since the page was read; reload it");
-  }
+function expectedPrice(shown: { readonly priceAmountCents: number }) {
+  return { expectedPriceAmountCents: shown.priceAmountCents };
 }
 
 /** How long a read of the plans on offer may take; past it the read answers 502 `billing_unavailable`. */
@@ -230,26 +224,6 @@ export const BILLING_CATALOG_DEADLINE_MS = 3_000;
  */
 export function readCatalog(runtime: BillingRuntime, deadlineMs: number = BILLING_CATALOG_DEADLINE_MS) {
   return rpc(() => withDeadline(Promise.resolve(runtime.listPlans({ serviceId: BILLING_SERVICE_ID })), deadlineMs, "reading the plans"));
-}
-
-/**
- * The price a change is made at is the one the console showed: the billing
- * service's catalog is read afresh, and a price changed since is refused
- * before the change, which bills at once (Sol 7b-8). A plan or period the
- * catalog does not sell is the billing service's `billing_not_found`.
- */
-async function requireShownPrice(
-  runtime: BillingRuntime,
-  planKey: string,
-  billingPeriod: BillingPeriod,
-  shown: { readonly priceAmountCents: number; readonly priceCurrency: string },
-): Promise<void> {
-  const { plans } = await readCatalog(runtime);
-  const price = plans.find((plan) => plan.planKey === planKey)?.prices.find((entry) => entry.billingPeriod === billingPeriod);
-  if (price === undefined) throw new GatewayError(404, "billing_not_found", "The requested plan was not found");
-  if (price.priceAmountCents !== shown.priceAmountCents || price.priceCurrency.toLowerCase() !== shown.priceCurrency.toLowerCase()) {
-    throw new GatewayError(409, "price_changed", "The plan's price changed since it was shown; reload the page");
-  }
 }
 
 export async function listBillingPlans(c: AdminContext): Promise<Response> {
@@ -312,10 +286,15 @@ export async function changePlan(c: AdminContext): Promise<Response> {
   const runtime = billingManager(c);
   const input = await parseBody(c, BillingChangeRequestSchema);
   const accountId = c.get("actor").accountId;
-  await requireShownSubscription(c, accountId, input);
-  await requireShownPrice(runtime, input.planKey, input.billingPeriod, input.price);
   const result = await rpc(() =>
-    runtime.changePlan({ serviceId: BILLING_SERVICE_ID, tenantId: accountId, planKey: input.planKey, billingPeriod: input.billingPeriod }),
+    runtime.changePlan({
+      serviceId: BILLING_SERVICE_ID,
+      tenantId: accountId,
+      planKey: input.planKey,
+      billingPeriod: input.billingPeriod,
+      ...expectedSubscription(input),
+      ...expectedPrice(input.price),
+    }),
   );
   invalidateBillingAccess(accountId);
   return c.json({
@@ -328,13 +307,18 @@ export async function resumeSubscription(c: AdminContext): Promise<Response> {
   const runtime = billingManager(c);
   const input = await parseBody(c, BillingResumeRequestSchema);
   const accountId = c.get("actor").accountId;
-  await requireShownSubscription(c, accountId, input);
   // A resume can charge at once, like a change: the billing service resumes on
-  // the plan's current price for this plan and period, so the price shown in
-  // the confirmation must still be that price (Sol 7b-8).
-  await requireShownPrice(runtime, input.planKey, input.billingPeriod, input.price);
+  // the plan's current price for this plan and period, so it checks that the
+  // price shown in the confirmation is still that price (Sol 7b-8).
   const result = await rpc(() =>
-    runtime.resumeSubscription({ serviceId: BILLING_SERVICE_ID, tenantId: accountId, planKey: input.planKey, billingPeriod: input.billingPeriod }),
+    runtime.resumeSubscription({
+      serviceId: BILLING_SERVICE_ID,
+      tenantId: accountId,
+      planKey: input.planKey,
+      billingPeriod: input.billingPeriod,
+      ...expectedSubscription(input),
+      ...expectedPrice(input.price),
+    }),
   );
   invalidateBillingAccess(accountId);
   return c.json({
@@ -347,8 +331,7 @@ export async function cancelSubscription(c: AdminContext): Promise<Response> {
   const runtime = billingManager(c);
   const input = await parseBody(c, BillingCancelRequestSchema);
   const accountId = c.get("actor").accountId;
-  await requireShownSubscription(c, accountId, input);
-  await rpc(() => runtime.cancelSubscription({ serviceId: BILLING_SERVICE_ID, tenantId: accountId }));
+  await rpc(() => runtime.cancelSubscription({ serviceId: BILLING_SERVICE_ID, tenantId: accountId, ...expectedSubscription(input) }));
   invalidateBillingAccess(accountId);
   return c.json({ ok: true } satisfies OperationResponse<"cancelSubscription">);
 }

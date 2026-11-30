@@ -1,7 +1,8 @@
 /**
  * Hosted billing against a live deployment whose `BILLING` binding is the
  * billing mock (`smoke/billing-mock/`), which moves no money: its checkout is
- * a URL on `.invalid`, and its changes are acknowledged and do nothing.
+ * a URL on `.invalid`, and its changes are acknowledged and do nothing. It
+ * checks what the person saw as the real service does.
  *
  *   V2_BASE_URL=… V2_ALLOWANCE_MANAGEMENT_KEY=<a key for smoke-allowance> \
  *   V2_CONSOLE_URL=… V2_BILLING_MOCK=1 pnpm run smoke
@@ -130,14 +131,39 @@ test("a person reads the plans and the plan held, and starts a checkout that ret
   await expectResponse(checkout, 200, "the checkout");
   same((await readJson(checkout)).url, "https://checkout.invalid/smoke/smoke-pro", "the checkout is not the mock's");
 
-  // A write on a subscription changed since the dialog opened is refused: this
-  // account holds none, so one shown with a last-changed time is not it.
-  const changed = await asConsole("/v2/admin/billing/cancel", {
-    subscriptionId: null,
-    subscriptionUpdatedAt: "2026-01-01T00:00:00.000Z",
-  });
-  await expectResponse(changed, 409, "a cancel on a subscription changed since it was shown");
-  expectCode(await readJson(changed), "subscription_changed", "a cancel on a subscription changed since it was shown");
+  // A write on a subscription the dialog did not show is refused, and the
+  // billing service makes that check: this account holds none, so a
+  // subscription shown by id is not its own. The mock refuses as the real
+  // service does, and the gateway answers in its own words.
+  // This replaced a check on `subscriptionUpdatedAt`, which billing no longer reads.
+  for (const [path, body] of [
+    ["/v2/admin/billing/cancel", { subscriptionId: "sub_smoke_gone" }],
+    ["/v2/admin/billing/change", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: "sub_smoke_gone", price: { priceAmountCents: 1900 } }],
+    ["/v2/admin/billing/resume", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: "sub_smoke_gone", price: { priceAmountCents: 1900 } }],
+  ] as const) {
+    const changed = await asConsole(path, body);
+    await expectResponse(changed, 409, `${path} on a subscription the dialog did not show`);
+    expectCode(await readJson(changed), "subscription_changed", `${path} on a subscription the dialog did not show`);
+  }
+
+  // A change or a resume at a price the catalog no longer has is refused the same way.
+  for (const path of ["/v2/admin/billing/change", "/v2/admin/billing/resume"] as const) {
+    const moved = await asConsole(path, { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: null, price: { priceAmountCents: 1500 } });
+    await expectResponse(moved, 409, `${path} at a price changed since it was shown`);
+    expectCode(await readJson(moved), "price_changed", `${path} at a price changed since it was shown`);
+  }
+
+  // What the dialog showed is what the gateway sends: the mock acknowledges a
+  // write only when it carries its checks and they match. It changes nothing.
+  for (const [path, body] of [
+    ["/v2/admin/billing/change", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: null, price: { priceAmountCents: 1900 } }],
+    ["/v2/admin/billing/resume", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: null, price: { priceAmountCents: 1900 } }],
+    ["/v2/admin/billing/cancel", { subscriptionId: null }],
+  ] as const) {
+    const acknowledged = await asConsole(path, body);
+    await expectResponse(acknowledged, 200, `${path} as the dialog showed it`);
+    same(await readJson(acknowledged), { ok: true }, `${path} as the dialog showed it`);
+  }
 
   // A plan the billing service does not sell is its refusal, in the gateway's words.
   const unknown = await asConsole("/v2/admin/billing/change", {

@@ -85,7 +85,7 @@ const billed = (
 function actionsFor(access: BillingAccess) {
   const sub = access.state === "billed" ? access.subscription : null;
   const live = sub !== null && ["on_trial", "active", "paused", "past_due"].includes(sub.status);
-  const selfService = Boolean(sub?.subscriptionId) && sub?.source === "lemon_squeezy";
+  const selfService = Boolean(sub?.subscriptionId) && (sub?.source === "lemon_squeezy" || sub?.source === "paddle");
   return {
     cancel: selfService && live,
     resume: selfService && sub?.status === "cancelled",
@@ -322,9 +322,8 @@ describe("BillingPage", () => {
       expect(JSON.parse(String(call![1]!.body))).toEqual({
         planKey: "team",
         billingPeriod: "year",
-        price: { priceAmountCents: 50000, priceCurrency: "USD" },
+        price: { priceAmountCents: 50000 },
         subscriptionId: "sub-console-page",
-        subscriptionUpdatedAt: "2025-01-01T00:00:00.000Z",
       });
     });
   });
@@ -356,7 +355,7 @@ describe("BillingPage", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Change plan" }));
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/billing/change"));
-      expect(JSON.parse(String(call![1]!.body))).toMatchObject({ price: { priceAmountCents: 6000, priceCurrency: "USD" } });
+      expect(JSON.parse(String(call![1]!.body))).toMatchObject({ price: { priceAmountCents: 6000 } });
     });
   });
 
@@ -380,10 +379,32 @@ describe("BillingPage", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel subscription" }));
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/billing/cancel"));
-      expect(JSON.parse(String(call![1]!.body))).toEqual({
-        subscriptionId: "sub-console-page",
-        subscriptionUpdatedAt: "2025-01-01T00:00:00.000Z",
-      });
+      expect(JSON.parse(String(call![1]!.body))).toEqual({ subscriptionId: "sub-console-page" });
+    });
+  });
+
+  it("reads the plan and the plans again, and says why, when billing refuses a write on what the page no longer shows", async () => {
+    const error = vi.spyOn(toast, "error");
+    const fetchMock = stubBilling(billed(PAID_PLAN, subscription({ source: "paddle" })));
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input).includes("/billing/cancel")
+        ? new Response(JSON.stringify({ error: { code: "subscription_changed", message: "Your subscription changed since this page was loaded" } }), { status: 409 })
+        : answer(input, init),
+    );
+    renderBilling();
+
+    // A Paddle subscription is cancelled from the console as a Lemon Squeezy one is.
+    await userEvent.click(await screen.findByRole("button", { name: /cancel subscription/i }));
+    const reads = (part: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(part)).length;
+    const statusReads = reads("/billing/status");
+    const planReads = reads("/billing/plans");
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel subscription" }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith("Your subscription changed since this page was loaded"));
+    await waitFor(() => {
+      expect(reads("/billing/status")).toBeGreaterThan(statusReads);
+      expect(reads("/billing/plans")).toBeGreaterThan(planReads);
     });
   });
 
@@ -427,7 +448,7 @@ describe("BillingPage", () => {
       expect(JSON.parse(String(call![1]!.body))).toMatchObject({
         planKey: "pro",
         billingPeriod: "month",
-        price: { priceAmountCents: 2000, priceCurrency: "USD" },
+        price: { priceAmountCents: 2000 },
         subscriptionId: "sub-console-page",
       });
     });

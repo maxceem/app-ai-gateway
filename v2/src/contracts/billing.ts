@@ -21,7 +21,18 @@ export const BillingSubscriptionStatusSchema = z.enum([
   "expired",
 ]);
 
-export const BillingSourceSchema = z.enum(["lemon_squeezy", "manual"]);
+/**
+ * Who bills the subscription. A plain string, not an enum: the billing service
+ * may add a provider, and an account must never stop being read because of a
+ * word this gateway does not know yet. A value it does not know offers no
+ * self-service action.
+ */
+export const BillingSourceSchema = z.string().meta({
+  description: "Who bills the subscription: `paddle`, `lemon_squeezy` or `manual` today. Others may be added; treat one you do not know as not self-service.",
+});
+
+/** The sources whose subscriptions a person may cancel, resume or change from the console. */
+export const SELF_SERVICE_BILLING_SOURCES: readonly string[] = ["paddle", "lemon_squeezy"];
 
 export const BillingPeriodSchema = z.enum(["month", "year"]);
 
@@ -197,26 +208,25 @@ export const BillingPlanSelectionSchema = z.object({
 }).meta({ id: "BillingPlanSelection" });
 
 /**
- * The subscription the console showed when the dialog opened: its id and
- * when the billing service last changed it, each `null` where it showed none.
- * `updatedAt` moves with every change to the subscription (status, period,
- * plan), so a write on a subscription replaced or changed in any way since is
- * refused (`subscription_changed`) rather than applied to what the person
- * never saw.
+ * The subscription the console showed when the dialog opened: its id, `null`
+ * where it showed none. The billing service refuses a write on another
+ * subscription (`subscription_changed`) rather than act on what the person
+ * never saw. A `subscriptionUpdatedAt` an older console still sends is
+ * dropped: the billing service no longer checks it.
  */
 const ShownSubscription = {
   subscriptionId: z.string().min(1).max(200).nullable(),
-  subscriptionUpdatedAt: z.string().min(1).max(100).nullable(),
 };
 
 /**
- * The price the console showed for the plan and period asked for. A change
- * bills without another screen, so a price changed since is refused
- * (`price_changed`) rather than charged.
+ * The price the console showed for the plan and period asked for, in the
+ * catalog's smallest unit. A change bills without another screen, so the
+ * billing service refuses another amount (`price_changed`) rather than
+ * charge it. A `priceCurrency` an older console still sends is dropped: the
+ * billing service checks the amount only.
  */
 export const ShownPriceSchema = z.object({
   priceAmountCents: z.number().int(),
-  priceCurrency: z.string().min(1).max(10),
 }).meta({ id: "BillingShownPrice" });
 
 /**

@@ -9,6 +9,7 @@
 import {
   PLAN_FEATURES,
   PlanLimitInputSchema,
+  SELF_SERVICE_BILLING_SOURCES,
   type BillingAccess,
   type GatewayBillingAccess,
   type PlanFeature,
@@ -343,7 +344,8 @@ const CANCELLABLE_STATUSES: ReadonlySet<string> = new Set(["on_trial", "active",
 export function subscriptionActions(access: GatewayBillingAccess): SubscriptionActions {
   const subscription = access.state === "billed" ? access.subscription : null;
   if (!subscription) return { cancel: false, resume: false, manual: false };
-  const selfService = Boolean(subscription.subscriptionId) && subscription.source === "lemon_squeezy";
+  // A no-card trial names its provider but has no subscription id, so there is nothing to change yet.
+  const selfService = Boolean(subscription.subscriptionId) && SELF_SERVICE_BILLING_SOURCES.includes(subscription.source);
   return {
     cancel: selfService && CANCELLABLE_STATUSES.has(subscription.status),
     resume: selfService && subscription.status === "cancelled",
@@ -362,6 +364,14 @@ export function billingRpcError(error: unknown): GatewayError {
   }
   if (code === "billing_subscription_already_active") {
     return new GatewayError(409, "billing_conflict", "A live subscription already exists");
+  }
+  // The billing service's check of what the person saw, made just before it
+  // calls the provider. Nothing was changed.
+  if (code === "billing_subscription_changed") {
+    return new GatewayError(409, "subscription_changed", "Your subscription changed since this page was loaded, so nothing was changed. Reload the page, check it, and try again");
+  }
+  if (code === "billing_price_changed") {
+    return new GatewayError(409, "price_changed", "The plan's price changed since it was shown, so nothing was changed. Reload the page, check the price, and try again");
   }
   log("error", "billing_action_failed", { billingErrorCode: code, error: errorFacts(error) });
   return new GatewayError(502, "billing_unavailable", "The billing service is unavailable; try again shortly");

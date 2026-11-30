@@ -8,6 +8,13 @@
  * which never resolves; a change, resume or cancel is acknowledged and
  * changes nothing.
  *
+ * It makes the real service's checks of what the person saw: a change,
+ * resume or cancel that names another subscription than the one it reports
+ * (none) is `billing_subscription_changed`, and a change or resume at another
+ * price than its catalog's is `billing_price_changed`. Unlike the real
+ * service, it also refuses one that leaves a check out, because this gateway
+ * always sends them.
+ *
  * Plans come from the `PLANS` variable in this Worker's config: JSON mapping
  * an account (tenant) id to its plan's `limits`. Every other account gets the
  * default plan, which has no limits. Change the variable and redeploy to
@@ -56,8 +63,37 @@ function refusal(code: string): Error {
   return error;
 }
 
+/** What the gateway sends with a change or a resume: what the person saw. */
+interface PlanChangeInput {
+  planKey: string;
+  billingPeriod: string;
+  expectedSubscriptionId?: string | null;
+  expectedPriceAmountCents?: number;
+}
+
 function offered(planKey: string): void {
   if (!OFFERS.some((offer) => offer.planKey === planKey && offer.prices.length > 0)) throw refusal("billing_plan_not_found");
+}
+
+/** Every account holds no subscription here, so only `null` is the one it reports. */
+function sameSubscription(input: { expectedSubscriptionId?: string | null }): void {
+  if (input.expectedSubscriptionId === undefined) throw refusal("mock_expected_subscription_missing");
+  if (input.expectedSubscriptionId !== null) throw refusal("billing_subscription_changed");
+}
+
+function samePrice(input: PlanChangeInput): void {
+  const price = OFFERS.find((offer) => offer.planKey === input.planKey)?.prices.find((entry) => entry.billingPeriod === input.billingPeriod);
+  if (price === undefined) throw refusal("billing_plan_price_not_found");
+  if (input.expectedPriceAmountCents === undefined) throw refusal("mock_expected_price_missing");
+  if (input.expectedPriceAmountCents !== price.priceAmountCents) throw refusal("billing_price_changed");
+}
+
+/** A change or a resume, checked as the real service checks it. */
+function planChange(input: PlanChangeInput): { ok: true } {
+  offered(input.planKey);
+  samePrice(input);
+  sameSubscription(input);
+  return { ok: true };
 }
 
 export class BillingWorker extends WorkerEntrypoint<MockEnv> {
@@ -71,17 +107,16 @@ export class BillingWorker extends WorkerEntrypoint<MockEnv> {
     return { url: `https://checkout.invalid/smoke/${encodeURIComponent(input.planKey)}` };
   }
 
-  async changePlan(input: { planKey: string }): Promise<{ ok: true }> {
-    offered(input.planKey);
-    return { ok: true };
+  async changePlan(input: PlanChangeInput): Promise<{ ok: true }> {
+    return planChange(input);
   }
 
-  async resumeSubscription(input: { planKey: string }): Promise<{ ok: true }> {
-    offered(input.planKey);
-    return { ok: true };
+  async resumeSubscription(input: PlanChangeInput): Promise<{ ok: true }> {
+    return planChange(input);
   }
 
-  async cancelSubscription(): Promise<{ ok: true }> {
+  async cancelSubscription(input: { expectedSubscriptionId?: string | null }): Promise<{ ok: true }> {
+    sameSubscription(input);
     return { ok: true };
   }
 

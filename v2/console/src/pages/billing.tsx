@@ -47,23 +47,16 @@ import type { BillingAccess, BillingPlan, BillingPrice, PlanAllowance, Subscript
 type Period = "month" | "year";
 
 /**
- * The account and subscription a write acts on, as the page showed them when
- * the person opened the dialog (or pressed the button): the gateway refuses a
- * write whose subscription has changed since, rather than act on
- * what the person never saw.
+ * The subscription a write acts on, as the page showed it when the person
+ * opened the dialog (or pressed the button): the billing service refuses a
+ * write on another subscription, rather than act on what the person never saw.
  */
 interface Shown {
   subscriptionId: string | null;
-  /** When the billing service last changed it: any change to the subscription moves it. */
-  subscriptionUpdatedAt: string | null;
 }
 
 function shownOf(access: BillingAccess | undefined): Shown {
-  const subscription = subscriptionOf(access);
-  return {
-    subscriptionId: subscription?.subscriptionId ?? null,
-    subscriptionUpdatedAt: subscription?.updatedAt ?? null,
-  };
+  return { subscriptionId: subscriptionOf(access)?.subscriptionId ?? null };
 }
 
 export function BillingPage() {
@@ -114,7 +107,7 @@ export function BillingPage() {
       const result = await change.mutateAsync({
         planKey: confirmChange.plan.planKey,
         billingPeriod: confirmChange.price.billingPeriod,
-        price: { priceAmountCents: confirmChange.price.priceAmountCents, priceCurrency: confirmChange.price.priceCurrency },
+        price: { priceAmountCents: confirmChange.price.priceAmountCents },
         ...confirmChange.shown,
       });
       setConfirmChange(null);
@@ -195,7 +188,7 @@ export function BillingPage() {
       const result = await resume.mutateAsync({
         planKey: confirmResume.plan.planKey,
         billingPeriod: confirmResume.price.billingPeriod,
-        price: { priceAmountCents: confirmResume.price.priceAmountCents, priceCurrency: confirmResume.price.priceCurrency },
+        price: { priceAmountCents: confirmResume.price.priceAmountCents },
         ...confirmResume.shown,
       });
       setConfirmResume(null);
