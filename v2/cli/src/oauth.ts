@@ -53,9 +53,9 @@ function pathOn(url: string, value: unknown, name: string, nextAction?: string):
 /**
  * The gateway's OAuth server, read from its metadata. v1 publishes its
  * metadata at the same address, but never a device endpoint, which every v2
- * gateway does. A gateway with no metadata, or none without a device
- * endpoint, is checked once for being a v1 gateway, which this agw cannot
- * manage.
+ * gateway does. A gateway with no metadata, or with metadata that has no
+ * device endpoint, is checked once for being a v1 gateway, which this agw
+ * cannot manage.
  */
 export async function discover(transport: OAuthTransport, url: string): Promise<OAuthServer> {
   let data: unknown;

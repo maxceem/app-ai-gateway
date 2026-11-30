@@ -5,7 +5,6 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-
 /**
  * The v2 Worker's price list, published beside the console as
  * `/models.json`, as v1 publishes its own: a static file anyone can read.
