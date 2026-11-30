@@ -3,7 +3,9 @@
  * 3c, D13):
  *
  * - Vercel AI Gateway, a provider of its own: a namespaced model is priced
- *   from our list, and the app is named in Vercel's spend attribution.
+ *   from our list, and the app is named in Vercel's spend attribution. Its
+ *   Messages API takes the app key in `x-api-key`, as the Anthropic SDK sends
+ *   it, and never hands it to Vercel.
  * - Cloudflare AI Gateway, a setting on a built-in provider: the request goes
  *   to the gateway's URL with its token and no provider key, and is billed
  *   from the provider's own answer; with a provider key of its own, the key
@@ -57,7 +59,9 @@ before(async () => {
   });
   assert.equal(vercel.status, 201, JSON.stringify(vercel.body));
   providerIds.push(vercel.body.provider.id);
-  const providers: Record<string, unknown> = { [vercelSlug]: { operations: ["vercel.chat"], models: ["openai/gpt-4o-mini"] } };
+  const providers: Record<string, unknown> = {
+    [vercelSlug]: { operations: ["vercel.chat", "vercel.messages"], models: ["openai/gpt-4o-mini", "anthropic/claude-sonnet-5"] },
+  };
   if (skipCloudflare === false) {
     // No provider key: through Cloudflare, the keys it stores are used.
     const cloudflare = await admin("POST", "/v2/admin/providers", {
@@ -125,6 +129,23 @@ test("a Vercel call is priced from our list under its model's provider, and attr
   assert.equal(usage.charges, 1);
   assert.equal(usage.output_tokens, 5);
   assert.ok(usage.cost_nano > 0, JSON.stringify(usage));
+});
+
+test("a Vercel Messages call takes the app key in x-api-key, as the Anthropic SDK sends it, and never passes it on", { skip }, async () => {
+  const messages = (headers: Record<string, string>) =>
+    fetch(new URL(`/v2/apps/${appId}/proxy/${vercelSlug}/v1/messages`, base), {
+      method: "POST",
+      headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-end-user-id": `smoke-vercel-sdk-${run}`, ...headers },
+      body: JSON.stringify({ model: "anthropic/claude-sonnet-5", max_tokens: 16, messages: [{ role: "user", content: "Hi" }] }),
+    });
+  const response = await messages({ "x-api-key": appKey });
+  const text = await response.text();
+  assert.equal(response.status, 200, text);
+  // Vercel's own key, in Vercel's own header; the app key reached it nowhere.
+  assert.equal(response.headers.get("x-mock-key"), keyMark("authorization", "fixture-smoke"));
+  assert.equal(response.headers.get("x-mock-client-credentials"), "none");
+  const refused = await messages({});
+  assert.equal(refused.status, 401, await refused.text());
 });
 
 test("a Cloudflare-routed call reaches the gateway with its token and the app's metadata, and is billed", { skip: skipCloudflare }, async () => {
