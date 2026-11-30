@@ -224,6 +224,17 @@ describe("me", () => {
     const v2 = await call(`/v2/apps/${appId}/me`, { headers: appKeyHeaders(key) }, broken);
     expect(((await v2.json()) as { limits: Record<string, unknown> }).limits.monthly_cost_usd).toBeNull();
   });
+
+  it("checks a signed me, with a query, against the v1 path and query it was signed over", async () => {
+    const appId = await seedRoutedApp(attestAuthentication({ verify_on: "every_request" }), {});
+    const install = await registerTestInstall(appId);
+    const token = await tokenForInstall(install);
+    const path = `${BASE}/v1/apps/${appId}/me?x=1`;
+    const proof = await signedProof({ install, token, method: "GET", url: `${ORIGIN}${path}`, counter: 1 });
+    const response = await call(path, { headers: { authorization: `Bearer ${token}`, "x-app-version": "3.1", [PROOF_HEADER]: proof } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ user_id: install.keyId, install_id: install.keyId });
+  });
 });
 
 describe("sign-in", () => {
@@ -264,8 +275,13 @@ describe("sign-in", () => {
     }
   });
 
-  it("records a device failure from Swift 1.8.0 and later under its challenge", async () => {
+  it("refuses a forged registration as v2 does, and records a device failure from Swift 1.8.0 and later under its challenge", async () => {
     const appId = await seedRoutedApp(attestAuthentication(), {});
+    // Handed on, not v2's 404: the route is on the allowlist.
+    const forged = (await (await postJson(`${BASE}/v1/apps/${appId}/auth/challenge`, {})).json()) as { challenge: string };
+    const register = await postJson(`${BASE}/v1/apps/${appId}/auth/register`, { key_id: "a2V5", attestation: "bm90LWFuLWF0dGVzdGF0aW9u", challenge: forged.challenge });
+    expect(register.status).toBe(403);
+    expect(await register.json()).toMatchObject({ error: { code: "attest_failed" } });
     const issued = (await (await postJson(`${BASE}/v1/apps/${appId}/auth/challenge`, {})).json()) as { challenge: string };
     const report = await postJson(`${BASE}/v1/apps/${appId}/auth/failure`, { challenge: issued.challenge, step: "attest_key", error: { domain: "com.apple.devicecheck.error", code: 3 } });
     expect(await report.json()).toEqual({ recorded: true });

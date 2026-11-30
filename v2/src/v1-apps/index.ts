@@ -26,7 +26,11 @@
  * - remove `V1_APPS_BASE_PATH` from `README.md` ("Apps built for v1" and its
  *   row in "What is here"), from the smoke variables in its "Commands", and
  *   from the self-hosting guides (`docs/content/docs/self-hosting/
- *   configuration.mdx`, its section and its summary row, and `updating.mdx`).
+ *   configuration.mdx`, its section and its summary row, and `updating.mdx`);
+ * - remove `V1_APPS_BASE_PATH` from the `vars` of each deployment's profile
+ *   (`wrangler.<profile>.jsonc`), and from any Worker set in the dashboard;
+ * - remove the Worker routes that send `/v1/apps/*` or `/v1-check/*` to this
+ *   Worker.
  */
 import { signedAs } from "../client-auth/request-proof.ts";
 import { log } from "../core/log.ts";
