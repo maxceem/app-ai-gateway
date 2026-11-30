@@ -9,7 +9,7 @@
 import {
   PLAN_FEATURES,
   PlanLimitInputSchema,
-  SELF_SERVICE_BILLING_SOURCES,
+  SELF_SERVICE_BILLING_SOURCE,
   type BillingAccess,
   type GatewayBillingAccess,
   type PlanFeature,
@@ -335,6 +335,9 @@ export function planFeatures(access: GatewayBillingAccess): PlanFeatureAccess {
 /** Subscription statuses the billing provider can still cancel at the end of the period. */
 const CANCELLABLE_STATUSES: ReadonlySet<string> = new Set(["on_trial", "active", "paused", "past_due"]);
 
+/** Subscription statuses that can move to another plan: not paused (resumed first) and not cancelled (resumed first). */
+const CHANGEABLE_STATUSES: ReadonlySet<string> = new Set(["on_trial", "active", "past_due"]);
+
 /**
  * What a person may do about the subscription from the console (v1's rule).
  * Keyed off the subscription, not the plan: an account on the free default
@@ -343,18 +346,21 @@ const CANCELLABLE_STATUSES: ReadonlySet<string> = new Set(["on_trial", "active",
  */
 export function subscriptionActions(access: GatewayBillingAccess): SubscriptionActions {
   const subscription = access.state === "billed" ? access.subscription : null;
-  if (!subscription) return { cancel: false, resume: false, manual: false };
+  if (!subscription) return { cancel: false, resume: false, change: false, manual: false };
   // A no-card trial names its provider but has no subscription id, so there is nothing to change yet.
-  const selfService = Boolean(subscription.subscriptionId) && SELF_SERVICE_BILLING_SOURCES.includes(subscription.source);
+  const selfService = Boolean(subscription.subscriptionId) && subscription.source === SELF_SERVICE_BILLING_SOURCE;
   return {
     cancel: selfService && CANCELLABLE_STATUSES.has(subscription.status),
-    resume: selfService && subscription.status === "cancelled",
+    // A resume keeps the subscription's own period, so one without a period has nothing to resume on.
+    resume: selfService && subscription.status === "cancelled" && subscription.billingPeriod !== null,
+    change: selfService && CHANGEABLE_STATUSES.has(subscription.status),
     manual: subscription.source === "manual" && CANCELLABLE_STATUSES.has(subscription.status),
   };
 }
 
-/** How long to wait before another checkout after `billing_checkout_not_closed`. */
-const CHECKOUT_NOT_CLOSED_RETRY_AFTER_SECONDS = 60;
+/** The refusal of a write on a Lemon Squeezy subscription, which the console cannot manage. */
+export const OTHER_PROVIDER_MESSAGE =
+  "This subscription is billed through Lemon Squeezy. Manage it from the link in your Lemon Squeezy receipt email.";
 
 /** A billing service refusal as this gateway's own error (v1's mapping). Anything unknown is a 502. */
 export function billingRpcError(error: unknown): GatewayError {
@@ -365,33 +371,27 @@ export function billingRpcError(error: unknown): GatewayError {
   if (code === "service_inactive" || code === "billing_manually_managed") {
     return new GatewayError(403, "billing_action_forbidden", "This billing action is not available");
   }
+  if (code === "billing_subscription_other_provider") {
+    return new GatewayError(403, "billing_action_forbidden", OTHER_PROVIDER_MESSAGE);
+  }
   if (code === "billing_subscription_already_active") {
     // Also when a payment was just made and its subscription is still being recorded.
     return new GatewayError(409, "billing_conflict", "You already have an active or just-paid subscription. Reload the page in a few minutes");
   }
-  // The billing service's check of what the person saw, made just before it
-  // calls the provider. Nothing was changed.
-  if (code === "billing_subscription_changed") {
-    return new GatewayError(409, "subscription_changed", "Your subscription changed since this page was loaded, so nothing was changed. Reload the page, check it, and try again");
-  }
   // An older unpaid checkout could not be confirmed closed, so the billing
-  // service made no new one. Nothing was bought, and a retry later can work.
+  // service made no new one. A state of the account, not a fault.
   if (code === "billing_checkout_not_closed") {
-    return new GatewayError(
-      503,
-      "billing_checkout_open",
-      "A previous checkout is still open or being paid. Try again in a few minutes",
-      { "Retry-After": String(CHECKOUT_NOT_CLOSED_RETRY_AFTER_SECONDS) },
-    );
+    return new GatewayError(409, "billing_conflict", "A previous checkout is still open or being paid. Try again in a few minutes");
   }
-  // A resume keeps the subscription's own plan and period; another one is a
-  // change, made after the resume.
-  if (code === "billing_resume_plan_change") {
-    return new GatewayError(409, "resume_plan_change", "Resume your current plan first, then change plan");
+  if (code === "billing_subscription_paused") {
+    return new GatewayError(409, "billing_conflict", "This subscription is paused. Resume it before changing it.");
   }
-  // A change while a cancellation is scheduled: the subscription is resumed first.
-  if (code === "billing_resume_first") {
-    return new GatewayError(409, "resume_first", "Resume your plan first, then change plan");
+  // The billing service's checks of what the person saw, made just before it
+  // calls the provider. Nothing was changed. A resume on another plan, or a
+  // change while a cancellation is scheduled, comes only from a page read
+  // before the subscription changed: reading it again shows what to do.
+  if (code === "billing_subscription_changed" || code === "billing_resume_plan_change" || code === "billing_resume_first") {
+    return new GatewayError(409, "subscription_changed", "Your subscription changed since this page was loaded, so nothing was changed. Reload the page, check it, and try again");
   }
   if (code === "billing_price_changed") {
     return new GatewayError(409, "price_changed", "The plan's price changed since it was shown, so nothing was changed. Reload the page, check the price, and try again");

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   billingNotice,
   formatBillingDateTime,
+  LEMON_SQUEEZY_NOTE,
   planAction,
   priceFor,
   quotaMeter,
@@ -39,7 +40,7 @@ const subscription = (overrides: Partial<SubscriptionState> = {}): SubscriptionS
   renewsAt: null,
   endsAt: null,
   trialEndsAt: null,
-  source: "lemon_squeezy",
+  source: "paddle",
   createdAt: "2025-01-01T00:00:00.000Z",
   updatedAt: "2025-01-01T00:00:00.000Z",
   billingAnchorDay: 1,
@@ -267,9 +268,9 @@ describe("planAction", () => {
 
   // What the gateway says about each subscription below. The console no
   // longer decides these, so the cases say which answer they are about.
-  const LIVE = { cancel: true, resume: false, manual: false };
-  const NONE = { cancel: false, resume: false, manual: false };
-  const MANUAL = { cancel: false, resume: false, manual: true };
+  const LIVE = { cancel: true, resume: false, change: true, manual: false };
+  const NONE = { cancel: false, resume: false, change: false, manual: false };
+  const MANUAL = { cancel: false, resume: false, change: false, manual: true };
   const on = (plan: BillingPlan, access: BillingAccess, actions = NONE) =>
     planAction(plan, CATALOG, access, actions);
 
@@ -317,13 +318,31 @@ describe("planAction", () => {
   });
 
   it("offers no other paid plan while a cancellation is scheduled: the subscription is resumed first", () => {
-    const RESUMABLE = { cancel: false, resume: true, manual: false };
+    const RESUMABLE = { cancel: false, resume: true, change: false, manual: false };
     const access = held("growth", subscription({ planKey: "growth", status: "cancelled", source: "paddle" }));
     expect(on(SCALE, access, RESUMABLE)).toMatchObject({ intent: "change", reason: "Resume your plan first, then change plan." });
     expect(on(STARTER, access, RESUMABLE)).toMatchObject({ intent: "change", reason: "Resume your plan first, then change plan." });
     // Once it has dropped to the free plan, it is still resumed rather than bought again.
     const dropped = held("free", subscription({ planKey: "growth", status: "cancelled" }));
     expect(on(GROWTH, dropped, RESUMABLE)).toMatchObject({ reason: "Resume your plan first, then change plan." });
+  });
+
+  it("offers a paused subscription a cancel, but no other paid plan", () => {
+    const PAUSED_ACTIONS = { cancel: true, resume: false, change: false, manual: false };
+    const access = held("growth", subscription({ planKey: "growth", status: "paused", source: "paddle" }));
+    expect(on(SCALE, access, PAUSED_ACTIONS)).toMatchObject({ reason: "This subscription is paused. Resume it before changing it." });
+    expect(on(FREE, access, PAUSED_ACTIONS)).toEqual({ intent: "cancel", label: "Downgrade to Free", variant: "outline" });
+  });
+
+  it("offers nothing, not even a checkout, beside a Lemon Squeezy subscription that has not lapsed", () => {
+    for (const status of ["active", "cancelled"] as const) {
+      const access = held("growth", subscription({ planKey: "growth", status, source: "lemon_squeezy" }));
+      for (const plan of [SCALE, STARTER, FREE]) {
+        expect(on(plan, access, NONE).reason, `${status} ${plan.planKey}`).toBe(LEMON_SQUEEZY_NOTE);
+      }
+    }
+    // Once it has lapsed, a plan is bought again through checkout.
+    expect(on(GROWTH, held("free", subscription({ status: "expired", source: "lemon_squeezy" })))).toMatchObject({ intent: "checkout" });
   });
 
   it("has nothing to leave when the free plan is already the one held", () => {

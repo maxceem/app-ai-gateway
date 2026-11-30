@@ -19,8 +19,10 @@ import { PageHeader } from "@/components/field";
 import { GuardedButton } from "@/components/guarded-button";
 import { useConsoleSession } from "@/lib/console-session";
 import {
+  billedElsewhere,
   billingNotice,
   entitledPlan,
+  LEMON_SQUEEZY_NOTE,
   formatPrice,
   planAction,
   priceFor,
@@ -200,11 +202,12 @@ export function BillingPage() {
     // Resuming acts on the subscription, which is not necessarily the plan the
     // account is currently entitled to.
     const subscription = subscriptionOf(access);
-    if (!subscription) return;
+    // The gateway offers no resume without a period: there is nothing to resume on.
+    if (!subscription?.billingPeriod) return;
     setConfirmResume({
       planKey: subscription.planKey,
       planName: subscription.planName,
-      billingPeriod: subscription.billingPeriod ?? period,
+      billingPeriod: subscription.billingPeriod,
       shown: shownOf(access),
     });
   };
@@ -355,10 +358,18 @@ export function BillingPage() {
         onOpenChange={(open) => setConfirmCancel(open ? confirmCancel : null)}
         title="Cancel subscription"
         description={
-          <p>
-            Your plan stays until the end of the current period, then the account moves to the free
-            plan and its allowance.
-          </p>
+          subscriptionOf(access)?.status === "paused" ? (
+            // The billing provider ends a paused subscription at once.
+            <p>
+              This subscription is paused, so it ends now, not at the end of a period. The account
+              moves to the free plan and its allowance.
+            </p>
+          ) : (
+            <p>
+              Your plan stays until the end of the current period, then the account moves to the free
+              plan and its allowance.
+            </p>
+          )
         }
         confirmLabel="Cancel subscription"
         destructive
@@ -417,6 +428,10 @@ function SubscriptionCard({
           cancelled subscription to resume, and one holding a paid plan through
           a manual grant has nothing to cancel.
         */}
+        {!pending && billedElsewhere(subscription) ? (
+          <p className="text-sm text-muted-foreground">{LEMON_SQUEEZY_NOTE}</p>
+        ) : null}
+
         {!pending && subscription ? (
           <div className="flex flex-wrap gap-2">
             {actions?.resume ? (

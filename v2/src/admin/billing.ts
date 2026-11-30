@@ -145,41 +145,45 @@ function consoleReturnUrls(c: AdminContext, planKey: string, accountId: string):
 }
 
 /**
- * The billing providers' hosts, where a checkout or payment page may be, unless
- * `BILLING_PAYMENT_HOSTS` is set: Lemon Squeezy's, and Paddle's customer
- * portal, live and sandbox, where a payment method is confirmed. A Paddle
- * checkout opens on the billing service's own page, so its host is never a
- * default: the deployment names it.
+ * The billing providers' hosts, always allowed: Lemon Squeezy's, and Paddle's
+ * customer portal, live and sandbox, where a payment method is confirmed. A
+ * Paddle checkout opens on the billing service's own page, so its host is
+ * never built in: the deployment adds it in `BILLING_PAYMENT_HOSTS`.
  */
-const DEFAULT_PAYMENT_HOSTS = ["lemonsqueezy.com", "customer-portal.paddle.com", "sandbox-customer-portal.paddle.com"];
+const BUILT_IN_PAYMENT_HOSTS = ["lemonsqueezy.com", "customer-portal.paddle.com", "sandbox-customer-portal.paddle.com"];
 
-/** `BILLING_PAYMENT_HOSTS`: a comma-separated list of hosts; each also covers its subdomains. */
+/** The built-in hosts, plus `BILLING_PAYMENT_HOSTS` (comma-separated). Each also covers its subdomains. */
 function paymentHosts(env: Env): string[] {
   const raw = (env as unknown as { BILLING_PAYMENT_HOSTS?: string }).BILLING_PAYMENT_HOSTS;
-  const hosts = (raw ?? "").split(",").map((host) => host.trim().toLowerCase()).filter((host) => host !== "");
-  return hosts.length > 0 ? hosts : DEFAULT_PAYMENT_HOSTS;
+  const added = (raw ?? "").split(",").map((host) => host.trim().toLowerCase()).filter((host) => host !== "");
+  return [...BUILT_IN_PAYMENT_HOSTS, ...added];
 }
 
 /**
- * A page the billing service answered for the person to open (a checkout, or
- * where a payment method is confirmed): only an HTTPS page on a configured
- * payment host is passed on. Anything else is the billing service's fault,
- * logged and answered as unavailable, never sent to the browser.
- */
-/**
- * The page a completed change or resume asks the person to confirm a payment
- * method on. The write has already happened, so a page outside the allowed
- * hosts is logged and left out, never turned into a failed answer.
+ * The page a change or resume asks the person to confirm a payment on. With
+ * Paddle, such an answer means nothing has changed yet: the change waits for
+ * that payment. So a page this gateway may not open is answered as an error,
+ * never as a finished change.
  */
 function confirmationPage(env: Env, url: string | undefined): { requiredActionUrl?: string } {
   if (url === undefined) return {};
   try {
     return { requiredActionUrl: paymentPage(env, url) };
   } catch {
-    return {};
+    throw new GatewayError(
+      502,
+      "billing_unavailable",
+      "This change needs a payment step on a page that could not be opened, so it is not finished. Try again later, or contact support",
+    );
   }
 }
 
+/**
+ * A page the billing service answered for the person to open (a checkout, or
+ * where a payment is confirmed): only an HTTPS page on an allowed payment
+ * host is passed on. Anything else is the billing service's fault, logged
+ * and answered as unavailable, never sent to the browser.
+ */
 export function paymentPage(env: Env, url: string): string {
   let parsed: URL;
   try {
@@ -195,23 +199,6 @@ export function paymentPage(env: Env, url: string): string {
     throw new GatewayError(502, "billing_unavailable", "The billing service is unavailable; try again shortly");
   }
   return parsed.toString();
-}
-
-/**
- * What the person saw when the dialog opened, for the billing service to
- * check just before it calls the provider: the subscription's id (`null` for
- * none) and, for a change, the price's amount. The billing service
- * refuses a write on anything else (`billing_subscription_changed`,
- * `billing_price_changed`), answered here as 409 `subscription_changed` and
- * `price_changed`. The check lives only there, so a write costs no extra
- * billing read here.
- */
-function expectedSubscription(shown: { readonly subscriptionId: string | null }) {
-  return { expectedSubscriptionId: shown.subscriptionId };
-}
-
-function expectedPrice(shown: { readonly priceAmountCents: number }) {
-  return { expectedPriceAmountCents: shown.priceAmountCents };
 }
 
 /** How long a read of the plans on offer may take; past it the read answers 502 `billing_unavailable`. */
@@ -292,8 +279,10 @@ export async function changePlan(c: AdminContext): Promise<Response> {
       tenantId: accountId,
       planKey: input.planKey,
       billingPeriod: input.billingPeriod,
-      ...expectedSubscription(input),
-      ...expectedPrice(input.price),
+      // What the person saw. The billing service checks both just before it
+      // calls the provider, and refuses a write on anything else.
+      expectedSubscriptionId: input.subscriptionId,
+      expectedPriceAmountCents: input.price.priceAmountCents,
     }),
   );
   invalidateBillingAccess(accountId);
@@ -315,7 +304,7 @@ export async function resumeSubscription(c: AdminContext): Promise<Response> {
       tenantId: accountId,
       planKey: input.planKey,
       billingPeriod: input.billingPeriod,
-      ...expectedSubscription(input),
+      expectedSubscriptionId: input.subscriptionId,
     }),
   );
   invalidateBillingAccess(accountId);
@@ -329,7 +318,7 @@ export async function cancelSubscription(c: AdminContext): Promise<Response> {
   const runtime = billingManager(c);
   const input = await parseBody(c, BillingCancelRequestSchema);
   const accountId = c.get("actor").accountId;
-  await rpc(() => runtime.cancelSubscription({ serviceId: BILLING_SERVICE_ID, tenantId: accountId, ...expectedSubscription(input) }));
+  await rpc(() => runtime.cancelSubscription({ serviceId: BILLING_SERVICE_ID, tenantId: accountId, expectedSubscriptionId: input.subscriptionId }));
   invalidateBillingAccess(accountId);
   return c.json({ ok: true } satisfies OperationResponse<"cancelSubscription">);
 }

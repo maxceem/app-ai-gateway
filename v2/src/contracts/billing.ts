@@ -31,8 +31,13 @@ export const BillingSourceSchema = z.string().meta({
   description: "Who bills the subscription: `paddle`, `lemon_squeezy` or `manual` today. Others may be added; treat one you do not know as not self-service.",
 });
 
-/** The sources whose subscriptions a person may cancel, resume or change from the console. */
-export const SELF_SERVICE_BILLING_SOURCES: readonly string[] = ["paddle", "lemon_squeezy"];
+/**
+ * The only source whose subscriptions a person may cancel, resume or change
+ * from the console. The billing service refuses any action on a Lemon Squeezy
+ * subscription (`billing_subscription_other_provider`): it is managed from
+ * Lemon Squeezy's own receipt email.
+ */
+export const SELF_SERVICE_BILLING_SOURCE = "paddle";
 
 export const BillingPeriodSchema = z.enum(["month", "year"]);
 
@@ -168,8 +173,9 @@ export const PlanAllowanceSchema = z.object({
 
 /** What a person may do about the subscription, decided here so no client restates the billing provider's rules. */
 export const SubscriptionActionsSchema = z.object({
-  cancel: z.boolean().meta({ description: "A self-service subscription can be cancelled at the end of its period." }),
-  resume: z.boolean().meta({ description: "A cancelled self-service subscription can be resumed." }),
+  cancel: z.boolean().meta({ description: "A self-service subscription can be cancelled: at the end of its period, or at once while it is paused." }),
+  resume: z.boolean().meta({ description: "A cancelled self-service subscription can be resumed, on its own plan and period." }),
+  change: z.boolean().meta({ description: "A live self-service subscription can move to another paid plan. Not while it is paused or cancelled." }),
   manual: z.boolean().meta({ description: "A grant made by hand, which no self-service action may change." }),
 });
 
@@ -211,8 +217,7 @@ export const BillingPlanSelectionSchema = z.object({
  * The subscription the console showed when the dialog opened: its id, `null`
  * where it showed none. The billing service refuses a write on another
  * subscription (`subscription_changed`) rather than act on what the person
- * never saw. A `subscriptionUpdatedAt` an older console still sends is
- * dropped: the billing service no longer checks it.
+ * never saw.
  */
 const ShownSubscription = {
   subscriptionId: z.string().min(1).max(200).nullable(),
@@ -222,8 +227,7 @@ const ShownSubscription = {
  * The price the console showed for the plan and period asked for, in the
  * catalog's smallest unit. A change bills without another screen, so the
  * billing service refuses another amount (`price_changed`) rather than
- * charge it. A `priceCurrency` an older console still sends is dropped: the
- * billing service checks the amount only.
+ * charge it.
  */
 export const ShownPriceSchema = z.object({
   priceAmountCents: z.number().int(),
@@ -244,8 +248,7 @@ export const BillingChangeRequestSchema = BillingPlanSelectionSchema.extend({
 /**
  * A resume, on the subscription the console showed, on that subscription's
  * own plan and period. It continues at the subscription's own price, which
- * may differ from today's catalog, so it names none. A `price` an older
- * console still sends is dropped.
+ * may differ from today's catalog, so it names none.
  */
 export const BillingResumeRequestSchema = BillingPlanSelectionSchema.extend({ ...ShownSubscription }).meta({
   id: "BillingResumeRequest",

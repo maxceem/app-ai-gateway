@@ -214,6 +214,21 @@ export interface PlanAction {
 
 const MANUALLY_MANAGED = "This plan was granted by hand. Ask support to change it.";
 const RESUME_FIRST = "Resume your plan first, then change plan.";
+const PAUSED = "This subscription is paused. Resume it before changing it.";
+
+/** What the page says about a subscription the console cannot manage. */
+export const LEMON_SQUEEZY_NOTE =
+  "This subscription is billed through Lemon Squeezy. Manage it from the link in your Lemon Squeezy receipt email.";
+
+/**
+ * A Lemon Squeezy subscription that has not lapsed. The billing service bills
+ * new subscriptions through Paddle and offers no action on these, so the page
+ * offers none either, not even a checkout: that would make a second
+ * subscription.
+ */
+export function billedElsewhere(subscription: SubscriptionState | null): boolean {
+  return subscription?.source === "lemon_squeezy" && subscription.status !== "expired";
+}
 
 /** The button for one plan card, decided against the plan currently held (v1's rules). */
 export function planAction(
@@ -232,13 +247,16 @@ export function planAction(
   const variant = upgrade ? "default" : "outline";
   const label = `${upgrade ? "Upgrade" : "Downgrade"} to ${plan.name}`;
   if (actions?.manual) return { intent: free ? "cancel" : "change", label, variant, reason: MANUALLY_MANAGED };
+  if (billedElsewhere(subscriptionOf(access))) return { intent: free ? "cancel" : "change", label, variant, reason: LEMON_SQUEEZY_NOTE };
   // A cancellation is scheduled: the only way on is to resume it. A change
   // would be refused, and a checkout would buy a second subscription.
   if (actions?.resume && !free) return { intent: "change", label, variant, reason: RESUME_FIRST };
+  // A paused subscription can be cancelled, but not moved to another plan.
+  if (actions?.cancel && !actions.change && !free) return { intent: "change", label, variant, reason: PAUSED };
   if (free) {
     return actions?.cancel
       ? { intent: "cancel", label, variant }
       : { intent: "cancel", label, variant, reason: "There is no paid subscription to leave." };
   }
-  return { intent: actions?.cancel ? "change" : "checkout", label, variant };
+  return { intent: actions?.change ? "change" : "checkout", label, variant };
 }

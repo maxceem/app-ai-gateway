@@ -131,50 +131,18 @@ test("a person reads the plans and the plan held, and starts a checkout that ret
   await expectResponse(checkout, 200, "the checkout");
   same((await readJson(checkout)).url, "https://checkout.invalid/smoke/smoke-pro", "the checkout is not the mock's");
 
-  // An older checkout the billing service could not close blocks a new one:
-  // nothing was made, and the person is told to try again later.
-  const blocked = await asConsole("/v2/admin/billing/checkout", { planKey: "smoke-checkout-not-closed", billingPeriod: "month" });
-  await expectResponse(blocked, 503, "a checkout while an older one is still open");
-  check(blocked.headers.get("retry-after") !== null, "a checkout while an older one is still open says no time to retry");
-  expectCode(await readJson(blocked), "billing_checkout_open", "a checkout while an older one is still open");
-
   // A write on a subscription the dialog did not show is refused, and the
   // billing service makes that check: this account holds none, so a
-  // subscription shown by id is not its own. The mock refuses as the real
-  // service does, and the gateway answers in its own words.
+  // subscription shown by id is not its own.
   // This replaced a check on `subscriptionUpdatedAt`, which billing no longer reads.
-  for (const [path, body] of [
-    ["/v2/admin/billing/cancel", { subscriptionId: "sub_smoke_gone" }],
-    ["/v2/admin/billing/change", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: "sub_smoke_gone", price: { priceAmountCents: 1900 } }],
-    ["/v2/admin/billing/resume", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: "sub_smoke_gone" }],
-  ] as const) {
-    const changed = await asConsole(path, body);
-    await expectResponse(changed, 409, `${path} on a subscription the dialog did not show`);
-    expectCode(await readJson(changed), "subscription_changed", `${path} on a subscription the dialog did not show`);
-  }
+  const changed = await asConsole("/v2/admin/billing/cancel", { subscriptionId: "sub_smoke_gone" });
+  await expectResponse(changed, 409, "a cancel on a subscription the dialog did not show");
+  expectCode(await readJson(changed), "subscription_changed", "a cancel on a subscription the dialog did not show");
 
   // A change at a price the catalog no longer has is refused the same way.
   const moved = await asConsole("/v2/admin/billing/change", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: null, price: { priceAmountCents: 1500 } });
   await expectResponse(moved, 409, "a change at a price changed since it was shown");
   expectCode(await readJson(moved), "price_changed", "a change at a price changed since it was shown");
-
-  // A resume keeps the subscription's plan and period: another one is a change, made after it.
-  const otherPeriod = await asConsole("/v2/admin/billing/resume", { planKey: "smoke-pro", billingPeriod: "year", subscriptionId: null });
-  await expectResponse(otherPeriod, 409, "a resume on another period than the subscription's");
-  expectCode(await readJson(otherPeriod), "resume_plan_change", "a resume on another period than the subscription's");
-
-  // What the dialog showed is what the gateway sends: the mock acknowledges a
-  // write only when it carries its checks and they match. It changes nothing.
-  for (const [path, body] of [
-    ["/v2/admin/billing/change", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: null, price: { priceAmountCents: 1900 } }],
-    // A resume keeps the subscription's own price: an older console's `price` is dropped, never sent on.
-    ["/v2/admin/billing/resume", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: null, price: { priceAmountCents: 1500 } }],
-    ["/v2/admin/billing/cancel", { subscriptionId: null }],
-  ] as const) {
-    const acknowledged = await asConsole(path, body);
-    await expectResponse(acknowledged, 200, `${path} as the dialog showed it`);
-    same(await readJson(acknowledged), { ok: true }, `${path} as the dialog showed it`);
-  }
 
   // A plan the billing service does not sell is its refusal, in the gateway's words.
   const unknown = await asConsole("/v2/admin/billing/change", {

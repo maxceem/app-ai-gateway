@@ -64,7 +64,7 @@ const subscription = (overrides: Partial<SubscriptionState> = {}): SubscriptionS
   renewsAt: null,
   endsAt: null,
   trialEndsAt: null,
-  source: "lemon_squeezy",
+  source: "paddle",
   createdAt: "2025-01-01T00:00:00.000Z",
   updatedAt: "2025-01-01T00:00:00.000Z",
   billingAnchorDay: 1,
@@ -85,10 +85,11 @@ const billed = (
 function actionsFor(access: BillingAccess) {
   const sub = access.state === "billed" ? access.subscription : null;
   const live = sub !== null && ["on_trial", "active", "paused", "past_due"].includes(sub.status);
-  const selfService = Boolean(sub?.subscriptionId) && (sub?.source === "lemon_squeezy" || sub?.source === "paddle");
+  const selfService = Boolean(sub?.subscriptionId) && sub?.source === "paddle";
   return {
     cancel: selfService && live,
-    resume: selfService && sub?.status === "cancelled",
+    resume: selfService && sub?.status === "cancelled" && sub.billingPeriod !== null,
+    change: selfService && live && sub?.status !== "paused",
     manual: sub?.source === "manual" && live,
   };
 }
@@ -415,7 +416,7 @@ describe("BillingPage", () => {
 
   it("reads the plan and the plans again, and says why, when billing refuses a write on what the page no longer shows", async () => {
     const error = vi.spyOn(toast, "error");
-    const fetchMock = stubBilling(billed(PAID_PLAN, subscription({ source: "paddle" })));
+    const fetchMock = stubBilling(billed(PAID_PLAN, subscription()));
     const answer = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (input, init) =>
       String(input).includes("/billing/cancel")
@@ -424,7 +425,6 @@ describe("BillingPage", () => {
     );
     renderBilling();
 
-    // A Paddle subscription is cancelled from the console as a Lemon Squeezy one is.
     await userEvent.click(await screen.findByRole("button", { name: /cancel subscription/i }));
     const reads = (part: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(part)).length;
     const statusReads = reads("/billing/status");
@@ -436,6 +436,24 @@ describe("BillingPage", () => {
       expect(reads("/billing/status")).toBeGreaterThan(statusReads);
       expect(reads("/billing/plans")).toBeGreaterThan(planReads);
     });
+  });
+
+  it("offers nothing on a Lemon Squeezy subscription, and says where it is managed", async () => {
+    stubBilling(billed(PAID_PLAN, subscription({ source: "lemon_squeezy" })));
+    renderBilling();
+    // Said once on the subscription card, and as the reason each plan card is off: no checkout is offered.
+    expect((await screen.findAllByText(/billed through Lemon Squeezy/)).length).toBeGreaterThan(0);
+    expect((screen.getByRole("button", { name: /upgrade to|downgrade to/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /cancel subscription/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /resume subscription/i })).toBeNull();
+  });
+
+  it("says a paused subscription ends at once when it is cancelled", async () => {
+    stubBilling(billed(PAID_PLAN, subscription({ status: "paused" })));
+    renderBilling();
+    await userEvent.click(await screen.findByRole("button", { name: /cancel subscription/i }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/it ends now, not at the end of a period/)).toBeTruthy();
   });
 
   it("offers cancel for a live subscription and resume for a cancelled one", async () => {

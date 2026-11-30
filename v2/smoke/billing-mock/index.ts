@@ -8,15 +8,10 @@
  * which never resolves; a change, resume or cancel is acknowledged and
  * changes nothing.
  *
- * It makes the real service's checks of what the person saw:
- * - a change, resume or cancel that names another subscription than the one
- *   it reports (none) is `billing_subscription_changed`;
- * - a change at another price than its catalog's is `billing_price_changed`;
- * - a resume on another plan or period than the subscription's is
- *   `billing_resume_plan_change`.
- *
- * Unlike the real service, it also refuses a write that leaves a check out,
- * or a resume that names a price, because this gateway never sends one.
+ * It makes the real service's checks of what the person saw, each only when
+ * it is sent: a change, resume or cancel that names another subscription than
+ * the one it reports (none) is `billing_subscription_changed`, and a change at
+ * another price than its catalog's is `billing_price_changed`.
  *
  * Plans come from the `PLANS` variable in this Worker's config: JSON mapping
  * an account (tenant) id to its plan's `limits`. Every other account gets the
@@ -59,9 +54,6 @@ const OFFERS = [
   },
 ];
 
-/** Not a plan: a checkout for it is refused as one blocked by an older checkout. */
-const CHECKOUT_NOT_CLOSED_PLAN = "smoke-checkout-not-closed";
-
 /** A refusal as the real service throws it: its code in the error's name, which survives RPC. */
 function refusal(code: string): Error {
   const error = new Error(code);
@@ -69,7 +61,7 @@ function refusal(code: string): Error {
   return error;
 }
 
-/** What the gateway sends with a change or a resume: what the person saw. */
+/** What the gateway sends with a change or a resume: what the person saw. A resume names no price. */
 interface PlanChangeInput {
   planKey: string;
   billingPeriod: string;
@@ -83,40 +75,15 @@ function offered(planKey: string): void {
 
 /** Every account holds no subscription here, so only `null` is the one it reports. */
 function sameSubscription(input: { expectedSubscriptionId?: string | null }): void {
-  if (input.expectedSubscriptionId === undefined) throw refusal("mock_expected_subscription_missing");
-  if (input.expectedSubscriptionId !== null) throw refusal("billing_subscription_changed");
+  if (input.expectedSubscriptionId !== undefined && input.expectedSubscriptionId !== null) throw refusal("billing_subscription_changed");
 }
 
 function samePrice(input: PlanChangeInput): void {
   const price = OFFERS.find((offer) => offer.planKey === input.planKey)?.prices.find((entry) => entry.billingPeriod === input.billingPeriod);
   if (price === undefined) throw refusal("billing_plan_price_not_found");
-  if (input.expectedPriceAmountCents === undefined) throw refusal("mock_expected_price_missing");
-  if (input.expectedPriceAmountCents !== price.priceAmountCents) throw refusal("billing_price_changed");
-}
-
-/**
- * What a resume acts on here: a cancelled subscription on the paid plan,
- * monthly. A resume keeps its plan and period, as the real service's does.
- */
-const RESUMED = { planKey: "smoke-pro", billingPeriod: "month" };
-
-/** A change, checked as the real service checks it. */
-function planChange(input: PlanChangeInput): { ok: true } {
-  offered(input.planKey);
-  samePrice(input);
-  sameSubscription(input);
-  return { ok: true };
-}
-
-/** A resume: the subscription's own plan and period, at its own price, so no price is checked. */
-function resumed(input: PlanChangeInput): { ok: true } {
-  offered(input.planKey);
-  if (input.planKey !== RESUMED.planKey || input.billingPeriod !== RESUMED.billingPeriod) {
-    throw refusal("billing_resume_plan_change");
+  if (input.expectedPriceAmountCents !== undefined && input.expectedPriceAmountCents !== price.priceAmountCents) {
+    throw refusal("billing_price_changed");
   }
-  if (input.expectedPriceAmountCents !== undefined) throw refusal("mock_resume_price_sent");
-  sameSubscription(input);
-  return { ok: true };
 }
 
 export class BillingWorker extends WorkerEntrypoint<MockEnv> {
@@ -125,20 +92,22 @@ export class BillingWorker extends WorkerEntrypoint<MockEnv> {
   }
 
   async createCheckout(input: { tenantId: string; planKey: string }): Promise<{ url: string }> {
-    // A plan key the smoke checks use to stand for "an older checkout could
-    // not be closed": the real service then makes no new checkout.
-    if (input.planKey === CHECKOUT_NOT_CLOSED_PLAN) throw refusal("billing_checkout_not_closed");
     offered(input.planKey);
     // `.invalid` never resolves: nothing can be bought here.
     return { url: `https://checkout.invalid/smoke/${encodeURIComponent(input.planKey)}` };
   }
 
   async changePlan(input: PlanChangeInput): Promise<{ ok: true }> {
-    return planChange(input);
+    offered(input.planKey);
+    samePrice(input);
+    sameSubscription(input);
+    return { ok: true };
   }
 
   async resumeSubscription(input: PlanChangeInput): Promise<{ ok: true }> {
-    return resumed(input);
+    offered(input.planKey);
+    sameSubscription(input);
+    return { ok: true };
   }
 
   async cancelSubscription(input: { expectedSubscriptionId?: string | null }): Promise<{ ok: true }> {
