@@ -1057,7 +1057,7 @@ describe("saving rewrites and endpoints", () => {
     expect((await save({ endpoints: { a: { provider: perplexity, operation: "perplexity.agent", model: "perplexity/sonar" } } })).status).toBe(200);
     const cases: [Record<string, unknown>, string][] = [
       [{ ...ok, provider: "missing-zz" }, "no provider connection"],
-      [{ ...ok, operation: "openai.realtime" }, "not an operation an endpoint can use"],
+      [{ ...ok, operation: "openai.realtime" }, "not an operation a Custom Endpoint can use"],
       [{ ...ok, fallback: [{ provider: anthropic, operation: "anthropic.messages", model: "claude-haiku-4-5" }] }, "a fallback must speak"],
       [{ ...ok, fallback: [{ provider: anthropic, model: "no-such-model-zz" }] }, "has no price"],
       [{ ...ok, params: { service_tier: "warp" } }, "has no service mode"],
@@ -1070,13 +1070,13 @@ describe("saving rewrites and endpoints", () => {
       [{ provider: perplexity, operation: "perplexity.orchestrator.chat", model: "sonar-pro" }, "serves only maker/model ids"],
       [{ ...ok, fallback: [{ provider: perplexity, operation: "perplexity.chat", model: "openai/gpt-6.2-sol" }] }, "serves only the provider's own model names"],
       // perplexity/sonar is on the Agent API only: no Chat Completions operation serves it.
-      [{ ...ok, fallback: [{ provider: perplexity, model: "perplexity/sonar" }] }, "has no openai-chat operation an endpoint can use that serves perplexity/sonar"],
+      [{ ...ok, fallback: [{ provider: perplexity, model: "perplexity/sonar" }] }, "has no openai-chat operation a Custom Endpoint can use that serves perplexity/sonar"],
       [{ ...ok, fallback: [{ provider: perplexity, operation: "perplexity.orchestrator.chat", model: "perplexity/sonar" }] }, "does not serve perplexity/sonar"],
       [{ provider: perplexity, operation: "perplexity.agent", model: "openai/gpt-5.4-mini" }, "does not serve openai/gpt-5.4-mini"],
       // An endpoint may fix perplexity/auto, the customer's choice to let Perplexity pick, but only with a price for it.
       [{ provider: perplexity, operation: "perplexity.orchestrator.chat", model: "perplexity/auto" }, "has no price"],
       // Fixed parameters naming another model than the endpoint's would refuse every call: refused by the save-time rule.
-      [{ provider: perplexity, operation: "perplexity.agent", model: "openai/gpt-6-luna", params: { models: ["openai/gpt-6.2-sol"] } }, "an endpoint fixes its model to openai/gpt-6-luna"],
+      [{ provider: perplexity, operation: "perplexity.agent", model: "openai/gpt-6-luna", params: { models: ["openai/gpt-6.2-sol"] } }, "a Custom Endpoint fixes its model to openai/gpt-6-luna"],
       [{ provider: perplexity, operation: "perplexity.agent", model: "openai/gpt-6-luna", params: { Models: ["openai/gpt-6.2-sol"] } }, "Models must be spelled models"],
     ];
     for (const [endpoint, message] of cases) {

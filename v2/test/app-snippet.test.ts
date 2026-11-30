@@ -253,7 +253,7 @@ describe("first requests for an app", () => {
       endpoints: { ask: { provider: slug, operation: "anthropic.messages", model: SAMPLE_MODELS["anthropic.messages"]! } },
     });
     expect(endpoint.examples).toEqual([]);
-    expect(endpoint.notes).toContainEqual("The endpoint ask has no example: this app names its end user in anthropic-version, a header the request itself must send.");
+    expect(endpoint.notes).toContainEqual("The Custom Endpoint ask has no example: this app names its end user in anthropic-version, a header the request itself must send.");
   });
 
   it("skips a model whose path the gateway's own matcher would refuse, and asks for another", async () => {
@@ -289,7 +289,7 @@ describe("first requests for an app", () => {
     });
     expect(examples.map((example) => example.endpoint)).toEqual([undefined]);
     expect(notes).toContainEqual(
-      `The endpoint tuned sets fixed parameters, so it has no example here. Send its request as its provider's own API reference describes, without a model, to ${ORIGIN}/v2/apps/${appId}/endpoints/tuned.`,
+      `The Custom Endpoint tuned sets fixed parameters, so it has no example here. Send its request as its provider's own API reference describes, without a model, to ${ORIGIN}/v2/apps/${appId}/endpoints/tuned.`,
     );
   });
 
@@ -409,7 +409,7 @@ describe("first requests for an app", () => {
     });
     expect(examples).toEqual([]);
     expect(notes).toContainEqual(
-      `The endpoint edit has no example here. Send its request as its provider's own API reference describes, without a model, to ${ORIGIN}/v2/apps/${appId}/endpoints/edit.`,
+      `The Custom Endpoint edit has no example here. Send its request as its provider's own API reference describes, without a model, to ${ORIGIN}/v2/apps/${appId}/endpoints/edit.`,
     );
   });
 
@@ -428,7 +428,7 @@ describe("first requests for an app", () => {
     expect(answer.body.notes).toEqual(
       expect.arrayContaining([
         `The route ${slug} uses the provider connection ${slug}, which is disabled: turn it on to get an example.`,
-        `The endpoint support uses the provider connection ${slug}, which is disabled: turn it on to get an example.`,
+        `The Custom Endpoint support uses the provider connection ${slug}, which is disabled: turn it on to get an example.`,
       ]),
     );
   });
