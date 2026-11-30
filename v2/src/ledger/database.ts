@@ -39,25 +39,13 @@ export interface LedgerResult {
 /** Runs statements: one by one, or as one transaction. */
 export type LedgerRunner = (statements: readonly LedgerStatement[], transaction: boolean) => Promise<LedgerResult[]>;
 
-/** The places a Durable Object may be asked to start in. */
-const LOCATION_HINTS: ReadonlySet<string> = new Set(["wnam", "enam", "sam", "weur", "eeur", "apac", "oc", "afr", "me"]);
-
 /**
- * Where new ledger objects start: `LEDGER_LOCATION_HINT`, set on the hosted
- * deployment (`enam`, beside its D1) and unset for self-hosters, whose objects
- * start near their first request. A value Cloudflare does not know is ignored.
+ * The account's ledger object. An account's history lives only there (D21).
+ * A new one starts near the request that first reaches it, so near the
+ * Worker, wherever the deployment's `placement` runs it.
  */
-export function ledgerLocationHint(env: Env): DurableObjectLocationHint | undefined {
-  const hint = (env as { LEDGER_LOCATION_HINT?: unknown }).LEDGER_LOCATION_HINT;
-  return typeof hint === "string" && LOCATION_HINTS.has(hint) ? (hint as DurableObjectLocationHint) : undefined;
-}
-
-/** The account's ledger object. An account's history lives only there (D21). */
 export function ledgerObject(env: Env, accountId: string): DurableObjectStub<import("../do/AccountLedger.ts").AccountLedger> {
-  const namespace = env.ACCOUNT_LEDGER;
-  const hint = ledgerLocationHint(env);
-  const id = namespace.idFromName(accountId);
-  return hint === undefined ? namespace.get(id) : namespace.get(id, { locationHint: hint });
+  return env.ACCOUNT_LEDGER.get(env.ACCOUNT_LEDGER.idFromName(accountId));
 }
 
 /**

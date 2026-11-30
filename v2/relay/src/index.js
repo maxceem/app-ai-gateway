@@ -32,7 +32,7 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import { adapterFor } from "./adapters.js";
-import { HEALTH_PATH, LOCATION_HINTS, RECONNECT_FIRST_MESSAGE_MS, RECONNECT_MESSAGE_MAX, SESSION_PATH } from "./constants.js";
+import { HEALTH_PATH, RECONNECT_FIRST_MESSAGE_MS, RECONNECT_MESSAGE_MAX, SESSION_PATH } from "./constants.js";
 import { JOURNAL_ALLOW_UNCONFIRMED, JOURNAL_KEY } from "./journal.js";
 import { providerFrame, RELAY_MESSAGE_PREFIX, RELAY_MESSAGES_HEADER, SessionFrames, StartQueue } from "./frames.js";
 import { GeminiUpstream } from "./gemini.js";
@@ -46,7 +46,6 @@ import { parseTicket, verifyTicket } from "./ticket.js";
  * @property {import("./start.js").MainPort} MAIN the gateway Worker's `RelayContract` entrypoint
  * @property {import("./start.js").VaultPort} VAULT the vault Worker's `RelayKeys` entrypoint
  * @property {string} [RELAY_TICKET_PUBLIC_KEY] the main Worker's ticket key, public half (base64url)
- * @property {string} [RELAY_LOCATION_HINT] where new session objects start (`LOCATION_HINTS`); unset, near the app
  */
 
 /** @param {number} status @param {string} code */
@@ -85,16 +84,7 @@ export default {
     if (ticket === null) return refusal(401, "ticket_refused");
     if (ticket.mode === "observed" && websocket) return refusal(400, "offer_required");
     if (ticket.mode === "relayed" && !websocket) return refusal(426, "websocket_required");
-    const id = env.SESSION.idFromName(ticket.sid);
-    // Unset, the session object starts near the app, as Cloudflare chooses. Set (a hosted deployment, to the
-    // gateway's region), it starts there: `open` and the provider connect are then close by (T42). The hint
-    // counts only when the object is made, so a reconnect still reaches the same object.
-    const hint = env.RELAY_LOCATION_HINT;
-    const stub =
-      typeof hint === "string" && LOCATION_HINTS.includes(hint)
-        ? env.SESSION.get(id, { locationHint: /** @type {DurableObjectLocationHint} */ (hint) })
-        : env.SESSION.get(id);
-    return stub.fetch(request);
+    return env.SESSION.get(env.SESSION.idFromName(ticket.sid)).fetch(request);
   },
 };
 

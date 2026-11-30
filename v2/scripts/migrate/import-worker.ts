@@ -27,8 +27,9 @@
  *
  * Bindings, written by the script: `ACCOUNT_LEDGER` (the v2 Worker's
  * `AccountLedger`, by its script name), `CONVERSATIONS` (v2's bucket) and
- * `V1_CONVERSATIONS` (v1's), both only when there are conversations to copy,
- * and `LEDGER_LOCATION_HINT` as the v2 Worker has it.
+ * `V1_CONVERSATIONS` (v1's), both only when there are conversations to copy.
+ * It also gets the v2 Worker's `placement`, so new ledger objects start where
+ * the v2 Worker would start them, not near the machine running the script.
  */
 import { appPrefix, batchKey, recordDay } from "../../src/conversations/storage.ts";
 import { DEADLINE_FAILURE, importedCounts, importStatements, type LedgerImport } from "../../src/ledger/import.ts";
@@ -44,7 +45,6 @@ export interface ImportEnv {
   readonly ACCOUNT_LEDGER: DurableObjectNamespace;
   readonly CONVERSATIONS?: R2Bucket;
   readonly V1_CONVERSATIONS?: R2Bucket;
-  readonly LEDGER_LOCATION_HINT?: string;
   /** Until when (epoch ms) the run's charge cutoff is safe: set once, at deploy. No ledger write after it. */
   readonly CUTOFF_SAFE_UNTIL?: string;
   /** The run this Worker was deployed by, so its clean-up can tell it is its own. */
@@ -53,8 +53,6 @@ export interface ImportEnv {
 
 /** Objects one `/conversations` call copies at most: three requests each stays under every plan's limit of requests per call. */
 export const OBJECTS_PER_CALL = 15;
-
-const LOCATION_HINTS: ReadonlySet<string> = new Set(["wnam", "enam", "sam", "weur", "eeur", "apac", "oc", "afr", "me"]);
 
 /** v1's file names under an app's folder (v1's `CONVERSATION_FILE_NAME`): a batch, or media by content. */
 const V1_BATCH = /^(\d{4}-\d{2}-\d{2})\/\d{6}-([a-z0-9]{8,32})\.jsonl\.gz$/u;
@@ -73,10 +71,7 @@ async function authorized(request: Request, env: ImportEnv): Promise<boolean> {
 }
 
 function ledgerStub(env: ImportEnv, accountId: string): LedgerStub {
-  const id = env.ACCOUNT_LEDGER.idFromName(accountId);
-  const hint = env.LEDGER_LOCATION_HINT;
-  const stub = hint !== undefined && LOCATION_HINTS.has(hint) ? env.ACCOUNT_LEDGER.get(id, { locationHint: hint as DurableObjectLocationHint }) : env.ACCOUNT_LEDGER.get(id);
-  return stub as unknown as LedgerStub;
+  return env.ACCOUNT_LEDGER.get(env.ACCOUNT_LEDGER.idFromName(accountId)) as unknown as LedgerStub;
 }
 
 async function importLedger(env: ImportEnv, batch: LedgerImport): Promise<Response> {
