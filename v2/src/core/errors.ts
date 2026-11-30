@@ -59,6 +59,7 @@ export type ErrorCode =
   | "billing_conflict"
   | "subscription_changed"
   | "price_changed"
+  | "resume_plan_change"
   | "billing_outcome_unknown"
   | "billing_checkout_open"
   // Sign-in and accounts (v1's codes).

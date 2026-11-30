@@ -11,7 +11,8 @@
  * It makes the real service's checks of what the person saw: a change,
  * resume or cancel that names another subscription than the one it reports
  * (none) is `billing_subscription_changed`, and a change or resume at another
- * price than its catalog's is `billing_price_changed`. Unlike the real
+ * price than its catalog's is `billing_price_changed`, and a resume on another
+ * plan or period than the subscription's is `billing_resume_plan_change`. Unlike the real
  * service, it also refuses one that leaves a check out, because this gateway
  * always sends them.
  *
@@ -91,9 +92,18 @@ function samePrice(input: PlanChangeInput): void {
   if (input.expectedPriceAmountCents !== price.priceAmountCents) throw refusal("billing_price_changed");
 }
 
+/**
+ * What a resume acts on here: a cancelled subscription on the paid plan,
+ * monthly. A resume keeps its plan and period, as the real service's does.
+ */
+const RESUMED = { planKey: "smoke-pro", billingPeriod: "month" };
+
 /** A change or a resume, checked as the real service checks it. */
-function planChange(input: PlanChangeInput): { ok: true } {
+function planChange(input: PlanChangeInput, resume = false): { ok: true } {
   offered(input.planKey);
+  if (resume && (input.planKey !== RESUMED.planKey || input.billingPeriod !== RESUMED.billingPeriod)) {
+    throw refusal("billing_resume_plan_change");
+  }
   samePrice(input);
   sameSubscription(input);
   return { ok: true };
@@ -118,7 +128,7 @@ export class BillingWorker extends WorkerEntrypoint<MockEnv> {
   }
 
   async resumeSubscription(input: PlanChangeInput): Promise<{ ok: true }> {
-    return planChange(input);
+    return planChange(input, true);
   }
 
   async cancelSubscription(input: { expectedSubscriptionId?: string | null }): Promise<{ ok: true }> {

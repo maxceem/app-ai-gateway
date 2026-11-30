@@ -484,6 +484,26 @@ describe("BillingPage", () => {
     });
   });
 
+  it("resumes on the subscription's own plan and period, whatever the page's toggle shows, and only resumes", async () => {
+    const fetchMock = stubBilling(billed(FREE_PLAN, subscription({ status: "cancelled", billingPeriod: "year", source: "paddle", endsAt: "2026-09-15T00:00:00.000Z" })));
+    renderBilling();
+    await userEvent.click(await screen.findByRole("button", { name: /resume subscription/i }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("$200/yr")).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Resume subscription" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/billing/resume"));
+      expect(JSON.parse(String(call![1]!.body))).toEqual({
+        planKey: "pro",
+        billingPeriod: "year",
+        price: { priceAmountCents: 20000 },
+        subscriptionId: "sub-console-page",
+      });
+    });
+    // Another plan would be a change of its own, after the resume: one click sends one write.
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/billing/change"))).toBe(false);
+  });
+
   it("says a checkout's outcome is unknown and reads the plan again when the billing service did not answer in time (Sol 7b-8)", async () => {
     const error = vi.spyOn(toast, "error");
     const fetchMock = stubBilling(billed(FREE_PLAN));

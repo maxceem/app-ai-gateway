@@ -461,6 +461,7 @@ describe("billing operations", () => {
       ["billing_plan_price_not_found", 404, "billing_not_found"],
       ["billing_manually_managed", 403, "billing_action_forbidden"],
       ["billing_subscription_already_active", 409, "billing_conflict"],
+      ["billing_resume_plan_change", 409, "resume_plan_change"],
       ["something_new", 502, "billing_unavailable"],
     ] as const) {
       fake.state.fail = code;

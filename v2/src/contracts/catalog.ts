@@ -179,7 +179,7 @@ const BILLING_ACTION_ERRORS = {
   ...SESSION_ONLY_ERRORS,
   403: "Only a person signed in to the console can do this (`session_required`), only an owner or admin can (`forbidden`), or the billing service does not allow it for this account (`billing_action_forbidden`).",
   404: "This deployment has no billing (`not_found`), or the plan or price does not exist (`billing_not_found`).",
-  409: "The account already has a live subscription (`billing_conflict`), the subscription is not the one the dialog showed (`subscription_changed`), or the plan's price changed since it was shown, for a change or a resume (`price_changed`). Nothing was changed: reload and check before trying again.",
+  409: "The account already has a live or just-paid subscription (`billing_conflict`), the subscription is not the one the dialog showed (`subscription_changed`), the plan's price changed since it was shown, for a change or a resume (`price_changed`), or a resume names another plan or period than the subscription's own (`resume_plan_change`). Nothing was changed: reload and check before trying again.",
   502: "The billing service could not be reached, or answered a payment page outside the configured payment hosts (`billing_unavailable`).",
   503: "Starting a checkout: an earlier checkout is still open or being paid, so no new one was made (`billing_checkout_open`). Try again in a few minutes.",
   504: "Starting a checkout: the billing service did not answer in time, so the outcome is unknown (`billing_outcome_unknown`). Check the billing status before trying again.",

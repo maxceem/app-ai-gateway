@@ -366,7 +366,8 @@ export function billingRpcError(error: unknown): GatewayError {
     return new GatewayError(403, "billing_action_forbidden", "This billing action is not available");
   }
   if (code === "billing_subscription_already_active") {
-    return new GatewayError(409, "billing_conflict", "A live subscription already exists");
+    // Also when a payment was just made and its subscription is still being recorded.
+    return new GatewayError(409, "billing_conflict", "You already have an active or just-paid subscription. Reload the page in a few minutes");
   }
   // The billing service's check of what the person saw, made just before it
   // calls the provider. Nothing was changed.
@@ -382,6 +383,11 @@ export function billingRpcError(error: unknown): GatewayError {
       "A previous checkout is still open or being paid. Try again in a few minutes",
       { "Retry-After": String(CHECKOUT_NOT_CLOSED_RETRY_AFTER_SECONDS) },
     );
+  }
+  // A resume keeps the subscription's own plan and period; another one is a
+  // change, made after the resume.
+  if (code === "billing_resume_plan_change") {
+    return new GatewayError(409, "resume_plan_change", "Resume your current plan first, then change plan");
   }
   if (code === "billing_price_changed") {
     return new GatewayError(409, "price_changed", "The plan's price changed since it was shown, so nothing was changed. Reload the page, check the price, and try again");

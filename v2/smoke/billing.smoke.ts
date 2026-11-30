@@ -160,6 +160,11 @@ test("a person reads the plans and the plan held, and starts a checkout that ret
     expectCode(await readJson(moved), "price_changed", `${path} at a price changed since it was shown`);
   }
 
+  // A resume keeps the subscription's plan and period: another one is a change, made after it.
+  const otherPeriod = await asConsole("/v2/admin/billing/resume", { planKey: "smoke-pro", billingPeriod: "year", subscriptionId: null, price: { priceAmountCents: 19000 } });
+  await expectResponse(otherPeriod, 409, "a resume on another period than the subscription's");
+  expectCode(await readJson(otherPeriod), "resume_plan_change", "a resume on another period than the subscription's");
+
   // What the dialog showed is what the gateway sends: the mock acknowledges a
   // write only when it carries its checks and they match. It changes nothing.
   for (const [path, body] of [
