@@ -39,6 +39,7 @@ what is built so far.
 | `src/analytics/` | The optional `ANALYTICS` sign-up hook (`hook.ts`) and `MANAGEMENT_ANALYTICS` dataset (`management.ts`). Each file declares everything sent to or written to its binding. Unbound, nothing is read or sent. Never used on an app's own requests. |
 | `src/http/` | Reading request bodies with the 20 MiB limit, and the 10-second deadline on sign-in calls. |
 | `src/core/`, `src/apps/` | Errors, logs, isolate caches with stale fallback, the origin guard, and loading an app. |
+| `src/v1-apps/` | Apps built for v1: with `V1_APPS_BASE_PATH` set, v1's app routes are handed to v2's own handlers (see "Apps built for v1"). Kept apart so it can be deleted once no app calls v1's paths; its `index.ts` says what to delete. |
 | `test/` | Tests that run in the Workers runtime, and compile-time checks (`operation-types.ts`). |
 | `smoke/` | Checks against a live deployment; `smoke/mock/`, a mock OpenAI-compatible provider to call them against; `smoke/billing-mock/`, a mock of the hosted billing service for the test deployment; `smoke/mail-mock/`, which stands in for the email sender and sends nothing; and `smoke/helpdesk-mock/`, which stands in for the help desk and emails only through the mail mock. |
 
@@ -63,6 +64,8 @@ Inside `v2/`:
   `V2_MOCK_CLOUDFLARE=1`, set only for a deployment built with the mock as Cloudflare's stand-in.
   The billing checks need `V2_BILLING_MOCK=1`, set only for a deployment bound to `smoke/billing-mock/`.
   The relay checks need `V2_RELAY_URL`, the `RELAY_URL` the deploy gave the gateway.
+  The v1 app checks (`smoke/v1-apps.smoke.ts`) need `V2_V1_APPS_BASE_PATH`, the deployment's
+  `V1_APPS_BASE_PATH`.
   The ElevenLabs agent call checks also need `V2_MOCK_REACHABLE=1`, set only when the gateway can reach
   the mock outside an app request. With the mock on `workers.dev`, that takes the vault flag in
   "Test deployment settings"; without it, Cloudflare refuses those calls (error 1042).
@@ -167,6 +170,14 @@ billing operations answer 404 and nothing is counted against a plan.
   `CONSOLE_ORIGIN` (or the gateway's own origin without one). The billing provider has no page
   for an abandoned checkout; the billing service keeps the console's billing page with it.
   A checkout page on a custom domain needs that domain in `BILLING_PAYMENT_HOSTS`.
+
+## Apps built for v1
+
+`V1_APPS_BASE_PATH`, an optional Worker variable, lets this Worker answer the
+app routes of apps built for v1 (`/v1/apps/{app}/…`), below the path it names:
+`/v1-check` to try a test build, `/` for the switch. Unset, it is off. See
+"Apps built for v1" in `docs/content/docs/self-hosting/configuration.mdx`. The
+code is `src/v1-apps/`.
 
 ## Nightly maintenance
 

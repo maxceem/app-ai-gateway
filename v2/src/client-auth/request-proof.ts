@@ -104,6 +104,24 @@ export async function requestClientData(input: {
   ].join("\n");
 }
 
+/**
+ * The URL a client signed, for a request the Worker handed on to its own
+ * handlers under another path: only `../v1-apps/` does, which answers v1's
+ * app paths with v2's routes. Kept by request object, so only code in this
+ * Worker can set it, never a client.
+ */
+const signedUrls = new WeakMap<Request, string>();
+
+/** Names the URL `request`'s proof was signed over, when it is not `request.url`. */
+export function signedAs(request: Request, url: string): void {
+  signedUrls.set(request, url);
+}
+
+/** The URL a request's proof is checked against. */
+export function signedUrl(request: Request): string {
+  return signedUrls.get(request) ?? request.url;
+}
+
 /** One registered key as a proof is checked against it. */
 interface RegisteredKey {
   publicKey: string;
