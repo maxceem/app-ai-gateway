@@ -14,7 +14,7 @@ import { verifyGatewayTokenAndShare } from "./gateway-token.ts";
 import { lookupActiveShareById, shareId } from "./key-shares.ts";
 import { KeyShare } from "../vault/key-share.ts";
 import { splitKeyMode } from "../vault/split-keys.ts";
-import { PROOF_HEADER, verifyRequestProof } from "./request-proof.ts";
+import { PROOF_HEADER, signedUrl, verifyRequestProof } from "./request-proof.ts";
 import { GATEWAY_IDENTITY_HEADERS } from "../contracts/app-config.ts";
 import type {
   AppleAppAttestAuthentication,
@@ -231,7 +231,7 @@ export async function authenticateRequest(input: {
     identity,
     header,
     method: request.method,
-    url: request.url,
+    url: signedUrl(request),
     body: await input.body(),
     token: credential.token,
   });

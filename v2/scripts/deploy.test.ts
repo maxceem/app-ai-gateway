@@ -67,6 +67,15 @@ test("a kms vault holds no local setting, and only the vault holds vault setting
   assert.match(deployProblems(main, vault, { ...relay, vars: { ...relay.vars, SECRET_VAULT_MODE: "local" } }).join("\n"), /from the relay config/u);
 });
 
+test("V1_APPS_BASE_PATH is unset, / or a plain path", () => {
+  const { main, vault, relay } = tracked();
+  const withBase = (value: unknown) => deployProblems({ ...main, vars: { ...main.vars, V1_APPS_BASE_PATH: value } }, vault, relay);
+  for (const value of ["", "/", "/v1-check", "/a/b.c_d~e-f"]) assert.deepEqual(withBase(value), [], String(value));
+  for (const value of ["v1-check", "/v1-check/", "//", "/a//b", "/a/../b", "/./a", "/a b", "/a?b", 1, true]) {
+    assert.match(withBase(value).join("\n"), /V1_APPS_BASE_PATH must be/u, String(value));
+  }
+});
+
 test("the relay's address comes from its custom domain or from Wrangler's output", () => {
   assert.equal(relayUrlFromConfig({ routes: [{ pattern: "relay.example.com", custom_domain: true }] }), "https://relay.example.com");
   assert.equal(relayUrlFromConfig({ routes: [{ pattern: "example.com/relay/*", zone_name: "example.com" }] }), undefined);

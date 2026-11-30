@@ -35,6 +35,7 @@ import { lazyRoutes } from "./http/lazy.ts";
 import { vaultStatus } from "./vault/client.ts";
 import { runHourly } from "./maintenance/nightly.ts";
 import { requestIdOf } from "./core/request-id.ts";
+import { withV1Apps } from "./v1-apps/index.ts";
 
 export { EndUserLimiter } from "./do/EndUserLimiter.ts";
 export { FloodLimiter } from "./do/FloodLimiter.ts";
@@ -235,7 +236,8 @@ app.onError((error, c: Context<Env2>) => {
 });
 
 export default {
-  fetch: app.fetch,
+  // Apps built for v1, where `V1_APPS_BASE_PATH` is set (`./v1-apps/`).
+  fetch: withV1Apps(app.fetch),
   /**
    * Hourly: the clean-up of expired App Attest challenges and sign-in
    * records, and once a day the nightly maintenance of the settings
