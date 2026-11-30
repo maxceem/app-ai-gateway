@@ -21,7 +21,15 @@ export const BillingSubscriptionStatusSchema = z.enum([
   "expired",
 ]);
 
-export const BillingSourceSchema = z.enum(["lemon_squeezy", "manual"]);
+/**
+ * Who bills the subscription. A plain string, not an enum: the billing service
+ * may add a provider, and an account must never stop being read because of a
+ * word this gateway does not know yet. Only `paddle` offers self-service
+ * actions; any other value offers none.
+ */
+export const BillingSourceSchema = z.string().meta({
+  description: "Who bills the subscription: `paddle`, `lemon_squeezy` or `manual` today. Others may be added; treat one you do not know as not self-service.",
+});
 
 export const BillingPeriodSchema = z.enum(["month", "year"]);
 
@@ -157,8 +165,8 @@ export const PlanAllowanceSchema = z.object({
 
 /** What a person may do about the subscription, decided here so no client restates the billing provider's rules. */
 export const SubscriptionActionsSchema = z.object({
-  cancel: z.boolean().meta({ description: "A self-service subscription can be cancelled at the end of its period." }),
-  resume: z.boolean().meta({ description: "A cancelled self-service subscription can be resumed." }),
+  cancel: z.boolean().meta({ description: "A self-service subscription can be cancelled: at the end of its period, or at once while it is paused." }),
+  resume: z.boolean().meta({ description: "A cancelled self-service subscription can be resumed, on its own plan and period." }),
   manual: z.boolean().meta({ description: "A grant made by hand, which no self-service action may change." }),
 });
 
@@ -197,26 +205,23 @@ export const BillingPlanSelectionSchema = z.object({
 }).meta({ id: "BillingPlanSelection" });
 
 /**
- * The subscription the console showed when the dialog opened: its id and
- * when the billing service last changed it, each `null` where it showed none.
- * `updatedAt` moves with every change to the subscription (status, period,
- * plan), so a write on a subscription replaced or changed in any way since is
- * refused (`subscription_changed`) rather than applied to what the person
+ * The subscription the console showed when the dialog opened: its id, `null`
+ * where it showed none. The billing service refuses a write on another
+ * subscription (`subscription_changed`) rather than act on what the person
  * never saw.
  */
 const ShownSubscription = {
   subscriptionId: z.string().min(1).max(200).nullable(),
-  subscriptionUpdatedAt: z.string().min(1).max(100).nullable(),
 };
 
 /**
- * The price the console showed for the plan and period asked for. A change
- * bills without another screen, so a price changed since is refused
- * (`price_changed`) rather than charged.
+ * The price the console showed for the plan and period asked for, in the
+ * catalog's smallest unit. A change bills without another screen, so the
+ * billing service refuses another amount (`price_changed`) rather than
+ * charge it.
  */
 export const ShownPriceSchema = z.object({
   priceAmountCents: z.number().int(),
-  priceCurrency: z.string().min(1).max(10),
 }).meta({ id: "BillingShownPrice" });
 
 /**
@@ -232,11 +237,11 @@ export const BillingChangeRequestSchema = BillingPlanSelectionSchema.extend({
 }).meta({ id: "BillingChangeRequest" });
 
 /**
- * A resume, on the subscription the console showed, at the price its
- * confirmation showed: the plan's current price for the plan and period
- * resumed, which the billing service charges.
+ * A resume, on the subscription the console showed, on that subscription's
+ * own plan and period. It continues at the subscription's own price, which
+ * may differ from today's catalog, so it names none.
  */
-export const BillingResumeRequestSchema = BillingPlanSelectionSchema.extend({ ...ShownSubscription, price: ShownPriceSchema }).meta({
+export const BillingResumeRequestSchema = BillingPlanSelectionSchema.extend({ ...ShownSubscription }).meta({
   id: "BillingResumeRequest",
 });
 
@@ -252,7 +257,6 @@ export const BillingChangeResponseSchema = z.object({
 }).meta({ id: "BillingChangeResponse" });
 
 export const BillingCancelResponseSchema = z.object({ ok: z.literal(true) }).meta({ id: "BillingCancelResponse" });
-
 
 /**
  * The account's plan, as `account status` shows it beside who is calling.

@@ -331,22 +331,30 @@ export function planFeatures(access: GatewayBillingAccess): PlanFeatureAccess {
   ) as PlanFeatureAccess;
 }
 
-/** Subscription statuses the billing provider can still cancel at the end of the period. */
+/** Subscription statuses the billing provider can still cancel: at the end of the period, or at once while paused. */
 const CANCELLABLE_STATUSES: ReadonlySet<string> = new Set(["on_trial", "active", "paused", "past_due"]);
 
 /**
- * What a person may do about the subscription from the console (v1's rule).
+ * What a person may do about the subscription from the console.
  * Keyed off the subscription, not the plan: an account on the free default
- * plan can still hold a cancelled subscription to resume. A grant made by
- * hand is the billing operator's to change, so it offers nothing.
+ * plan can still hold a cancelled subscription to resume. Only a Paddle
+ * subscription is self-service. A grant made by hand is the billing
+ * operator's to change, so it offers nothing.
  */
 export function subscriptionActions(access: GatewayBillingAccess): SubscriptionActions {
   const subscription = access.state === "billed" ? access.subscription : null;
   if (!subscription) return { cancel: false, resume: false, manual: false };
-  const selfService = Boolean(subscription.subscriptionId) && subscription.source === "lemon_squeezy";
+  // A no-card trial names its provider but has no subscription id, so there is nothing to change yet.
+  const selfService = Boolean(subscription.subscriptionId) && subscription.source === "paddle";
   return {
     cancel: selfService && CANCELLABLE_STATUSES.has(subscription.status),
-    resume: selfService && subscription.status === "cancelled",
+    // A resume keeps the subscription's own period, so one without a period has nothing to resume on.
+    // One whose end has passed is over, even before its webhook says so: Paddle refuses to resume it.
+    resume:
+      selfService &&
+      subscription.status === "cancelled" &&
+      subscription.billingPeriod !== null &&
+      (subscription.endsAt === null || Date.parse(subscription.endsAt) > Date.now()),
     manual: subscription.source === "manual" && CANCELLABLE_STATUSES.has(subscription.status),
   };
 }
@@ -357,11 +365,37 @@ export function billingRpcError(error: unknown): GatewayError {
   if (code === "service_not_found" || code === "billing_plan_not_found" || code === "billing_plan_price_not_found") {
     return new GatewayError(404, "billing_not_found", "The requested plan was not found");
   }
-  if (code === "service_inactive" || code === "billing_manually_managed") {
+  if (code === "service_inactive" || code === "billing_manually_managed" || code === "billing_subscription_other_provider") {
     return new GatewayError(403, "billing_action_forbidden", "This billing action is not available");
   }
   if (code === "billing_subscription_already_active") {
-    return new GatewayError(409, "billing_conflict", "A live subscription already exists");
+    // Also when a payment was just made and its subscription is still being recorded.
+    return new GatewayError(409, "billing_conflict", "You already have an active or just-paid subscription. Reload the page in a few minutes");
+  }
+  // An older unpaid checkout could not be confirmed closed, so the billing
+  // service made no new one. A state of the account, not a fault.
+  if (code === "billing_checkout_not_closed") {
+    return new GatewayError(409, "billing_conflict", "A previous checkout is still open or being paid. Try again in a few minutes");
+  }
+  if (code === "billing_subscription_paused") {
+    return new GatewayError(409, "billing_conflict", "This subscription is paused. Cancel it here and subscribe again, or contact support.");
+  }
+  // The billing service's checks of what the person saw, made when the call
+  // starts. Nothing was changed. The others come only from a page read before
+  // the subscription changed (a resume on another plan, a change while a
+  // cancellation is scheduled, a resume of one gone or no longer cancelled):
+  // reading it again shows what to do.
+  if (
+    code === "billing_subscription_changed" ||
+    code === "billing_resume_plan_change" ||
+    code === "billing_resume_first" ||
+    code === "billing_subscription_not_found" ||
+    code === "billing_subscription_not_cancelled"
+  ) {
+    return new GatewayError(409, "subscription_changed", "Your subscription changed since this page was loaded, so nothing was changed. Reload the page, check it, and try again");
+  }
+  if (code === "billing_price_changed") {
+    return new GatewayError(409, "price_changed", "The plan's price changed since it was shown, so nothing was changed. Reload the page, check the price, and try again");
   }
   log("error", "billing_action_failed", { billingErrorCode: code, error: errorFacts(error) });
   return new GatewayError(502, "billing_unavailable", "The billing service is unavailable; try again shortly");

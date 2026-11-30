@@ -758,6 +758,23 @@ function useRefreshPlan() {
 }
 
 /**
+ * The refusals of a change, resume or cancel made on a subscription or price
+ * the page no longer shows as it is. Nothing was changed, so the page reads
+ * the plan and the plans again, and the person sees what is true before
+ * trying again.
+ */
+const OUT_OF_DATE_CODES: ReadonlySet<string> = new Set(["subscription_changed", "price_changed"]);
+
+function useRefreshWhenOutOfDate() {
+  const client = useQueryClient();
+  return (error: unknown) => {
+    if (!(error instanceof ApiError) || !OUT_OF_DATE_CODES.has(error.code)) return;
+    void client.invalidateQueries({ queryKey: keys.billingStatusPrefix });
+    void client.invalidateQueries({ queryKey: keys.billingPlans });
+  };
+}
+
+/**
  * Starts a checkout. The gateway picks where the provider sends the person
  * back (the apps page, which announces it, or the plans), and answers the same
  * page again while a checkout for the same plan is open.
@@ -786,26 +803,32 @@ export function useStartCheckout() {
 
 export function useChangePlan() {
   const refresh = useRefreshPlan();
+  const refreshWhenOutOfDate = useRefreshWhenOutOfDate();
   return useMutation({
     mutationKey: [...PAYMENT_ACTION_KEY, "change"],
     mutationFn: (input: OperationRequest<"changePlan">) => call("changePlan", { body: input }),
     onSuccess: refresh,
+    onError: refreshWhenOutOfDate,
   });
 }
 
 export function useResumeSubscription() {
   const refresh = useRefreshPlan();
+  const refreshWhenOutOfDate = useRefreshWhenOutOfDate();
   return useMutation({
     mutationKey: [...PAYMENT_ACTION_KEY, "resume"],
     mutationFn: (input: OperationRequest<"resumeSubscription">) => call("resumeSubscription", { body: input }),
     onSuccess: refresh,
+    onError: refreshWhenOutOfDate,
   });
 }
 
 export function useCancelSubscription() {
   const refresh = useRefreshPlan();
+  const refreshWhenOutOfDate = useRefreshWhenOutOfDate();
   return useMutation({
     mutationFn: (input: OperationRequest<"cancelSubscription">) => call("cancelSubscription", { body: input }),
     onSuccess: refresh,
+    onError: refreshWhenOutOfDate,
   });
 }

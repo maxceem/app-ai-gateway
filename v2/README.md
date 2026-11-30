@@ -153,12 +153,20 @@ billing operations answer 404 and nothing is counted against a plan.
 
 - `BILLING_PAYMENT_HOSTS`: optional, a comma-separated list of hosts (each also covering its
   subdomains) where a checkout or payment page the billing service answers may be. The gateway
-  passes such a page on only when it is HTTPS on one of these hosts, and answers
-  `billing_unavailable` otherwise. Defaults to `lemonsqueezy.com`.
+  passes such a page on only when it is HTTPS on an allowed host, and answers
+  `billing_unavailable` otherwise.
+  - These hosts are always allowed: `customer-portal.paddle.com` and
+    `sandbox-customer-portal.paddle.com`. The setting adds to them.
+  - With Paddle, a checkout opens on the billing service's own checkout page, not on a Paddle
+    host. List that page's host here, or every checkout answers `billing_unavailable`.
+  - With Paddle, a change or resume that answers a payment page has not happened yet: it waits
+    for that payment. If the page is not on an allowed host, the gateway logs
+    `billing_payment_page_refused` and answers `billing_unavailable`, so the person is never told
+    the change is done.
 - Where a completed checkout sends the person back is always the console's own page, built from
   `CONSOLE_ORIGIN` (or the gateway's own origin without one). The billing provider has no page
   for an abandoned checkout; the billing service keeps the console's billing page with it.
-  Store-domain checkout pages on a custom domain need that domain in `BILLING_PAYMENT_HOSTS`.
+  A checkout page on a custom domain needs that domain in `BILLING_PAYMENT_HOSTS`.
 
 ## Nightly maintenance
 

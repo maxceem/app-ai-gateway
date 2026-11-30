@@ -2,11 +2,16 @@
  * A mock of the hosted billing service, for the v2 test deployment only
  * (plan D17), through a `BillingWorker` entrypoint, as the real service is:
  * the read the request path makes (`getTenantAccess`), and the billing page's
- * calls (plans, checkout, change, resume, cancel, trial).
+ * calls (plans, checkout, change, resume, cancel).
  *
  * It holds no state and moves no money. Its checkout is a URL on `.invalid`,
  * which never resolves; a change, resume or cancel is acknowledged and
  * changes nothing.
+ *
+ * It makes the real service's checks of what the person saw, each only when
+ * it is sent: a change, resume or cancel that names another subscription than
+ * the one it reports (none) is `billing_subscription_changed`, and a change at
+ * another price than its catalog's is `billing_price_changed`.
  *
  * Plans come from the `PLANS` variable in this Worker's config: JSON mapping
  * an account (tenant) id to its plan's `limits`. Every other account gets the
@@ -56,8 +61,29 @@ function refusal(code: string): Error {
   return error;
 }
 
+/** What the gateway sends with a change or a resume: what the person saw. A resume names no price. */
+interface PlanChangeInput {
+  planKey: string;
+  billingPeriod: string;
+  expectedSubscriptionId?: string | null;
+  expectedPriceAmountCents?: number;
+}
+
 function offered(planKey: string): void {
   if (!OFFERS.some((offer) => offer.planKey === planKey && offer.prices.length > 0)) throw refusal("billing_plan_not_found");
+}
+
+/** Every account holds no subscription here, so only `null` is the one it reports. */
+function sameSubscription(input: { expectedSubscriptionId?: string | null }): void {
+  if (input.expectedSubscriptionId !== undefined && input.expectedSubscriptionId !== null) throw refusal("billing_subscription_changed");
+}
+
+function samePrice(input: PlanChangeInput): void {
+  const price = OFFERS.find((offer) => offer.planKey === input.planKey)?.prices.find((entry) => entry.billingPeriod === input.billingPeriod);
+  if (price === undefined) throw refusal("billing_plan_price_not_found");
+  if (input.expectedPriceAmountCents !== undefined && input.expectedPriceAmountCents !== price.priceAmountCents) {
+    throw refusal("billing_price_changed");
+  }
 }
 
 export class BillingWorker extends WorkerEntrypoint<MockEnv> {
@@ -71,17 +97,21 @@ export class BillingWorker extends WorkerEntrypoint<MockEnv> {
     return { url: `https://checkout.invalid/smoke/${encodeURIComponent(input.planKey)}` };
   }
 
-  async changePlan(input: { planKey: string }): Promise<{ ok: true }> {
+  async changePlan(input: PlanChangeInput): Promise<{ ok: true }> {
     offered(input.planKey);
+    samePrice(input);
+    sameSubscription(input);
     return { ok: true };
   }
 
-  async resumeSubscription(input: { planKey: string }): Promise<{ ok: true }> {
+  async resumeSubscription(input: PlanChangeInput): Promise<{ ok: true }> {
     offered(input.planKey);
+    sameSubscription(input);
     return { ok: true };
   }
 
-  async cancelSubscription(): Promise<{ ok: true }> {
+  async cancelSubscription(input: { expectedSubscriptionId?: string | null }): Promise<{ ok: true }> {
+    sameSubscription(input);
     return { ok: true };
   }
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -47,23 +47,16 @@ import type { BillingAccess, BillingPlan, BillingPrice, PlanAllowance, Subscript
 type Period = "month" | "year";
 
 /**
- * The account and subscription a write acts on, as the page showed them when
- * the person opened the dialog (or pressed the button): the gateway refuses a
- * write whose subscription has changed since, rather than act on
- * what the person never saw.
+ * The subscription a write acts on, as the page showed it when the person
+ * opened the dialog (or pressed the button): the billing service refuses a
+ * write on another subscription, rather than act on what the person never saw.
  */
 interface Shown {
   subscriptionId: string | null;
-  /** When the billing service last changed it: any change to the subscription moves it. */
-  subscriptionUpdatedAt: string | null;
 }
 
 function shownOf(access: BillingAccess | undefined): Shown {
-  const subscription = subscriptionOf(access);
-  return {
-    subscriptionId: subscription?.subscriptionId ?? null,
-    subscriptionUpdatedAt: subscription?.updatedAt ?? null,
-  };
+  return { subscriptionId: subscriptionOf(access)?.subscriptionId ?? null };
 }
 
 export function BillingPage() {
@@ -76,11 +69,11 @@ export function BillingPage() {
   // for the card on the provider's own page, a change on a live subscription
   // bills without another screen in between.
   const [confirmChange, setConfirmChange] = useState<{ plan: BillingPlan; price: BillingPrice; shown: Shown } | null>(null);
-  // A change or resume dialog reading the current price as it opens.
+  // A change dialog reading the current price as it opens.
   const [preparing, setPreparing] = useState(false);
-  // A resume can charge at once too: its plan, price and period, and what it
-  // acts on, held until it is confirmed.
-  const [confirmResume, setConfirmResume] = useState<{ plan: BillingPlan; price: BillingPrice; shown: Shown } | null>(null);
+  // A resume can charge at once too: the subscription's plan and period, and
+  // what it acts on, held until it is confirmed.
+  const [confirmResume, setConfirmResume] = useState<{ planKey: string; planName: string; billingPeriod: Period; shown: Shown } | null>(null);
   const client = useQueryClient();
 
   const status = useBillingStatus(capabilities.billing, account.id);
@@ -98,11 +91,34 @@ export function BillingPage() {
   // the price for that period, so what is shown is what is submitted.
   const changePeriod: Period = subscriptionOf(access)?.billingPeriod ?? period;
 
+  // One checkout at a time: the billing service does not guard two started at
+  // the same instant. Set before the request, so a second click that comes
+  // before the page renders again is ignored too. It stays set while the tab
+  // leaves for the payment page, and clears only when the checkout fails.
+  const checkoutStarted = useRef(false);
+  const [startingCheckout, setStartingCheckout] = useState(false);
+  // Coming back from the payment page with the browser's Back button can
+  // restore this page as it was left: offer the checkout again then.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      checkoutStarted.current = false;
+      setStartingCheckout(false);
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, []);
+
   const subscribe = async (plan: BillingPlan) => {
+    if (checkoutStarted.current) return;
+    checkoutStarted.current = true;
+    setStartingCheckout(true);
     try {
       const { url } = await checkout.mutateAsync({ planKey: plan.planKey, billingPeriod: period });
       goToPaymentPage(url);
     } catch (error) {
+      checkoutStarted.current = false;
+      setStartingCheckout(false);
       // A checkout whose outcome is unknown has the billing status read again (`useStartCheckout`).
       toast.error(error instanceof Error ? error.message : "Could not start checkout");
     }
@@ -114,7 +130,7 @@ export function BillingPage() {
       const result = await change.mutateAsync({
         planKey: confirmChange.plan.planKey,
         billingPeriod: confirmChange.price.billingPeriod,
-        price: { priceAmountCents: confirmChange.price.priceAmountCents, priceCurrency: confirmChange.price.priceCurrency },
+        price: { priceAmountCents: confirmChange.price.priceAmountCents },
         ...confirmChange.shown,
       });
       setConfirmChange(null);
@@ -129,9 +145,9 @@ export function BillingPage() {
   };
 
   /**
-   * A change's or a resume's dialog shows the price read afresh from the
-   * catalog as it opens, never a copy the tab has held: that price is the one
-   * sent, and the gateway refuses the write if it moved since (Sol 7b-8).
+   * A change's dialog shows the price read afresh from the catalog as it
+   * opens, never a copy the tab has held: that price is the one sent, and the
+   * billing service refuses the change if it moved since (Sol 7b-8).
    * Resolves to the plan and its price at `pricePeriod`, or null (said why).
    */
   const currentPrice = async (planKey: string, planName: string, pricePeriod: Period) => {
@@ -177,25 +193,29 @@ export function BillingPage() {
     }
   };
 
-  // A resume charges the plan's current price for the subscription's own plan
-  // and period: what the billing service resumes at.
-  const openResume = async () => {
+  // A resume continues the subscription as it was: its own plan, period and
+  // price, which may differ from today's catalog. So nothing is read first,
+  // and no catalog price is shown.
+  const openResume = () => {
     // Resuming acts on the subscription, which is not necessarily the plan the
     // account is currently entitled to.
     const subscription = subscriptionOf(access);
-    if (!subscription) return;
-    const shown = shownOf(access);
-    const found = await currentPrice(subscription.planKey, "This plan", subscription.billingPeriod ?? period);
-    if (found) setConfirmResume({ ...found, shown });
+    // The gateway offers no resume without a period: there is nothing to resume on.
+    if (!subscription?.billingPeriod) return;
+    setConfirmResume({
+      planKey: subscription.planKey,
+      planName: subscription.planName,
+      billingPeriod: subscription.billingPeriod,
+      shown: shownOf(access),
+    });
   };
 
   const doResume = async () => {
     if (!confirmResume) return;
     try {
       const result = await resume.mutateAsync({
-        planKey: confirmResume.plan.planKey,
-        billingPeriod: confirmResume.price.billingPeriod,
-        price: { priceAmountCents: confirmResume.price.priceAmountCents, priceCurrency: confirmResume.price.priceCurrency },
+        planKey: confirmResume.planKey,
+        billingPeriod: confirmResume.billingPeriod,
         ...confirmResume.shown,
       });
       setConfirmResume(null);
@@ -241,9 +261,9 @@ export function BillingPage() {
         actions={status.data?.actions}
         pending={status.isPending}
         cancelPending={cancel.isPending}
-        resumePending={resume.isPending || preparing}
+        resumePending={resume.isPending}
         onCancel={() => setConfirmCancel(shownOf(access))}
-        onResume={() => void openResume()}
+        onResume={openResume}
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -288,7 +308,7 @@ export function BillingPage() {
                 period={action.intent === "change" ? changePeriod : period}
                 action={action}
                 // Nothing is offered until the account's own plan has been read.
-                pending={checkout.isPending || change.isPending || preparing || !status.isSuccess}
+                pending={startingCheckout || change.isPending || preparing || !status.isSuccess}
                 onAct={() => act(plan, action)}
               />
             );
@@ -308,6 +328,7 @@ export function BillingPage() {
             </span>
             , and its allowance applies from the change. The billing provider settles the
             difference, charging an upgrade right away and putting a downgrade on your next invoice.
+            <PaymentStepNote />
           </p>
         }
         confirmLabel="Change plan"
@@ -321,11 +342,10 @@ export function BillingPage() {
         title="Resume subscription"
         description={
           <p>
-            Your subscription to {confirmResume?.plan.name} resumes at{" "}
-            <span className="tabular font-medium text-foreground">
-              {confirmResume ? formatPrice(confirmResume.price) : ""}
-            </span>
-            . The billing provider may charge for it right away.
+            Your subscription to {confirmResume?.planName} continues on its current terms: the same
+            plan, billing period and price as before you canceled. The billing provider may charge
+            for it right away.
+            <PaymentStepNote />
           </p>
         }
         confirmLabel="Resume subscription"
@@ -338,10 +358,18 @@ export function BillingPage() {
         onOpenChange={(open) => setConfirmCancel(open ? confirmCancel : null)}
         title="Cancel subscription"
         description={
-          <p>
-            Your plan stays until the end of the current period, then the account moves to the free
-            plan and its allowance.
-          </p>
+          subscriptionOf(access)?.status === "paused" ? (
+            // The billing provider ends a paused subscription at once.
+            <p>
+              This subscription is paused, so it ends now, not at the end of a period. The account
+              moves to the free plan and its allowance.
+            </p>
+          ) : (
+            <p>
+              Your plan stays until the end of the current period, then the account moves to the free
+              plan and its allowance.
+            </p>
+          )
         }
         confirmLabel="Cancel subscription"
         destructive
@@ -349,6 +377,20 @@ export function BillingPage() {
         onConfirm={() => void doCancel()}
       />
     </div>
+  );
+}
+
+/**
+ * Said before a change or resume: one whose payment method must be updated
+ * first sends the person to the provider, and nothing changes until they
+ * come back and ask again.
+ */
+function PaymentStepNote() {
+  return (
+    <>
+      {" "}If your payment method needs updating, you are sent there first and nothing changes yet.
+      Update your payment method, then come back and make the change again.
+    </>
   );
 }
 

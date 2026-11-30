@@ -3,7 +3,7 @@
  * nothing is bought or charged.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { BillingPage } from "./billing";
@@ -64,7 +64,7 @@ const subscription = (overrides: Partial<SubscriptionState> = {}): SubscriptionS
   renewsAt: null,
   endsAt: null,
   trialEndsAt: null,
-  source: "lemon_squeezy",
+  source: "paddle",
   createdAt: "2025-01-01T00:00:00.000Z",
   updatedAt: "2025-01-01T00:00:00.000Z",
   billingAnchorDay: 1,
@@ -85,10 +85,10 @@ const billed = (
 function actionsFor(access: BillingAccess) {
   const sub = access.state === "billed" ? access.subscription : null;
   const live = sub !== null && ["on_trial", "active", "paused", "past_due"].includes(sub.status);
-  const selfService = Boolean(sub?.subscriptionId) && sub?.source === "lemon_squeezy";
+  const selfService = Boolean(sub?.subscriptionId) && sub?.source === "paddle";
   return {
     cancel: selfService && live,
-    resume: selfService && sub?.status === "cancelled",
+    resume: selfService && sub?.status === "cancelled" && sub.billingPeriod !== null,
     manual: sub?.source === "manual" && live,
   };
 }
@@ -292,6 +292,36 @@ describe("BillingPage", () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith("https://checkout.example/session"));
   });
 
+  it("starts one checkout for two quick clicks, and offers no second one while the tab leaves for it", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, origin: "https://console.test", assign });
+    const fetchMock = stubBilling(billed(FREE_PLAN));
+    renderBilling();
+
+    const button = await screen.findByRole("button", { name: /upgrade to Pro/i });
+    // Both clicks land before the page renders again.
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://checkout.example/session"));
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/billing/checkout"))).toHaveLength(1);
+    // The checkout answered, but the tab is on its way to the payment page.
+    expect((screen.getByRole("button", { name: /upgrade to Pro/i }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says a previous checkout is still open when billing could not close it, and offers the checkout again", async () => {
+    const error = vi.spyOn(toast, "error");
+    const fetchMock = stubBilling(billed(FREE_PLAN));
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input).includes("/billing/checkout")
+        ? new Response(JSON.stringify({ error: { code: "billing_conflict", message: "A previous checkout is still open or being paid. Try again in a few minutes" } }), { status: 409 })
+        : answer(input, init));
+    renderBilling();
+    await userEvent.click(await screen.findByRole("button", { name: /upgrade to Pro/i }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith("A previous checkout is still open or being paid. Try again in a few minutes"));
+    expect((screen.getByRole("button", { name: /upgrade to Pro/i }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   const TEAM = (prices: { billingPeriod: "month" | "year"; priceAmountCents: number }[]) => ({
     planKey: "team",
     name: "Team",
@@ -322,9 +352,8 @@ describe("BillingPage", () => {
       expect(JSON.parse(String(call![1]!.body))).toEqual({
         planKey: "team",
         billingPeriod: "year",
-        price: { priceAmountCents: 50000, priceCurrency: "USD" },
+        price: { priceAmountCents: 50000 },
         subscriptionId: "sub-console-page",
-        subscriptionUpdatedAt: "2025-01-01T00:00:00.000Z",
       });
     });
   });
@@ -356,7 +385,7 @@ describe("BillingPage", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Change plan" }));
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/billing/change"));
-      expect(JSON.parse(String(call![1]!.body))).toMatchObject({ price: { priceAmountCents: 6000, priceCurrency: "USD" } });
+      expect(JSON.parse(String(call![1]!.body))).toMatchObject({ price: { priceAmountCents: 6000 } });
     });
   });
 
@@ -380,11 +409,49 @@ describe("BillingPage", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel subscription" }));
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/billing/cancel"));
-      expect(JSON.parse(String(call![1]!.body))).toEqual({
-        subscriptionId: "sub-console-page",
-        subscriptionUpdatedAt: "2025-01-01T00:00:00.000Z",
-      });
+      expect(JSON.parse(String(call![1]!.body))).toEqual({ subscriptionId: "sub-console-page" });
     });
+  });
+
+  it("reads the plan and the plans again, and says why, when billing refuses a write on what the page no longer shows", async () => {
+    const error = vi.spyOn(toast, "error");
+    const fetchMock = stubBilling(billed(PAID_PLAN, subscription()));
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input).includes("/billing/cancel")
+        ? new Response(JSON.stringify({ error: { code: "subscription_changed", message: "Your subscription changed since this page was loaded" } }), { status: 409 })
+        : answer(input, init),
+    );
+    renderBilling();
+
+    await userEvent.click(await screen.findByRole("button", { name: /cancel subscription/i }));
+    const reads = (part: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(part)).length;
+    const statusReads = reads("/billing/status");
+    const planReads = reads("/billing/plans");
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel subscription" }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith("Your subscription changed since this page was loaded"));
+    await waitFor(() => {
+      expect(reads("/billing/status")).toBeGreaterThan(statusReads);
+      expect(reads("/billing/plans")).toBeGreaterThan(planReads);
+    });
+  });
+
+  it("offers a paused subscription only a cancel, even with the free plan held", async () => {
+    // A paused subscription gives no access, so the account is on the free default plan.
+    stubBilling(billed(FREE_PLAN, subscription({ status: "paused" })));
+    renderBilling();
+    expect(await screen.findByRole("button", { name: /cancel subscription/i })).toBeTruthy();
+    const pro = (await screen.findByText("Pro")).closest("[data-slot=card]") as HTMLElement;
+    expect((within(pro).getByRole("button") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says a paused subscription ends at once when it is cancelled", async () => {
+    stubBilling(billed(PAID_PLAN, subscription({ status: "paused" })));
+    renderBilling();
+    await userEvent.click(await screen.findByRole("button", { name: /cancel subscription/i }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/it ends now, not at the end of a period/)).toBeTruthy();
   });
 
   it("offers cancel for a live subscription and resume for a cancelled one", async () => {
@@ -413,24 +480,47 @@ describe("BillingPage", () => {
     expect(await screen.findByRole("button", { name: /resume subscription/i })).toBeTruthy();
   });
 
-  it("confirms a resume at the price it will charge, and sends that price (Sol 7b-8)", async () => {
+  it("confirms a resume on the subscription's current terms, with no catalog price, and sends no price", async () => {
     const fetchMock = stubBilling(billed(PAID_PLAN, subscription({ status: "cancelled", endsAt: "2026-09-15T00:00:00.000Z" })));
     renderBilling();
+    const planReads = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/billing/plans")).length;
     await userEvent.click(await screen.findByRole("button", { name: /resume subscription/i }));
+    const readsBefore = planReads();
     const dialog = await screen.findByRole("dialog");
-    // The plan's current monthly price, read afresh as the dialog opened.
-    expect(within(dialog).getByText("$20/mo")).toBeTruthy();
+    // A resume keeps the subscription's own price, which may not be today's catalog price.
+    expect(within(dialog).getByText(/Pro continues on its current terms/)).toBeTruthy();
+    // A payment step first means nothing has changed yet.
+    expect(within(dialog).getByText(/then come back and make the change again/)).toBeTruthy();
+    expect(within(dialog).queryByText(/\$/)).toBeNull();
+    expect(planReads()).toBe(readsBefore);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/billing/resume"))).toBe(false);
     await userEvent.click(within(dialog).getByRole("button", { name: "Resume subscription" }));
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/billing/resume"));
-      expect(JSON.parse(String(call![1]!.body))).toMatchObject({
+      expect(JSON.parse(String(call![1]!.body))).toEqual({
         planKey: "pro",
         billingPeriod: "month",
-        price: { priceAmountCents: 2000, priceCurrency: "USD" },
         subscriptionId: "sub-console-page",
       });
     });
+  });
+
+  it("resumes on the subscription's own plan and period, whatever the page's toggle shows, and only resumes", async () => {
+    const fetchMock = stubBilling(billed(FREE_PLAN, subscription({ status: "cancelled", billingPeriod: "year", source: "paddle", endsAt: "2026-09-15T00:00:00.000Z" })));
+    renderBilling();
+    await userEvent.click(await screen.findByRole("button", { name: /resume subscription/i }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Resume subscription" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/billing/resume"));
+      expect(JSON.parse(String(call![1]!.body))).toEqual({
+        planKey: "pro",
+        billingPeriod: "year",
+        subscriptionId: "sub-console-page",
+      });
+    });
+    // Another plan would be a change of its own, after the resume: one click sends one write.
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/billing/change"))).toBe(false);
   });
 
   it("says a checkout's outcome is unknown and reads the plan again when the billing service did not answer in time (Sol 7b-8)", async () => {

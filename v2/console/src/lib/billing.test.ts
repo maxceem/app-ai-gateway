@@ -39,7 +39,7 @@ const subscription = (overrides: Partial<SubscriptionState> = {}): SubscriptionS
   renewsAt: null,
   endsAt: null,
   trialEndsAt: null,
-  source: "lemon_squeezy",
+  source: "paddle",
   createdAt: "2025-01-01T00:00:00.000Z",
   updatedAt: "2025-01-01T00:00:00.000Z",
   billingAnchorDay: 1,
@@ -95,6 +95,12 @@ describe("billingNotice", () => {
     expect(notice?.title).toMatch(/subscription has ended/i);
     expect(notice?.description).toMatch(/Free plan \(1,000 requests\/month\)/);
     expect(notice?.actionable).toBe(true);
+  });
+
+  it("says a paused subscription is paused, not ended", () => {
+    const notice = billingNotice(billed(freePlan, subscription({ status: "paused" })));
+    expect(notice?.title).toBe("Subscription paused");
+    expect(notice?.description).toBe("This subscription is paused. Cancel it here and subscribe again, or contact support.");
   });
 
   it("warns about a past-due payment that has not yet cost the plan", () => {
@@ -314,6 +320,44 @@ describe("planAction", () => {
     expect(on(SCALE, access, MANUAL).reason).toBeTruthy();
     expect(on(STARTER, access, MANUAL).reason).toBeTruthy();
     expect(on(FREE, access, MANUAL).reason).toBeTruthy();
+  });
+
+  it("offers no other paid plan while a cancellation is scheduled: the subscription is resumed first", () => {
+    const RESUMABLE = { cancel: false, resume: true, manual: false };
+    const access = held("growth", subscription({ planKey: "growth", status: "cancelled", source: "paddle" }));
+    expect(on(SCALE, access, RESUMABLE)).toMatchObject({ intent: "change", reason: "Resume your plan first, then change plan." });
+    expect(on(STARTER, access, RESUMABLE)).toMatchObject({ intent: "change", reason: "Resume your plan first, then change plan." });
+    // Once it has dropped to the free plan, it is still resumed rather than bought again.
+    const dropped = held("free", subscription({ planKey: "growth", status: "cancelled" }));
+    expect(on(GROWTH, dropped, RESUMABLE)).toMatchObject({ reason: "Resume your plan first, then change plan." });
+  });
+
+  it("offers a paused subscription a cancel, but no other paid plan", () => {
+    const access = held("growth", subscription({ planKey: "growth", status: "paused", source: "paddle" }));
+    expect(on(SCALE, access, LIVE)).toMatchObject({ reason: "This subscription is paused. Cancel it here and subscribe again, or contact support." });
+    expect(on(FREE, access, LIVE)).toEqual({ intent: "cancel", label: "Downgrade to Free", variant: "outline" });
+  });
+
+  it("offers a checkout only when no subscription is in use", () => {
+    const CANNOT = "Your current subscription can't be changed here. Contact support.";
+    // A no-card trial has no subscription to keep, so it may buy a plan.
+    expect(on(GROWTH, held("free", subscription({ status: "on_trial", subscriptionId: null })))).toMatchObject({ intent: "checkout" });
+    expect(on(GROWTH, held("free", subscription({ status: "unpaid" })))).toMatchObject({ intent: "checkout" });
+    // A subscription still in use that the console offers nothing on is never bought over.
+    expect(on(SCALE, held("growth", subscription({ planKey: "growth", source: "some_new_provider" })))).toMatchObject({ reason: CANNOT });
+    expect(on(SCALE, held("growth", subscription({ planKey: "growth", status: "cancelled", billingPeriod: null })))).toMatchObject({ reason: CANNOT });
+  });
+
+  it("treats a cancelled subscription past its end as ended, before the provider says so", () => {
+    const ended = held("free", subscription({ status: "cancelled", endsAt: "2020-01-01T00:00:00.000Z" }));
+    expect(on(GROWTH, ended, { cancel: false, resume: true, manual: false })).toMatchObject({ intent: "checkout" });
+    const running = held("growth", subscription({ planKey: "growth", status: "cancelled", endsAt: "2999-01-01T00:00:00.000Z" }));
+    expect(on(SCALE, running, { cancel: false, resume: true, manual: false })).toMatchObject({ reason: "Resume your plan first, then change plan." });
+  });
+
+  it("lets a no-card trial buy the plan it is trying", () => {
+    const trial = held("growth", subscription({ planKey: "growth", status: "on_trial", subscriptionId: null }));
+    expect(on(GROWTH, trial)).toEqual({ intent: "checkout", label: "Subscribe to Growth", variant: "default" });
   });
 
   it("has nothing to leave when the free plan is already the one held", () => {

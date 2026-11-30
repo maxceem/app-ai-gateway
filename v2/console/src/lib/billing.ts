@@ -64,6 +64,15 @@ export function billingNotice(access: BillingAccess | undefined | null, limits?:
       actionable: true,
     };
   }
+  // A paused subscription gives no access, but has not ended.
+  if (access.subscription?.status === "paused") {
+    return {
+      tone: "warning",
+      title: "Subscription paused",
+      description: "This subscription is paused. Cancel it here and subscribe again, or contact support.",
+      actionable: false,
+    };
+  }
   // A subscription that no longer entitles anything: traffic still flows on the default plan.
   if (access.subscription?.subscriptionId && access.plan.isDefault) {
     return {
@@ -213,8 +222,34 @@ export interface PlanAction {
 }
 
 const MANUALLY_MANAGED = "This plan was granted by hand. Ask support to change it.";
+const RESUME_FIRST = "Resume your plan first, then change plan.";
+const PAUSED = "This subscription is paused. Cancel it here and subscribe again, or contact support.";
+const NOT_CHANGEABLE_HERE = "Your current subscription can't be changed here. Contact support.";
 
-/** The button for one plan card, decided against the plan currently held (v1's rules). */
+/** Subscription statuses that no longer bill: a plan can be bought again. */
+const ENDED_STATUSES: ReadonlySet<string> = new Set(["expired", "unpaid"]);
+
+/**
+ * Whether a paid plan may be bought with a checkout: only with no
+ * subscription in use. A no-card trial has no subscription to keep, so it may
+ * buy one. A subscription still in use, a cancelled one in its paid period
+ * included, is resumed or changed instead: a checkout would make a second
+ * subscription.
+ */
+function mayBuy(subscription: SubscriptionState | null, now: number = Date.now()): boolean {
+  if (subscription === null || ENDED_STATUSES.has(subscription.status)) return true;
+  // A cancelled subscription past its end has ended, even before the provider's
+  // webhook says so. The billing service allows a checkout then.
+  if (subscription.status === "cancelled" && subscription.endsAt !== null && Date.parse(subscription.endsAt) <= now) return true;
+  return noCardTrial(subscription);
+}
+
+/** A trial started with no card: no subscription to keep, so its plan can be bought outright. */
+function noCardTrial(subscription: SubscriptionState | null): boolean {
+  return subscription !== null && subscription.subscriptionId === null && subscription.status === "on_trial";
+}
+
+/** The button for one plan card, decided against the plan currently held. */
 export function planAction(
   plan: BillingPlan,
   plans: BillingPlan[],
@@ -222,7 +257,12 @@ export function planAction(
   actions: SubscriptionActions | undefined,
 ): PlanAction {
   const current = entitledPlan(access);
+  const subscription = subscriptionOf(access);
   if (current && plan.planKey === current.planKey) {
+    // A no-card trial may buy the plan it is trying: the billing service allows the checkout.
+    if (noCardTrial(subscription) && plan.prices.length > 0) {
+      return { intent: "checkout", label: `Subscribe to ${plan.name}`, variant: "default" };
+    }
     return { intent: "current", label: "Current plan", variant: "outline" };
   }
   const held = plans.find((entry) => entry.planKey === current?.planKey);
@@ -236,5 +276,12 @@ export function planAction(
       ? { intent: "cancel", label, variant }
       : { intent: "cancel", label, variant, reason: "There is no paid subscription to leave." };
   }
-  return { intent: actions?.cancel ? "change" : "checkout", label, variant };
+  if (mayBuy(subscription)) return { intent: "checkout", label, variant };
+  // A cancellation is scheduled: the only way on is to resume it.
+  if (actions?.resume) return { intent: "change", label, variant, reason: RESUME_FIRST };
+  // A paused subscription can be cancelled, but not moved to another plan.
+  if (actions?.cancel && subscription?.status === "paused") return { intent: "change", label, variant, reason: PAUSED };
+  if (actions?.cancel) return { intent: "change", label, variant };
+  // Any other subscription in use: one the console offers nothing on.
+  return { intent: "change", label, variant, reason: NOT_CHANGEABLE_HERE };
 }

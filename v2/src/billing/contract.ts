@@ -21,6 +21,11 @@ import type {
 /**
  * The RPC surface the binding exposes. Every call names this product
  * (`serviceId`) and, where it acts on one, the account (`tenantId`).
+ *
+ * `expectedSubscriptionId`, on a change, resume or cancel, is the subscription
+ * the person saw, as `getTenantAccess` reported it; `null` means none. The
+ * billing service checks it, when it is sent, as the call starts, and refuses
+ * another subscription with `billing_subscription_changed` (409).
  */
 export interface BillingRuntime {
   getTenantAccess(input: { serviceId: string; tenantId: string }): Promise<BillingAccess>;
@@ -33,9 +38,32 @@ export interface BillingRuntime {
     successUrl?: string | undefined;
     cancelUrl?: string | undefined;
   }): Promise<BillingCheckoutResponse>;
-  changePlan(input: { serviceId: string; tenantId: string; planKey: string; billingPeriod: BillingPeriod }): Promise<BillingChangeResponse>;
-  resumeSubscription(input: { serviceId: string; tenantId: string; planKey: string; billingPeriod: BillingPeriod }): Promise<BillingChangeResponse>;
-  cancelSubscription(input: { serviceId: string; tenantId: string }): Promise<BillingCancelResponse>;
+  /**
+   * A change. `expectedPriceAmountCents` is the amount the person saw in
+   * `listPlans` for this plan and period. Another amount is
+   * `billing_price_changed` (409).
+   */
+  changePlan(input: {
+    serviceId: string;
+    tenantId: string;
+    planKey: string;
+    billingPeriod: BillingPeriod;
+    expectedSubscriptionId?: string | null;
+    expectedPriceAmountCents?: number;
+  }): Promise<BillingChangeResponse>;
+  /**
+   * A resume, on the subscription's own plan and period. It keeps the
+   * subscription's own price, which may differ from today's catalog, so it
+   * takes none. Another plan or period is `billing_resume_plan_change` (409).
+   */
+  resumeSubscription(input: {
+    serviceId: string;
+    tenantId: string;
+    planKey: string;
+    billingPeriod: BillingPeriod;
+    expectedSubscriptionId?: string | null;
+  }): Promise<BillingChangeResponse>;
+  cancelSubscription(input: { serviceId: string; tenantId: string; expectedSubscriptionId?: string | null }): Promise<BillingCancelResponse>;
 }
 
 /** The binding, if this deployment has one. It is not in the tracked `wrangler.jsonc`, so not in `Env`. */

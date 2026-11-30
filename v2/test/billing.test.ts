@@ -17,7 +17,7 @@ import {
   getBillingAccess,
   requirePlanFeature,
 } from "../src/billing/access.ts";
-import { BILLING_CHECKOUT_DEADLINE_MS, readCatalog } from "../src/admin/billing.ts";
+import { BILLING_CHECKOUT_DEADLINE_MS, paymentPage, readCatalog } from "../src/admin/billing.ts";
 import type { BillingRuntime } from "../src/billing/contract.ts";
 import { clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedHuman, seedManagementKey, useFakeClock } from "./helpers.ts";
 
@@ -95,7 +95,7 @@ const SUBSCRIPTION = {
   renewsAt: "2027-01-01T00:00:00.000Z",
   endsAt: null,
   trialEndsAt: null,
-  source: "lemon_squeezy",
+  source: "paddle",
   createdAt: "2026-11-01T00:00:00.000Z",
   updatedAt: "2026-11-01T00:00:00.000Z",
   billingAnchorDay: 1,
@@ -156,9 +156,9 @@ function billingFake(initial: { plan: unknown; subscription: unknown } | "down" 
 }
 
 /** The subscription as the console showed it: the fake's own. */
-const SHOWN = { subscriptionId: "sub_1", subscriptionUpdatedAt: "2026-11-01T00:00:00.000Z" } as const;
+const SHOWN = { subscriptionId: "sub_1" } as const;
 /** The price the console showed for growth, monthly: the fake catalog's. */
-const SHOWN_PRICE = { priceAmountCents: 1900, priceCurrency: "USD" } as const;
+const SHOWN_PRICE = { priceAmountCents: 1900 } as const;
 
 const growth = (limits: Record<string, unknown> = { maxRequestsPerMonth: 100 }) => ({
   plan: { planKey: "growth", planName: "Growth", isDefault: false, limits },
@@ -233,6 +233,47 @@ describe("billing operations", () => {
     expect(status.body).toMatchObject({ allowance: null, features: { conversationStorage: true }, actions: { cancel: false, resume: true } });
   });
 
+  it("offer actions only on a Paddle subscription, and read a source it does not know without failing", async () => {
+    const { caller } = await person();
+    const actionsFor = async (subscription: Record<string, unknown>) => {
+      const { env: hosted } = billingFake({ ...growth(), subscription: { ...SUBSCRIPTION, ...subscription } });
+      const status = await send(caller, "GET", "/v2/admin/billing/status", undefined, hosted);
+      expect(status.status).toBe(200);
+      return status.body.actions;
+    };
+    const none = { cancel: false, resume: false, manual: false };
+    expect(await actionsFor({})).toEqual({ ...none, cancel: true });
+    expect(await actionsFor({ status: "cancelled" })).toEqual({ ...none, resume: true });
+    // A paused subscription can be cancelled (at once, by the provider). The console offers no change on it.
+    expect(await actionsFor({ status: "paused" })).toEqual({ ...none, cancel: true });
+    // A resume keeps the subscription's own period, so one without a period offers none.
+    expect(await actionsFor({ status: "cancelled", billingPeriod: null })).toEqual(none);
+    // A cancellation that has already taken effect, before its webhook says so, can't be resumed.
+    expect(await actionsFor({ status: "cancelled", endsAt: new Date(Date.now() - 60_000).toISOString() })).toEqual(none);
+    expect(await actionsFor({ status: "cancelled", endsAt: new Date(Date.now() + 86_400_000).toISOString() })).toEqual({ ...none, resume: true });
+    // A no-card trial names its provider but has no subscription to change yet.
+    expect(await actionsFor({ status: "on_trial", subscriptionId: null })).toEqual(none);
+    // Any other source, one this gateway does not know included, is read and offers nothing.
+    expect(await actionsFor({ source: "some_new_provider" })).toEqual(none);
+  });
+
+  it("always allow Paddle's customer portal, and add the hosts BILLING_PAYMENT_HOSTS names", () => {
+    const plain = { ...env, BILLING_PAYMENT_HOSTS: undefined } as unknown as Env;
+    for (const url of [
+      "https://customer-portal.paddle.com/cpl_1",
+      "https://sandbox-customer-portal.paddle.com/cpl_1",
+    ]) {
+      expect(paymentPage(plain, url), url).toBe(url);
+    }
+    // Paddle's checkout opens on the billing service's own page, which the deployment names.
+    for (const url of ["https://paddle.com/pay", "https://billing.example.test/pay?_ptxn=txn_1", "https://store.lemonsqueezy.com/checkout/1"]) {
+      expect(() => paymentPage(plain, url), url).toThrow();
+    }
+    const named = { ...env, BILLING_PAYMENT_HOSTS: "billing.example.test" } as unknown as Env;
+    expect(paymentPage(named, "https://billing.example.test/pay?_ptxn=txn_1")).toBe("https://billing.example.test/pay?_ptxn=txn_1");
+    expect(paymentPage(named, "https://customer-portal.paddle.com/cpl_1")).toBe("https://customer-portal.paddle.com/cpl_1");
+  });
+
   it("start a checkout for the account, returning to the console's own pages whatever the caller sends, and read the plan afresh after it", async () => {
     const { caller, accountId } = await person();
     const fake = billingFake({ plan: { planKey: "free", planName: "Free", isDefault: true }, subscription: null });
@@ -279,64 +320,85 @@ describe("billing operations", () => {
       status: 502,
       body: { error: { code: "billing_unavailable" } },
     });
-    // A change or resume that went through keeps its answer: a confirmation
-    // page off the allowed hosts is logged and left out, never a failure.
+    // With Paddle, a payment page in a change's or resume's answer means
+    // nothing changed yet. One that cannot be opened is an error, never a
+    // finished change.
     const paid = billingFake(growth());
     paid.state.actionUrl = "http://pay.example.test/confirm";
-    const resumed = await send(caller, "POST", "/v2/admin/billing/resume", { planKey: "growth", billingPeriod: "month", ...SHOWN, price: SHOWN_PRICE }, paid.env);
-    expect(resumed).toEqual(expect.objectContaining({ status: 200, body: { ok: true } }));
+    const resumed = await send(caller, "POST", "/v2/admin/billing/resume", { planKey: "growth", billingPeriod: "month", ...SHOWN }, paid.env);
+    expect(resumed).toMatchObject({ status: 502, body: { error: { code: "billing_unavailable" } } });
+    expect(resumed.body.error.message).toContain("not finished");
     expect(paid.calls.some((call) => call.method === "resumeSubscription")).toBe(true);
     expect(loggedErrors()).toContain("billing_payment_page_refused");
   });
 
-  it("refuse a write on a subscription replaced, or changed since the dialog opened (Sol 7b-8)", async () => {
-    const { caller } = await person();
+  it("send the billing service what the dialog showed, and ask it nothing else first", async () => {
+    const { caller, accountId } = await person();
     const fake = billingFake(growth());
-    const selection = { planKey: "growth", billingPeriod: "month" };
-    // Shown a different subscription, none, or the same one before its last change: each is refused.
-    for (const shown of [
-      { ...SHOWN, subscriptionId: "sub_old" },
-      { subscriptionId: null, subscriptionUpdatedAt: null },
-      { ...SHOWN, subscriptionUpdatedAt: "2026-10-01T00:00:00.000Z" },
+    const selection = { planKey: "growth", billingPeriod: "month", ...SHOWN, price: SHOWN_PRICE };
+    for (const [path, body] of [
+      ["/v2/admin/billing/change", selection],
+      ["/v2/admin/billing/resume", selection],
+      ["/v2/admin/billing/cancel", SHOWN],
     ] as const) {
-      for (const [path, body] of [
-        ["/v2/admin/billing/change", { ...selection, ...shown, price: SHOWN_PRICE }],
-        ["/v2/admin/billing/resume", { ...selection, ...shown, price: SHOWN_PRICE }],
-        ["/v2/admin/billing/cancel", { ...shown }],
-      ] as const) {
-        expect(await send(caller, "POST", path, body, fake.env), `${path} ${JSON.stringify(shown)}`).toMatchObject({
-          status: 409,
-          body: { error: { code: "subscription_changed" } },
-        });
-      }
+      expect((await send(caller, "POST", path, body, fake.env)).status, path).toBe(200);
     }
-    expect(fake.calls.filter((call) => call.method !== "getTenantAccess")).toEqual([]);
-    // A subscription that cannot be read to check it answers 503, and nothing is asked of billing.
-    fake.state.access = "down";
-    expect(await send(caller, "POST", "/v2/admin/billing/cancel", { ...SHOWN }, fake.env)).toMatchObject({
-      status: 503,
-      body: { error: { code: "billing_unavailable" } },
-    });
-    expect(fake.calls.filter((call) => call.method !== "getTenantAccess")).toEqual([]);
+    // The billing service checks them just before it calls the provider: the
+    // gateway reads neither the subscription nor the plans before a write.
+    const tenant = { serviceId: "app-ai-gateway", tenantId: accountId };
+    const resumed = { ...tenant, planKey: "growth", billingPeriod: "month", expectedSubscriptionId: "sub_1" };
+    expect(fake.calls).toEqual([
+      { method: "changePlan", input: { ...resumed, expectedPriceAmountCents: 1900 } },
+      // A resume keeps the subscription's own price, so it names none, even when the console sent one.
+      { method: "resumeSubscription", input: resumed },
+      { method: "cancelSubscription", input: { ...tenant, expectedSubscriptionId: "sub_1" } },
+    ]);
+    // A dialog that showed no subscription sends `null`, which the billing service reads as "none".
+    fake.calls.length = 0;
+    expect((await send(caller, "POST", "/v2/admin/billing/cancel", { subscriptionId: null }, fake.env)).status).toBe(200);
+    expect(fake.calls).toEqual([{ method: "cancelSubscription", input: { ...tenant, expectedSubscriptionId: null } }]);
   });
 
-  it("refuse a write on a subscription changed in place since the dialog opened, as its updatedAt shows (Sol 7b-8)", async () => {
+  it("refuse a write that names no subscription, or a change with no whole price", async () => {
     const { caller } = await person();
-    // The subscription moved to another plan: the same id, a later updatedAt.
-    const fake = billingFake({ ...growth(), subscription: { ...SUBSCRIPTION, planKey: "pro", planName: "Pro", updatedAt: "2026-11-20T00:00:00.000Z" } });
-    const selection = { planKey: "growth", billingPeriod: "month" };
-    const shown = SHOWN;
+    const fake = billingFake(growth());
     for (const [path, body] of [
-      ["/v2/admin/billing/change", { ...selection, ...shown, price: SHOWN_PRICE }],
-      ["/v2/admin/billing/resume", { ...selection, ...shown, price: SHOWN_PRICE }],
-      ["/v2/admin/billing/cancel", { ...shown }],
+      ["/v2/admin/billing/change", { planKey: "growth", billingPeriod: "month", price: SHOWN_PRICE }],
+      ["/v2/admin/billing/change", { planKey: "growth", billingPeriod: "month", ...SHOWN }],
+      ["/v2/admin/billing/change", { planKey: "growth", billingPeriod: "month", ...SHOWN, price: { priceAmountCents: 19.5 } }],
+      ["/v2/admin/billing/resume", { planKey: "growth", billingPeriod: "month" }],
+      ["/v2/admin/billing/cancel", {}],
     ] as const) {
-      expect(await send(caller, "POST", path, body, fake.env), path).toMatchObject({ status: 409, body: { error: { code: "subscription_changed" } } });
+      expect((await send(caller, "POST", path, body, fake.env)).status, `${path} ${JSON.stringify(body)}`).toBe(400);
     }
-    expect(fake.calls.filter((call) => call.method !== "getTenantAccess")).toEqual([]);
-    // Shown as it is now, the write goes ahead; one that names no updatedAt is invalid.
-    expect(await send(caller, "POST", "/v2/admin/billing/cancel", { ...SHOWN, subscriptionUpdatedAt: "2026-11-20T00:00:00.000Z" }, fake.env)).toMatchObject({ status: 200 });
-    expect((await send(caller, "POST", "/v2/admin/billing/cancel", { subscriptionId: "sub_1" }, fake.env)).status).toBe(400);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("answer the billing service's checks of what the dialog showed in the gateway's own words", async () => {
+    const { caller } = await person();
+    const fake = billingFake(growth());
+    const selection = { planKey: "growth", billingPeriod: "month", ...SHOWN, price: SHOWN_PRICE };
+    fake.state.fail = "billing_subscription_changed";
+    for (const [path, body] of [
+      ["/v2/admin/billing/change", selection],
+      ["/v2/admin/billing/resume", selection],
+      ["/v2/admin/billing/cancel", SHOWN],
+    ] as const) {
+      const refused = await send(caller, "POST", path, body, fake.env);
+      expect(refused, path).toMatchObject({ status: 409, body: { error: { code: "subscription_changed" } } });
+      expect(refused.body.error.message, path).toContain("Reload the page");
+    }
+    fake.state.fail = "billing_price_changed";
+    expect(await send(caller, "POST", "/v2/admin/billing/change", selection, fake.env)).toMatchObject({ status: 409, body: { error: { code: "price_changed" } } });
+    // A resume on another plan, or a change while a cancellation is scheduled,
+    // comes only from a page read before the subscription changed: the page reads it again.
+    for (const code of ["billing_resume_plan_change", "billing_resume_first"]) {
+      fake.state.fail = code;
+      expect(await send(caller, "POST", "/v2/admin/billing/resume", { planKey: "growth", billingPeriod: "year", ...SHOWN }, fake.env), code)
+        .toMatchObject({ status: 409, body: { error: { code: "subscription_changed" } } });
+    }
+    // Neither is a fault of the billing service, so neither is logged as one.
+    expect(loggedErrors()).not.toContain("billing_action_failed");
   });
 
   it("answer billing_unavailable when the plans on offer cannot be read in time (Sol 7b-8)", async () => {
@@ -357,41 +419,6 @@ describe("billing operations", () => {
     for (const method of ["changePlan", "resumeSubscription", "cancelSubscription"]) {
       expect(fake.calls.find((call) => call.method === method)?.input, method).toMatchObject({ serviceId: "app-ai-gateway", tenantId: accountId });
     }
-  });
-
-  it("refuse a change whose price moved since it was shown, before asking billing to change anything (Sol 7b-8)", async () => {
-    const { caller } = await person();
-    const fake = billingFake(growth());
-    const selection = { planKey: "growth", billingPeriod: "month", ...SHOWN };
-    for (const price of [{ priceAmountCents: 1500, priceCurrency: "USD" }, { priceAmountCents: 1900, priceCurrency: "EUR" }]) {
-      expect(await send(caller, "POST", "/v2/admin/billing/change", { ...selection, price }, fake.env), JSON.stringify(price)).toMatchObject({
-        status: 409,
-        body: { error: { code: "price_changed" } },
-      });
-    }
-    // A period the catalog does not sell is the billing service's not-found.
-    expect(await send(caller, "POST", "/v2/admin/billing/change", { ...selection, billingPeriod: "year", price: SHOWN_PRICE }, fake.env)).toMatchObject({
-      status: 404,
-      body: { error: { code: "billing_not_found" } },
-    });
-    expect(fake.calls.some((call) => call.method === "changePlan")).toBe(false);
-  });
-
-  it("refuse a resume whose price moved since its confirmation showed it, before asking billing to resume (Sol 7b-8)", async () => {
-    const { caller } = await person();
-    const fake = billingFake(growth());
-    const selection = { planKey: "growth", billingPeriod: "month", ...SHOWN };
-    // The billing service resumes on the plan's current price for the plan and period: the catalog's.
-    for (const price of [{ priceAmountCents: 1500, priceCurrency: "USD" }, { priceAmountCents: 1900, priceCurrency: "EUR" }]) {
-      expect(await send(caller, "POST", "/v2/admin/billing/resume", { ...selection, price }, fake.env), JSON.stringify(price)).toMatchObject({
-        status: 409,
-        body: { error: { code: "price_changed" } },
-      });
-    }
-    expect(fake.calls.some((call) => call.method === "resumeSubscription")).toBe(false);
-    // A resume that names no price is refused as invalid.
-    expect((await send(caller, "POST", "/v2/admin/billing/resume", selection, fake.env)).status).toBe(400);
-    expect(await send(caller, "POST", "/v2/admin/billing/resume", { ...selection, price: SHOWN_PRICE }, fake.env)).toMatchObject({ status: 200 });
   });
 
   it("say the outcome is unknown when the billing service does not answer a checkout in time (Sol 7b-8)", async () => {
@@ -420,18 +447,45 @@ describe("billing operations", () => {
     expect(fake.calls.filter((call) => call.method !== "getTenantAccess")).toEqual([]);
   });
 
+  it("say a previous checkout is still open when billing could not close it, and make no new one", async () => {
+    const { caller } = await person();
+    const fake = billingFake({ plan: { planKey: "free", planName: "Free", isDefault: true }, subscription: null });
+    fake.state.fail = "billing_checkout_not_closed";
+    const refused = await send(caller, "POST", "/v2/admin/billing/checkout", { planKey: "growth", billingPeriod: "month" }, fake.env);
+    expect(refused).toMatchObject({ status: 409, body: { error: { code: "billing_conflict" } } });
+    expect(refused.body.error.message).toContain("Try again in a few minutes");
+    expect(loggedErrors()).not.toContain("billing_action_failed");
+  });
+
   it("turn the billing service's refusals into the gateway's codes", async () => {
     const { caller } = await person();
     const fake = billingFake(growth());
     const selection = { planKey: "growth", billingPeriod: "month", ...SHOWN, price: SHOWN_PRICE };
     for (const [code, status, ours] of [
       ["billing_plan_not_found", 404, "billing_not_found"],
+      ["billing_plan_price_not_found", 404, "billing_not_found"],
       ["billing_manually_managed", 403, "billing_action_forbidden"],
       ["billing_subscription_already_active", 409, "billing_conflict"],
+      ["billing_subscription_paused", 409, "billing_conflict"],
+      ["billing_subscription_other_provider", 403, "billing_action_forbidden"],
       ["something_new", 502, "billing_unavailable"],
     ] as const) {
       fake.state.fail = code;
       expect(await send(caller, "POST", "/v2/admin/billing/change", selection, fake.env), code).toMatchObject({
+        status,
+        body: { error: { code: ours } },
+      });
+    }
+    // A resume can meet another subscription that already renews. A resume
+    // from a page read before the subscription went, or stopped being
+    // cancelled, reads the page again.
+    for (const [code, status, ours] of [
+      ["billing_subscription_already_active", 409, "billing_conflict"],
+      ["billing_subscription_not_found", 409, "subscription_changed"],
+      ["billing_subscription_not_cancelled", 409, "subscription_changed"],
+    ] as const) {
+      fake.state.fail = code;
+      expect(await send(caller, "POST", "/v2/admin/billing/resume", { planKey: "growth", billingPeriod: "month", ...SHOWN }, fake.env), code).toMatchObject({
         status,
         body: { error: { code: ours } },
       });
@@ -528,7 +582,7 @@ describe("the console's own billing read, apart from app traffic's (Sol 7b-8)", 
 
 describe("app traffic's plan cache across a change the account makes (Sol 7b-8)", () => {
   /** A plan change from the free plan, which has no subscription, to growth at its catalog price. */
-  const FREE_TO_GROWTH = { planKey: "growth", billingPeriod: "month", subscriptionId: null, subscriptionUpdatedAt: null, price: SHOWN_PRICE };
+  const FREE_TO_GROWTH = { planKey: "growth", billingPeriod: "month", subscriptionId: null, price: SHOWN_PRICE };
 
   it("never keeps the old plan from a read that began before the change and finished after it", async () => {
     const { caller, accountId } = await person();
