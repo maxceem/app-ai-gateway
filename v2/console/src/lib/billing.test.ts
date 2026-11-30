@@ -97,6 +97,12 @@ describe("billingNotice", () => {
     expect(notice?.actionable).toBe(true);
   });
 
+  it("says a paused subscription is paused, not ended", () => {
+    const notice = billingNotice(billed(freePlan, subscription({ status: "paused" })));
+    expect(notice?.title).toBe("Subscription paused");
+    expect(notice?.description).toBe("This subscription is paused. Cancel it here and subscribe again, or contact support.");
+  });
+
   it("warns about a past-due payment that has not yet cost the plan", () => {
     const notice = billingNotice(billed(paidPlan, subscription({ status: "past_due" })));
     expect(notice?.tone).toBe("warning");
@@ -340,6 +346,18 @@ describe("planAction", () => {
     // A subscription still in use that the console offers nothing on is never bought over.
     expect(on(SCALE, held("growth", subscription({ planKey: "growth", source: "some_new_provider" })))).toMatchObject({ reason: CANNOT });
     expect(on(SCALE, held("growth", subscription({ planKey: "growth", status: "cancelled", billingPeriod: null })))).toMatchObject({ reason: CANNOT });
+  });
+
+  it("treats a cancelled subscription past its end as ended, before the provider says so", () => {
+    const ended = held("free", subscription({ status: "cancelled", endsAt: "2020-01-01T00:00:00.000Z" }));
+    expect(on(GROWTH, ended, { cancel: false, resume: true, manual: false })).toMatchObject({ intent: "checkout" });
+    const running = held("growth", subscription({ planKey: "growth", status: "cancelled", endsAt: "2999-01-01T00:00:00.000Z" }));
+    expect(on(SCALE, running, { cancel: false, resume: true, manual: false })).toMatchObject({ reason: "Resume your plan first, then change plan." });
+  });
+
+  it("lets a no-card trial buy the plan it is trying", () => {
+    const trial = held("growth", subscription({ planKey: "growth", status: "on_trial", subscriptionId: null }));
+    expect(on(GROWTH, trial)).toEqual({ intent: "checkout", label: "Subscribe to Growth", variant: "default" });
   });
 
   it("has nothing to leave when the free plan is already the one held", () => {

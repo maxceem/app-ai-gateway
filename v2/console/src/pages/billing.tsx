@@ -328,6 +328,7 @@ export function BillingPage() {
             </span>
             , and its allowance applies from the change. The billing provider settles the
             difference, charging an upgrade right away and putting a downgrade on your next invoice.
+            <PaymentStepNote />
           </p>
         }
         confirmLabel="Change plan"
@@ -344,6 +345,7 @@ export function BillingPage() {
             Your subscription to {confirmResume?.planName} continues on its current terms: the same
             plan, billing period and price as before you canceled. The billing provider may charge
             for it right away.
+            <PaymentStepNote />
           </p>
         }
         confirmLabel="Resume subscription"
@@ -375,6 +377,20 @@ export function BillingPage() {
         onConfirm={() => void doCancel()}
       />
     </div>
+  );
+}
+
+/**
+ * Said before a change or resume: one whose payment method must be updated
+ * first sends the person to the provider, and nothing changes until they
+ * come back and ask again.
+ */
+function PaymentStepNote() {
+  return (
+    <>
+      {" "}If your payment method needs updating, you are sent there first and nothing changes yet.
+      Update your payment method, then come back and make the change again.
+    </>
   );
 }
 

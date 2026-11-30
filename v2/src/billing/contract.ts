@@ -21,6 +21,11 @@ import type {
 /**
  * The RPC surface the binding exposes. Every call names this product
  * (`serviceId`) and, where it acts on one, the account (`tenantId`).
+ *
+ * `expectedSubscriptionId`, on a change, resume or cancel, is the subscription
+ * the person saw, as `getTenantAccess` reported it; `null` means none. The
+ * billing service checks it, when it is sent, as the call starts, and refuses
+ * another subscription with `billing_subscription_changed` (409).
  */
 export interface BillingRuntime {
   getTenantAccess(input: { serviceId: string; tenantId: string }): Promise<BillingAccess>;
@@ -60,13 +65,6 @@ export interface BillingRuntime {
   }): Promise<BillingChangeResponse>;
   cancelSubscription(input: { serviceId: string; tenantId: string; expectedSubscriptionId?: string | null }): Promise<BillingCancelResponse>;
 }
-
-/*
- * `expectedSubscriptionId` is the subscription the person saw, as
- * `getTenantAccess` reported it; `null` means none. The billing service
- * checks it, when it is sent, as the call starts, and refuses another
- * subscription with `billing_subscription_changed` (409).
- */
 
 /** The binding, if this deployment has one. It is not in the tracked `wrangler.jsonc`, so not in `Env`. */
 export function billingBinding(env: Env): BillingRuntime | null {

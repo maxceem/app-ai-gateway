@@ -250,24 +250,20 @@ describe("billing operations", () => {
     expect(await actionsFor({ status: "cancelled", billingPeriod: null })).toEqual(none);
     // A no-card trial names its provider but has no subscription to change yet.
     expect(await actionsFor({ status: "on_trial", subscriptionId: null })).toEqual(none);
-    // Billing refuses every action on a Lemon Squeezy subscription.
-    expect(await actionsFor({ source: "lemon_squeezy" })).toEqual(none);
-    expect(await actionsFor({ source: "lemon_squeezy", status: "cancelled" })).toEqual(none);
-    // A provider this gateway does not know yet is read, and offers nothing.
+    // Any other source, one this gateway does not know included, is read and offers nothing.
     expect(await actionsFor({ source: "some_new_provider" })).toEqual(none);
   });
 
-  it("always allow Lemon Squeezy's pages and Paddle's customer portal, and add the hosts BILLING_PAYMENT_HOSTS names", () => {
+  it("always allow Paddle's customer portal, and add the hosts BILLING_PAYMENT_HOSTS names", () => {
     const plain = { ...env, BILLING_PAYMENT_HOSTS: undefined } as unknown as Env;
     for (const url of [
-      "https://store.lemonsqueezy.com/checkout/1",
       "https://customer-portal.paddle.com/cpl_1",
       "https://sandbox-customer-portal.paddle.com/cpl_1",
     ]) {
       expect(paymentPage(plain, url), url).toBe(url);
     }
     // Paddle's checkout opens on the billing service's own page, which the deployment names.
-    for (const url of ["https://paddle.com/pay", "https://billing.example.test/pay?_ptxn=txn_1"]) {
+    for (const url of ["https://paddle.com/pay", "https://billing.example.test/pay?_ptxn=txn_1", "https://store.lemonsqueezy.com/checkout/1"]) {
       expect(() => paymentPage(plain, url), url).toThrow();
     }
     const named = { ...env, BILLING_PAYMENT_HOSTS: "billing.example.test" } as unknown as Env;

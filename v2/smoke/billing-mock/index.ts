@@ -2,7 +2,7 @@
  * A mock of the hosted billing service, for the v2 test deployment only
  * (plan D17), through a `BillingWorker` entrypoint, as the real service is:
  * the read the request path makes (`getTenantAccess`), and the billing page's
- * calls (plans, checkout, change, resume, cancel, trial).
+ * calls (plans, checkout, change, resume, cancel).
  *
  * It holds no state and moves no money. Its checkout is a URL on `.invalid`,
  * which never resolves; a change, resume or cancel is acknowledged and

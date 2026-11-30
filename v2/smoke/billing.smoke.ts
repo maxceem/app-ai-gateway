@@ -149,8 +149,7 @@ test("a person reads the plans and the plan held, and starts a checkout that ret
     planKey: "no-such-plan",
     billingPeriod: "month",
     subscriptionId: null,
-    subscriptionUpdatedAt: null,
-    price: { priceAmountCents: 1000, priceCurrency: "USD" },
+    price: { priceAmountCents: 1000 },
   });
   await expectResponse(unknown, 404, "a change to an unknown plan");
   expectCode(await readJson(unknown), "billing_not_found", "a change to an unknown plan");

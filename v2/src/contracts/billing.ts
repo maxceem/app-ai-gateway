@@ -31,7 +31,6 @@ export const BillingSourceSchema = z.string().meta({
   description: "Who bills the subscription: `paddle`, `lemon_squeezy` or `manual` today. Others may be added; treat one you do not know as not self-service.",
 });
 
-
 export const BillingPeriodSchema = z.enum(["month", "year"]);
 
 /**
@@ -258,7 +257,6 @@ export const BillingChangeResponseSchema = z.object({
 }).meta({ id: "BillingChangeResponse" });
 
 export const BillingCancelResponseSchema = z.object({ ok: z.literal(true) }).meta({ id: "BillingCancelResponse" });
-
 
 /**
  * The account's plan, as `account status` shows it beside who is calling.

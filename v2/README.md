@@ -155,7 +155,7 @@ billing operations answer 404 and nothing is counted against a plan.
   subdomains) where a checkout or payment page the billing service answers may be. The gateway
   passes such a page on only when it is HTTPS on an allowed host, and answers
   `billing_unavailable` otherwise.
-  - These hosts are always allowed: `lemonsqueezy.com`, `customer-portal.paddle.com` and
+  - These hosts are always allowed: `customer-portal.paddle.com` and
     `sandbox-customer-portal.paddle.com`. The setting adds to them.
   - With Paddle, a checkout opens on the billing service's own checkout page, not on a Paddle
     host. List that page's host here, or every checkout answers `billing_unavailable`.

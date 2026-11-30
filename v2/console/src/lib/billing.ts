@@ -64,6 +64,15 @@ export function billingNotice(access: BillingAccess | undefined | null, limits?:
       actionable: true,
     };
   }
+  // A paused subscription gives no access, but has not ended.
+  if (access.subscription?.status === "paused") {
+    return {
+      tone: "warning",
+      title: "Subscription paused",
+      description: "This subscription is paused. Cancel it here and subscribe again, or contact support.",
+      actionable: false,
+    };
+  }
   // A subscription that no longer entitles anything: traffic still flows on the default plan.
   if (access.subscription?.subscriptionId && access.plan.isDefault) {
     return {
@@ -227,12 +236,20 @@ const ENDED_STATUSES: ReadonlySet<string> = new Set(["expired", "unpaid"]);
  * included, is resumed or changed instead: a checkout would make a second
  * subscription.
  */
-function mayBuy(subscription: SubscriptionState | null): boolean {
+function mayBuy(subscription: SubscriptionState | null, now: number = Date.now()): boolean {
   if (subscription === null || ENDED_STATUSES.has(subscription.status)) return true;
-  return subscription.subscriptionId === null && subscription.status === "on_trial";
+  // A cancelled subscription past its end has ended, even before the provider's
+  // webhook says so. The billing service allows a checkout then.
+  if (subscription.status === "cancelled" && subscription.endsAt !== null && Date.parse(subscription.endsAt) <= now) return true;
+  return noCardTrial(subscription);
 }
 
-/** The button for one plan card, decided against the plan currently held (v1's rules). */
+/** A trial started with no card: no subscription to keep, so its plan can be bought outright. */
+function noCardTrial(subscription: SubscriptionState | null): boolean {
+  return subscription !== null && subscription.subscriptionId === null && subscription.status === "on_trial";
+}
+
+/** The button for one plan card, decided against the plan currently held. */
 export function planAction(
   plan: BillingPlan,
   plans: BillingPlan[],
@@ -240,7 +257,12 @@ export function planAction(
   actions: SubscriptionActions | undefined,
 ): PlanAction {
   const current = entitledPlan(access);
+  const subscription = subscriptionOf(access);
   if (current && plan.planKey === current.planKey) {
+    // A no-card trial may buy the plan it is trying: the billing service allows the checkout.
+    if (noCardTrial(subscription) && plan.prices.length > 0) {
+      return { intent: "checkout", label: `Subscribe to ${plan.name}`, variant: "default" };
+    }
     return { intent: "current", label: "Current plan", variant: "outline" };
   }
   const held = plans.find((entry) => entry.planKey === current?.planKey);
@@ -254,7 +276,6 @@ export function planAction(
       ? { intent: "cancel", label, variant }
       : { intent: "cancel", label, variant, reason: "There is no paid subscription to leave." };
   }
-  const subscription = subscriptionOf(access);
   if (mayBuy(subscription)) return { intent: "checkout", label, variant };
   // A cancellation is scheduled: the only way on is to resume it.
   if (actions?.resume) return { intent: "change", label, variant, reason: RESUME_FIRST };

@@ -145,12 +145,12 @@ function consoleReturnUrls(c: AdminContext, planKey: string, accountId: string):
 }
 
 /**
- * The billing providers' hosts, always allowed: Lemon Squeezy's, and Paddle's
- * customer portal, live and sandbox, where a payment method is confirmed. A
- * Paddle checkout opens on the billing service's own page, so its host is
- * never built in: the deployment adds it in `BILLING_PAYMENT_HOSTS`.
+ * The hosts always allowed: Paddle's customer portal, live and sandbox, where
+ * a payment method is confirmed. A Paddle checkout opens on the billing
+ * service's own page, so its host is never built in: the deployment adds it
+ * in `BILLING_PAYMENT_HOSTS`.
  */
-const BUILT_IN_PAYMENT_HOSTS = ["lemonsqueezy.com", "customer-portal.paddle.com", "sandbox-customer-portal.paddle.com"];
+const BUILT_IN_PAYMENT_HOSTS = ["customer-portal.paddle.com", "sandbox-customer-portal.paddle.com"];
 
 /** The built-in hosts, plus `BILLING_PAYMENT_HOSTS` (comma-separated). Each also covers its subdomains. */
 function paymentHosts(env: Env): string[] {

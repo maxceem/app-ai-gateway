@@ -331,11 +331,11 @@ export function planFeatures(access: GatewayBillingAccess): PlanFeatureAccess {
   ) as PlanFeatureAccess;
 }
 
-/** Subscription statuses the billing provider can still cancel at the end of the period. */
+/** Subscription statuses the billing provider can still cancel: at the end of the period, or at once while paused. */
 const CANCELLABLE_STATUSES: ReadonlySet<string> = new Set(["on_trial", "active", "paused", "past_due"]);
 
 /**
- * What a person may do about the subscription from the console (v1's rule).
+ * What a person may do about the subscription from the console.
  * Keyed off the subscription, not the plan: an account on the free default
  * plan can still hold a cancelled subscription to resume. Only a Paddle
  * subscription is self-service. A grant made by hand is the billing

@@ -489,6 +489,8 @@ describe("BillingPage", () => {
     const dialog = await screen.findByRole("dialog");
     // A resume keeps the subscription's own price, which may not be today's catalog price.
     expect(within(dialog).getByText(/Pro continues on its current terms/)).toBeTruthy();
+    // A payment step first means nothing has changed yet.
+    expect(within(dialog).getByText(/then come back and make the change again/)).toBeTruthy();
     expect(within(dialog).queryByText(/\$/)).toBeNull();
     expect(planReads()).toBe(readsBefore);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/billing/resume"))).toBe(false);
