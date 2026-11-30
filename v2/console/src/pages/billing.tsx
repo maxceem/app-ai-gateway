@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -91,11 +91,34 @@ export function BillingPage() {
   // the price for that period, so what is shown is what is submitted.
   const changePeriod: Period = subscriptionOf(access)?.billingPeriod ?? period;
 
+  // One checkout at a time: the billing service does not guard two started at
+  // the same instant. Set before the request, so a second click that comes
+  // before the page renders again is ignored too. It stays set while the tab
+  // leaves for the payment page, and clears only when the checkout fails.
+  const checkoutStarted = useRef(false);
+  const [startingCheckout, setStartingCheckout] = useState(false);
+  // Coming back from the payment page with the browser's Back button can
+  // restore this page as it was left: offer the checkout again then.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      checkoutStarted.current = false;
+      setStartingCheckout(false);
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, []);
+
   const subscribe = async (plan: BillingPlan) => {
+    if (checkoutStarted.current) return;
+    checkoutStarted.current = true;
+    setStartingCheckout(true);
     try {
       const { url } = await checkout.mutateAsync({ planKey: plan.planKey, billingPeriod: period });
       goToPaymentPage(url);
     } catch (error) {
+      checkoutStarted.current = false;
+      setStartingCheckout(false);
       // A checkout whose outcome is unknown has the billing status read again (`useStartCheckout`).
       toast.error(error instanceof Error ? error.message : "Could not start checkout");
     }
@@ -281,7 +304,7 @@ export function BillingPage() {
                 period={action.intent === "change" ? changePeriod : period}
                 action={action}
                 // Nothing is offered until the account's own plan has been read.
-                pending={checkout.isPending || change.isPending || preparing || !status.isSuccess}
+                pending={startingCheckout || checkout.isPending || change.isPending || preparing || !status.isSuccess}
                 onAct={() => act(plan, action)}
               />
             );

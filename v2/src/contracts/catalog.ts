@@ -181,6 +181,7 @@ const BILLING_ACTION_ERRORS = {
   404: "This deployment has no billing (`not_found`), or the plan or price does not exist (`billing_not_found`).",
   409: "The account already has a live subscription (`billing_conflict`), the subscription is not the one the dialog showed (`subscription_changed`), or the plan's price changed since it was shown, for a change or a resume (`price_changed`). Nothing was changed: reload and check before trying again.",
   502: "The billing service could not be reached, or answered a payment page outside the configured payment hosts (`billing_unavailable`).",
+  503: "Starting a checkout: an earlier checkout is still open or being paid, so no new one was made (`billing_checkout_open`). Try again in a few minutes.",
   504: "Starting a checkout: the billing service did not answer in time, so the outcome is unknown (`billing_outcome_unknown`). Check the billing status before trying again.",
 } as const;
 

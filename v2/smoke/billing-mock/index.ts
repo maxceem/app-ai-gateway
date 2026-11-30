@@ -56,6 +56,9 @@ const OFFERS = [
   },
 ];
 
+/** Not a plan: a checkout for it is refused as one blocked by an older checkout. */
+const CHECKOUT_NOT_CLOSED_PLAN = "smoke-checkout-not-closed";
+
 /** A refusal as the real service throws it: its code in the error's name, which survives RPC. */
 function refusal(code: string): Error {
   const error = new Error(code);
@@ -102,6 +105,9 @@ export class BillingWorker extends WorkerEntrypoint<MockEnv> {
   }
 
   async createCheckout(input: { tenantId: string; planKey: string }): Promise<{ url: string }> {
+    // A plan key the smoke checks use to stand for "an older checkout could
+    // not be closed": the real service then makes no new checkout.
+    if (input.planKey === CHECKOUT_NOT_CLOSED_PLAN) throw refusal("billing_checkout_not_closed");
     offered(input.planKey);
     // `.invalid` never resolves: nothing can be bought here.
     return { url: `https://checkout.invalid/smoke/${encodeURIComponent(input.planKey)}` };

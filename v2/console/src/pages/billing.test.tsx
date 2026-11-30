@@ -3,7 +3,7 @@
  * nothing is bought or charged.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { BillingPage } from "./billing";
@@ -290,6 +290,36 @@ describe("BillingPage", () => {
       });
     });
     await waitFor(() => expect(assign).toHaveBeenCalledWith("https://checkout.example/session"));
+  });
+
+  it("starts one checkout for two quick clicks, and offers no second one while the tab leaves for it", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, origin: "https://console.test", assign });
+    const fetchMock = stubBilling(billed(FREE_PLAN));
+    renderBilling();
+
+    const button = await screen.findByRole("button", { name: /upgrade to Pro/i });
+    // Both clicks land before the page renders again.
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://checkout.example/session"));
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/billing/checkout"))).toHaveLength(1);
+    // The checkout answered, but the tab is on its way to the payment page.
+    expect((screen.getByRole("button", { name: /upgrade to Pro/i }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says a previous checkout is still open when billing could not close it, and offers the checkout again", async () => {
+    const error = vi.spyOn(toast, "error");
+    const fetchMock = stubBilling(billed(FREE_PLAN));
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input).includes("/billing/checkout")
+        ? new Response(JSON.stringify({ error: { code: "billing_checkout_open", message: "A previous checkout is still open or being paid. Try again in a few minutes" } }), { status: 503 })
+        : answer(input, init));
+    renderBilling();
+    await userEvent.click(await screen.findByRole("button", { name: /upgrade to Pro/i }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith("A previous checkout is still open or being paid. Try again in a few minutes"));
+    expect((screen.getByRole("button", { name: /upgrade to Pro/i }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   const TEAM = (prices: { billingPeriod: "month" | "year"; priceAmountCents: number }[]) => ({

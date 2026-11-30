@@ -353,6 +353,9 @@ export function subscriptionActions(access: GatewayBillingAccess): SubscriptionA
   };
 }
 
+/** How long to wait before another checkout after `billing_checkout_not_closed`. */
+const CHECKOUT_NOT_CLOSED_RETRY_AFTER_SECONDS = 60;
+
 /** A billing service refusal as this gateway's own error (v1's mapping). Anything unknown is a 502. */
 export function billingRpcError(error: unknown): GatewayError {
   const code = billingErrorCodeOf(error);
@@ -369,6 +372,16 @@ export function billingRpcError(error: unknown): GatewayError {
   // calls the provider. Nothing was changed.
   if (code === "billing_subscription_changed") {
     return new GatewayError(409, "subscription_changed", "Your subscription changed since this page was loaded, so nothing was changed. Reload the page, check it, and try again");
+  }
+  // An older unpaid checkout could not be confirmed closed, so the billing
+  // service made no new one. Nothing was bought, and a retry later can work.
+  if (code === "billing_checkout_not_closed") {
+    return new GatewayError(
+      503,
+      "billing_checkout_open",
+      "A previous checkout is still open or being paid. Try again in a few minutes",
+      { "Retry-After": String(CHECKOUT_NOT_CLOSED_RETRY_AFTER_SECONDS) },
+    );
   }
   if (code === "billing_price_changed") {
     return new GatewayError(409, "price_changed", "The plan's price changed since it was shown, so nothing was changed. Reload the page, check the price, and try again");

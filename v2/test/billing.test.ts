@@ -442,6 +442,16 @@ describe("billing operations", () => {
     expect(fake.calls.filter((call) => call.method !== "getTenantAccess")).toEqual([]);
   });
 
+  it("say a previous checkout is still open when billing could not close it, and make no new one", async () => {
+    const { caller } = await person();
+    const fake = billingFake({ plan: { planKey: "free", planName: "Free", isDefault: true }, subscription: null });
+    fake.state.fail = "billing_checkout_not_closed";
+    const refused = await send(caller, "POST", "/v2/admin/billing/checkout", { planKey: "growth", billingPeriod: "month" }, fake.env);
+    expect(refused).toMatchObject({ status: 503, body: { error: { code: "billing_checkout_open" } } });
+    expect(refused.body.error.message).toContain("Try again in a few minutes");
+    expect(loggedErrors()).not.toContain("billing_action_failed");
+  });
+
   it("turn the billing service's refusals into the gateway's codes", async () => {
     const { caller } = await person();
     const fake = billingFake(growth());

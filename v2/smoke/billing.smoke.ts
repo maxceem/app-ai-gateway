@@ -131,6 +131,13 @@ test("a person reads the plans and the plan held, and starts a checkout that ret
   await expectResponse(checkout, 200, "the checkout");
   same((await readJson(checkout)).url, "https://checkout.invalid/smoke/smoke-pro", "the checkout is not the mock's");
 
+  // An older checkout the billing service could not close blocks a new one:
+  // nothing was made, and the person is told to try again later.
+  const blocked = await asConsole("/v2/admin/billing/checkout", { planKey: "smoke-checkout-not-closed", billingPeriod: "month" });
+  await expectResponse(blocked, 503, "a checkout while an older one is still open");
+  check(blocked.headers.get("retry-after") !== null, "a checkout while an older one is still open says no time to retry");
+  expectCode(await readJson(blocked), "billing_checkout_open", "a checkout while an older one is still open");
+
   // A write on a subscription the dialog did not show is refused, and the
   // billing service makes that check: this account holds none, so a
   // subscription shown by id is not its own. The mock refuses as the real

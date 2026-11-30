@@ -60,6 +60,7 @@ export type ErrorCode =
   | "subscription_changed"
   | "price_changed"
   | "billing_outcome_unknown"
+  | "billing_checkout_open"
   // Sign-in and accounts (v1's codes).
   | "session_required"
   | "not_a_member"
