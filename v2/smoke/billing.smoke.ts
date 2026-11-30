@@ -146,22 +146,20 @@ test("a person reads the plans and the plan held, and starts a checkout that ret
   for (const [path, body] of [
     ["/v2/admin/billing/cancel", { subscriptionId: "sub_smoke_gone" }],
     ["/v2/admin/billing/change", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: "sub_smoke_gone", price: { priceAmountCents: 1900 } }],
-    ["/v2/admin/billing/resume", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: "sub_smoke_gone", price: { priceAmountCents: 1900 } }],
+    ["/v2/admin/billing/resume", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: "sub_smoke_gone" }],
   ] as const) {
     const changed = await asConsole(path, body);
     await expectResponse(changed, 409, `${path} on a subscription the dialog did not show`);
     expectCode(await readJson(changed), "subscription_changed", `${path} on a subscription the dialog did not show`);
   }
 
-  // A change or a resume at a price the catalog no longer has is refused the same way.
-  for (const path of ["/v2/admin/billing/change", "/v2/admin/billing/resume"] as const) {
-    const moved = await asConsole(path, { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: null, price: { priceAmountCents: 1500 } });
-    await expectResponse(moved, 409, `${path} at a price changed since it was shown`);
-    expectCode(await readJson(moved), "price_changed", `${path} at a price changed since it was shown`);
-  }
+  // A change at a price the catalog no longer has is refused the same way.
+  const moved = await asConsole("/v2/admin/billing/change", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: null, price: { priceAmountCents: 1500 } });
+  await expectResponse(moved, 409, "a change at a price changed since it was shown");
+  expectCode(await readJson(moved), "price_changed", "a change at a price changed since it was shown");
 
   // A resume keeps the subscription's plan and period: another one is a change, made after it.
-  const otherPeriod = await asConsole("/v2/admin/billing/resume", { planKey: "smoke-pro", billingPeriod: "year", subscriptionId: null, price: { priceAmountCents: 19000 } });
+  const otherPeriod = await asConsole("/v2/admin/billing/resume", { planKey: "smoke-pro", billingPeriod: "year", subscriptionId: null });
   await expectResponse(otherPeriod, 409, "a resume on another period than the subscription's");
   expectCode(await readJson(otherPeriod), "resume_plan_change", "a resume on another period than the subscription's");
 
@@ -169,7 +167,8 @@ test("a person reads the plans and the plan held, and starts a checkout that ret
   // write only when it carries its checks and they match. It changes nothing.
   for (const [path, body] of [
     ["/v2/admin/billing/change", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: null, price: { priceAmountCents: 1900 } }],
-    ["/v2/admin/billing/resume", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: null, price: { priceAmountCents: 1900 } }],
+    // A resume keeps the subscription's own price: an older console's `price` is dropped, never sent on.
+    ["/v2/admin/billing/resume", { planKey: "smoke-pro", billingPeriod: "month", subscriptionId: null, price: { priceAmountCents: 1500 } }],
     ["/v2/admin/billing/cancel", { subscriptionId: null }],
   ] as const) {
     const acknowledged = await asConsole(path, body);

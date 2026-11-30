@@ -242,11 +242,12 @@ export const BillingChangeRequestSchema = BillingPlanSelectionSchema.extend({
 }).meta({ id: "BillingChangeRequest" });
 
 /**
- * A resume, on the subscription the console showed, at the price its
- * confirmation showed: the plan's current price for the plan and period
- * resumed, which the billing service charges.
+ * A resume, on the subscription the console showed, on that subscription's
+ * own plan and period. It continues at the subscription's own price, which
+ * may differ from today's catalog, so it names none. A `price` an older
+ * console still sends is dropped.
  */
-export const BillingResumeRequestSchema = BillingPlanSelectionSchema.extend({ ...ShownSubscription, price: ShownPriceSchema }).meta({
+export const BillingResumeRequestSchema = BillingPlanSelectionSchema.extend({ ...ShownSubscription }).meta({
   id: "BillingResumeRequest",
 });
 

@@ -69,11 +69,11 @@ export function BillingPage() {
   // for the card on the provider's own page, a change on a live subscription
   // bills without another screen in between.
   const [confirmChange, setConfirmChange] = useState<{ plan: BillingPlan; price: BillingPrice; shown: Shown } | null>(null);
-  // A change or resume dialog reading the current price as it opens.
+  // A change dialog reading the current price as it opens.
   const [preparing, setPreparing] = useState(false);
-  // A resume can charge at once too: its plan, price and period, and what it
-  // acts on, held until it is confirmed.
-  const [confirmResume, setConfirmResume] = useState<{ plan: BillingPlan; price: BillingPrice; shown: Shown } | null>(null);
+  // A resume can charge at once too: the subscription's plan and period, and
+  // what it acts on, held until it is confirmed.
+  const [confirmResume, setConfirmResume] = useState<{ planKey: string; planName: string; billingPeriod: Period; shown: Shown } | null>(null);
   const client = useQueryClient();
 
   const status = useBillingStatus(capabilities.billing, account.id);
@@ -145,9 +145,9 @@ export function BillingPage() {
   };
 
   /**
-   * A change's or a resume's dialog shows the price read afresh from the
-   * catalog as it opens, never a copy the tab has held: that price is the one
-   * sent, and the gateway refuses the write if it moved since (Sol 7b-8).
+   * A change's dialog shows the price read afresh from the catalog as it
+   * opens, never a copy the tab has held: that price is the one sent, and the
+   * billing service refuses the change if it moved since (Sol 7b-8).
    * Resolves to the plan and its price at `pricePeriod`, or null (said why).
    */
   const currentPrice = async (planKey: string, planName: string, pricePeriod: Period) => {
@@ -193,25 +193,28 @@ export function BillingPage() {
     }
   };
 
-  // A resume charges the plan's current price for the subscription's own plan
-  // and period: what the billing service resumes at.
-  const openResume = async () => {
+  // A resume continues the subscription as it was: its own plan, period and
+  // price, which may differ from today's catalog. So nothing is read first,
+  // and no catalog price is shown.
+  const openResume = () => {
     // Resuming acts on the subscription, which is not necessarily the plan the
     // account is currently entitled to.
     const subscription = subscriptionOf(access);
     if (!subscription) return;
-    const shown = shownOf(access);
-    const found = await currentPrice(subscription.planKey, "This plan", subscription.billingPeriod ?? period);
-    if (found) setConfirmResume({ ...found, shown });
+    setConfirmResume({
+      planKey: subscription.planKey,
+      planName: subscription.planName,
+      billingPeriod: subscription.billingPeriod ?? period,
+      shown: shownOf(access),
+    });
   };
 
   const doResume = async () => {
     if (!confirmResume) return;
     try {
       const result = await resume.mutateAsync({
-        planKey: confirmResume.plan.planKey,
-        billingPeriod: confirmResume.price.billingPeriod,
-        price: { priceAmountCents: confirmResume.price.priceAmountCents },
+        planKey: confirmResume.planKey,
+        billingPeriod: confirmResume.billingPeriod,
         ...confirmResume.shown,
       });
       setConfirmResume(null);
@@ -257,9 +260,9 @@ export function BillingPage() {
         actions={status.data?.actions}
         pending={status.isPending}
         cancelPending={cancel.isPending}
-        resumePending={resume.isPending || preparing}
+        resumePending={resume.isPending}
         onCancel={() => setConfirmCancel(shownOf(access))}
-        onResume={() => void openResume()}
+        onResume={openResume}
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -337,11 +340,9 @@ export function BillingPage() {
         title="Resume subscription"
         description={
           <p>
-            Your subscription to {confirmResume?.plan.name} resumes at{" "}
-            <span className="tabular font-medium text-foreground">
-              {confirmResume ? formatPrice(confirmResume.price) : ""}
-            </span>
-            . The billing provider may charge for it right away.
+            Your subscription to {confirmResume?.planName} continues on its current terms: the same
+            plan, billing period and price as before you canceled. The billing provider may charge
+            for it right away.
           </p>
         }
         confirmLabel="Resume subscription"

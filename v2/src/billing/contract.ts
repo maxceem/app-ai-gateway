@@ -34,7 +34,12 @@ export interface BillingRuntime {
     cancelUrl?: string | undefined;
   }): Promise<BillingCheckoutResponse>;
   changePlan(input: BillingPlanChangeInput): Promise<BillingChangeResponse>;
-  resumeSubscription(input: BillingPlanChangeInput): Promise<BillingChangeResponse>;
+  /**
+   * A resume keeps the subscription's own plan, period and price, which may
+   * differ from today's catalog: it takes no price. Another plan or period is
+   * `billing_resume_plan_change` (409).
+   */
+  resumeSubscription(input: BillingResumeInput): Promise<BillingChangeResponse>;
   cancelSubscription(input: { serviceId: string; tenantId: string } & ExpectedSubscription): Promise<BillingCancelResponse>;
 }
 
@@ -48,16 +53,20 @@ export interface ExpectedSubscription {
   expectedSubscriptionId?: string | null;
 }
 
-/**
- * A change or a resume. The price is the amount the person saw in
- * `listPlans` for this plan and period. The billing service refuses another
- * amount with `billing_price_changed` (409).
- */
-export interface BillingPlanChangeInput extends ExpectedSubscription {
+/** A resume: the subscription's own plan and period. */
+export interface BillingResumeInput extends ExpectedSubscription {
   serviceId: string;
   tenantId: string;
   planKey: string;
   billingPeriod: BillingPeriod;
+}
+
+/**
+ * A change. The price is the amount the person saw in `listPlans` for this
+ * plan and period. The billing service refuses another amount with
+ * `billing_price_changed` (409).
+ */
+export interface BillingPlanChangeInput extends BillingResumeInput {
   expectedPriceAmountCents?: number;
 }
 

@@ -8,13 +8,15 @@
  * which never resolves; a change, resume or cancel is acknowledged and
  * changes nothing.
  *
- * It makes the real service's checks of what the person saw: a change,
- * resume or cancel that names another subscription than the one it reports
- * (none) is `billing_subscription_changed`, and a change or resume at another
- * price than its catalog's is `billing_price_changed`, and a resume on another
- * plan or period than the subscription's is `billing_resume_plan_change`. Unlike the real
- * service, it also refuses one that leaves a check out, because this gateway
- * always sends them.
+ * It makes the real service's checks of what the person saw:
+ * - a change, resume or cancel that names another subscription than the one
+ *   it reports (none) is `billing_subscription_changed`;
+ * - a change at another price than its catalog's is `billing_price_changed`;
+ * - a resume on another plan or period than the subscription's is
+ *   `billing_resume_plan_change`.
+ *
+ * Unlike the real service, it also refuses a write that leaves a check out,
+ * or a resume that names a price, because this gateway never sends one.
  *
  * Plans come from the `PLANS` variable in this Worker's config: JSON mapping
  * an account (tenant) id to its plan's `limits`. Every other account gets the
@@ -98,13 +100,21 @@ function samePrice(input: PlanChangeInput): void {
  */
 const RESUMED = { planKey: "smoke-pro", billingPeriod: "month" };
 
-/** A change or a resume, checked as the real service checks it. */
-function planChange(input: PlanChangeInput, resume = false): { ok: true } {
+/** A change, checked as the real service checks it. */
+function planChange(input: PlanChangeInput): { ok: true } {
   offered(input.planKey);
-  if (resume && (input.planKey !== RESUMED.planKey || input.billingPeriod !== RESUMED.billingPeriod)) {
+  samePrice(input);
+  sameSubscription(input);
+  return { ok: true };
+}
+
+/** A resume: the subscription's own plan and period, at its own price, so no price is checked. */
+function resumed(input: PlanChangeInput): { ok: true } {
+  offered(input.planKey);
+  if (input.planKey !== RESUMED.planKey || input.billingPeriod !== RESUMED.billingPeriod) {
     throw refusal("billing_resume_plan_change");
   }
-  samePrice(input);
+  if (input.expectedPriceAmountCents !== undefined) throw refusal("mock_resume_price_sent");
   sameSubscription(input);
   return { ok: true };
 }
@@ -128,7 +138,7 @@ export class BillingWorker extends WorkerEntrypoint<MockEnv> {
   }
 
   async resumeSubscription(input: PlanChangeInput): Promise<{ ok: true }> {
-    return planChange(input, true);
+    return resumed(input);
   }
 
   async cancelSubscription(input: { expectedSubscriptionId?: string | null }): Promise<{ ok: true }> {

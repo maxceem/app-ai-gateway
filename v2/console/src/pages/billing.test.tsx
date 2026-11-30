@@ -464,21 +464,24 @@ describe("BillingPage", () => {
     expect(await screen.findByRole("button", { name: /resume subscription/i })).toBeTruthy();
   });
 
-  it("confirms a resume at the price it will charge, and sends that price (Sol 7b-8)", async () => {
+  it("confirms a resume on the subscription's current terms, with no catalog price, and sends no price", async () => {
     const fetchMock = stubBilling(billed(PAID_PLAN, subscription({ status: "cancelled", endsAt: "2026-09-15T00:00:00.000Z" })));
     renderBilling();
+    const planReads = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/billing/plans")).length;
     await userEvent.click(await screen.findByRole("button", { name: /resume subscription/i }));
+    const readsBefore = planReads();
     const dialog = await screen.findByRole("dialog");
-    // The plan's current monthly price, read afresh as the dialog opened.
-    expect(within(dialog).getByText("$20/mo")).toBeTruthy();
+    // A resume keeps the subscription's own price, which may not be today's catalog price.
+    expect(within(dialog).getByText(/Pro continues on its current terms/)).toBeTruthy();
+    expect(within(dialog).queryByText(/\$/)).toBeNull();
+    expect(planReads()).toBe(readsBefore);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/billing/resume"))).toBe(false);
     await userEvent.click(within(dialog).getByRole("button", { name: "Resume subscription" }));
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/billing/resume"));
-      expect(JSON.parse(String(call![1]!.body))).toMatchObject({
+      expect(JSON.parse(String(call![1]!.body))).toEqual({
         planKey: "pro",
         billingPeriod: "month",
-        price: { priceAmountCents: 2000 },
         subscriptionId: "sub-console-page",
       });
     });
@@ -489,14 +492,12 @@ describe("BillingPage", () => {
     renderBilling();
     await userEvent.click(await screen.findByRole("button", { name: /resume subscription/i }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("$200/yr")).toBeTruthy();
     await userEvent.click(within(dialog).getByRole("button", { name: "Resume subscription" }));
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/billing/resume"));
       expect(JSON.parse(String(call![1]!.body))).toEqual({
         planKey: "pro",
         billingPeriod: "year",
-        price: { priceAmountCents: 20000 },
         subscriptionId: "sub-console-page",
       });
     });

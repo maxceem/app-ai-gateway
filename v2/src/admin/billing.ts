@@ -200,7 +200,7 @@ export function paymentPage(env: Env, url: string): string {
 /**
  * What the person saw when the dialog opened, for the billing service to
  * check just before it calls the provider: the subscription's id (`null` for
- * none) and, for a change or a resume, the price's amount. The billing service
+ * none) and, for a change, the price's amount. The billing service
  * refuses a write on anything else (`billing_subscription_changed`,
  * `billing_price_changed`), answered here as 409 `subscription_changed` and
  * `price_changed`. The check lives only there, so a write costs no extra
@@ -307,9 +307,8 @@ export async function resumeSubscription(c: AdminContext): Promise<Response> {
   const runtime = billingManager(c);
   const input = await parseBody(c, BillingResumeRequestSchema);
   const accountId = c.get("actor").accountId;
-  // A resume can charge at once, like a change: the billing service resumes on
-  // the plan's current price for this plan and period, so it checks that the
-  // price shown in the confirmation is still that price (Sol 7b-8).
+  // A resume keeps the subscription's own plan, period and price, so it names
+  // no price. The billing service refuses another plan or period.
   const result = await rpc(() =>
     runtime.resumeSubscription({
       serviceId: BILLING_SERVICE_ID,
@@ -317,7 +316,6 @@ export async function resumeSubscription(c: AdminContext): Promise<Response> {
       planKey: input.planKey,
       billingPeriod: input.billingPeriod,
       ...expectedSubscription(input),
-      ...expectedPrice(input.price),
     }),
   );
   invalidateBillingAccess(accountId);

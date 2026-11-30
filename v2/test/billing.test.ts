@@ -337,10 +337,11 @@ describe("billing operations", () => {
     // The billing service checks them just before it calls the provider: the
     // gateway reads neither the subscription nor the plans before a write.
     const tenant = { serviceId: "app-ai-gateway", tenantId: accountId };
-    const plan = { ...tenant, planKey: "growth", billingPeriod: "month", expectedSubscriptionId: "sub_1", expectedPriceAmountCents: 1900 };
+    const resumed = { ...tenant, planKey: "growth", billingPeriod: "month", expectedSubscriptionId: "sub_1" };
     expect(fake.calls).toEqual([
-      { method: "changePlan", input: plan },
-      { method: "resumeSubscription", input: plan },
+      { method: "changePlan", input: { ...resumed, expectedPriceAmountCents: 1900 } },
+      // A resume keeps the subscription's own price, so it names none, even when the console sent one.
+      { method: "resumeSubscription", input: resumed },
       { method: "cancelSubscription", input: { ...tenant, expectedSubscriptionId: "sub_1" } },
     ]);
     // A dialog that showed no subscription sends `null`, which the billing service reads as "none".
@@ -365,8 +366,9 @@ describe("billing operations", () => {
     fake.calls.length = 0;
     for (const [path, body] of [
       ["/v2/admin/billing/change", { planKey: "growth", billingPeriod: "month", price: SHOWN_PRICE }],
-      ["/v2/admin/billing/resume", { planKey: "growth", billingPeriod: "month", ...SHOWN }],
-      ["/v2/admin/billing/resume", { planKey: "growth", billingPeriod: "month", ...SHOWN, price: { priceAmountCents: 19.5 } }],
+      ["/v2/admin/billing/change", { planKey: "growth", billingPeriod: "month", ...SHOWN }],
+      ["/v2/admin/billing/change", { planKey: "growth", billingPeriod: "month", ...SHOWN, price: { priceAmountCents: 19.5 } }],
+      ["/v2/admin/billing/resume", { planKey: "growth", billingPeriod: "month" }],
       ["/v2/admin/billing/cancel", {}],
     ] as const) {
       expect((await send(caller, "POST", path, body, fake.env)).status, `${path} ${JSON.stringify(body)}`).toBe(400);
@@ -389,9 +391,12 @@ describe("billing operations", () => {
       expect(refused.body.error.message, path).toContain("Reload the page");
     }
     fake.state.fail = "billing_price_changed";
-    for (const path of ["/v2/admin/billing/change", "/v2/admin/billing/resume"]) {
-      expect(await send(caller, "POST", path, selection, fake.env), path).toMatchObject({ status: 409, body: { error: { code: "price_changed" } } });
-    }
+    expect(await send(caller, "POST", "/v2/admin/billing/change", selection, fake.env)).toMatchObject({ status: 409, body: { error: { code: "price_changed" } } });
+    // A resume on another plan or period than the subscription's is a change, made after the resume.
+    fake.state.fail = "billing_resume_plan_change";
+    const otherPlan = await send(caller, "POST", "/v2/admin/billing/resume", { planKey: "growth", billingPeriod: "year", ...SHOWN }, fake.env);
+    expect(otherPlan).toMatchObject({ status: 409, body: { error: { code: "resume_plan_change" } } });
+    expect(otherPlan.body.error.message).toBe("Resume your current plan first, then change plan");
     // Neither is a fault of the billing service, so neither is logged as one.
     expect(loggedErrors()).not.toContain("billing_action_failed");
   });
