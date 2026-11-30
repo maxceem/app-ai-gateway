@@ -316,6 +316,16 @@ describe("planAction", () => {
     expect(on(FREE, access, MANUAL).reason).toBeTruthy();
   });
 
+  it("offers no other paid plan while a cancellation is scheduled: the subscription is resumed first", () => {
+    const RESUMABLE = { cancel: false, resume: true, manual: false };
+    const access = held("growth", subscription({ planKey: "growth", status: "cancelled", source: "paddle" }));
+    expect(on(SCALE, access, RESUMABLE)).toMatchObject({ intent: "change", reason: "Resume your plan first, then change plan." });
+    expect(on(STARTER, access, RESUMABLE)).toMatchObject({ intent: "change", reason: "Resume your plan first, then change plan." });
+    // Once it has dropped to the free plan, it is still resumed rather than bought again.
+    const dropped = held("free", subscription({ planKey: "growth", status: "cancelled" }));
+    expect(on(GROWTH, dropped, RESUMABLE)).toMatchObject({ reason: "Resume your plan first, then change plan." });
+  });
+
   it("has nothing to leave when the free plan is already the one held", () => {
     expect(on(FREE, held("free"))).toMatchObject({ intent: "current" });
   });

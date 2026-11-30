@@ -213,6 +213,7 @@ export interface PlanAction {
 }
 
 const MANUALLY_MANAGED = "This plan was granted by hand. Ask support to change it.";
+const RESUME_FIRST = "Resume your plan first, then change plan.";
 
 /** The button for one plan card, decided against the plan currently held (v1's rules). */
 export function planAction(
@@ -231,6 +232,9 @@ export function planAction(
   const variant = upgrade ? "default" : "outline";
   const label = `${upgrade ? "Upgrade" : "Downgrade"} to ${plan.name}`;
   if (actions?.manual) return { intent: free ? "cancel" : "change", label, variant, reason: MANUALLY_MANAGED };
+  // A cancellation is scheduled: the only way on is to resume it. A change
+  // would be refused, and a checkout would buy a second subscription.
+  if (actions?.resume && !free) return { intent: "change", label, variant, reason: RESUME_FIRST };
   if (free) {
     return actions?.cancel
       ? { intent: "cancel", label, variant }

@@ -389,6 +389,10 @@ export function billingRpcError(error: unknown): GatewayError {
   if (code === "billing_resume_plan_change") {
     return new GatewayError(409, "resume_plan_change", "Resume your current plan first, then change plan");
   }
+  // A change while a cancellation is scheduled: the subscription is resumed first.
+  if (code === "billing_resume_first") {
+    return new GatewayError(409, "resume_first", "Resume your plan first, then change plan");
+  }
   if (code === "billing_price_changed") {
     return new GatewayError(409, "price_changed", "The plan's price changed since it was shown, so nothing was changed. Reload the page, check the price, and try again");
   }

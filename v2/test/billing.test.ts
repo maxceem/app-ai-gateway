@@ -467,10 +467,22 @@ describe("billing operations", () => {
       ["billing_manually_managed", 403, "billing_action_forbidden"],
       ["billing_subscription_already_active", 409, "billing_conflict"],
       ["billing_resume_plan_change", 409, "resume_plan_change"],
+      ["billing_resume_first", 409, "resume_first"],
       ["something_new", 502, "billing_unavailable"],
     ] as const) {
       fake.state.fail = code;
       expect(await send(caller, "POST", "/v2/admin/billing/change", selection, fake.env), code).toMatchObject({
+        status,
+        body: { error: { code: ours } },
+      });
+    }
+    // A resume can meet another subscription that already renews, or an open checkout billing could not close.
+    for (const [code, status, ours] of [
+      ["billing_subscription_already_active", 409, "billing_conflict"],
+      ["billing_checkout_not_closed", 503, "billing_checkout_open"],
+    ] as const) {
+      fake.state.fail = code;
+      expect(await send(caller, "POST", "/v2/admin/billing/resume", { planKey: "growth", billingPeriod: "month", ...SHOWN }, fake.env), code).toMatchObject({
         status,
         body: { error: { code: ours } },
       });
