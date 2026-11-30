@@ -396,7 +396,7 @@ export async function appAdd(ctx: Context, flags: Flags): Promise<AppAddResult |
     // never makes a second app.
     if (!(error instanceof CliError) || error.code !== "split_keys_unsupported" || error.details?.reason !== "first_key" || !isServer) throw error;
     if (flags["key-output"] !== undefined)
-      fail(error.code, error.message, `Run agw app add again without --key-output: the app is made with no key, and you make it in the console at ${ctx.url}/v2/apps.`, error.exitCode);
+      fail(error.code, error.message, `Run agw app add again without --key-output: the app is made with no key, and you make it in the console at ${ctx.url}/apps.`, error.exitCode);
     const { data } = await ctx.call("createApp", { body: { ...(document as object), without_first_key: true } as never });
     // Split keys turned off meanwhile: the gateway made the key after all, so it is kept as on the first try.
     const key = data.api_key && output ? await storeKey(output, data.api_key, data.app.id) : null;

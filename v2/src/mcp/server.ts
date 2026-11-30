@@ -165,7 +165,7 @@ async function callTool(
     if (refusal instanceof GatewayError) return refused(tool, refusal, requestId);
     // Answered and logged with nothing of the failure's message: a database
     // error can quote what the call sent.
-    log("error", "unhandled_error", { path: "/v2/mcp", tool: tool.name, ray: requestId ?? undefined, error: errorFacts(error) });
+    log("error", "unhandled_error", { path: "/mcp", tool: tool.name, ray: requestId ?? undefined, error: errorFacts(error) });
     return {
       isError: true,
       content: [{ type: "text", text: "internal_error: The gateway failed to answer this call. Try again later." }],
@@ -184,7 +184,7 @@ function refused(tool: McpTool, error: GatewayError, requestId: string | null): 
   log(error.status >= 500 ? "error" : "warn", "gateway_error", {
     code: error.code,
     status: error.status,
-    path: "/v2/mcp",
+    path: "/mcp",
     tool: tool.name,
     ray: requestId ?? undefined,
   });

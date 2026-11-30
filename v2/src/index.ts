@@ -1,9 +1,11 @@
 /**
  * The v2 gateway Worker.
  *
- * Everything it serves is under `/v2`, so it can run beside v1 on the same
- * hostnames, with a Worker route for `/v2` and `/v2/*` (plan section 9.1,
- * test T23). Anything it does not declare is answered with a JSON 404.
+ * Its API is under `/v2`. The console's pages, MCP (`/mcp`) and the OAuth
+ * server (`/oauth/*`) are at the root, where v1 had them, because v2 takes
+ * over v1's hostnames at release (plan section 9.1). Installed v1 apps are
+ * served through `./v1-apps/`. Anything it does not declare is answered with
+ * a JSON 404.
  *
  * It serves app sign-in, `/me`, provider requests
  * (`/v2/apps/{app}/proxy/{provider}/...`, outside the catalog because they
@@ -12,7 +14,7 @@
  * style) itself. The management API, people's
  * sign-in, the OAuth server and the console's pages are loaded on first use
  * (`./management/app.ts`), and so is the MCP endpoint (`./mcp/app.ts`). The
- * OAuth discovery documents live under `/.well-known/`, outside `/v2`.
+ * OAuth discovery documents live under `/.well-known/`.
  */
 import { emailSetup } from "./email/sender.ts";
 import { Hono, type Context } from "hono";
@@ -36,6 +38,7 @@ import { vaultStatus } from "./vault/client.ts";
 import { runHourly } from "./maintenance/nightly.ts";
 import { requestIdOf } from "./core/request-id.ts";
 import { withV1Apps } from "./v1-apps/index.ts";
+import { isConsolePath } from "./console-pages.ts";
 
 export { EndUserLimiter } from "./do/EndUserLimiter.ts";
 export { FloodLimiter } from "./do/FloodLimiter.ts";
@@ -48,51 +51,11 @@ export { RelayContract } from "./relay/entrypoint.ts";
 
 type Env2 = { Bindings: Env; Variables: DeadlineVariables };
 
-/** Where the console's pages live. */
-const CONSOLE_BASE = "/v2";
-
-/**
- * The console's routes, below `/v2`, exactly as its router declares them. A
- * `:name` segment matches any one segment. Only these get the console's
- * document: any other unknown path, such as an API path called the wrong way
- * or a missing file, stays a JSON 404. Add a route here when the console
- * gains one.
- */
-const CONSOLE_ROUTES = [
-  "/login",
-  "/signup",
-  "/oauth/consent",
-  "/device",
-  "/approve/:id",
-  "/reveal/:id",
-  "/access",
-  "/settings",
-  "/settings/:section",
-  "/apps",
-  "/apps/:app",
-  "/apps/:app/:tab",
-  "/providers",
-  "/prices",
-  "/verify-email",
-] as const;
-
-const CONSOLE_ROUTE_SEGMENTS = CONSOLE_ROUTES.map((route) => route.slice(1).split("/"));
-
 /** A browser loading one of the console's pages, not a script calling the API. */
 function isConsolePage(request: Request): boolean {
   if (request.method !== "GET" && request.method !== "HEAD") return false;
   if (!(request.headers.get("accept") ?? "").includes("text/html")) return false;
-  const { pathname } = new URL(request.url);
-  if (!pathname.startsWith(`${CONSOLE_BASE}/`)) return false;
-  // One trailing slash is the same page, as the console's router reads it.
-  const segments = pathname.slice(CONSOLE_BASE.length + 1).replace(/\/$/u, "").split("/");
-  // A file name is never a page, even under one.
-  if (segments.at(-1)?.includes(".")) return false;
-  return CONSOLE_ROUTE_SEGMENTS.some(
-    (route) =>
-      route.length === segments.length &&
-      route.every((part, index) => (part.startsWith(":") ? segments[index] !== "" : part === segments[index])),
-  );
+  return isConsolePath(new URL(request.url).pathname);
 }
 
 const app = new Hono<Env2>();
@@ -122,15 +85,15 @@ app.get(routePath("getCurrentUser"), clientCallDeadline(), meHandler);
 // OAuth server and the console's pages. Loaded on first use, so none of it is
 // on a provider request's cold start (see `./management/app.ts`).
 const management = lazyRoutes(() => import("./management/app.ts").then((module) => module.default));
-// The OAuth endpoints are named one by one: `/v2/oauth/consent` is the
+// The OAuth endpoints are named one by one: `/oauth/consent` is the
 // console's own page.
-for (const pattern of ["/v2/admin/*", "/v2/cli/*", "/v2/auth/*", "/v2/oauth/authorize", "/v2/oauth/token", "/v2/oauth/revoke", "/v2/oauth/device_authorization", "/v2/console/*", "/.well-known/oauth-authorization-server/v2", "/.well-known/oauth-protected-resource/v2", "/.well-known/oauth-protected-resource/v2/*"]) {
+for (const pattern of ["/v2/admin/*", "/v2/cli/*", "/v2/auth/*", "/oauth/authorize", "/oauth/token", "/oauth/revoke", "/oauth/device_authorization", "/v2/console/*", "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]) {
   app.all(pattern, management);
 }
 
 // The MCP endpoint, loaded on first use apart from the rest, so the MCP SDK
 // is evaluated only by an MCP request (see `./mcp/app.ts`).
-app.all("/v2/mcp", lazyRoutes(() => import("./mcp/app.ts").then((module) => module.default)));
+app.all("/mcp", lazyRoutes(() => import("./mcp/app.ts").then((module) => module.default)));
 
 // Provider requests. No deadline of their own: a provider may stream for minutes.
 // Each served route answers with `server-timing`, error answers included (`./proxy/timing.ts`).
@@ -146,13 +109,13 @@ const startSession = async (c: ProxyContext) => (await import("./relay/start-ses
 app.post(routePath("startSession"), serverTiming, startSession);
 
 app.notFound(async (c) => {
-  // A page of the console, such as `/v2/access` or `/v2/oauth/consent`: no
+  // A page of the console, such as `/access` or `/oauth/consent`: no
   // file has that path, so a browser gets the console's document, which
   // routes it itself. It is never framed, as the static files' own rule says
   // (`console/public/_headers`); set here too, since that file may not apply
   // to an answer the Worker hands on.
   if (c.env.ASSETS !== undefined && isConsolePage(c.req.raw)) {
-    const page = await c.env.ASSETS.fetch(new URL(`${CONSOLE_BASE}/`, c.req.url));
+    const page = await c.env.ASSETS.fetch(new URL("/", c.req.url));
     const headers = new Headers(page.headers);
     headers.set("Content-Security-Policy", "frame-ancestors 'none'");
     headers.set("X-Frame-Options", "DENY");

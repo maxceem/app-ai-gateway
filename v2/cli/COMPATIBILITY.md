@@ -22,7 +22,7 @@ From v2 on, every `agw` 2.x keeps working against every later v2 gateway:
 3. **New enum values only where they are shown or stored.** A value that
    drives a client's control flow, such as an operation's `state`, needs a new
    field instead.
-4. **The paths `agw` calls stay**: the OAuth server under `/v2/oauth/*` and
+4. **The paths `agw` calls stay**: the OAuth server under `/oauth/*` and
    its discovery document, `GET /v2/admin/session`, the operations the
    built-in commands call, and the tool list `GET /v2/cli/tools` with
    `POST /v2/cli/tools/{tool}`.

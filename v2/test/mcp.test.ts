@@ -1,5 +1,5 @@
 /**
- * Step 2c: the MCP endpoint (`/v2/mcp`) and the CLI's tool catalog
+ * Step 2c: the MCP endpoint (`/mcp`) and the CLI's tool catalog
  * (`/v2/cli/tools`). The bearer gate, the host and origin rules, the tool
  * table's allowlist, tools running as their management operations, secrets
  * kept out of arguments and results, and the CLI's list and calls.
@@ -54,7 +54,7 @@ interface Sent {
 
 let nextId = 1;
 
-async function send({ method = "POST", base = CONSOLE, path = "/v2/mcp", headers = {}, body, form, environment = env }: Sent): Promise<Response> {
+async function send({ method = "POST", base = CONSOLE, path = "/mcp", headers = {}, body, form, environment = env }: Sent): Promise<Response> {
   const ctx = createExecutionContext();
   const contentType = form !== undefined ? "application/x-www-form-urlencoded" : body !== undefined ? "application/json" : undefined;
   const payload = form !== undefined ? new URLSearchParams(form).toString() : body !== undefined ? JSON.stringify(body) : undefined;
@@ -170,11 +170,11 @@ describe("the MCP endpoint", () => {
     expect(response.status).toBe(401);
     const challenge = response.headers.get("www-authenticate")!;
     expect(challenge).toContain('realm="management"');
-    expect(challenge).toContain(`resource_metadata="${CONSOLE}/.well-known/oauth-protected-resource/v2/mcp"`);
+    expect(challenge).toContain(`resource_metadata="${CONSOLE}/.well-known/oauth-protected-resource/mcp"`);
     expect(((await response.json()) as { jsonrpc: string }).jsonrpc).toBe("2.0");
 
     const metadata = await send({ method: "GET", path: OAUTH_PATHS.protectedResourceMetadata[1].path });
-    expect(((await metadata.json()) as { resource: string }).resource).toBe(`${CONSOLE}/v2/mcp`);
+    expect(((await metadata.json()) as { resource: string }).resource).toBe(`${CONSOLE}/mcp`);
 
     const wrong = await send({ headers: bearer("agw_mgmt_not-a-real-key"), body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } });
     expect(wrong.status).toBe(401);

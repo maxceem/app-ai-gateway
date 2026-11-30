@@ -8,8 +8,8 @@
  *   in any browser.
  *
  * Either way it ends with a short-lived access token and a refresh token that
- * the server rotates on every use. The issuer is the console origin plus
- * `/v2`, and every endpoint must be on that same origin.
+ * the server rotates on every use. The issuer is the console origin, and
+ * every endpoint must be on that same origin.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -21,10 +21,8 @@ import type { FormResponse, Transport } from "./transport.ts";
 /** The CLI's client id; the gateway registers it as a built-in public client. */
 export const CLI_CLIENT_ID = "agw-cli";
 
-/** The path every v2 gateway serves its API, OAuth server and console under. */
-export const V2_PATH = "/v2";
-
-export const DISCOVERY_PATH = `/.well-known/oauth-authorization-server${V2_PATH}`;
+/** Where the gateway publishes its OAuth server's metadata: at the root, as v1 did. */
+export const DISCOVERY_PATH = "/.well-known/oauth-authorization-server";
 
 /** What the CLI reads from the authorization server's metadata (RFC 8414). */
 export interface OAuthServer {
@@ -53,16 +51,16 @@ function pathOn(url: string, value: unknown, name: string, nextAction?: string):
 }
 
 /**
- * The gateway's OAuth server, read from its metadata. A gateway that has no
- * `/v2` metadata is checked once for being a v1 gateway, which this agw
- * cannot manage.
+ * The gateway's OAuth server, read from its metadata. A v1 gateway publishes
+ * its metadata at the same address, so the gateway is first checked for being
+ * a v1 one, which this agw cannot manage.
  */
 export async function discover(transport: OAuthTransport, url: string): Promise<OAuthServer> {
+  await refuseOlderGateway(transport, url);
   let data: unknown;
   try {
     data = (await transport.request(url, DISCOVERY_PATH)).data;
   } catch (error) {
-    if (error instanceof CliError && error.details?.status === 404) await refuseOlderGateway(transport, url);
     if (error instanceof CliError && error.details?.status === 404)
       fail(
         "oauth_unavailable",
@@ -73,7 +71,7 @@ export async function discover(transport: OAuthTransport, url: string): Promise<
     throw error;
   }
   const meta = (data ?? {}) as Record<string, unknown>;
-  const issuer = url + V2_PATH;
+  const issuer = url;
   if (meta["issuer"] !== issuer)
     fail("invalid_response", "The gateway's sign-in metadata names another issuer.", "Check the gateway URL.", 3);
   return {
@@ -281,11 +279,11 @@ export async function refresh(
   login: OAuthLogin,
   now: () => number = Date.now,
 ): Promise<OAuthLogin | null> {
-  const answer = await transport.postForm(url, `${V2_PATH}/oauth/token`, {
+  const answer = await transport.postForm(url, "/oauth/token", {
     grant_type: "refresh_token",
     refresh_token: login.refreshToken,
     client_id: login.clientId,
-    resource: url + V2_PATH,
+    resource: url,
   });
   // The error code decides the outcome, as before: `invalid_grant` ends the
   // sign-in whatever the status; anything else is thrown with exit 3. The
@@ -308,7 +306,7 @@ function renewalHint(status: number, signInAgain: string): string {
 
 /** Revokes a sign-in (RFC 7009). True when the gateway accepted it. */
 export async function revoke(transport: OAuthTransport, url: string, login: OAuthLogin): Promise<boolean> {
-  const answer = await transport.postForm(url, `${V2_PATH}/oauth/revoke`, {
+  const answer = await transport.postForm(url, "/oauth/revoke", {
     token: login.refreshToken,
     token_type_hint: "refresh_token",
     client_id: login.clientId,

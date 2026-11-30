@@ -137,10 +137,10 @@ function consoleReturnUrls(c: AdminContext, planKey: string, accountId: string):
     // The apps page announces a completed checkout for this plan on this
     // account, then strips the marker. Naming the account keeps a return read
     // in another account's console from announcing that account's plan.
-    successUrl: `${origin}/v2/apps?checkout=success&plan=${encodeURIComponent(planKey)}&account=${encodeURIComponent(accountId)}`,
+    successUrl: `${origin}/apps?checkout=success&plan=${encodeURIComponent(planKey)}&account=${encodeURIComponent(accountId)}`,
     // Passed to the billing service, which keeps it with the checkout; the
     // provider itself has no page it sends an abandoned checkout back to.
-    cancelUrl: `${origin}/v2/billing`,
+    cancelUrl: `${origin}/billing`,
   };
 }
 

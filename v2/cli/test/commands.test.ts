@@ -259,7 +259,7 @@ test("provider add --browser opens the gateway's own page without printing its l
   const result = await run(["provider", "add", "--type", "openai", "--browser", "--json"], (path, options) => {
     if (path === "/v2/admin/provider-handoffs") {
       assert.deepEqual(options.body, { type: "openai", name: "openai" });
-      return { id: "op_1", kind: "provider.add", url: `${URL_}/v2/approve/op_1#proof`, expiresAt: "2026-11-20T10:15:00.000Z" };
+      return { id: "op_1", kind: "provider.add", url: `${URL_}/approve/op_1#proof`, expiresAt: "2026-11-20T10:15:00.000Z" };
     }
     assert.equal(path, "/v2/admin/operations/op_1");
     return { id: "op_1", kind: "provider.add.browser", state: "pending", createdAt: "2026-11-20T10:00:00.000Z", expiresAt: "2026-11-20T10:15:00.000Z" };
@@ -278,7 +278,7 @@ test("provider add through Cloudflare AI Gateway sends the ids to the browser st
     (path, options) => {
       if (path === "/v2/admin/provider-handoffs") {
         assert.deepEqual(options.body, { type: "openai", name: "openai", cloudflareGateway: { accountId: "acct", gatewayId: "gw" } });
-        return { id: "op_2", kind: "provider.add", url: `${URL_}/v2/approve/op_2#proof`, expiresAt: "2026-11-20T10:15:00.000Z" };
+        return { id: "op_2", kind: "provider.add", url: `${URL_}/approve/op_2#proof`, expiresAt: "2026-11-20T10:15:00.000Z" };
       }
       return pending;
     },
@@ -332,7 +332,7 @@ test("when no browser opens, the hand-off link goes to a private file and only i
   const transport = fakeTransport(async (path) => ({
     data:
       path === "/v2/admin/provider-handoffs"
-        ? { id: "op_9", kind: "provider.add", url: `${URL_}/v2/approve/op_9#proof`, expiresAt: "2026-11-20T10:15:00.000Z" }
+        ? { id: "op_9", kind: "provider.add", url: `${URL_}/approve/op_9#proof`, expiresAt: "2026-11-20T10:15:00.000Z" }
         : { id: "op_9", kind: "provider.add.browser", state: "pending", createdAt: "2026-11-20T10:00:00.000Z", expiresAt: "2026-11-20T10:15:00.000Z" },
   }));
   const code = await main(["provider", "add", "--type", "openai", "--browser", "--json"], {
@@ -344,7 +344,7 @@ test("when no browser opens, the hand-off link goes to a private file and only i
     catalogCache: new MemoryCatalogCache(),
   });
   assert.equal(code, 0, out.err.text);
-  assert.equal(store.handoffs.get("op_9"), `${URL_}/v2/approve/op_9#proof`);
+  assert.equal(store.handoffs.get("op_9"), `${URL_}/approve/op_9#proof`);
   assert.match(out.err.text, /\/private\/handoffs\/op_9\.url/);
   assert.doesNotMatch(out.err.text + out.out.text, /proof/);
 });
@@ -352,9 +352,9 @@ test("when no browser opens, the hand-off link goes to a private file and only i
 test("the handoff file is private", { skip: process.platform === "win32" }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "agw-v2-"));
   try {
-    const path = await new StateStore(dir).handoffFile("op_1", "https://console.gw.example/v2/approve/op_1#proof");
+    const path = await new StateStore(dir).handoffFile("op_1", "https://console.gw.example/approve/op_1#proof");
     assert.equal((await stat(path)).mode & 0o777, 0o600);
-    assert.equal(await readFile(path, "utf8"), "https://console.gw.example/v2/approve/op_1#proof\n");
+    assert.equal(await readFile(path, "utf8"), "https://console.gw.example/approve/op_1#proof\n");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -376,7 +376,7 @@ test("a hand-off link off the gateway's origin is never opened", async () => {
   const result = await run(["provider", "add", "--type", "openai", "--browser", "--json"], () => ({
     id: "op_1",
     kind: "provider.add",
-    url: "https://evil.example/v2/approve/op_1",
+    url: "https://evil.example/approve/op_1",
     expiresAt: "2026-11-20T10:15:00.000Z",
   }));
   assert.equal(result.json().error.code, "invalid_response");
@@ -389,7 +389,7 @@ test("provider rotate-key finds the connection by slug and sends its revision wi
       return { id: "op_2", kind: "provider.rotate-key.browser", state: "pending", createdAt: "2026-11-20T10:00:00.000Z", expiresAt: "2026-11-20T10:15:00.000Z" };
     assert.equal(path, "/v2/admin/providers/prov_1/key-handoffs");
     assert.deepEqual(options.body, { revision: 2 });
-    return { id: "op_2", kind: "provider.rotate-key", url: `${URL_}/v2/approve/op_2#p`, expiresAt: "2026-11-20T10:15:00.000Z" };
+    return { id: "op_2", kind: "provider.rotate-key", url: `${URL_}/approve/op_2#p`, expiresAt: "2026-11-20T10:15:00.000Z" };
   });
   assert.equal(result.code, 0, result.err);
   assert.equal(result.json().result.id, "op_2");
@@ -624,7 +624,7 @@ test("the hand-off link file is removed once the command stops waiting, and a no
       openBrowser: async () => false,
       handler: (path) => {
         if (path === "/v2/admin/provider-handoffs")
-          return { id: "op_5", kind: "provider.add", url: `${URL_}/v2/approve/op_5#proof`, expiresAt: "2026-11-20T10:15:00.000Z", notice: "same\u001b[31m request" };
+          return { id: "op_5", kind: "provider.add", url: `${URL_}/approve/op_5#proof`, expiresAt: "2026-11-20T10:15:00.000Z", notice: "same\u001b[31m request" };
         reads++;
         return reads < 2
           ? { id: "op_5", kind: "provider.add.browser", state: "pending", createdAt: "2026-11-20T10:00:00.000Z", expiresAt: "2026-11-20T10:15:00.000Z" }
@@ -885,7 +885,7 @@ test("the support preview shows control characters as codes and keeps line break
 });
 
 test("with split keys on, app add makes the app with no key unless a key file was asked for, and never a second app", async () => {
-  const keysPage = `${URL_}/v2/apps/app_1/keys`;
+  const keysPage = `${URL_}/apps/app_1/keys`;
   const refused = () => {
     throw new CliError("split_keys_unsupported", "The gateway refused the request (HTTP 409): split keys are on.", "", 3, { status: 409, reason: "first_key" });
   };
@@ -900,7 +900,7 @@ test("with split keys on, app add makes the app with no key unless a key file wa
     };
     const made = await run(["app", "add", "--type", "server", "--name", "Backend"], handler, store);
     assert.equal(made.code, 0, made.err);
-    assert.match(made.out, /Make its key at: https:\/\/console\.gw\.example\/v2\/apps\/app_1\/keys/);
+    assert.match(made.out, /Make its key at: https:\/\/console\.gw\.example\/apps\/app_1\/keys/);
     assert.deepEqual(bodies, [{ name: "Backend", config: APP.config }, { name: "Backend", config: APP.config, without_first_key: true }]);
 
     // A key file asked for: nothing is created, and the person is told how to go on.

@@ -6,7 +6,7 @@
  * The settings, all optional:
  *
  * - `CONSOLE_ORIGIN`: where the console is served, such as
- *   `https://console.example.com`. The OAuth issuer is this origin plus `/v2`.
+ *   `https://console.example.com`. It is also the OAuth issuer.
  *   Without it there is no OAuth: no CLI sign-in and no MCP connections, and
  *   the console's own API answers 404. Password and Google sign-in still work.
  * - `DEPLOYMENT_ID`: a stable public name for this deployment. Browser
@@ -34,7 +34,7 @@ export function setting(env: Env, name: string): string | undefined {
   return trimmed === "" ? undefined : trimmed;
 }
 
-/** Where every v2 sign-in, OAuth and console path starts. */
+/** Where the v2 API starts, people's sign-in API included. The console's pages, MCP and the OAuth server are at the root, where v1 had them. */
 export const V2_PATH = "/v2";
 
 /** `localhost`, or a name under it whose every label is non-empty. */
@@ -73,10 +73,9 @@ export function consoleOrigin(env: Env): string | null {
   return url.origin;
 }
 
-/** The OAuth issuer: the console origin plus `/v2`, or null where there is no console origin. */
+/** The OAuth issuer: the console origin, as v1's, or null where there is no console origin. */
 export function oauthIssuer(env: Env): string | null {
-  const origin = consoleOrigin(env);
-  return origin === null ? null : `${origin}${V2_PATH}`;
+  return consoleOrigin(env);
 }
 
 /** What browser approvals are bound to: `DEPLOYMENT_ID`, or else the issuer. Null without either. */

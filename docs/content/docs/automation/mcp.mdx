@@ -15,7 +15,7 @@ through a tool, in either direction.
 Add this address to your client's remote MCP servers:
 
 ```text
-https://console.appaigateway.com/v2/mcp
+https://console.appaigateway.com/mcp
 ```
 
 Most clients then sign in on their own: your browser opens the console, and you
@@ -25,7 +25,7 @@ settings and show its example requests; do not send any AI request." It can do
 that with `check_app` and `get_app_snippet`.
 
 <Callout title="Self-hosting">
-  Use your console's address followed by `/v2/mcp`. The MCP server answers only
+  Use your console's address followed by `/mcp`. The MCP server answers only
   on the console's address, never on a separate API host.
 </Callout>
 
@@ -34,7 +34,7 @@ that with `check_app` and `get_app_snippet`.
 Give the client the address and nothing else.
 
 1. The client's first request is refused with `401` and a challenge naming
-   `/.well-known/oauth-protected-resource/v2/mcp` on the console. From there it
+   `/.well-known/oauth-protected-resource/mcp` on the console. From there it
    finds the console's sign-in.
 2. The client opens your browser at a page titled **Connect an app to your
    account**. It shows the client's name, as the client states it, beside the
@@ -74,7 +74,7 @@ with a project `.mcp.json`, can take it from there:
   "mcpServers": {
     "app-ai-gateway": {
       "type": "http",
-      "url": "https://console.appaigateway.com/v2/mcp",
+      "url": "https://console.appaigateway.com/mcp",
       "headers": { "Authorization": "Bearer ${AGW_MANAGEMENT_KEY}" }
     }
   }
@@ -191,10 +191,10 @@ The OAuth addresses, all on the console:
 
 | Address | What it is |
 | --- | --- |
-| `/.well-known/oauth-protected-resource/v2/mcp` | What the MCP endpoint points to |
-| `/.well-known/oauth-authorization-server/v2` | The sign-in server's details |
-| `/v2/oauth/authorize` | The browser step, with PKCE (`S256`) |
-| `/v2/oauth/token` | Code exchange and renewal |
-| `/v2/oauth/revoke` | A client ending its own connection |
+| `/.well-known/oauth-protected-resource/mcp` | What the MCP endpoint points to |
+| `/.well-known/oauth-authorization-server` | The sign-in server's details |
+| `/oauth/authorize` | The browser step, with PKCE (`S256`) |
+| `/oauth/token` | Code exchange and renewal |
+| `/oauth/revoke` | A client ending its own connection |
 
 The scopes are `read` and `manage`.

@@ -153,7 +153,7 @@ describe("adding a provider connection through a person", () => {
     const opened = await send(caller, "POST", "/v2/admin/provider-handoffs", { type: "openai", name: "OpenAI", slug: "openai-person" });
     expect(opened.status).toBe(201);
     expect(opened.body.kind).toBe("provider.add");
-    expect(opened.body.url.startsWith(`${CONSOLE}/v2/approve/${opened.body.id}#`)).toBe(true);
+    expect(opened.body.url.startsWith(`${CONSOLE}/approve/${opened.body.id}#`)).toBe(true);
     // Nothing is created until a person approves.
     expect((await send(caller, "GET", "/v2/admin/providers")).body.providers).toEqual([]);
     expect((await send(caller, "GET", `/v2/admin/operations/${opened.body.id}`)).body.state).toBe("pending");
@@ -379,7 +379,7 @@ describe("creating an app once", () => {
     expect(created.status).toBe(200);
     expect(created.body).toMatchObject({ state: "created", id: reserved.body.id, replayed: false, app: { name: "Agent app" } });
     expect(Object.keys(created.body.api_key).sort()).toEqual(["created_at", "id", "key_prefix", "name"]);
-    expect(created.body.reveal_url).toBe(`${CONSOLE}/v2/reveal/${reserved.body.id}`);
+    expect(created.body.reveal_url).toBe(`${CONSOLE}/reveal/${reserved.body.id}`);
 
     const repeated = await send(caller, "POST", "/v2/admin/reserved/apps", request);
     expect(repeated.body).toMatchObject({ state: "created", replayed: true, app: { id: created.body.app.id } });
@@ -602,7 +602,7 @@ describe("the tools", () => {
     const created = await tool("add_app", { config: { name: "Split tool app", config: apiKeyConfig }, handle: reserved.body.result.handle });
     expect(created.status, JSON.stringify(created.body)).toBe(200);
     const appId = created.body.result.app.id as string;
-    const keysPage = `${CONSOLE}/v2/apps/${appId}/keys?account_id=${human.accountId}`;
+    const keysPage = `${CONSOLE}/apps/${appId}/keys?account_id=${human.accountId}`;
     expect(created.body.result).toMatchObject({ api_key: null, make_key_at: keysPage });
     expect(created.body.summary).toContain(keysPage);
     expect(created.body.summary).toContain("made no key");
@@ -622,7 +622,7 @@ describe("the tools", () => {
     const key = await seedManagementKey();
     const opened = await send({ key }, "POST", "/v2/cli/tools/add_provider", { type: "openai", name: "Tool", slug: "tool-openai" });
     expect(opened.status).toBe(200);
-    expect(opened.body.result.url.startsWith(`${CONSOLE}/v2/approve/`)).toBe(true);
+    expect(opened.body.result.url.startsWith(`${CONSOLE}/approve/`)).toBe(true);
     const refused = await send({ key }, "POST", "/v2/cli/tools/add_provider", { type: "openai", name: "Tool", secret: KEY });
     expect(refused.status).toBe(400);
     expect(refused.text).not.toContain(KEY);

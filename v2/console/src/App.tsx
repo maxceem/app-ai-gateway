@@ -103,10 +103,7 @@ function PublicOnly({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-/**
- * Every route is below the console's `/v2` base (the router's `basename`),
- * so `/login` here is `/v2/login` in the address bar.
- */
+/** Every route is at the root of the console's host, as v1's: `/login` here is `/login` in the address bar. */
 export default function App() {
   return (
     <TooltipProvider>

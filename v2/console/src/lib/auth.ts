@@ -1,5 +1,5 @@
 import { request } from "./api";
-import { consoleUrl, DEFAULT_LANDING, isSafeReturnPath, loginUrlFor } from "./auth-redirect";
+import { DEFAULT_LANDING, isSafeReturnPath, loginUrlFor } from "./auth-redirect";
 
 /**
  * Better Auth's HTTP surface, mounted by the Worker at `/v2/auth`.
@@ -51,7 +51,7 @@ export function signInWithPassword(input: SignInInput): Promise<unknown> {
  */
 export function signUpWithPassword(input: SignUpInput, returnPath?: string): Promise<unknown> {
   const destination = isSafeReturnPath(returnPath) ? returnPath : DEFAULT_LANDING;
-  return post(`${AUTH_BASE}/sign-up/email`, { ...input, callbackURL: consoleUrl(destination) });
+  return post(`${AUTH_BASE}/sign-up/email`, { ...input, callbackURL: destination });
 }
 
 /**
@@ -81,8 +81,8 @@ export function changePassword(input: {
  * it, alongside the `?error=` the sign-in screen renders.
  *
  * `returnPath` reaches here from the query string, so it is sanitized rather
- * than trusted. Both URLs carry the console's `/v2` base: the browser goes
- * there directly, not through the router.
+ * than trusted. The browser goes to both URLs directly, not through the
+ * router.
  */
 export async function startGoogleSignIn(returnPath?: string): Promise<void> {
   const destination = isSafeReturnPath(returnPath) ? returnPath : DEFAULT_LANDING;
@@ -90,8 +90,8 @@ export async function startGoogleSignIn(returnPath?: string): Promise<void> {
     `${AUTH_BASE}/sign-in/social`,
     {
       provider: "google",
-      callbackURL: consoleUrl(destination),
-      errorCallbackURL: consoleUrl(loginUrlFor(destination)),
+      callbackURL: destination,
+      errorCallbackURL: loginUrlFor(destination),
     },
   );
   if (!result?.url) throw new Error("Google sign-in is unavailable right now.");

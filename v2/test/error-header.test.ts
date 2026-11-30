@@ -25,8 +25,8 @@ describe("the gateway's own error code header", () => {
   it.each([
     ["/v2/admin/apps", "GET", "auth_required"],
     ["/v2/admin/nowhere", "GET", "auth_required"],
-    ["/v2/oauth/nowhere", "GET", "not_found"],
-    ["/v2/mcp", "GET", null],
+    ["/oauth/nowhere", "GET", "not_found"],
+    ["/mcp", "GET", null],
   ] as const)("%s answers its code in the header and the body alike", async (path, method, code) => {
     const response = await call(path, { method });
     expect(response.status).toBeGreaterThanOrEqual(400);

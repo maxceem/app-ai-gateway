@@ -39,7 +39,7 @@
  * - `--out` without `--apply` writes the run's files and nothing else, each
  *   to a new file only this user can read, then renamed into place:
  *   - `settings.sql` (first run: settings and end users, one import; it holds
- *     sealed keys, password hashes and key hashes) or `end-users.sql`
+ *     sealed keys, password hashes, key hashes and live console sign-ins) or `end-users.sql`
  *     (second run);
  *   - `report.md` and `report.json`: ids, counts and fixed explanations only,
  *     safe to share;

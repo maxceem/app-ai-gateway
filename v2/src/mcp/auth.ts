@@ -24,9 +24,7 @@ export type McpContext = Context<{ Bindings: Env; Variables: { identity: Promise
 /** Where a client reads this endpoint's protected resource metadata, or null where the deployment runs no OAuth. */
 export function mcpResourceMetadataUrl(env: Env): string | null {
   const issuer = oauthIssuer(env);
-  if (issuer === null) return null;
-  const { origin, pathname } = new URL(issuer);
-  return `${origin}/.well-known/oauth-protected-resource${pathname}/mcp`;
+  return issuer === null ? null : `${issuer}/.well-known/oauth-protected-resource/mcp`;
 }
 
 /** The challenge a refused request carries (RFC 6750 §3, RFC 9728 §5.1). */

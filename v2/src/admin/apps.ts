@@ -51,7 +51,7 @@ import { applyAppPatch } from "./app-patch.ts";
 import { sameJson } from "../contracts/canonical-json.ts";
 import { planCap, planCeiling } from "./plan-caps.ts";
 import { serverKeyRefused, serverKeyWrite, splitKeyMode } from "../vault/split-keys.ts";
-import { consoleOrigin, V2_PATH } from "../auth/settings.ts";
+import { consoleOrigin } from "../auth/settings.ts";
 
 type AdminContext = Context<{ Bindings: Env; Variables: AdminVariables }>;
 
@@ -735,7 +735,7 @@ async function createKey(
  */
 export function keysPage(env: Env, accountId: string, appId: string): string | null {
   const origin = consoleOrigin(env);
-  return origin === null ? null : `${origin}${V2_PATH}/apps/${encodeURIComponent(appId)}/keys?account_id=${encodeURIComponent(accountId)}`;
+  return origin === null ? null : `${origin}/apps/${encodeURIComponent(appId)}/keys?account_id=${encodeURIComponent(accountId)}`;
 }
 
 export async function createApp(c: AdminContext): Promise<Response> {

@@ -10,7 +10,7 @@
   "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   "workers_dev": true,
   // The console, built by `pnpm --filter @app-ai-gateway/console-v2 build`
-  // into `console/dist/v2/`, so its files answer `/v2/...`. A path with no
+  // into `console/dist/`, so its files answer at the root, as v1's. A path with no
   // file reaches the Worker, which answers the console's page for a browser
   // (`src/index.ts`) and JSON for everything else.
   "assets": {

@@ -360,7 +360,7 @@ describe("split keys on", () => {
   describe("keys an agent or the CLI asks for (phase 5b)", () => {
     // It names the app's account, so the console opens it there (Sol, #284 round 2).
     let account = "";
-    const KEYS_PAGE = (appId: string) => `https://console.gateway.test/v2/apps/${appId}/keys?account_id=${account}`;
+    const KEYS_PAGE = (appId: string) => `https://console.gateway.test/apps/${appId}/keys?account_id=${account}`;
 
     /** Reserves, then executes, as an agent does. */
     async function reserved(caller: Caller, path: string, body: Record<string, unknown>) {

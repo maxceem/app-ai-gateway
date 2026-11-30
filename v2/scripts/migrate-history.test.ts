@@ -386,6 +386,8 @@ test("the second run adds only what is new: ids are kept, nothing counts twice, 
     return planHistory(db, { v1Apps: v1.apps, v1Providers: v1.providers }, targetOf(v2), at);
   };
   const second = run(later);
+  // Settings move once: the second run's D1 file holds end users only, so no sign-in or setting is added or overwritten.
+  assert.ok(endUserStatements(second.endUsers).every((statement) => statement.table === "app_end_user"));
   for (const statement of endUserStatements(second.endUsers)) v2.exec(statement.sql);
   const written = importAll(ledgers, second.ledger());
   assert.deepEqual(written, { charge: 1, rejection: 0, auth_event: 0 });

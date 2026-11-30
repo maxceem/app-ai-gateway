@@ -29,7 +29,7 @@ const ENVELOPE = {
   "io.modelcontextprotocol/clientCapabilities": {},
 };
 
-const mcpUrl = () => new URL("/v2/mcp", consoleUrl);
+const mcpUrl = () => new URL("/mcp", consoleUrl);
 
 async function rpc(method: string, params: Record<string, unknown> = {}, name?: string): Promise<{ status: number; message: any }> {
   const response = await fetch(mcpUrl(), {
@@ -49,11 +49,11 @@ async function rpc(method: string, params: Record<string, unknown> = {}, name?: 
 
 test("MCP sign-in is discoverable, and the endpoint asks for a bearer token", { skip: noConsole }, async () => {
   const origin = new URL(consoleUrl).origin;
-  const metadata = await fetch(new URL("/.well-known/oauth-protected-resource/v2/mcp", consoleUrl));
+  const metadata = await fetch(new URL("/.well-known/oauth-protected-resource/mcp", consoleUrl));
   assert.equal(metadata.status, 200);
   const document = (await metadata.json()) as Record<string, unknown>;
-  assert.equal(document.resource, `${origin}/v2/mcp`);
-  assert.deepEqual(document.authorization_servers, [`${origin}/v2`]);
+  assert.equal(document.resource, `${origin}/mcp`);
+  assert.deepEqual(document.authorization_servers, [origin]);
 
   const refused = await fetch(mcpUrl(), {
     method: "POST",
@@ -63,11 +63,11 @@ test("MCP sign-in is discoverable, and the endpoint asks for a bearer token", { 
   assert.equal(refused.status, 401);
   const challenge = refused.headers.get("www-authenticate") ?? "";
   assert.match(challenge, /^Bearer /u);
-  assert.ok(challenge.includes(`resource_metadata="${origin}/.well-known/oauth-protected-resource/v2/mcp"`), challenge);
+  assert.ok(challenge.includes(`resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`), challenge);
 });
 
 test("the MCP endpoint is not served on the API host", { skip: noConsole || base === "" || new URL(base).origin === new URL(consoleUrl).origin ? "needs an API host apart from the console's" : false }, async () => {
-  const response = await fetch(new URL("/v2/mcp", base), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  const response = await fetch(new URL("/mcp", base), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   assert.equal(response.status, 404);
 });
 

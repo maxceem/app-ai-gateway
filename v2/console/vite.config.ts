@@ -5,12 +5,12 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-/** Where the console lives: under `/v2`, beside v1's console on the same host (plan section 9.1). */
-const BASE = "/v2/";
+/** Where the console lives: at the root of its host, as v1's (plan section 9.1). */
+const BASE = "/";
 
 /**
  * The v2 Worker's price list, published beside the console as
- * `/v2/models.json`, as v1 publishes its own: a static file anyone can read.
+ * `/models.json`, as v1 publishes its own: a static file anyone can read.
  * The same merged file the gateway prices with: v1's, plus v2's own prices.
  */
 function modelPrices(): Plugin {
@@ -28,7 +28,7 @@ function modelPrices(): Plugin {
 }
 
 /** The paths the v2 Worker answers itself, sent to `wrangler dev` while developing. */
-const WORKER_PATHS = ["/v2/admin", "/v2/auth", "/v2/console", "/v2/oauth", "/v2/cli", "/v2/mcp", "/.well-known"];
+const WORKER_PATHS = ["/v2", "/mcp", "/oauth/authorize", "/oauth/token", "/oauth/revoke", "/oauth/device_authorization", "/.well-known"];
 
 export default defineConfig({
   base: BASE,
@@ -67,8 +67,8 @@ export default defineConfig({
   },
   build: {
     // The Worker serves `dist/` as its static assets, so a file at
-    // `dist/v2/assets/x.js` answers `/v2/assets/x.js`.
-    outDir: "dist/v2",
+    // `dist/assets/x.js` answers `/assets/x.js`.
+    outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
   },

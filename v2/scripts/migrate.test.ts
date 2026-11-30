@@ -102,6 +102,10 @@ before(async () => {
     insert("mgmt_user", { id: "u_unverified", name: "New", email: "new-owner@example.test", kind: "human", email_verified: 0, image: null, created_at: 1_700_000_000_000, updated_at: 1_700_000_000_000 }),
     insert("mgmt_user_account", { id: "l_pw", account_id: "u_owner", provider_id: "credential", user_id: "u_owner", password: "salt:hash", created_at: 1, updated_at: 1 }),
     insert("mgmt_user_account", { id: "l_google", account_id: "google-123", provider_id: "google", user_id: "u_owner", access_token: "ya29.made-up", refresh_token: "1//made-up", id_token: "eyJ.made-up", scope: "openid email", created_at: 1, updated_at: 1 }),
+    // Console sign-ins: a live one, one that has ended, and one of a person who is not moved.
+    insert("mgmt_user_session", { id: "s_live", expires_at: NOW.getTime() + 86_400_000, token: "session-token-live", created_at: 1, updated_at: 2, ip_address: "192.0.2.1", user_agent: "Browser", user_id: "u_owner" }),
+    insert("mgmt_user_session", { id: "s_ended", expires_at: NOW.getTime() - 1, token: "session-token-ended", created_at: 1, updated_at: 1, ip_address: null, user_agent: null, user_id: "u_owner" }),
+    insert("mgmt_user_session", { id: "s_service", expires_at: NOW.getTime() + 86_400_000, token: "session-token-service", created_at: 1, updated_at: 1, ip_address: null, user_agent: null, user_id: "u_service" }),
     insert("mgmt_organization", { id: "org_a", name: "Account A", expires_at: null, created_by_user_id: "u_owner", created_at: "2026-01-01 00:00:00", updated_at: "2026-01-01 00:00:00" }),
     insert("mgmt_organization", { id: "org_b", name: "Account B", expires_at: null, created_by_user_id: "u_unverified", created_at: "2026-01-01 00:00:00", updated_at: "2026-01-01 00:00:00" }),
     insert("mgmt_organization", { id: "org_c", name: "Account C", expires_at: null, created_by_user_id: "u_unverified", created_at: "2026-01-01 00:00:00", updated_at: "2026-01-01 00:00:00" }),
@@ -291,6 +295,15 @@ test("logins move without Google's tokens; only open invitations move", () => {
   said("sign-ins", /1 Google sign-in was moved without/u);
   assert.deepEqual(table("mgmt_organization_invitation").map((one) => one.id), ["i_open"]);
   said("invitations", /2 invitations were answered or had ended/u);
+});
+
+test("live console sign-ins move as they are, so people stay signed in; ended ones and those of people not moved do not", () => {
+  assert.deepEqual(table("mgmt_user_session"), [
+    { id: "s_live", expires_at: NOW.getTime() + 86_400_000, token: "session-token-live", created_at: 1, updated_at: 2, ip_address: "192.0.2.1", user_agent: "Browser", user_id: "u_owner" },
+  ]);
+  said("sign-ins", /2 console sign-ins had ended or belonged to nobody moved/u, "left_out");
+  // The shared report never holds a sign-in's token.
+  assert.ok(!JSON.stringify(result.report).includes("session-token"));
 });
 
 test("console management keys move; CLI and MCP sign-ins do not", () => {

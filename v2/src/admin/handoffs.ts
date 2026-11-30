@@ -30,7 +30,7 @@ import {
   type BrowserKind,
   type ReservedKind,
 } from "../auth/operation-kinds.ts";
-import { consoleOrigin, V2_PATH } from "../auth/settings.ts";
+import { consoleOrigin } from "../auth/settings.ts";
 import { generateApiKey } from "../client-auth/api-keys.ts";
 import type { OperationResponse } from "../contracts/catalog.ts";
 import {
@@ -76,8 +76,8 @@ type PageContext = Context<{ Bindings: Env; Variables: { identity: Promise<CfAut
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** The console pages a person is sent to (built with the console). */
-export const APPROVE_PAGE_PATH = `${V2_PATH}/approve`;
-export const REVEAL_PAGE_PATH = `${V2_PATH}/reveal`;
+export const APPROVE_PAGE_PATH = "/approve";
+export const REVEAL_PAGE_PATH = "/reveal";
 
 function consoleAt(env: Env): string {
   const origin = consoleOrigin(env);

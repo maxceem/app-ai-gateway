@@ -17,7 +17,7 @@ beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
 
 const CONSOLE = "https://console.gateway.test";
 const API = "https://gateway.test";
-const ISSUER = `${CONSOLE}/v2`;
+const ISSUER = CONSOLE;
 
 interface Call {
   method?: string;
@@ -129,7 +129,7 @@ describe("lazy loading", () => {
 });
 
 describe("OAuth discovery", () => {
-  it("publishes the issuer on /v2, with the device flow, on the console's host only", async () => {
+  it("publishes the issuer at the console origin, with the device flow, on the console's host only", async () => {
     const response = await call(OAUTH_PATHS.authorizationServerMetadata);
     expect(response.status).toBe(200);
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
@@ -196,7 +196,7 @@ describe("console sign-in", () => {
     const admitted = await signUp({ ...env, ALLOWED_REGISTRATION_EMAILS: email } as Env);
     expect(admitted.status).toBe(200);
     const cookie = admitted.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ");
-    expect(cookie).toContain("agw2_identity_auth.session_token=");
+    expect(cookie).toContain("agw_identity_auth.session_token=");
 
     const session = await asConsole(cookie, "/v2/admin/session");
     expect(session.status).toBe(200);
@@ -343,7 +343,7 @@ describe("each console tab keeps its own account", () => {
 describe("CLI sign-in without a browser (device flow)", () => {
   it("waits for a person, then gives the CLI a token that can be revoked", async () => {
     const device = await startDevice();
-    expect(device.verification_uri).toBe(`${CONSOLE}/v2/device`);
+    expect(device.verification_uri).toBe(`${CONSOLE}/device`);
     const pending = await pollDevice(device.device_code);
     expect(pending.status).toBe(400);
     expect(((await pending.json()) as { error: string }).error).toBe("authorization_pending");
@@ -424,7 +424,7 @@ describe("CLI sign-in with a browser (loopback code flow)", () => {
     const authorize = await call(`${OAUTH_PATHS.authorize}?${query}`);
     expect(authorize.status).toBe(302);
     const consent = new URL(authorize.headers.get("location")!, CONSOLE);
-    expect(consent.pathname).toBe("/v2/oauth/consent");
+    expect(consent.pathname).toBe("/oauth/consent");
     const id = consent.searchParams.get("id")!;
     const proof = consent.hash.slice(1);
 

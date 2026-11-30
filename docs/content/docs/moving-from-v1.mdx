@@ -25,9 +25,10 @@ gateway; see [Moving from a v1 gateway](/self-hosting/updating#moving-from-a-v1-
 
 - **v1 stays where it is,** at `https://api.appaigateway.com/v1/…`, and keeps
   serving installed apps.
-- **v2 is on the same addresses under `/v2`:** your apps call
-  `https://api.appaigateway.com/v2/…`, and the console is at
-  `https://console.appaigateway.com/v2`.
+- **v2's API is under `/v2`:** your apps call
+  `https://api.appaigateway.com/v2/…`. The console stays at
+  `https://console.appaigateway.com`, and MCP at
+  `https://console.appaigateway.com/mcp`.
 - **When v2 is released,** v1 stops taking new sign-ups and new apps.
 - **We announce v1's shutdown date when v2 is released.** After that
   date, an app that still calls v1 fails. Give your users time to install the
@@ -75,12 +76,12 @@ and Custom Endpoints before you send traffic to v2.
 
 ## What to do again
 
-- **Sign in to the console again,** at `https://console.appaigateway.com/v2`,
-  with the same email and password, or with Google. Everyone signs in once
-  more.
+- **The console keeps you signed in.** It stays at
+  `https://console.appaigateway.com`. If you are signed out, sign in with the
+  same email and password, or with Google.
 - **Sign the CLI in again:** install agw 2 and run `agw account login`.
 - **Connect your MCP clients again,** to
-  `https://console.appaigateway.com/v2/mcp`, and approve them. See
+  `https://console.appaigateway.com/mcp`, and approve them. See
   [MCP](/automation/mcp).
 
 ## While both run

@@ -52,16 +52,17 @@ export const OAUTH_REFRESH_TOKEN_PREFIX = "agw_ort_";
 /** The header the console sends with every cookie-authenticated management call. */
 export const CONSOLE_REQUEST_HEADER = "x-console-request";
 /**
- * v2's own cookie names, so a v2 sign-in never collides with v1's on the same
- * host (v1's are `agw_identity_*`).
+ * v1's cookie names, so a console sign-in made on v1 keeps working once v2
+ * serves the same host with the same `BETTER_AUTH_SECRET` and the sessions
+ * moved (plan section 9.1).
  */
-export const IDENTITY_COOKIE_PREFIX = "agw2_identity";
+export const IDENTITY_COOKIE_PREFIX = "agw_identity";
 /** The CLI (`agw` 2.0), registered as a built-in public OAuth client. */
 export const CLI_CLIENT_ID = "agw-cli";
 export const CLI_CLIENT_NAME = "agw";
 /** The console pages the OAuth flows send a browser to (built with the console). */
-export const CONSENT_PAGE_PATH = `${V2_PATH}/oauth/consent`;
-export const DEVICE_PAGE_PATH = `${V2_PATH}/device`;
+export const CONSENT_PAGE_PATH = "/oauth/consent";
+export const DEVICE_PAGE_PATH = "/device";
 
 /** Where Google's callback goes when a relay sits in front of it. */
 export function oauthRelayOrigin(env: Env): string | undefined {

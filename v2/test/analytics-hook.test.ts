@@ -39,7 +39,7 @@ describe("readFirstTouch", () => {
         t: String(FIRST_SEEN),
         v: "019a3c5e-7b1f-7c2d-9e4f-0a1b2c3d4e5f",
       },
-      "agw2_identity_auth.session_token=secret-session-token; ",
+      "agw_identity_auth.session_token=secret-session-token; ",
     );
     expect(readFirstTouch(header, NOW)).toEqual({
       referrerHost: "github.com",
@@ -75,7 +75,7 @@ describe("readFirstTouch", () => {
 
   it("is null without the cookie, with an empty one, with an oversized one, or with nothing valid", () => {
     expect(readFirstTouch(undefined, NOW)).toBeNull();
-    expect(readFirstTouch("agw2_identity_auth.session_token=secret", NOW)).toBeNull();
+    expect(readFirstTouch("agw_identity_auth.session_token=secret", NOW)).toBeNull();
     expect(readFirstTouch("first_touch=", NOW)).toBeNull();
     expect(readFirstTouch(`first_touch=${"a".repeat(1025)}`, NOW)).toBeNull();
     expect(readFirstTouch("first_touch=%E0%A4%A", NOW)).toBeNull();
@@ -116,7 +116,7 @@ describe("accountNotifier", () => {
     const hook: AnalyticsHook = { accountCreated: async (event) => void received.push(event) };
     const pending: Promise<unknown>[] = [];
     const notify = accountNotifier({ ...env, ANALYTICS: hook } as Env, {
-      cookieHeader: () => cookie({ r: "github.com", p: "/" }, "agw2_identity_auth.session_token=secret-session-token; "),
+      cookieHeader: () => cookie({ r: "github.com", p: "/" }, "agw_identity_auth.session_token=secret-session-token; "),
       doNotTrackHeader: () => undefined,
       country: () => "TZ",
       waitUntil: (promise) => void pending.push(promise),

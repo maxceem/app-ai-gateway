@@ -259,18 +259,18 @@ cannot be sent.
 
 ## MCP clients
 
-The [MCP server](/automation/mcp), at `/v2/mcp`, accepts a management key with
+The [MCP server](/automation/mcp), at `/mcp`, accepts a management key with
 no extra settings. Connecting with OAuth through the console's consent page
 needs [`CONSOLE_ORIGIN`](#console_origin): that one address is the authorization
 server every token is issued by and bound to. Without it, the `/.well-known`
-and `/v2/oauth` addresses answer `404` and clients connect with management keys
+and `/oauth` addresses answer `404` and clients connect with management keys
 only.
 
 ### `MCP_ALLOWED_ORIGINS`
 
 Plain variable, unset by default. The browser origins, besides the console's
-own, that may call the [MCP server](/automation/mcp) at `/v2/mcp` and its OAuth
-endpoints under `/v2/oauth`, comma-separated:
+own, that may call the [MCP server](/automation/mcp) at `/mcp` and its OAuth
+endpoints under `/oauth`, comma-separated:
 
 ```jsonc title="wrangler.prod.jsonc (the gateway's)"
 {

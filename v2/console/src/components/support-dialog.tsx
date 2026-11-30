@@ -88,7 +88,7 @@ function mailtoHref(inbox: string, topic: string, message: string): string {
 export function SupportDialog({ kind, onOpenChange }: { kind: SupportMessageKind | null; onOpenChange: (open: boolean) => void }) {
   const { session, capabilities } = useConsoleSession();
   const location = useLocation();
-  // The page as the browser shows it, with the console's base (`/v2/...`), so the ticket's link opens it.
+  // The page as the browser shows it, so the ticket's link opens it.
   const page = useHref({ pathname: location.pathname });
   const send = useSendSupportMessage();
   const [message, setMessage] = useState("");

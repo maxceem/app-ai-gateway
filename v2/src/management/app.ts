@@ -1,8 +1,8 @@
 /**
  * Everything that is not an app's own call or MCP: the management API
  * (`/v2/admin/*`), the CLI's tool catalog (`/v2/cli/*`), sign-in
- * (`/v2/auth/*`), the OAuth server (`/v2/oauth/*` and its discovery
- * documents) and the console's pages (`/v2/console/*`).
+ * (`/v2/auth/*`), the OAuth server (`/oauth/*` and its discovery
+ * documents) and the console's own API (`/v2/console/*`).
  *
  * The entry module (`../index.ts`) loads this on first use, so none of it,
  * nor the sign-in library, nor the management schemas, is evaluated on a

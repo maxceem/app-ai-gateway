@@ -12,11 +12,11 @@ what is built so far.
 
 | Path | What it is |
 | --- | --- |
-| `src/index.ts` | The Worker: the health check, app sign-in and `/me`, and provider requests (`/v2/apps/{app}/proxy/{provider}/...`). A browser loading a console page with no file of its own, such as `/v2/login`, gets the console's document. Everything else is a JSON 404. The management code is loaded on first use (`src/management/`). An hourly cron settles expired App Attest challenges and cleans up sign-in approvals. Every refusal is logged once as `gateway_error`. |
-| `src/management/` | Loaded on first use, so it is never on a provider request's cold start: the management API, people's sign-in (`/v2/auth/*`), the OAuth server for the CLI and MCP clients (`/v2/oauth/*` and `/.well-known/oauth-authorization-server/v2`), and the console's pages (`/v2/console/*`). |
+| `src/index.ts` | The Worker: the health check, app sign-in and `/me`, and provider requests (`/v2/apps/{app}/proxy/{provider}/...`). A browser loading a console page with no file of its own, such as `/login`, gets the console's document (`src/console-pages.ts`). Everything else is a JSON 404. The management code is loaded on first use (`src/management/`). An hourly cron settles expired App Attest challenges and cleans up sign-in approvals. Every refusal is logged once as `gateway_error`. |
+| `src/management/` | Loaded on first use, so it is never on a provider request's cold start: the management API, people's sign-in (`/v2/auth/*`), the OAuth server for the CLI and MCP clients (`/oauth/*` and `/.well-known/oauth-authorization-server`), and the console's own API (`/v2/console/*`). |
 | `src/auth/` | Sign-in settings from the environment (`settings.ts`), and the one place the sign-in library (`@maxceem/cf-auth`) is loaded (`identity.ts`). |
 | `src/contracts/` | Every API operation, declared once (`catalog.ts`, which joins the app's own operations in `client-catalog.ts` and the management ones); the shapes of sign-in and access (`access.ts`); the app sign-in bodies (`auth.ts`), the management API's shapes (`admin.ts`) and the app settings, `authentication`, `routing` and `limits` (`app-config.ts`); and the billing service's shapes and plan limits (`billing.ts`). The OpenAPI document is generated from them. Provider requests are not in the catalog: they follow the provider descriptions. |
-| `console/` | The console, a React app ported from v1's (`console/` at the repository root). It is built into `console/dist/v2/` and served as this Worker's static files, under `/v2` (`/v2/login`, `/v2/access`, `/v2/oauth/consent`, `/v2/device`). |
+| `console/` | The console, a React app ported from v1's (`console/` at the repository root). It is built into `console/dist/` and served as this Worker's static files, at the root of the console's host as v1's was (`/login`, `/access`, `/oauth/consent`, `/device`). |
 | `src/db/schema.ts` | The D1 schema. `migrations/` is generated from it; `0002_ledger.sql` also holds the hand-written rollup trigger. |
 | `src/money.ts` | Money as whole nano-dollars (D20): the branded type and its helpers. Rounding happens once, when a charge is priced. |
 | `src/pricing/` | The price file (`models.json`, v1's, copied as it is), its integer rates, customer rates, and pricing token usage. |
@@ -26,7 +26,7 @@ what is built so far.
 | `src/ledger/sweep.ts` | The minute sweep of open work: earliest due first, small batches, a time limit per item, retries, and giving up after a set number of tries. |
 | `src/proxy/` | The call path: matching, the app's routing policy, the OpenAI chat request policy, sending upstream, watching the answer, reading usage and writing one charge per attempt. |
 | `src/admin/` | The management API: who is calling (a management key, an OAuth token or a console session), access (accounts, management keys, CLI and MCP sign-ins), apps, app keys, end users and provider connections. |
-| `src/mcp/` | The MCP endpoint (`/v2/mcp`, loaded on first use): the bearer gate, the tools (each runs one management API operation as the caller), the guide, and the tool list the CLI builds its commands from (`/v2/cli/tools`). No tool takes or returns a secret. |
+| `src/mcp/` | The MCP endpoint (`/mcp`, loaded on first use): the bearer gate, the tools (each runs one management API operation as the caller), the guide, and the tool list the CLI builds its commands from (`/v2/cli/tools`). No tool takes or returns a secret. |
 | `src/providers/` | The provider description format, path handling and the matcher, the first provider descriptions, and provider connections as the request path reads them. |
 | `src/vault/` | Sealing provider keys, from v1: `local` or `kms` mode. |
 | `src/client-auth/` | Who is calling: app keys, issuer tokens, gateway tokens, App Attest keys, assertions and per-request proofs, AppTransaction, the replay check, blocked users and auth events. `authenticateRequest` is the request path's entry point. |
@@ -346,11 +346,6 @@ verify it; the owner signs in with it once. Apps may then wait up to 10 seconds 
 that cached the refusal. Every account made before, or by `management-key.ts --create-account`,
 keeps serving its apps.
 
-On a host shared with v1, the v2 Worker needs these routes, while v1 keeps its own paths
-(`/.well-known/oauth-*` without `/v2` included):
-
-- `/v2` and `/v2/*`;
-- `/.well-known/oauth-authorization-server/v2`;
-- `/.well-known/oauth-protected-resource/v2` and `/.well-known/oauth-protected-resource/v2/*`.
-
-Without the last two, the CLI and MCP clients cannot find the sign-in server.
+v2 serves its hosts whole, as v1 did. The console's pages, MCP (`/mcp`) and the OAuth server
+(`/oauth/*` and `/.well-known/oauth-*`) are at the root, where v1 had them, and the API is under
+`/v2`. So v2 does not share a host with v1: at the switch, every path of a host moves to v2 at once.

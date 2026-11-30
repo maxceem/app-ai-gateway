@@ -21,14 +21,13 @@ import { enforceRouteRateLimit } from "../core/flood-limit.ts";
 import { log } from "../core/log.ts";
 import { secretStrongEnough } from "../core/secret-strength.ts";
 import { emailSender, emailSetup } from "../email/sender.ts";
-import { V2_PATH } from "./settings.ts";
 import { VERIFICATION_TOKEN_MAX_LENGTH } from "../contracts/access.ts";
 
 /** How long a verification link works. */
 export const VERIFICATION_LINK_TTL_MS = 24 * 3_600_000;
 
 /** The console page a link opens. */
-export const VERIFICATION_PAGE_PATH = `${V2_PATH}/verify-email`;
+export const VERIFICATION_PAGE_PATH = "/verify-email";
 
 const LINK_KEY_INFO = "app-ai-gateway v2 email verification link";
 const SENDER_NAME = "App AI Gateway";

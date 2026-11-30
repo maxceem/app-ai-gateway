@@ -52,7 +52,7 @@ describe("the v2 Worker", () => {
     await expect(Promise.resolve().then(() => openSecret(env, "providerKey", identity, blob))).rejects.toBeInstanceOf(SecretVaultConfigurationError);
   });
 
-  it.each(["/v2", "/v2/", "/v2/apps/a/nothing", "/v1/healthz", "/"])(
+  it.each(["/v2", "/v2/", "/v2/apps/a/nothing", "/v1/healthz", "/", "/v2/mcp"])(
     "answers %s with a JSON 404",
     async (path) => {
       const response = await exports.default.fetch(`https://gateway.test${path}`);
@@ -65,7 +65,7 @@ describe("the v2 Worker", () => {
   // own: the Worker hands it to the console's static files, which route it.
   // The test runs without a console build, so the files answer 404, but not
   // with the API's JSON.
-  it.each(["/v2/access", "/v2/oauth/consent?id=x", "/v2/device?user_code=ABCD-EFGH", "/v2/settings/password", "/v2/login/", "/v2/settings/password/", "/v2/apps", "/v2/apps/my-app/limits", "/v2/providers", "/v2/prices", "/v2/approve/5ee48248-54f1", "/v2/reveal/5ee48248-54f1", "/v2/verify-email"])(
+  it.each(["/", "/access", "/oauth/consent?id=x", "/device?user_code=ABCD-EFGH", "/settings/password", "/login/", "/settings/password/", "/apps", "/apps/my-app/limits", "/providers", "/prices", "/billing", "/checkout?plan=pro", "/approve/5ee48248-54f1", "/reveal/5ee48248-54f1", "/verify-email"])(
     "hands a browser's %s to the console",
     async (path) => {
       const response = await exports.default.fetch(`https://gateway.test${path}`, {
@@ -81,14 +81,15 @@ describe("the v2 Worker", () => {
   // missing file, stays the API's JSON 404 even for a browser.
   it.each([
     "/v2/apps/a/auth/challenge",
-    "/v2/assets/missing.js",
-    "/v2/nothing-here",
-    "/v2/login/missing.js",
-    "/v2/login/extra",
-    "/v2/settings/account/extra",
-    "/v2/settings/v1.2",
-    "/v2/login//",
-    "/v2/apps/my-app/limits/extra",
+    "/v2/access",
+    "/assets/missing.js",
+    "/nothing-here",
+    "/login/missing.js",
+    "/login/extra",
+    "/settings/account/extra",
+    "/settings/v1.2",
+    "/login//",
+    "/apps/my-app/limits/extra",
   ])(
     "answers a browser's %s with the API's JSON 404",
     async (path) => {
@@ -101,7 +102,7 @@ describe("the v2 Worker", () => {
   );
 
   it("still answers a script calling a page's path with the API's JSON 404", async () => {
-    const response = await exports.default.fetch("https://gateway.test/v2/oauth/consent", {
+    const response = await exports.default.fetch("https://gateway.test/oauth/consent", {
       headers: { accept: "application/json" },
     });
     expect(response.status).toBe(404);
@@ -109,7 +110,7 @@ describe("the v2 Worker", () => {
   });
 
   it("keeps the OAuth endpoints with the Worker, beside the consent page", async () => {
-    const response = await exports.default.fetch("https://gateway.test/v2/oauth/token", {
+    const response = await exports.default.fetch("https://gateway.test/oauth/token", {
       method: "POST",
       headers: { accept: "text/html" },
     });

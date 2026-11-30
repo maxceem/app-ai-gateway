@@ -94,7 +94,7 @@ async function reloadsInstead(read: Promise<unknown>): Promise<void> {
 }
 
 /** Loads the page again, as the reload does: the tab's account comes back from storage. */
-function reloadPage(at = "/v2/apps"): void {
+function reloadPage(at = "/apps"): void {
   window.history.replaceState(null, "", at);
   reopenTabForTests();
 }
@@ -161,12 +161,12 @@ describe("a console tab's account", () => {
   it("opens a tab with no saved account on a checkout return's account, if the person is a member of it", async () => {
     const gateway = { selected: "acct-1", signedIn: true };
     const { sessionReads } = stubGateway(gateway);
-    window.history.replaceState(null, "", "/v2/apps?checkout=success&plan=pro&account=acct-2");
+    window.history.replaceState(null, "", "/apps?checkout=success&plan=pro&account=acct-2");
     await reloadsInstead(readSession());
     expect(tabAccount()).toBe("acct-2");
     expect(gateway.selected).toBe("acct-2");
 
-    reloadPage("/v2/apps?checkout=success&plan=pro&account=acct-2");
+    reloadPage("/apps?checkout=success&plan=pro&account=acct-2");
     expect((await readSession())?.account.id).toBe("acct-2");
     expect(reload).toHaveBeenCalledTimes(1);
     expect(sessionReads()).toEqual([null, "acct-2"]);
@@ -175,7 +175,7 @@ describe("a console tab's account", () => {
   it("never switches on a Keys page link's account, and drops it from the address on a switch, so a reload stays (Sol, #284 round 3)", async () => {
     const gateway = { selected: "acct-1", signedIn: true };
     const { sessionReads } = stubGateway(gateway);
-    window.history.replaceState(null, "", "/v2/apps/backend/keys?account_id=acct-2&tab=1");
+    window.history.replaceState(null, "", "/apps/backend/keys?account_id=acct-2&tab=1");
     expect((await readSession())?.account.id).toBe("acct-1");
     expect(reload).not.toHaveBeenCalled();
     expect(gateway.selected).toBe("acct-1");
@@ -192,7 +192,7 @@ describe("a console tab's account", () => {
 
   it("ignores an account id of the wrong shape from the address or from storage, and keeps working (Sol 7b-8)", async () => {
     const { sent } = stubGateway({ selected: "acct-1", signedIn: true });
-    window.history.replaceState(null, "", "/v2/apps?checkout=success&plan=pro&account=bad%0Aid");
+    window.history.replaceState(null, "", "/apps?checkout=success&plan=pro&account=bad%0Aid");
     expect((await readSession())?.account.id).toBe("acct-1");
     expect(reload).not.toHaveBeenCalled();
     // A reload with a bad value already stored: it is dropped, and requests still go out.
@@ -210,7 +210,7 @@ describe("a console tab's account", () => {
     const { sessionReads } = stubGateway(gateway);
     setTabAccount("acct-2");
     // Signed out on the sign-in page, which carries a checkout return for acct-1.
-    reloadPage(`/v2/login?from=${encodeURIComponent("/apps?checkout=success&plan=pro&account=acct-1")}`);
+    reloadPage(`/login?from=${encodeURIComponent("/apps?checkout=success&plan=pro&account=acct-1")}`);
     expect(await readSession()).toBeNull();
     expect(tabAccount()).toBe("acct-2");
     // Signing in, with both accounts the person's: the saved one is checked and kept.
@@ -224,7 +224,7 @@ describe("a console tab's account", () => {
   it("opens on a checkout return carried through sign-in when it has no saved account, only if the person is a member of it", async () => {
     const gateway = { selected: "acct-1", signedIn: false };
     stubGateway(gateway);
-    reloadPage(`/v2/login?from=${encodeURIComponent("/apps?checkout=success&plan=pro&account=acct-2")}`);
+    reloadPage(`/login?from=${encodeURIComponent("/apps?checkout=success&plan=pro&account=acct-2")}`);
     expect(await readSession()).toBeNull();
     gateway.signedIn = true;
     await reloadsInstead(readSession());
@@ -233,7 +233,7 @@ describe("a console tab's account", () => {
     // An account the person is not a member of is not opened on.
     resetTabAccountForTests();
     reload.mockClear();
-    reloadPage(`/v2/login?from=${encodeURIComponent("/apps?checkout=success&plan=pro&account=acct-9")}`);
+    reloadPage(`/login?from=${encodeURIComponent("/apps?checkout=success&plan=pro&account=acct-9")}`);
     expect((await readSession())?.account.id).toBe("acct-2");
     expect(reload).not.toHaveBeenCalled();
   });
@@ -299,10 +299,10 @@ describe("a console tab's account", () => {
   });
 
   it("goes to Billing instead of reloading the checkout landing, replacing it in history, so no checkout starts for the new account (Sol 7b-8)", () => {
-    window.history.replaceState(null, "", "/v2/checkout?plan=pro");
+    window.history.replaceState(null, "", "/checkout?plan=pro");
     setTabAccount("acct-1");
     switchTabAccount("acct-2");
-    expect(replace).toHaveBeenCalledWith("/v2/billing");
+    expect(replace).toHaveBeenCalledWith("/billing");
     expect(reload).not.toHaveBeenCalled();
     expect(tabAccount()).toBe("acct-2");
   });

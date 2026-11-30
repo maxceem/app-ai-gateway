@@ -44,19 +44,15 @@ describe("VerifyEmailPage", () => {
     expect(tokenFromHash("")).toBeNull();
   });
 
-  it("continues at the console path the server names, under the router's /v2 base (Sol 7b-7)", async () => {
-    expect(continuePath("/v2/apps")).toBe("/apps");
-    expect(continuePath("/v2/apps/my-app?tab=usage")).toBe("/apps/my-app?tab=usage");
-    expect(continuePath("/v2")).toBe("/");
+  it("continues at the console path the server names (Sol 7b-7)", async () => {
+    expect(continuePath("/apps")).toBe("/apps");
+    expect(continuePath("/apps/my-app?tab=usage")).toBe("/apps/my-app?tab=usage");
+    expect(continuePath("/apps/")).toBe("/apps");
     expect(continuePath("//evil.test/")).toBeNull();
-    // Safe-looking before /v2 comes off, protocol-relative after: the landing page instead (Sol 7b-7 round 2).
-    expect(continuePath("/v2//evil.test")).toBe("/apps");
-    expect(continuePath("/v2/\\evil.test")).toBe("/apps");
-    expect(continuePath("/v2//evil.test/path?x=1")).toBe("/apps");
-    stubApi({ [CONFIRM_URL]: { body: { email: "person@example.test", returnTo: "/v2/apps" } } });
+    expect(continuePath("/\\evil.test")).toBeNull();
+    stubApi({ [CONFIRM_URL]: { body: { email: "person@example.test", returnTo: "/apps" } } });
     const router = createMemoryRouter([{ path: "*", element: <VerifyEmailPage /> }], {
-      basename: "/v2",
-      initialEntries: ["/v2/verify-email#token=abc"],
+      initialEntries: ["/verify-email#token=abc"],
     });
     render(
       <QueryClientProvider client={testQueryClient()}>
@@ -65,7 +61,7 @@ describe("VerifyEmailPage", () => {
     );
     await pressVerify();
     expect(await screen.findByText(/person@example.test is verified/i)).toBeTruthy();
-    expect(screen.getByRole("link", { name: /continue/i }).getAttribute("href")).toBe("/v2/apps");
+    expect(screen.getByRole("link", { name: /continue/i }).getAttribute("href")).toBe("/apps");
   });
 
   it("says a refused link did not work", async () => {

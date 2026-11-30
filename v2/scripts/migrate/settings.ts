@@ -19,8 +19,10 @@
  * - An unclaimed account (v1's temporary CLI accounts) has no owner in v2. It
  *   is not moved, and neither are its apps and connections.
  * - Google's own tokens on a login are dropped. The password hash and the
- *   Google link move. Sessions, CLI sign-ins and MCP connections do not move:
- *   people sign in once more.
+ *   Google link move.
+ * - Console sign-ins that have not ended move, so people stay signed in once
+ *   v2 serves v1's host with v1's `BETTER_AUTH_SECRET`. CLI sign-ins and MCP
+ *   connections do not move: each signs in once more.
  * - A provider key, or a gateway token, is opened with v1's vault and sealed
  *   again with v2's, in memory only (`Resealer`).
  * - Whenever v2 cannot express exactly what v1 allowed, or cannot send to
@@ -106,6 +108,7 @@ export const TABLE_ORDER = [
   "mgmt_organization_user",
   "mgmt_organization_invitation",
   "mgmt_user_account",
+  "mgmt_user_session",
   "mgmt_api_key",
   "provider_connection",
   "app",
@@ -1367,7 +1370,29 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
       updated_at: login.updated_at,
     });
   }
-  if (googleTokens > 0) report.push({ kind: "changed", code: "google_tokens", subject: "sign-ins", what: `${count(googleTokens, "Google sign-in was", "Google sign-ins were")} moved without Google's own tokens, which v2 does not use. Everyone signs in once more in any case: sessions do not move.` });
+  if (googleTokens > 0) report.push({ kind: "changed", code: "google_tokens", subject: "sign-ins", what: `${count(googleTokens, "Google sign-in was", "Google sign-ins were")} moved without Google's own tokens, which v2 does not use.` });
+
+  // Console sign-ins move, so people stay signed in once v2 serves v1's host
+  // with v1's cookie name and BETTER_AUTH_SECRET. Settings move once, so a
+  // second run never adds or changes one.
+  let sessionsLeft = 0;
+  for (const session of v1.sessions) {
+    if (!users.has(session.user_id) || session.expires_at <= now) {
+      sessionsLeft += 1;
+      continue;
+    }
+    rows.mgmt_user_session.push({
+      id: session.id,
+      expires_at: session.expires_at,
+      token: session.token,
+      created_at: session.created_at,
+      updated_at: session.updated_at,
+      ip_address: session.ip_address,
+      user_agent: session.user_agent,
+      user_id: session.user_id,
+    });
+  }
+  if (sessionsLeft > 0) report.push({ kind: "left_out", code: "sessions_ended", subject: "sign-ins", what: `${count(sessionsLeft, "console sign-in had", "console sign-ins had")} ended or belonged to nobody moved, and ${sessionsLeft === 1 ? "was" : "were"} not moved.` });
 
   // Management keys made in the console move. CLI sign-ins, the CLI's own keys and MCP connections sign in to v2 once more.
   const signIns = new Map<string, number>();

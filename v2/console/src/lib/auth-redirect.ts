@@ -1,11 +1,5 @@
 import { ApiError } from "./api";
 
-/**
- * Where the console lives: under `/v2`, beside v1's console on the same host.
- * The router's `basename`, and the same value as `base` in `vite.config.ts`.
- */
-export const CONSOLE_BASE = "/v2";
-
 export const LOGIN_PATH = "/login";
 export const SIGNUP_PATH = "/signup";
 /** Where a signed-in person lands. */
@@ -70,12 +64,9 @@ export function returnPathFrom(search: string): string {
   return isSafeReturnPath(raw) ? raw : DEFAULT_LANDING;
 }
 
-/** A browser path as the router sees it: the console's `/v2` base taken off. */
+/** A browser path as the router sees it: one trailing slash is the same page, so `/login/` is the sign-in page. */
 export function routerPath(pathname: string): string {
-  if (pathname === CONSOLE_BASE) return "/";
-  const path = pathname.startsWith(`${CONSOLE_BASE}/`) ? pathname.slice(CONSOLE_BASE.length) : pathname;
-  // One trailing slash is the same page to the router: `/v2/login/` is the sign-in page.
-  return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+  return pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
 }
 
 /** Where a plan chosen before sign-in is bought (a hosted deployment's pricing page links here). */
@@ -205,16 +196,6 @@ export function signupUrlFor(path: string | null | undefined): string {
 function authUrlFor(screen: string, path: string | null | undefined): string {
   if (!isSafeReturnPath(path) || path === DEFAULT_LANDING) return screen;
   return `${screen}?${RETURN_PARAM}=${encodeURIComponent(path)}`;
-}
-
-/**
- * The URL a top-level navigation needs for a console path. The router works
- * below `/v2` and leaves it out of every path, but a URL handed to the
- * browser or to the server for a redirect (Google's return, for one) must
- * carry it.
- */
-export function consoleUrl(path: string): string {
-  return `${CONSOLE_BASE}${path}`;
 }
 
 export interface OAuthErrorNotice {
