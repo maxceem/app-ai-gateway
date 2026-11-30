@@ -248,6 +248,9 @@ describe("billing operations", () => {
     expect(await actionsFor({ status: "paused" })).toEqual({ ...none, cancel: true });
     // A resume keeps the subscription's own period, so one without a period offers none.
     expect(await actionsFor({ status: "cancelled", billingPeriod: null })).toEqual(none);
+    // A cancellation that has already taken effect, before its webhook says so, can't be resumed.
+    expect(await actionsFor({ status: "cancelled", endsAt: new Date(Date.now() - 60_000).toISOString() })).toEqual(none);
+    expect(await actionsFor({ status: "cancelled", endsAt: new Date(Date.now() + 86_400_000).toISOString() })).toEqual({ ...none, resume: true });
     // A no-card trial names its provider but has no subscription to change yet.
     expect(await actionsFor({ status: "on_trial", subscriptionId: null })).toEqual(none);
     // Any other source, one this gateway does not know included, is read and offers nothing.

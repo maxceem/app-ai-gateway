@@ -349,7 +349,12 @@ export function subscriptionActions(access: GatewayBillingAccess): SubscriptionA
   return {
     cancel: selfService && CANCELLABLE_STATUSES.has(subscription.status),
     // A resume keeps the subscription's own period, so one without a period has nothing to resume on.
-    resume: selfService && subscription.status === "cancelled" && subscription.billingPeriod !== null,
+    // One whose end has passed is over, even before its webhook says so: Paddle refuses to resume it.
+    resume:
+      selfService &&
+      subscription.status === "cancelled" &&
+      subscription.billingPeriod !== null &&
+      (subscription.endsAt === null || Date.parse(subscription.endsAt) > Date.now()),
     manual: subscription.source === "manual" && CANCELLABLE_STATUSES.has(subscription.status),
   };
 }
