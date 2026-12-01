@@ -22,10 +22,17 @@ import { errorFacts } from "../core/error-facts.ts";
 import { GatewayError } from "../core/errors.ts";
 import { log } from "../core/log.ts";
 import { ttlCache } from "../core/ttl-cache.ts";
+import { setting } from "../auth/settings.ts";
 import { billingBinding, billingErrorCodeOf, type BillingRuntime } from "./contract.ts";
 
-/** This product's id in the billing service. */
-export const BILLING_SERVICE_ID = "app-ai-gateway";
+/**
+ * This product's id in the billing service: `BILLING_SERVICE_ID`, or
+ * `app-ai-gateway` when it isn't set. A deployment can name its own service,
+ * so it bills through another payment account without touching this one.
+ */
+export function billingServiceId(env: Env): string {
+  return setting(env, "BILLING_SERVICE_ID") ?? "app-ai-gateway";
+}
 
 export const BILLING_ACCESS_CACHE_TTL_MS = 30_000;
 
@@ -88,9 +95,9 @@ function accessFrom(accountId: string, answer: BillingAccess): GatewayBillingAcc
   return value;
 }
 
-async function loadBillingAccess(binding: BillingRuntime, accountId: string): Promise<GatewayBillingAccess> {
+async function loadBillingAccess(binding: BillingRuntime, serviceId: string, accountId: string): Promise<GatewayBillingAccess> {
   try {
-    return accessFrom(accountId, await binding.getTenantAccess({ serviceId: BILLING_SERVICE_ID, tenantId: accountId }));
+    return accessFrom(accountId, await binding.getTenantAccess({ serviceId, tenantId: accountId }));
   } catch (error) {
     const code = billingErrorCodeOf(error);
     log("error", "billing_access_failed", { account: accountId, billingErrorCode: code, error: errorFacts(error) });
@@ -120,7 +127,7 @@ export function getBillingAccess(env: Env, accountId: string): Promise<GatewayBi
   const cached = billingAccessCache.get(accountId, now);
   if (cached) return cached;
   billingAccessCache.delete(accountId);
-  const pending = loadBillingAccess(binding, accountId);
+  const pending = loadBillingAccess(binding, billingServiceId(env), accountId);
   billingAccessCache.set(accountId, pending, { storedAt: now });
   // A fresh answer keeps the full TTL, or less if the entitlement ends sooner,
   // and becomes the last known plan. Anything else is held only for the retry
@@ -170,7 +177,7 @@ export async function readBillingForConsole(
   if (binding === null) return { state: "self_hosted" };
   try {
     const answer = await withDeadline(
-      binding.getTenantAccess({ serviceId: BILLING_SERVICE_ID, tenantId: accountId }),
+      binding.getTenantAccess({ serviceId: billingServiceId(env), tenantId: accountId }),
       deadlineMs,
       "reading the account's plan",
     );

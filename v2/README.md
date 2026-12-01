@@ -154,6 +154,9 @@ All optional, as Worker variables (see `src/auth/settings.ts`):
 Only a deployment that binds the billing service (`BILLING`) has billing; everywhere else the
 billing operations answer 404 and nothing is counted against a plan.
 
+- `BILLING_SERVICE_ID`: optional, this gateway's service id in the billing service. When it isn't
+  set, the id is `app-ai-gateway`. Each service has its own payment account, plans and records,
+  so a deployment that names its own service bills apart from every other service.
 - `BILLING_PAYMENT_HOSTS`: optional, a comma-separated list of hosts (each also covering its
   subdomains) where a checkout or payment page the billing service answers may be. The gateway
   passes such a page on only when it is HTTPS on an allowed host, and answers
