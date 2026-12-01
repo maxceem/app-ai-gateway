@@ -3,13 +3,11 @@
  *
  * Token buckets keep their own columns too. The measures add what a token
  * count alone cannot price again: each modality's share of a side, each
- * variant's share of a bucket, the seconds of audio or the images a model
- * priced by time or per image bills, and the service mode that served the
- * request when it is not standard, the counts in other units (characters,
- * credits, ...) and the price key values the request named. So the sweep can price an
+ * variant's share of a bucket, the service mode that served the request when
+ * it is not standard, the counts in other units (an audio length, images,
+ * characters, credits, ...) and the price key values the request named. So the sweep can price an
  * `unresolved` charge later exactly as the request would have been.
  */
-import { toMilli } from "../money.ts";
 import { UNITS, type Unit } from "../providers/operation.ts";
 import type { Modality, ModalityCounts, TokenVariants, UsageObservation } from "./observation.ts";
 import { isStandardMode, parseServiceModeName, serviceModeName, STANDARD_MODE, type ServiceMode } from "./service-modes.ts";
@@ -39,11 +37,35 @@ export const ESTIMATE_REASONS = ["service_mode", "served_model", "unpriced_optio
 export type EstimateReason = (typeof ESTIMATE_REASONS)[number];
 
 /**
+ * The keys a call has always stored a reported audio length and image count
+ * under, beside the `units_<unit>` keys of every other count. A count worked
+ * out from the request, and any count a live session's slice holds, is
+ * stored as `units_<unit>`. Both read back the same (`usageFromMeasures`).
+ * Calls keep these keys, so a deployment rolled back to an earlier release
+ * reads the rows a later one wrote as it wrote them itself.
+ */
+const CALL_KEYS: Readonly<Partial<Record<Unit, string>>> = { audio_seconds: "audio_ms", images: "images" };
+
+/**
+ * How a usage's counts are stored: `call` for an attempt's charge, which
+ * keeps a reported audio length and image count under `CALL_KEYS`, and
+ * `units` for a live session's slices, which keep every count as
+ * `units_<unit>`.
+ */
+export type MeasureKeys = "call" | "units";
+
+/**
  * `reasons`: why any price of it is an estimate (`ESTIMATE_REASONS`). Kept as
  * `estimate_reasons`, so a later pricing is marked the same way; a mode the
- * gateway does not know is kept as `service_mode_unknown` too.
+ * gateway does not know is kept as `service_mode_unknown` too. `keys`: how its
+ * counts are stored (`MeasureKeys`).
  */
-export function usageMeasures(usage: UsageObservation, mode: ServiceMode, reasons: readonly EstimateReason[] = []): Record<string, number | string> {
+export function usageMeasures(
+  usage: UsageObservation,
+  mode: ServiceMode,
+  reasons: readonly EstimateReason[] = [],
+  keys: MeasureKeys = "call",
+): Record<string, number | string> {
   const measures: Record<string, number | string> = {
     input_tokens: usage.inputTokens,
     cached_input_tokens: usage.cachedInputTokens,
@@ -65,13 +87,17 @@ export function usageMeasures(usage: UsageObservation, mode: ServiceMode, reason
     const count = counts?.[variant.name];
     if (count !== undefined && count > 0) measures[`${variant.field}_tokens`] = count;
   }
-  // Seconds at the fixed scale, so the stored figure is a whole number.
-  if (usage.audioSeconds !== undefined) measures.audio_ms = toMilli(usage.audioSeconds);
-  if (usage.images !== undefined) measures.images = usage.images;
+  // A call's reported audio length (already whole milliseconds) and image count, under the keys calls have always used.
+  const callKey = (unit: Unit): string | undefined => (keys === "call" && usage.estimatedUnits?.includes(unit) !== true ? CALL_KEYS[unit] : undefined);
+  for (const unit of Object.keys(CALL_KEYS) as Unit[]) {
+    const counted = usage.units?.[unit];
+    const key = callKey(unit);
+    if (counted !== undefined && key !== undefined) measures[key] = counted;
+  }
   if (usage.noTokens === true) measures.no_tokens = 1;
   for (const unit of UNITS) {
     const counted = usage.units?.[unit];
-    if (counted !== undefined) measures[`units_${unit}`] = counted;
+    if (counted !== undefined && callKey(unit) === undefined) measures[`units_${unit}`] = counted;
   }
   if (usage.estimatedUnits !== undefined && usage.estimatedUnits.length > 0) measures.estimated_units = usage.estimatedUnits.join(",");
   if (usage.secondaryUnits !== undefined && usage.secondaryUnits.length > 0) measures.secondary_units = usage.secondaryUnits.join(",");
@@ -128,8 +154,13 @@ export function usageFromMeasures(
       if (Array.isArray(list) && list.every((one) => typeof one === "string")) priceKeyChoices[name.slice("choices_".length)] = list;
     }
   }
-  const audioMs = count(measures, "audio_ms");
-  const images = count(measures, "images");
+  // A call's own keys (`CALL_KEYS`), read into the same units: a valid
+  // `units_<unit>` count wins, a 0 too; one that is not a valid count leaves
+  // the call's key to stand. Never added together, nor scaled again.
+  for (const [unit, key] of Object.entries(CALL_KEYS) as [Unit, string][]) {
+    const value = count(measures, key);
+    if (value !== undefined && units[unit] === undefined) units[unit] = value;
+  }
   const usage: UsageObservation = {
     inputTokens: input,
     cachedInputTokens: count(measures, "cached_input_tokens") ?? 0,
@@ -137,8 +168,6 @@ export function usageFromMeasures(
     outputTokens: output,
     ...(modalityTokens.input !== undefined || modalityTokens.output !== undefined ? { modalityTokens } : {}),
     ...(tokenVariants !== undefined ? { tokenVariants: tokenVariants as TokenVariants } : {}),
-    ...(audioMs !== undefined ? { audioSeconds: audioMs / 1000 } : {}),
-    ...(images !== undefined ? { images } : {}),
     ...(count(measures, "no_tokens") !== undefined ? { noTokens: true as const } : {}),
     ...(Object.keys(units).length > 0 ? { units } : {}),
     ...(typeof measures.estimated_units === "string"

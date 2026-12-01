@@ -443,7 +443,7 @@ describe("usage in other units", () => {
     expect(audioUsage({ text: "no measure" })).toBeNull();
     // A zero beside a real duration is not the measure: the first positive one is.
     expect(audioUsage({ usage: { type: "duration", seconds: 0 }, duration: 30 })).toMatchObject({ audioSeconds: 30 });
-    expect(imagesUsage({ usage: { generated_images: 3 } })).toMatchObject({ images: 3, inputTokens: 0, noTokens: true });
+    expect(imagesUsage({ usage: { generated_images: 3 } })).toMatchObject({ units: { images: 3 }, inputTokens: 0, noTokens: true });
     expect(imagesUsage({ usage: { generated_images: 2, output_tokens: 10 } })).toEqual(expect.not.objectContaining({ noTokens: true }));
     // A count is a whole number: 0.5 images is no count at all.
     expect(imagesUsage({ usage: { generated_images: 0.5 } })).toBeNull();
@@ -452,11 +452,11 @@ describe("usage in other units", () => {
   it("prices time once on whole milliseconds, rounding up, and never bills a missing measure", () => {
     const whisper = listPrice("openai", "whisper-1")!;
     // 1 ms at $0.006 a minute is a tenth of a nano-dollar: it rounds up to 1, never 0.
-    expect(priceUsage(whisper, { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, audioSeconds: 0.001 })!.cost).toBe(100);
+    expect(priceUsage(whisper, { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, units: { audio_seconds: 1 } })!.cost).toBe(100);
     expect(priceUnitsPer(1, rate(6_000_000), 60_000)).toBe(100);
     expect(priceUnitsPer(1, rate(1), 60_000)).toBe(1);
     expect(priceUsage(whisper, { inputTokens: 5, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 1 })).toBeNull();
-    expect(priceUsage(listPrice("openai", "gpt-4o-transcribe")!, { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, audioSeconds: 3, noTokens: true })).toBeNull();
+    expect(priceUsage(listPrice("openai", "gpt-4o-transcribe")!, { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, units: { audio_seconds: 3000 }, noTokens: true })).toBeNull();
   });
 
   it("reads each root field of a large answer wherever it is: usage at the start, the model and duration at the end (3c S10)", () => {
@@ -486,9 +486,14 @@ describe("usage in other units", () => {
   });
 
   it("keeps the seconds and images in the charge's measures, so the sweep prices them exactly", () => {
-    const usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, audioSeconds: 12.345, images: 2, noTokens: true as const };
-    const back = usageFromMeasures(usageMeasures(usage, STANDARD_MODE))!;
-    expect(back.usage).toMatchObject({ audioSeconds: 12.345, images: 2, noTokens: true });
+    const usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, units: { audio_seconds: 12_345, images: 2 }, noTokens: true as const };
+    const measures = usageMeasures(usage, STANDARD_MODE);
+    // Under the keys a call has always stored them in.
+    expect(measures).toMatchObject({ audio_ms: 12_345, images: 2 });
+    expect(measures).not.toHaveProperty("units_audio_seconds");
+    expect(measures).not.toHaveProperty("units_images");
+    const back = usageFromMeasures(measures)!;
+    expect(back.usage).toMatchObject({ units: { audio_seconds: 12_345, images: 2 }, noTokens: true });
   });
 
   it("lets the sweep price an unresolved time-priced charge on its stored seconds", async () => {

@@ -18,8 +18,8 @@
  * image bills that measure instead (`priceUsage`).
  */
 import { log } from "../core/log.ts";
-import { assertStorable, compareExact, exactCost, MoneyError, rate, roundUp, toMilli, type ExactCost, type NanoDollars, type RateNanoPerMillion } from "../money.ts";
-import type { Unit } from "../providers/operation.ts";
+import { assertStorable, compareExact, exactCost, MoneyError, rate, roundUp, type ExactCost, type NanoDollars, type RateNanoPerMillion } from "../money.ts";
+import { UNITS, type Unit } from "../providers/operation.ts";
 import type { Modality, ModalityCounts, TokenCounts, TokenVariants, UsageObservation } from "../usage/observation.ts";
 import { SERVICE_TIERS, STANDARD_MODE, type ServiceMode, type ServiceRegion, type ServiceTier } from "../usage/service-modes.ts";
 import { bucketRates, modalityRate, VARIANTS, variantRate, type ModalityRate, type Variant } from "../usage/token-rates.ts";
@@ -202,17 +202,9 @@ function tokenCandidate(price: ModelPrice, usage: UsageObservation): Candidate |
   return { exact, rates: used, longContext, unit: "tokens", units: totalTokens(usage), fromEstimate: false, rank: 0 };
 }
 
-/**
- * A usage's count in a unit, at the unit's scale, or undefined when the usage
- * does not report it. A transcription's duration and an image API's count
- * have fields of their own; every other unit is in `units`.
- */
+/** A usage's count in a unit, at the unit's scale, or undefined when the usage does not report it. */
 export function unitCount(usage: UsageObservation, unit: Unit): number | undefined {
-  const counted = usage.units?.[unit];
-  if (counted !== undefined) return counted;
-  if (unit === "audio_seconds" && usage.audioSeconds !== undefined) return toMilli(usage.audioSeconds);
-  if (unit === "images" && usage.images !== undefined) return usage.images;
-  return undefined;
+  return usage.units?.[unit];
 }
 
 /** What divides a count at a rate: the unit rate's amount (`./units.ts`), else a million (a token rate). */
@@ -273,6 +265,8 @@ function unitOptions(price: ModelPrice, usage: UsageObservation, units: (unit: U
     if (unitRate.additive === true || price.rates[unitRate.field] === undefined) continue;
     for (const unit of unitRate.units) {
       if (!units(unit) || measureRank(usage, unit) !== rank) continue;
+      // A count too large to keep refuses the candidate, as a cost too large to store does: never a cheaper measure as if exact.
+      if (usage.unusableUnits?.includes(unit) === true) throw new MoneyError(`A count of ${unit} must be a safe whole number`);
       const count = unitCount(usage, unit);
       if (count !== undefined) options.push(atUnitRate(price, unitRate, unit, count, usage));
     }
@@ -553,18 +547,35 @@ export function totalTokens(usage: TokenCounts): number {
 }
 
 /**
- * The unit and count an unpriced usage is kept under, on the charge and in
- * the rollups: the unit it reports (an estimate's only when it reports
- * nothing else), else its tokens. A priced usage is kept under the unit its
- * price billed (`Pricing.unit`). Counts are at the unit's scale.
+ * The order an unpriced usage's units are kept in (`reportedUnits`): the
+ * provider's own billing counts first (its credits, a model's own units),
+ * then every other unit as `UNITS` lists it (characters, an audio length,
+ * images, ...). A fixed order, so the unit a charge keeps never depends on
+ * how its usage was put together. It is not the measure rank: a header's
+ * credits kept beside the request's characters (`secondaryUnits`) still
+ * name the charge.
  */
-export function reportedUnits(usage: UsageObservation): { unit: Unit | "tokens"; units: number } {
+const KEPT_ORDER: readonly Unit[] = [
+  "credits",
+  "model_units",
+  ...UNITS.filter((unit) => unit !== "credits" && unit !== "model_units"),
+];
+
+/**
+ * The unit and count an unpriced usage is kept under, on the charge and in
+ * the rollups: the first unit it reports in `KEPT_ORDER` (an estimate's only
+ * when it reports nothing else), else its tokens. A priced usage is kept
+ * under the unit its price billed (`Pricing.unit`). Counts are at the unit's
+ * scale. A unit whose count was too large to keep (`unusableUnits`) is kept
+ * with no count, never as 0.
+ */
+export function reportedUnits(usage: UsageObservation): { unit: Unit | "tokens"; units: number | null } {
   if (usage.noTokens === true) {
-    const entries = Object.entries(usage.units ?? {}).filter(([, count]) => count !== undefined) as [Unit, number][];
-    const reported = entries.find(([unit]) => usage.estimatedUnits?.includes(unit) !== true) ?? entries[0];
-    if (reported !== undefined) return { unit: reported[0], units: reported[1] };
-    if (usage.audioSeconds !== undefined) return { unit: "audio_seconds", units: toMilli(usage.audioSeconds) };
-    if (usage.images !== undefined) return { unit: "images", units: usage.images };
+    const counted = KEPT_ORDER.filter((unit) => usage.units?.[unit] !== undefined);
+    const unit = counted.find((one) => usage.estimatedUnits?.includes(one) !== true) ?? counted[0];
+    if (unit !== undefined) return { unit, units: usage.units![unit]! };
+    const unusable = KEPT_ORDER.find((one) => usage.unusableUnits?.includes(one) === true);
+    if (unusable !== undefined) return { unit: unusable, units: null };
   }
   return { unit: "tokens", units: totalTokens(usage) };
 }
@@ -579,7 +590,7 @@ export function reportedUnits(usage: UsageObservation): { unit: Unit | "tokens";
 export function chargedMeasure(
   priced: ChargePricing | null,
   usage: UsageObservation,
-): { readonly unit: Unit | "tokens"; readonly units: number; readonly measured: "complete" | "estimated" } {
+): { readonly unit: Unit | "tokens"; readonly units: number | null; readonly measured: "complete" | "estimated" } {
   if (priced !== null) return { unit: priced.unit, units: priced.units, measured: priced.measured };
   const kept = reportedUnits(usage);
   const estimated = kept.unit !== "tokens" && usage.estimatedUnits?.includes(kept.unit) === true;

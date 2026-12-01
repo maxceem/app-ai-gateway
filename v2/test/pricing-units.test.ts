@@ -143,13 +143,13 @@ describe("price keys", () => {
 
   it("bills the rates the request's value names", () => {
     expect(keyCandidates(sized, { size: "1792x1024" })).toMatchObject({ estimated: false, candidates: [{ price: { rates: { per_image: 80_000_000 } } }] });
-    const usage = { ...counted(undefined), images: 1, priceKeys: { size: "1792x1024" } };
+    const usage = { ...counted({ images: 1 }), priceKeys: { size: "1792x1024" } };
     expect(priceInServedMode(sized, usage, STANDARD_MODE)).toMatchObject({ cost: 80_000_000, estimated: false });
   });
 
   it("bills a value it does not list at the dearest listed, as an estimate", () => {
     expect(keyCandidates(sized, { size: "512x512" })).toMatchObject({ estimated: true, candidates: [{}, {}] });
-    expect(priceInServedMode(sized, { ...counted(undefined), images: 2 }, STANDARD_MODE)).toMatchObject({ cost: 160_000_000, estimated: true });
+    expect(priceInServedMode(sized, counted({ images: 2 }), STANDARD_MODE)).toMatchObject({ cost: 160_000_000, estimated: true });
   });
 
   it("floors an unknown value at the model's own standard price, not the keyed one", () => {
@@ -191,7 +191,7 @@ describe("price keys", () => {
     // Eligibility judges the same candidate list, the fallback included: an image API may bill it.
     const imagesOp = openai.operations.find((op) => op.name === "openai.images")!;
     expect(billing(imagesOp, priceSources({ type: "openai", rates: { m: { per_image: 40_000_000, by: { size: { big: { per_megapixel: 1 } } } } } }), "m").problem).toBeNull();
-    expect(priceInServedMode(keyed, { ...counted(undefined), images: 2, priceKeys: { size: "huge" } }, STANDARD_MODE)).toMatchObject({
+    expect(priceInServedMode(keyed, { ...counted({ images: 2 }), priceKeys: { size: "huge" } }, STANDARD_MODE)).toMatchObject({
       cost: 80_000_000,
       unit: "images",
       estimated: true,
@@ -200,7 +200,7 @@ describe("price keys", () => {
 
   it("charges a price set only per key value in the unit it bills, never unresolved", () => {
     const byOnly = priced({}, { keyed: { size: { "1024x1024": { per_image: rate(40_000_000) } } } });
-    const usage = { ...counted(undefined), images: 1, priceKeys: { size: "1024x1024" } };
+    const usage = { ...counted({ images: 1 }), priceKeys: { size: "1024x1024" } };
     expect(priceInServedMode(byOnly, usage, STANDARD_MODE)).toMatchObject({ cost: 40_000_000, unit: "images", units: 1 });
     const attempt = {
       requestId: "r", seq: 1, accountId: "acc", appId: "app",
@@ -397,22 +397,22 @@ describe("request measures and headers", () => {
   });
 
   it("keeps which units are usage measures beside the billing unit, so the sweep ranks them as the request did (4b A1)", () => {
-    const usage = { ...counted({ credits: 5_000 }), audioSeconds: 4.709, secondaryUnits: ["audio_seconds" as const] };
+    const usage = { ...counted({ credits: 5_000, audio_seconds: 4709 }), secondaryUnits: ["audio_seconds" as const] };
     expect(usageFromMeasures(usageMeasures(usage, STANDARD_MODE))?.usage).toMatchObject({ secondaryUnits: ["audio_seconds"] });
   });
 
   it("bills by measure rank first, then the dearest: billing unit, then a usage measure beside it, then the estimate (4b A1)", () => {
     const price = priced({ per_credit: 50_000, per_hour: 200_000_000, per_million_characters: 80_000_000_000 });
-    const both = { ...counted({ credits: 5_000, characters: 9_000 }), audioSeconds: 4.7090625, secondaryUnits: ["audio_seconds" as const], estimatedUnits: ["characters" as const] };
+    const both = { ...counted({ credits: 5_000, characters: 9_000, audio_seconds: 4710 }), secondaryUnits: ["audio_seconds" as const], estimatedUnits: ["characters" as const] };
     expect(priceInServedMode(price, both)).toMatchObject({ unit: "credits", cost: 250_000 });
-    const noCredits = { ...counted({ characters: 9_000 }), audioSeconds: 4.7090625, secondaryUnits: ["audio_seconds" as const], estimatedUnits: ["characters" as const] };
+    const noCredits = { ...counted({ characters: 9_000, audio_seconds: 4710 }), secondaryUnits: ["audio_seconds" as const], estimatedUnits: ["characters" as const] };
     expect(priceInServedMode(price, noCredits)).toMatchObject({ unit: "audio_seconds", cost: 261_667 });
     expect(priceInServedMode(price, { ...counted({ characters: 9_000 }), estimatedUnits: ["characters" as const] })).toMatchObject({ unit: "characters" });
   });
 
   it("prices rank by rank, the floor too: a usage measure too large to store never voids the credits that win (4b A1)", () => {
     const price = priced({ per_credit: 50_000, per_second: 3e12 });
-    const usage = { ...counted({ credits: 5_000 }), audioSeconds: 3_600, secondaryUnits: ["audio_seconds" as const] };
+    const usage = { ...counted({ credits: 5_000, audio_seconds: 3_600_000 }), secondaryUnits: ["audio_seconds" as const] };
     expect(priceInServedMode(price, usage, STANDARD_MODE, true)).toMatchObject({ unit: "credits", cost: 250_000, estimated: true });
     expect(priceInServedMode(price, usage)).toMatchObject({ unit: "credits", cost: 250_000 });
   });
@@ -625,7 +625,7 @@ describe("Astra's review", () => {
     const keys = priceKeyValues(imagesOp, fields({ model: "m", size: "1792x1024", quality: "hd" }));
     expect(keys).toEqual({ size: "1792x1024", quality: "hd" });
     const sized = priced({}, { keyed: { size: { "1024x1024": { per_image: rate(40_000_000) }, "1792x1024": { per_image: rate(80_000_000) } } } });
-    expect(priceInServedMode(sized, { ...counted(undefined), images: 1, priceKeys: { size: "1792x1024" } }, STANDARD_MODE)).toMatchObject({
+    expect(priceInServedMode(sized, { ...counted({ images: 1 }), priceKeys: { size: "1792x1024" } }, STANDARD_MODE)).toMatchObject({
       cost: 80_000_000,
       estimated: false,
     });

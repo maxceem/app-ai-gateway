@@ -14,9 +14,9 @@ import { builtInProvider } from "../providers/index.ts";
 import { listedIn } from "../providers/listing.ts";
 import { readingRules, type ApiStyle, type OperationDescription, type ProviderDescription, type ReadingRules } from "../providers/operation.ts";
 import { errorFacts } from "../core/error-facts.ts";
-import { fromDollars } from "../money.ts";
+import { fromDollars, toMilli } from "../money.ts";
 import { log } from "../core/log.ts";
-import { hasMeasure, type UsageObservation } from "../usage/observation.ts";
+import { hasMeasure, type ReadUsage, type UsageObservation } from "../usage/observation.ts";
 import type { Unit } from "../providers/operation.ts";
 import { scaledCount, unitScale } from "../pricing/units.ts";
 import { bodyReader, withHeaderVariants, type BodyReader } from "../usage/readers.ts";
@@ -195,7 +195,8 @@ function doubtfulTier(fields: readonly ServiceModeField[], read: (name: string) 
 
 /** What a response says about itself: its usage, and the provider's own cost in dollars. */
 export interface ResponseReading {
-  readonly usage: UsageObservation | null;
+  /** As the reader read it: a transcription's length still in seconds, until `attemptUsage`. */
+  readonly usage: ReadUsage | null;
   readonly providerCostUsd: number | null;
   /**
    * The model the answer says served the request, read only for a provider
@@ -368,9 +369,47 @@ function reportedCostUsd(operation: OperationDescription, reading: ResponseReadi
   const value = headerNumber(headers.get(header));
   // $0 beside any positive reported measure, the header's amount or the
   // body's (ElevenLabs before overages, on a plan's included credits), is no
-  // report: the measure bills instead, never as free.
-  if (value === 0 && ((headerNumber(headers.get(meter.header)) ?? 0) > 0 || (reading?.usage != null && hasMeasure(reading.usage)))) return null;
+  // report: the measure bills instead, never as free. The body is read as
+  // it came, before its seconds are counted in milliseconds.
+  if (value === 0 && ((headerNumber(headers.get(meter.header)) ?? 0) > 0 || (reading?.usage != null && readingMeasures(reading.usage)))) return null;
   return value;
+}
+
+/** Whether a reading as it came measures anything: its raw seconds of audio, or what `hasMeasure` counts. */
+function readingMeasures(usage: ReadUsage): boolean {
+  return (usage.audioSeconds ?? 0) > 0 || hasMeasure(usage);
+}
+
+/** Seconds as whole milliseconds (`toMilli`, rounded up once), or null when they cannot be one: too large, or not a number 0 or more. */
+function milliseconds(seconds: number): number | null {
+  try {
+    const ms = toMilli(seconds);
+    return Number.isSafeInteger(ms) ? ms : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A reading as a usage: the audio length it reports as the milliseconds it
+ * bills (`units.audio_seconds`), one channel's, or with `perChannel` every
+ * channel's. The unrounded seconds are multiplied by the channels first and
+ * rounded once, so no channel is rounded up on its own. A length that
+ * cannot be a whole number of milliseconds is never dropped, nor read as 0:
+ * it is logged and kept as unusable (`unusableUnits`), so a price that would
+ * bill it is refused and the charge is unresolved, and this never throws.
+ */
+function countedReading(operation: OperationDescription, reading: ReadUsage | null, perChannel: boolean): UsageObservation | null {
+  if (reading === null) return null;
+  const { audioSeconds, ...usage } = reading;
+  if (audioSeconds === undefined) return usage;
+  const channels = perChannel ? (usage.audioChannels ?? 1) : 1;
+  const ms = milliseconds(channels > 1 ? audioSeconds * channels : audioSeconds);
+  if (ms === null) {
+    log("error", "usage_measure_unusable", { operation: operation.name, unit: "audio_seconds" });
+    return { ...usage, unusableUnits: [...(usage.unusableUnits ?? []), "audio_seconds"] };
+  }
+  return { ...usage, units: { ...usage.units, audio_seconds: ms } };
 }
 
 /** A header's usage with the body's beside it: both are the provider's reports. Either alone stands for both. */
@@ -385,14 +424,18 @@ function withBodyUsage(header: UsageObservation | null, body: UsageObservation |
 /**
  * A reported usage with the request's measure kept beside it, for every meter
  * that takes one: the request's units are added as estimates, never over a
- * unit the provider reported. With no report, the request's measure alone.
+ * unit the provider reported. A reported count wins over the request's
+ * estimate of the same unit, a reported 0 too, and that unit is no longer an
+ * estimate; the request's other units stay beside it. With no report, the
+ * request's measure alone.
  */
 function withRequestMeasure(reported: UsageObservation | null, fromRequest: UsageObservation | null): UsageObservation | null {
   if (fromRequest === null) return reported;
   if (reported === null) return fromRequest;
   const reportedUnits = reported.units ?? {};
-  const estimatedUnits = (fromRequest.estimatedUnits ?? []).filter((unit) => reportedUnits[unit] === undefined);
-  const added = Object.fromEntries(Object.entries(fromRequest.units ?? {}).filter(([unit]) => reportedUnits[unit as Unit] === undefined));
+  const isReported = (unit: Unit) => reportedUnits[unit] !== undefined || reported.unusableUnits?.includes(unit) === true;
+  const estimatedUnits = (fromRequest.estimatedUnits ?? []).filter((unit) => !isReported(unit));
+  const added = Object.fromEntries(Object.entries(fromRequest.units ?? {}).filter(([unit]) => !isReported(unit as Unit)));
   return {
     ...reported,
     units: { ...added, ...reportedUnits },
@@ -486,18 +529,20 @@ export function attemptUsage(
     /** The model's list rates, which say what a cross-check header should report. */
     readonly listedRate?: ListedRate;
   },
-  reading: UsageObservation | null,
+  reading: ReadUsage | null,
   headers: Headers,
 ): UsageObservation | null {
   const { meter } = operation;
   const fromRequest = attempt.requestUsage ?? null;
+  // Audio billed once per channel only when the request asks for it (`perChannelWhen`).
+  const read = () => countedReading(operation, reading, attempt.perChannel === true);
   let usage: UsageObservation | null;
   switch (meter.kind) {
     case "response_json":
       // What the request measured is kept next to what the answer reported,
       // so a price in the request's unit can still bill (streamed speech that
       // reports tokens, at a per-character price).
-      usage = withRequestMeasure(reading, meter.requestMeasure !== undefined ? fromRequest : null);
+      usage = withRequestMeasure(read(), meter.requestMeasure !== undefined ? fromRequest : null);
       break;
     case "response_header": {
       if (meter.headerRole === "cross_check") {
@@ -509,7 +554,7 @@ export function attemptUsage(
       // reports where the meter reads it, and the request's estimate. The
       // price bills a reported one where it can, else the estimate
       // (`priceInServedMode`).
-      const reported = withBodyUsage(headerUsage(headers, meter.header, meter.unit), meter.body !== undefined ? reading : null, meter.body?.units);
+      const reported = withBodyUsage(headerUsage(headers, meter.header, meter.unit), meter.body !== undefined ? read() : null, meter.body?.units);
       usage = reported === null ? (fromRequest === null ? null : { ...fromRequest, reportMissing: true }) : withRequestMeasure(reported, fromRequest);
       break;
     }
@@ -518,13 +563,9 @@ export function attemptUsage(
       usage = fromRequest;
       break;
     default:
-      usage = reading;
+      usage = read();
   }
   if (usage === null) return null;
-  // Audio billed once per channel only when the request asks for it (`perChannelWhen`).
-  if (attempt.perChannel === true && usage.audioSeconds !== undefined && (usage.audioChannels ?? 1) > 1) {
-    usage = { ...usage, audioSeconds: usage.audioSeconds * usage.audioChannels! };
-  }
   // A key the provider chose for this request takes the values its answer
   // reports (`answeredWhen`): one value, or several to bill the dearest of.
   // One the answer did not name leaves it unknown: a null, no report, or

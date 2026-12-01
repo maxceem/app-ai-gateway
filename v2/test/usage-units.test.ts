@@ -12,7 +12,16 @@ import { priceUnresolvedCharge } from "../src/ledger/corrections.ts";
 import { rate } from "../src/money.ts";
 import type { ModelPrice } from "../src/pricing/prices.ts";
 import { chargedMeasure, priceInServedMode } from "../src/pricing/tokens.ts";
-import { usageFromMeasures } from "../src/usage/measures.ts";
+import { deepgram } from "../src/providers/deepgram.ts";
+import { elevenlabs } from "../src/providers/elevenlabs.ts";
+import { openai } from "../src/providers/openai.ts";
+import { defineOperation, type OperationDescription } from "../src/providers/operation.ts";
+import { attemptUsage } from "../src/proxy/meter.ts";
+import { requestUsage } from "../src/proxy/request-fields.ts";
+import { usageFromMeasures, usageMeasures } from "../src/usage/measures.ts";
+import type { ReadUsage, UsageObservation } from "../src/usage/observation.ts";
+import { audioUsage, deepgramListenUsage, elevenLabsTranscriptionUsage, imagesUsage } from "../src/usage/readers.ts";
+import { STANDARD_MODE } from "../src/usage/service-modes.ts";
 import { sealForTest } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, seedAccount, seedAppKey, seedRoutedApp, ledger } from "./helpers.ts";
 
@@ -165,9 +174,23 @@ describe("Deepgram's audio length through the meter", () => {
     fetchSpy.mockResolvedValue(transcript(1e300));
     expect((await listen(appId, slug, key)).status).toBe(200);
     const [charge] = await chargesOf(appId);
-    expect(charge).toMatchObject({ status: "ok", price_source: "unresolved", cost_nano: null, unit: "audio_seconds" });
+    // Kept under its unit with no count: never an unsafe figure in the rollup, never 0.
+    expect(charge).toMatchObject({ status: "ok", price_source: "unresolved", cost_nano: null, unit: "audio_seconds", units: null, measured: "complete" });
+    expect(measuresOf(charge)).not.toHaveProperty("audio_ms");
+    expect(logged("usage_measure_unusable", "error")).toBe(true);
     expect(logged("price_candidate_too_large", "warn")).toBe(true);
     expect(logged("usage_unresolved_cost", "error")).toBe(true);
+    const { results } = await ledger().prepare("SELECT kind FROM open_work WHERE charge_id = ?").bind(charge!.id).all();
+    expect(results).toEqual([{ kind: "unresolved" }]);
+  });
+
+  it("keeps the charge of a duration whose channels multiply it past any number, where it was once lost", async () => {
+    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    fetchSpy.mockResolvedValue(transcript(1e308, 2));
+    expect((await listen(appId, slug, key, "&multichannel=true")).status).toBe(200);
+    expect(await chargesOf(appId)).toMatchObject([{ status: "ok", price_source: "unresolved", cost_nano: null, unit: "audio_seconds", units: null }]);
+    expect(logged("usage_measure_unusable", "error")).toBe(true);
+    expect(logged("usage_pricing_failed")).toBe(false);
   });
 
   it("reads a negative or non-finite duration as no report: the cost is unknown, never $0", async () => {
@@ -277,5 +300,167 @@ describe("historical replay of stored measures", () => {
 
   it("keeps a large stored image count exact", () => {
     expect(keptUnpriced({ ...NO_TOKENS, images: 1_000_000_000_000_001 })).toEqual({ unit: "images", units: 1_000_000_000_000_001, measured: "complete" });
+  });
+});
+
+const tts = elevenlabs.operations.find((one) => one.name === "elevenlabs.tts")!;
+const stt = elevenlabs.operations.find((one) => one.name === "elevenlabs.stt")!;
+const listen = deepgram.operations.find((one) => one.name === "deepgram.listen")!;
+const transcription = openai.operations.find((one) => one.name === "openai.transcription")!;
+const images = openai.operations.find((one) => one.name === "openai.images")!;
+const fields = (body: Record<string, unknown>) => ({ body, query: new URLSearchParams() });
+
+/** The same usage with its units in the opposite order: what a charge keeps must not change. */
+const reversed = (usage: UsageObservation): UsageObservation => ({ ...usage, units: Object.fromEntries(Object.entries(usage.units ?? {}).reverse()) });
+
+/** The unit and count a usage is kept under when no local rate prices it, checked in both orders of its units. */
+function keptEitherOrder(usage: UsageObservation | null) {
+  const kept = chargedMeasure(null, usage!);
+  expect(chargedMeasure(null, reversed(usage!))).toEqual(kept);
+  return kept;
+}
+
+describe("the unit an unpriced charge is kept under", () => {
+  it("ElevenLabs speech to text: the header's credits, before the body's audio length", () => {
+    const usage = attemptUsage(stt, {}, elevenLabsTranscriptionUsage({ audio_duration_secs: 4.7090625 }), new Headers({ "character-cost": "5" }));
+    expect(usage).toMatchObject({ units: { credits: 5000, audio_seconds: 4710 }, secondaryUnits: ["audio_seconds"] });
+    expect(keptEitherOrder(usage)).toEqual({ unit: "credits", units: 5000, measured: "complete" });
+  });
+
+  it("ElevenLabs text to speech: the header's credits, though they are only a cross-check beside the characters", () => {
+    const requested = { requestUsage: requestUsage(tts, fields({ text: "Hello" })) };
+    const usage = attemptUsage(tts, requested, null, new Headers({ "character-cost": "7" }));
+    expect(usage).toMatchObject({ units: { credits: 7000, characters: 5 }, secondaryUnits: ["credits"] });
+    expect(keptEitherOrder(usage)).toEqual({ unit: "credits", units: 7000, measured: "complete" });
+    // With the characters in doubt, every unit is an estimate, and the credits still name the charge.
+    const doubted = attemptUsage(tts, { ...requested, measureInDoubt: true }, null, new Headers({ "character-cost": "7" }));
+    expect(keptEitherOrder(doubted)).toEqual({ unit: "credits", units: 7000, measured: "estimated" });
+  });
+
+  it("Deepgram and any duration alone: the audio length", () => {
+    const usage = attemptUsage(listen, {}, deepgramListenUsage({ metadata: { duration: 4.7090625, channels: 1 } }), new Headers());
+    expect(keptEitherOrder(usage)).toEqual({ unit: "audio_seconds", units: 4710, measured: "complete" });
+    const whisper = attemptUsage(transcription, {}, audioUsage({ duration: 9 }), new Headers());
+    expect(keptEitherOrder(whisper)).toEqual({ unit: "audio_seconds", units: 9000, measured: "complete" });
+  });
+
+  it("token counts beside an audio length, without `noTokens`: the tokens", () => {
+    const usage = attemptUsage(transcription, {}, audioUsage({ usage: { prompt_tokens: 5, completion_tokens: 1, prompt_audio_seconds: 2.5 } }), new Headers());
+    expect(usage).toMatchObject({ units: { audio_seconds: 2500 }, inputTokens: 5 });
+    expect(keptEitherOrder(usage)).toEqual({ unit: "tokens", units: 6, measured: "complete" });
+  });
+
+  it("images alone with `noTokens`: the images; beside token counts: the tokens", () => {
+    expect(keptEitherOrder(attemptUsage(images, {}, imagesUsage({ usage: { generated_images: 3 } }), new Headers()))).toEqual({ unit: "images", units: 3, measured: "complete" });
+    const both = attemptUsage(images, {}, imagesUsage({ usage: { generated_images: 2, output_tokens: 10 } }), new Headers());
+    expect(keptEitherOrder(both)).toEqual({ unit: "tokens", units: 10, measured: "complete" });
+  });
+
+  it("a priced charge keeps the unit its price billed", () => {
+    const usage = attemptUsage(stt, {}, elevenLabsTranscriptionUsage({ audio_duration_secs: 4.7090625 }), new Headers({ "character-cost": "5" }))!;
+    const hourly = priceInServedMode(priced({ per_hour: 200_000_000 }), usage);
+    expect(chargedMeasure(hourly, usage)).toEqual({ unit: "audio_seconds", units: 4710, measured: "complete" });
+  });
+});
+
+describe("Deepgram's channels", () => {
+  it("multiplies the unrounded seconds before the one rounding, only when the request asks", () => {
+    const reading = deepgramListenUsage({ metadata: { duration: 4.7090625, channels: 3 } });
+    expect(attemptUsage(listen, {}, reading, new Headers())?.units).toEqual({ audio_seconds: 4710 });
+    expect(attemptUsage(listen, { perChannel: true }, reading, new Headers())?.units).toEqual({ audio_seconds: 14_128 });
+  });
+});
+
+describe("a raw audio length that cannot be counted", () => {
+  const raw = (audioSeconds: number): ReadUsage => ({ inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, noTokens: true, audioSeconds });
+
+  it("never throws out of the meter: it is kept as unusable and logged, never dropped or read as 0", () => {
+    for (const seconds of [Number.NaN, -1, Number.POSITIVE_INFINITY, 1e300, Number.MAX_VALUE]) {
+      lines = [];
+      const usage = attemptUsage(listen, {}, raw(seconds), new Headers());
+      expect(usage, String(seconds)).toMatchObject({ unusableUnits: ["audio_seconds"] });
+      expect(usage?.units?.audio_seconds, String(seconds)).toBeUndefined();
+      expect(logged("usage_measure_unusable", "error"), String(seconds)).toBe(true);
+      // Never priced, never as $0.
+      expect(priceInServedMode(priced({ per_minute: 4_300_000 }), usage!)).toBeNull();
+      expect(chargedMeasure(null, usage!)).toEqual({ unit: "audio_seconds", units: null, measured: "complete" });
+    }
+    // Overflowing only once multiplied by the channels.
+    const both = attemptUsage(listen, { perChannel: true }, { ...raw(1e308), audioChannels: 2 }, new Headers());
+    expect(both).toMatchObject({ unusableUnits: ["audio_seconds"] });
+  });
+
+  it("never voids the credits that bill beside it, and never lets a cheaper measure bill in its place", () => {
+    const usage = attemptUsage(stt, {}, elevenLabsTranscriptionUsage({ audio_duration_secs: 1e300 }), new Headers({ "character-cost": "5" }))!;
+    expect(usage).toMatchObject({ units: { credits: 5000 }, unusableUnits: ["audio_seconds"] });
+    expect(priceInServedMode(priced({ per_credit: 50_000, per_hour: 200_000_000 }), usage)).toMatchObject({ unit: "credits", cost: 250_000 });
+    expect(priceInServedMode(priced({ per_hour: 200_000_000 }), usage)).toBeNull();
+    expect(chargedMeasure(null, usage)).toEqual({ unit: "credits", units: 5000, measured: "complete" });
+    // A token price beside a time rate would bill the tokens as if exact: refused instead, as a cost too large to store is.
+    const tokens = attemptUsage(transcription, {}, { ...raw(1e300), inputTokens: 5, outputTokens: 1, noTokens: undefined } as ReadUsage, new Headers())!;
+    expect(priceInServedMode(priced({ input: 1_000_000_000, output: 1_000_000_000, per_minute: 6_000_000 }), tokens)).toBeNull();
+    expect(priceInServedMode(priced({ input: 1_000_000_000, output: 1_000_000_000 }), tokens)).toMatchObject({ unit: "tokens", units: 6 });
+  });
+});
+
+/** A synthetic operation whose answer reports `style`'s usage, with the request's own estimate beside it. */
+const synthetic = (meter: Parameters<typeof defineOperation>[0]["meter"]): OperationDescription =>
+  defineOperation({ name: "test.synthetic", match: { method: "POST", path: "v1/op" }, lifecycle: "call", transport: "http", model: { in: "body", field: "model" }, meter });
+
+describe("a provider's report and the request's estimate of the same unit", () => {
+  // No declared operation meets this: each is a synthetic reproducer of a case that once let the estimate hide the report.
+  const imagesOp = synthetic({ kind: "response_json", style: "openai-images", units: ["images"], requestMeasure: { measure: "image_count", field: "n", default: 1, unit: "images" } });
+  const secondsOp = synthetic({
+    kind: "response_json",
+    style: "openai-transcription",
+    units: ["audio_seconds"],
+    requestMeasure: { measure: "requested_seconds", field: "seconds", unit: "audio_seconds" },
+  });
+
+  it("bills a reported image count of 0 over a positive estimate, and the images are no longer an estimate", () => {
+    const usage = attemptUsage(imagesOp, { requestUsage: requestUsage(imagesOp, fields({ n: 3 })) }, imagesUsage({ usage: { generated_images: 0 } }), new Headers())!;
+    expect(usage.units).toEqual({ images: 0 });
+    expect(usage.estimatedUnits).toBeUndefined();
+    expect(priceInServedMode(priced({ per_image: 30_000_000 }), usage)).toMatchObject({ unit: "images", units: 0, cost: 0, measured: "complete", estimated: false });
+    expect(chargedMeasure(null, usage)).toEqual({ unit: "images", units: 0, measured: "complete" });
+    // Stored as a call's reported count, and priced the same again.
+    const measures = usageMeasures(usage, STANDARD_MODE);
+    expect(measures).toMatchObject({ images: 0 });
+    expect(measures).not.toHaveProperty("estimated_units");
+    expect(priceInServedMode(priced({ per_image: 30_000_000 }), usageFromMeasures(measures)!.usage)).toMatchObject({ units: 0, cost: 0, measured: "complete" });
+  });
+
+  it("bills a reported audio length of 0 over a positive estimate", () => {
+    const usage = attemptUsage(secondsOp, { requestUsage: requestUsage(secondsOp, fields({ seconds: 30 })) }, audioUsage({ duration: 0 }), new Headers())!;
+    expect(usage.units).toEqual({ audio_seconds: 0 });
+    expect(usage.estimatedUnits).toBeUndefined();
+    expect(priceInServedMode(priced({ per_minute: 6_000_000 }), usage)).toMatchObject({ unit: "audio_seconds", units: 0, cost: 0, measured: "complete" });
+  });
+
+  it("keeps the estimate when the answer reports nothing of that unit, as an estimate", () => {
+    const usage = attemptUsage(imagesOp, { requestUsage: requestUsage(imagesOp, fields({ n: 3 })) }, imagesUsage({ usage: { output_tokens: 10 } }), new Headers())!;
+    expect(usage).toMatchObject({ units: { images: 3 }, estimatedUnits: ["images"] });
+    expect(priceInServedMode(priced({ per_image: 30_000_000 }), usage)).toMatchObject({ unit: "images", units: 3, measured: "estimated" });
+    // Stored as an estimate, under `units_images`, as before.
+    expect(usageMeasures(usage, STANDARD_MODE)).toMatchObject({ units_images: 3, estimated_units: "images" });
+  });
+
+  it("keeps an estimate of another unit beside the report", () => {
+    const op = synthetic({
+      kind: "response_header",
+      header: "x-credits",
+      unit: "credits",
+      body: { style: "openai-transcription", units: ["audio_seconds"] },
+      estimate: [
+        { measure: "requested_seconds", field: "seconds", unit: "audio_seconds" },
+        { measure: "characters", field: "prompt", unit: "characters" },
+      ],
+    });
+    const usage = attemptUsage(op, { requestUsage: requestUsage(op, fields({ seconds: 30, prompt: "hello" })) }, audioUsage({ duration: 0 }), new Headers())!;
+    expect(usage.units).toEqual({ audio_seconds: 0, characters: 5 });
+    expect(usage.estimatedUnits).toEqual(["characters"]);
+    // The reported length bills where the price has its rate; the characters, as an estimate, where it has only theirs.
+    expect(priceInServedMode(priced({ per_minute: 6_000_000, per_million_characters: 1_000_000_000_000 }), usage)).toMatchObject({ unit: "audio_seconds", units: 0, cost: 0 });
+    expect(priceInServedMode(priced({ per_million_characters: 1_000_000_000_000 }), usage)).toMatchObject({ unit: "characters", units: 5, measured: "estimated" });
   });
 });
