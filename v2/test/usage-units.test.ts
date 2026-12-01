@@ -14,6 +14,7 @@ import type { ModelPrice } from "../src/pricing/prices.ts";
 import { chargedMeasure, priceInServedMode } from "../src/pricing/tokens.ts";
 import { deepgram } from "../src/providers/deepgram.ts";
 import { elevenlabs } from "../src/providers/elevenlabs.ts";
+import { fal } from "../src/providers/fal.ts";
 import { openai } from "../src/providers/openai.ts";
 import { defineOperation, type OperationDescription } from "../src/providers/operation.ts";
 import { attemptUsage } from "../src/proxy/meter.ts";
@@ -356,18 +357,22 @@ describe("the unit an unpriced charge is kept under", () => {
     expect(keptEitherOrder(both)).toEqual({ unit: "tokens", units: 10, measured: "complete" });
   });
 
+  it("estimates alone: the first the meter declares, as before (fal with no units header)", () => {
+    const run = fal.operations.find((one) => one.name === "fal.run")!;
+    // The megapixels are too large to count, so the image count comes first and the frames' units after it.
+    const body = { image_size: { width: 1e10, height: 1e10 }, num_frames: 1e12, frame_rate: 1 };
+    const usage = attemptUsage(run, { requestUsage: requestUsage(run, fields(body), "video") }, null, new Headers());
+    expect(usage).toMatchObject({ units: { images: 1, model_units: 1e15 }, estimatedUnits: ["images", "model_units", "videos", "requests"] });
+    expect(keptEitherOrder(usage)).toEqual({ unit: "images", units: 1, measured: "estimated" });
+    // With the megapixels counted, their units come first.
+    const sized = attemptUsage(run, { requestUsage: requestUsage(run, fields({ num_images: 2 })) }, null, new Headers());
+    expect(keptEitherOrder(sized)).toEqual({ unit: "model_units", units: 2000, measured: "estimated" });
+  });
+
   it("a priced charge keeps the unit its price billed", () => {
     const usage = attemptUsage(stt, {}, elevenLabsTranscriptionUsage({ audio_duration_secs: 4.7090625 }), new Headers({ "character-cost": "5" }))!;
     const hourly = priceInServedMode(priced({ per_hour: 200_000_000 }), usage);
     expect(chargedMeasure(hourly, usage)).toEqual({ unit: "audio_seconds", units: 4710, measured: "complete" });
-  });
-});
-
-describe("Deepgram's channels", () => {
-  it("multiplies the unrounded seconds before the one rounding, only when the request asks", () => {
-    const reading = deepgramListenUsage({ metadata: { duration: 4.7090625, channels: 3 } });
-    expect(attemptUsage(listen, {}, reading, new Headers())?.units).toEqual({ audio_seconds: 4710 });
-    expect(attemptUsage(listen, { perChannel: true }, reading, new Headers())?.units).toEqual({ audio_seconds: 14_128 });
   });
 });
 

@@ -563,16 +563,21 @@ const KEPT_ORDER: readonly Unit[] = [
 
 /**
  * The unit and count an unpriced usage is kept under, on the charge and in
- * the rollups: the first unit it reports in `KEPT_ORDER` (an estimate's only
- * when it reports nothing else), else its tokens. A priced usage is kept
+ * the rollups: the first unit it reports in `KEPT_ORDER`, else its first
+ * estimate in the order the meter declares them (`estimatedUnits`), else its
+ * tokens. A priced usage is kept
  * under the unit its price billed (`Pricing.unit`). Counts are at the unit's
  * scale. A unit whose count was too large to keep (`unusableUnits`) is kept
  * with no count, never as 0.
  */
 export function reportedUnits(usage: UsageObservation): { unit: Unit | "tokens"; units: number | null } {
   if (usage.noTokens === true) {
-    const counted = KEPT_ORDER.filter((unit) => usage.units?.[unit] !== undefined);
-    const unit = counted.find((one) => usage.estimatedUnits?.includes(one) !== true) ?? counted[0];
+    const counted = (one: Unit) => usage.units?.[one] !== undefined;
+    // A reported unit in `KEPT_ORDER`; else an estimate, in the order its meter declares them.
+    const unit =
+      KEPT_ORDER.find((one) => counted(one) && usage.estimatedUnits?.includes(one) !== true) ??
+      usage.estimatedUnits?.find(counted) ??
+      KEPT_ORDER.find(counted);
     if (unit !== undefined) return { unit, units: usage.units![unit]! };
     const unusable = KEPT_ORDER.find((one) => usage.unusableUnits?.includes(one) === true);
     if (unusable !== undefined) return { unit: unusable, units: null };
