@@ -399,6 +399,11 @@ describe("a raw audio length that cannot be counted", () => {
     // A token price beside a time rate would bill the tokens as if exact: refused instead, as a cost too large to store is.
     const tokens = attemptUsage(transcription, {}, { ...raw(1e300), inputTokens: 5, outputTokens: 1, noTokens: undefined } as ReadUsage, new Headers())!;
     expect(priceInServedMode(priced({ input: 1_000_000_000, output: 1_000_000_000, per_minute: 6_000_000 }), tokens)).toBeNull();
+    // The sweep refuses it too, from the stored measures: never the tokens alone as if exact.
+    const stored = usageMeasures(tokens, STANDARD_MODE);
+    expect(stored).toMatchObject({ unusable_units: "audio_seconds" });
+    expect(stored).not.toHaveProperty("audio_ms");
+    expect(priceInServedMode(priced({ input: 1_000_000_000, output: 1_000_000_000, per_minute: 6_000_000 }), usageFromMeasures(stored)!.usage)).toBeNull();
     expect(priceInServedMode(priced({ input: 1_000_000_000, output: 1_000_000_000 }), tokens)).toMatchObject({ unit: "tokens", units: 6 });
   });
 });

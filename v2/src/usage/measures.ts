@@ -99,6 +99,8 @@ export function usageMeasures(
     const counted = usage.units?.[unit];
     if (counted !== undefined && callKey(unit) === undefined) measures[`units_${unit}`] = counted;
   }
+  // A count too large to keep is no stored number, but its unit is kept, so the sweep refuses a price it would bill as live pricing did.
+  if (usage.unusableUnits !== undefined && usage.unusableUnits.length > 0) measures.unusable_units = usage.unusableUnits.join(",");
   if (usage.estimatedUnits !== undefined && usage.estimatedUnits.length > 0) measures.estimated_units = usage.estimatedUnits.join(",");
   if (usage.secondaryUnits !== undefined && usage.secondaryUnits.length > 0) measures.secondary_units = usage.secondaryUnits.join(",");
   if (usage.reportMissing === true) measures.report_missing = 1;
@@ -172,6 +174,9 @@ export function usageFromMeasures(
     ...(Object.keys(units).length > 0 ? { units } : {}),
     ...(typeof measures.estimated_units === "string"
       ? { estimatedUnits: measures.estimated_units.split(",").filter((unit): unit is Unit => (UNITS as readonly string[]).includes(unit)) }
+      : {}),
+    ...(typeof measures.unusable_units === "string"
+      ? { unusableUnits: measures.unusable_units.split(",").filter((unit): unit is Unit => (UNITS as readonly string[]).includes(unit)) }
       : {}),
     ...(typeof measures.secondary_units === "string"
       ? { secondaryUnits: measures.secondary_units.split(",").filter((unit): unit is Unit => (UNITS as readonly string[]).includes(unit)) }
