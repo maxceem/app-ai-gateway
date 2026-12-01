@@ -881,7 +881,7 @@
       "output": 25.0,
       "author": "Anthropic",
       "modes": {
-        "fast": { "factor": 2.0 },
+        "fast": { "factor": 2.0, "input": 10.0, "cached_input": 1.0, "cache_write": 12.5, "cache_write_1h": 20.0, "output": 50.0, "unlisted_since": "2026-12-01" },
         "us": { "factor": 1.1 }
       },
       "release_date": "2026-05-28"
@@ -1182,33 +1182,27 @@
     },
     "gemini-4-carbon": {
       "kind": "text",
-      "input": 2.0,
-      "cached_input": 0.1,
-      "output": 10.0,
+      "input": 4.0,
+      "cached_input": 0.2,
+      "output": 20.0,
       "author": "Google",
       "modes": {
         "flex": { "factor": 0.5 },
         "priority": { "factor": 1.8 }
       },
-      "release_date": "2026-11-10",
-      "price_changes": [
-        { "from": "2026-12-01", "input": 4.0, "cached_input": 0.2, "output": 20.0 }
-      ]
+      "release_date": "2026-11-10"
     },
     "gemini-4-argon": {
       "kind": "text",
-      "input": 2.0,
-      "cached_input": 0.1,
-      "output": 10.0,
+      "input": 4.0,
+      "cached_input": 0.2,
+      "output": 20.0,
       "author": "Google",
       "modes": {
         "flex": { "factor": 0.5 },
         "priority": { "factor": 1.8 }
       },
-      "release_date": "2026-10-13",
-      "price_changes": [
-        { "from": "2026-12-01", "input": 4.0, "cached_input": 0.2, "output": 20.0 }
-      ]
+      "release_date": "2026-10-13"
     },
     "gemini-embedding-2": {
       "kind": "embedding",
@@ -1413,22 +1407,21 @@
     },
     "gemini-2.5-pro": {
       "kind": "text",
-      "input": 1.25,
-      "cached_input": 0.125,
-      "output": 10.0,
+      "input": 0.75,
+      "cached_input": 0.075,
+      "output": 3.75,
       "long_context_threshold": 200000,
-      "long_input": 2.5,
-      "long_cached_input": 0.25,
-      "long_output": 15.0,
+      "long_input": 0.75,
+      "long_cached_input": 0.075,
+      "long_output": 3.75,
       "author": "Google",
       "modes": {
-        "flex": { "factor": 0.5, "cached_input": 0.125, "long_cached_input": 0.25 },
+        "flex": { "factor": 0.5 },
         "priority": { "factor": 1.8 }
       },
       "release_date": "2025-06-17",
       "retirement_date": "2026-12-01",
       "price_changes": [
-        { "from": "2026-12-01", "input": 0.75, "cached_input": 0.075, "output": 3.75, "long_input": 0.75, "long_cached_input": 0.075, "long_output": 3.75 },
         { "from": "2027-01-01", "input": 1.5, "cached_input": 0.15, "output": 7.5, "long_input": 1.5, "long_cached_input": 0.15, "long_output": 7.5 }
       ]
     },
@@ -1437,17 +1430,14 @@
       "input": 0.3,
       "cached_input": 0.03,
       "output": 2.5,
-      "audio_input": 1.0,
+      "audio_input": 0.3,
       "author": "Google",
       "modes": {
-        "flex": { "factor": 0.5, "cached_input": 0.03 },
-        "priority": { "factor": 1.8 }
+        "flex": { "factor": 0.5, "cached_input": 0.02 },
+        "priority": { "factor": 1.8, "cached_input": 0.05 }
       },
       "release_date": "2025-06-17",
-      "retirement_date": "2026-12-01",
-      "price_changes": [
-        { "from": "2026-12-01", "audio_input": 0.3 }
-      ]
+      "retirement_date": "2026-12-01"
     },
     "gemini-2.5-flash-lite": {
       "kind": "text",
@@ -1877,9 +1867,9 @@
   "groq": {
     "openai/gpt-oss-safeguard-20b": {
       "kind": "text",
-      "input": 0.075,
-      "cached_input": 0.037,
-      "output": 0.3,
+      "input": 0.17,
+      "cached_input": 0.09,
+      "output": 0.36,
       "author": "OpenAI",
       "modes": {
         "flex": { "factor": 1.0 }
@@ -1926,9 +1916,9 @@
     },
     "openai/gpt-oss-120b": {
       "kind": "text",
-      "input": 0.15,
-      "cached_input": 0.075,
-      "output": 0.6,
+      "input": 0.33,
+      "cached_input": 0.17,
+      "output": 0.71,
       "author": "OpenAI",
       "modes": {
         "flex": { "factor": 1.0 }
@@ -1937,9 +1927,9 @@
     },
     "openai/gpt-oss-20b": {
       "kind": "text",
-      "input": 0.075,
-      "cached_input": 0.037,
-      "output": 0.3,
+      "input": 0.17,
+      "cached_input": 0.09,
+      "output": 0.36,
       "author": "OpenAI",
       "modes": {
         "flex": { "factor": 1.0 }
@@ -2048,7 +2038,8 @@
       "cached_input": 0.03,
       "output": 0.9,
       "author": "Mistral",
-      "release_date": "2025-07-30"
+      "release_date": "2025-07-30",
+      "retirement_date": "2026-12-31"
     },
     "codestral-embed": {
       "kind": "embedding",
@@ -2108,7 +2099,8 @@
       "cached_input": 0.03,
       "output": 0.9,
       "author": "Mistral",
-      "release_date": "2025-07-30"
+      "release_date": "2025-07-30",
+      "retirement_date": "2026-12-31"
     },
     "voxtral-small-transcribe-3-0": {
       "kind": "transcription",
