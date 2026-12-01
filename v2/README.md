@@ -176,9 +176,12 @@ billing operations answer 404 and nothing is counted against a plan.
   `/pay` page opens Paddle Checkout with it. A token that starts with `test_` opens the sandbox.
   To use Paddle:
   - set the billing service's `paddleCheckoutUrl` to `https://<console host>/pay`;
+  - in each Paddle environment you use (sandbox, then live), set the default payment link to
+    the same address (Checkout > Checkout configuration). Paddle refuses to create transactions
+    without one, and its emails send people there to update a payment method;
   - list the console host in `BILLING_PAYMENT_HOSTS`;
-  - before going live, get the console's domain approved in Paddle (Website approval), and set
-    a live token.
+  - before going live, get the console's domain approved in Paddle (Website approval). Live
+    refuses a default payment link on a domain it hasn't approved. Then set a live token.
 
 ## Apps built for v1
 

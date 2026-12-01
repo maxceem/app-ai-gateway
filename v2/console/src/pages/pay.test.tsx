@@ -14,7 +14,6 @@ function fakePaddle() {
     Initialize: vi.fn((options: { eventCallback: (event: PaddleEvent) => void }) => {
       callback = options.eventCallback;
     }),
-    Checkout: { open: vi.fn() },
   };
   const emit = (name: string) => act(() => callback?.({ name }));
   return { paddle, load: () => Promise.resolve(paddle as unknown as PaddleJs), emit };
@@ -22,56 +21,68 @@ function fakePaddle() {
 
 const origin = window.location.origin;
 
+/** Renders the payment page for `route`, with Paddle.js faked and every exit recorded. */
+function renderPay(route: string, token: string | null = "test_abc") {
+  stubApi({ [CAPABILITIES_URL]: capabilities({ billing: true, ...(token === null ? {} : { paddleClientToken: token }) }) });
+  const fake = fakePaddle();
+  const leave = vi.fn();
+  const rendered = renderPublic(<PayPage loadPaddle={fake.load} leave={leave} />, { route, path: "/pay" });
+  return { ...fake, leave, rendered };
+}
+
 describe("PayPage", () => {
-  it("opens Paddle Checkout for the link's transaction, in the sandbox for a test token", async () => {
-    stubApi({ [CAPABILITIES_URL]: capabilities({ billing: true, paddleClientToken: "test_abc" }) });
-    const fake = fakePaddle();
-    renderPublic(<PayPage loadPaddle={fake.load} />, { route: "/pay?_ptxn=txn_1", path: "/pay" });
-    await waitFor(() => expect(fake.paddle.Checkout.open).toHaveBeenCalledWith({ transactionId: "txn_1" }));
+  it("starts Paddle.js with the token, in the sandbox for a test token, and leaves opening the link's checkout to it", async () => {
+    const fake = renderPay("/pay?_ptxn=txn_1");
+    await waitFor(() => expect(fake.paddle.Initialize).toHaveBeenCalledWith(expect.objectContaining({ token: "test_abc" })));
     expect(fake.paddle.Environment.set).toHaveBeenCalledWith("sandbox");
-    expect(fake.paddle.Initialize).toHaveBeenCalledWith(expect.objectContaining({ token: "test_abc" }));
   });
 
-  it("uses the live environment for a live token, and returns to the success address on the console's own origin", async () => {
-    stubApi({ [CAPABILITIES_URL]: capabilities({ billing: true, paddleClientToken: "live_abc" }) });
-    const fake = fakePaddle();
+  it("uses the live environment for a live token, and leaves for the success address on the console's own origin", async () => {
     const success = encodeURIComponent(`${origin}/apps?checkout=success&plan=growth`);
-    const { router } = renderPublic(<PayPage loadPaddle={fake.load} />, { route: `/pay?_ptxn=txn_1&success_url=${success}`, path: "/pay" });
-    await waitFor(() => expect(fake.paddle.Checkout.open).toHaveBeenCalled());
+    const fake = renderPay(`/pay?_ptxn=txn_1&success_url=${success}`, "live_abc");
+    await waitFor(() => expect(fake.paddle.Initialize).toHaveBeenCalled());
     expect(fake.paddle.Environment.set).not.toHaveBeenCalled();
     fake.emit("checkout.completed");
     fake.emit("checkout.closed");
-    await waitFor(() => expect(`${router.location.pathname}${router.location.search}`).toBe("/apps?checkout=success&plan=growth"));
+    expect(fake.leave.mock.calls).toEqual([["/apps?checkout=success&plan=growth"]]);
+  });
+
+  it("leaves for the cancel address on the console's own origin when the checkout is closed", async () => {
+    const fake = renderPay(`/pay?_ptxn=txn_1&cancel_url=${encodeURIComponent(`${origin}/billing?from=pay`)}`);
+    await waitFor(() => expect(fake.paddle.Initialize).toHaveBeenCalled());
+    fake.emit("checkout.closed");
+    expect(fake.leave).toHaveBeenCalledWith("/billing?from=pay");
   });
 
   it("never follows a return address on another site: it goes to Billing instead", async () => {
-    stubApi({ [CAPABILITIES_URL]: capabilities({ billing: true, paddleClientToken: "test_abc" }) });
-    const fake = fakePaddle();
-    const cancel = encodeURIComponent("https://evil.test/billing");
-    const { router } = renderPublic(<PayPage loadPaddle={fake.load} />, { route: `/pay?_ptxn=txn_1&cancel_url=${cancel}`, path: "/pay" });
-    await waitFor(() => expect(fake.paddle.Checkout.open).toHaveBeenCalled());
+    const fake = renderPay(`/pay?_ptxn=txn_1&cancel_url=${encodeURIComponent("https://evil.test/billing")}`);
+    await waitFor(() => expect(fake.paddle.Initialize).toHaveBeenCalled());
     fake.emit("checkout.closed");
-    await waitFor(() => expect(router.location.pathname).toBe("/billing"));
+    expect(fake.leave).toHaveBeenCalledWith("/billing");
     expect(sameOriginPath("//evil.test/x", origin)).toBeNull();
     expect(sameOriginPath("/billing", origin)).toBe("/billing");
   });
 
-  it("says what is wrong when the link has no transaction, the deployment has no token, or Paddle.js fails to load", async () => {
-    stubApi({ [CAPABILITIES_URL]: capabilities({ billing: true, paddleClientToken: "test_abc" }) });
-    const unused = fakePaddle();
-    const first = renderPublic(<PayPage loadPaddle={unused.load} />, { route: "/pay", path: "/pay" });
-    expect(await screen.findByText(/missing its transaction/i)).toBeTruthy();
-    expect(unused.paddle.Checkout.open).not.toHaveBeenCalled();
-    first.unmount();
-
-    stubApi({ [CAPABILITIES_URL]: capabilities({ billing: true }) });
-    const second = renderPublic(<PayPage loadPaddle={unused.load} />, { route: "/pay?_ptxn=txn_1", path: "/pay" });
-    expect(await screen.findByText(/aren't set up/i)).toBeTruthy();
-    second.unmount();
-
-    stubApi({ [CAPABILITIES_URL]: capabilities({ billing: true, paddleClientToken: "test_abc" }) });
-    renderPublic(<PayPage loadPaddle={() => Promise.reject(new Error("blocked"))} />, { route: "/pay?_ptxn=txn_1", path: "/pay" });
-    expect(await screen.findByText(/could not load/i)).toBeTruthy();
+  it("says the link may be out of date when Paddle reports a checkout error", async () => {
+    const fake = renderPay("/pay?_ptxn=txn_cancelled");
+    await waitFor(() => expect(fake.paddle.Initialize).toHaveBeenCalled());
+    fake.emit("checkout.error");
+    expect(await screen.findByText(/may be out of date/i)).toBeTruthy();
     expect(screen.getByRole("link", { name: /go to billing/i }).getAttribute("href")).toBe("/billing");
+  });
+
+  it("says what is wrong when the link has no transaction, the deployment has no token, or Paddle.js fails to load", async () => {
+    const first = renderPay("/pay");
+    expect(await screen.findByText(/missing its transaction/i)).toBeTruthy();
+    expect(first.paddle.Initialize).not.toHaveBeenCalled();
+    first.rendered.unmount();
+
+    const second = renderPay("/pay?_ptxn=txn_1", null);
+    expect(await screen.findByText(/aren't set up/i)).toBeTruthy();
+    second.rendered.unmount();
+
+    stubApi({ [CAPABILITIES_URL]: capabilities({ billing: true, paddleClientToken: "test_abc" }) });
+    renderPublic(<PayPage loadPaddle={() => Promise.reject(new Error("blocked"))} leave={vi.fn()} />, { route: "/pay?_ptxn=txn_1", path: "/pay" });
+    expect(await screen.findByText(/could not load/i)).toBeTruthy();
   });
 });

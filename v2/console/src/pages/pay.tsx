@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { CreditCard, Loader2 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -32,12 +32,21 @@ export function sameOriginPath(url: string | null, origin: string): string | nul
  * expect: Paddle also sends people here from its emails, to update a payment
  * method. The page calls no gateway API except the public capabilities, which
  * hold Paddle's public client token. Paddle checks the transaction itself.
+ *
+ * Paddle.js opens the checkout for `_ptxn` by itself during `Initialize`, as
+ * Paddle documents for a default payment link page. The page leaves with a
+ * full page load, which also takes Paddle's overlay away.
  */
-export function PayPage({ loadPaddle = loadPaddleJs }: { loadPaddle?: () => Promise<PaddleJs> }) {
+export function PayPage({
+  loadPaddle = loadPaddleJs,
+  leave = (url: string) => window.location.replace(url),
+}: {
+  loadPaddle?: () => Promise<PaddleJs>;
+  leave?: (url: string) => void;
+}) {
   const location = useLocation();
-  const navigate = useNavigate();
   const capabilities = useCapabilities();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"load" | "checkout" | null>(null);
   const started = useRef(false);
 
   const params = new URLSearchParams(location.search);
@@ -50,24 +59,26 @@ export function PayPage({ loadPaddle = loadPaddleJs }: { loadPaddle?: () => Prom
     const origin = window.location.origin;
     const success = sameOriginPath(params.get("success_url"), origin) ?? BILLING_PATH;
     const cancel = sameOriginPath(params.get("cancel_url"), origin) ?? BILLING_PATH;
-    let completed = false;
+    let left = false;
+    const go = (path: string) => {
+      if (left) return;
+      left = true;
+      leave(path);
+    };
     loadPaddle()
       .then((paddle) => {
         if (token.startsWith("test_")) paddle.Environment.set("sandbox");
         paddle.Initialize({
           token,
           eventCallback: (event) => {
-            if (event.name === "checkout.completed") {
-              completed = true;
-              void navigate(success, { replace: true });
-            } else if (event.name === "checkout.closed" && !completed) {
-              void navigate(cancel, { replace: true });
-            }
+            if (event.name === "checkout.completed") go(success);
+            else if (event.name === "checkout.closed") go(cancel);
+            // An old link, for example to a transaction the billing service has cancelled.
+            else if (event.name === "checkout.error") setFailed("checkout");
           },
         });
-        paddle.Checkout.open({ transactionId });
       })
-      .catch(() => setFailed(true));
+      .catch(() => setFailed("load"));
     // Run once: the page opens one checkout, for the link it was loaded with.
   }, [transactionId, token]);
 
@@ -75,9 +86,11 @@ export function PayPage({ loadPaddle = loadPaddleJs }: { loadPaddle?: () => Prom
     ? "This payment link is missing its transaction. Start the payment again from Billing."
     : capabilities.isError || (capabilities.isSuccess && !token)
       ? "Payments aren't set up on this deployment."
-      : failed
+      : failed === "load"
         ? "The payment form could not load. Check your connection, or turn off an ad blocker for this page, then reload."
-        : null;
+        : failed === "checkout"
+          ? "This payment can't be opened. The link may be out of date: start the payment again from Billing."
+          : null;
 
   return (
     <AuthLayout>
