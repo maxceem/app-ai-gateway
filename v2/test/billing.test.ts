@@ -443,6 +443,15 @@ describe("billing operations", () => {
     expect(reads).toEqual(["app-ai-gateway", "app-ai-gateway-v2"]);
   });
 
+  it("never fall back on a last known plan from another billing service", async () => {
+    const { accountId } = await person();
+    const fake = billingFake(growth());
+    const named = { ...fake.env, BILLING_SERVICE_ID: "app-ai-gateway-v2" } as typeof fake.env;
+    expect(await getBillingAccess(fake.env, accountId)).toMatchObject({ state: "billed", plan: { planKey: "growth" } });
+    fake.state.access = "down";
+    expect(await getBillingAccess(named, accountId)).toMatchObject({ state: "unavailable" });
+  });
+
   it("say the outcome is unknown when the billing service does not answer a checkout in time (Sol 7b-8)", async () => {
     const { caller } = await person();
     const fake = billingFake({ plan: { planKey: "free", planName: "Free", isDefault: true }, subscription: null });
