@@ -5,15 +5,11 @@
 
 const PADDLE_JS_URL = "https://cdn.paddle.com/paddle/v2/paddle.js";
 
-/** The part of a Paddle.js event the payment page reads. */
-export interface PaddleEvent {
-  name?: string;
-}
-
 /** The part of Paddle.js the payment page uses. */
 export interface PaddleJs {
   Environment: { set(environment: "sandbox"): void };
-  Initialize(options: { token: string; eventCallback: (event: PaddleEvent) => void }): void;
+  Initialize(options: { token: string; eventCallback: (event: { name?: string }) => void }): void;
+  Checkout: { close(): void };
 }
 
 /** Adds Paddle.js to the page, and answers it when it has loaded. */
@@ -21,7 +17,6 @@ export function loadPaddleJs(): Promise<PaddleJs> {
   return new Promise<PaddleJs>((resolve, reject) => {
     const script = document.createElement("script");
     script.src = PADDLE_JS_URL;
-    script.async = true;
     script.onload = () => {
       const paddle = (window as unknown as { Paddle?: PaddleJs }).Paddle;
       if (paddle) resolve(paddle);

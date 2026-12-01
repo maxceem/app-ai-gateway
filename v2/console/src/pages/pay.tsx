@@ -11,14 +11,16 @@ import { useCapabilities } from "@/lib/queries";
 const BILLING_PATH = "/billing";
 
 /**
- * A return address from the payment link, as a console path: only one on the
- * console's own origin, so the link can never send the person to another site.
+ * A return address from the payment link, as the full address that was
+ * checked: only one on the console's own origin, so the link can never send
+ * the person to another site. Returning the whole address, not its path, keeps
+ * a path like `//evil.test/x` on this origin.
  */
-export function sameOriginPath(url: string | null, origin: string): string | null {
+export function sameOriginUrl(url: string | null, origin: string): string | null {
   if (!url) return null;
   try {
     const parsed = new URL(url, origin);
-    return parsed.origin === origin ? `${parsed.pathname}${parsed.search}${parsed.hash}` : null;
+    return parsed.origin === origin ? parsed.href : null;
   } catch {
     return null;
   }
@@ -57,13 +59,15 @@ export function PayPage({
     if (started.current || !transactionId || !token) return;
     started.current = true;
     const origin = window.location.origin;
-    const success = sameOriginPath(params.get("success_url"), origin) ?? BILLING_PATH;
-    const cancel = sameOriginPath(params.get("cancel_url"), origin) ?? BILLING_PATH;
-    let left = false;
-    const go = (path: string) => {
-      if (left) return;
-      left = true;
-      leave(path);
+    const billing = `${origin}${BILLING_PATH}`;
+    const success = sameOriginUrl(params.get("success_url"), origin) ?? billing;
+    const cancel = sameOriginUrl(params.get("cancel_url"), origin) ?? billing;
+    // Set once the page leaves, or once it shows an error and stays.
+    let done = false;
+    const go = (url: string) => {
+      if (done) return;
+      done = true;
+      leave(url);
     };
     loadPaddle()
       .then((paddle) => {
@@ -73,8 +77,14 @@ export function PayPage({
           eventCallback: (event) => {
             if (event.name === "checkout.completed") go(success);
             else if (event.name === "checkout.closed") go(cancel);
-            // An old link, for example to a transaction the billing service has cancelled.
-            else if (event.name === "checkout.error") setFailed("checkout");
+            else if (event.name === "checkout.error" && !done) {
+              // An old link, for example to a transaction the billing service has cancelled.
+              // Paddle's frame would stay over the message, so it is closed, and the
+              // `checkout.closed` that follows leaves nothing.
+              done = true;
+              paddle.Checkout.close();
+              setFailed("checkout");
+            }
           },
         });
       })
