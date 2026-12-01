@@ -488,10 +488,8 @@ describe("usage in other units", () => {
   it("keeps the seconds and images in the charge's measures, so the sweep prices them exactly", () => {
     const usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, units: { audio_seconds: 12_345, images: 2 }, noTokens: true as const };
     const measures = usageMeasures(usage, STANDARD_MODE);
-    // As every other count: `units_<unit>`, never the keys earlier releases wrote.
+    // As every other count: `units_<unit>`.
     expect(measures).toMatchObject({ units_audio_seconds: 12_345, units_images: 2 });
-    expect(measures).not.toHaveProperty("audio_ms");
-    expect(measures).not.toHaveProperty("images");
     const back = usageFromMeasures(measures)!;
     expect(back.usage).toMatchObject({ units: { audio_seconds: 12_345, images: 2 }, noTokens: true });
   });

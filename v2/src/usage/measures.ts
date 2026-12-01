@@ -37,13 +37,6 @@ export const ESTIMATE_REASONS = ["service_mode", "served_model", "unpriced_optio
 export type EstimateReason = (typeof ESTIMATE_REASONS)[number];
 
 /**
- * The keys earlier v2 releases stored a call's reported audio length and
- * image count under. Only read now (`usageFromMeasures`): every count is
- * written as `units_<unit>`.
- */
-const OLD_KEYS: Readonly<Partial<Record<Unit, string>>> = { audio_seconds: "audio_ms", images: "images" };
-
-/**
  * `reasons`: why any price of it is an estimate (`ESTIMATE_REASONS`). Kept as
  * `estimate_reasons`, so a later pricing is marked the same way; a mode the
  * gateway does not know is kept as `service_mode_unknown` too.
@@ -131,13 +124,6 @@ export function usageFromMeasures(
       const list = JSON.parse(value) as unknown;
       if (Array.isArray(list) && list.every((one) => typeof one === "string")) priceKeyChoices[name.slice("choices_".length)] = list;
     }
-  }
-  // The keys earlier releases wrote (`OLD_KEYS`), read into the same units: a
-  // valid `units_<unit>` count wins, a 0 too; one that is not a valid count
-  // leaves the old key to stand. Never added together, nor scaled again.
-  for (const [unit, key] of Object.entries(OLD_KEYS) as [Unit, string][]) {
-    const value = count(measures, key);
-    if (value !== undefined && units[unit] === undefined) units[unit] = value;
   }
   const usage: UsageObservation = {
     inputTokens: input,

@@ -1,7 +1,7 @@
 /**
  * Audio lengths and image counts as one kind of measure, `UsageObservation.units`:
  * what a charge bills and keeps for them through the proxy, how a stored
- * charge's measures, old keys and new, price again, and the cases where a
+ * charge's measures price again, and the cases where a
  * request's estimate meets a provider's report of the same unit.
  */
 import { env } from "cloudflare:workers";
@@ -114,7 +114,6 @@ describe("ElevenLabs speech to text with no usable local rate", () => {
     expect(charge).toMatchObject({ price_source: "unresolved", cost_nano: null, unit: "credits", units: 5000, measured: "complete" });
     // The audio's length is stored in milliseconds, 4.7090625 s rounded up once.
     expect(measuresOf(charge)).toMatchObject({ units_audio_seconds: 4710, units_credits: 5000, secondary_units: "audio_seconds", no_tokens: 1 });
-    expect(measuresOf(charge)).not.toHaveProperty("audio_ms");
     expect(await rollupOf(appId)).toEqual([{ unit: "credits", charges: 1, unpriced_charges: 1, cost_nano: 0, units: 5000 }]);
   });
 
@@ -240,37 +239,37 @@ function replay(measures: Record<string, number | string>, price: ModelPrice) {
 /** The unit and count a stored charge's measures are kept under when nothing prices them. */
 const keptUnpriced = (measures: Record<string, number | string>) => chargedMeasure(null, usageFromMeasures(measures)!.usage);
 
-describe("historical replay of stored measures", () => {
+describe("stored measures priced again", () => {
   const PER_HOUR = { per_hour: 200_000_000 };
   const PER_MINUTE = { per_minute: 4_300_000 };
   const TOKENS = { input: 1_000_000_000, output: 2_000_000_000 };
 
-  it("prices `audio_ms` beside credits and `secondary_units` as before: credits first, the audio's length when only it has a rate", () => {
-    const stt = { ...NO_TOKENS, audio_ms: 4710, units_credits: 5000, secondary_units: "audio_seconds" };
+  it("prices an audio length beside credits and `secondary_units` as live: credits first, the audio's length when only it has a rate", () => {
+    const stt = { ...NO_TOKENS, units_audio_seconds: 4710, units_credits: 5000, secondary_units: "audio_seconds" };
     expect(replay(stt, priced(PER_HOUR))).toEqual({ cost: 261_667, unit: "audio_seconds", units: 4710, rank: 1, measured: "complete" });
     expect(replay(stt, priced({ ...PER_HOUR, per_credit: 50_000 }))).toEqual({ cost: 250_000, unit: "credits", units: 5000, rank: 0, measured: "complete" });
     expect(replay(stt, priced(TOKENS))).toBeNull();
     expect(keptUnpriced(stt)).toEqual({ unit: "credits", units: 5000, measured: "complete" });
   });
 
-  it("prices `audio_ms` with `no_tokens` by time, never as tokens", () => {
-    const listen = { ...NO_TOKENS, audio_ms: 14_128 };
+  it("prices an audio length with `no_tokens` by time, never as tokens", () => {
+    const listen = { ...NO_TOKENS, units_audio_seconds: 14_128 };
     expect(replay(listen, priced(PER_MINUTE))).toEqual({ cost: 1_012_507, unit: "audio_seconds", units: 14_128, rank: 0, measured: "complete" });
     expect(replay(listen, priced(TOKENS))).toBeNull();
     expect(keptUnpriced(listen)).toEqual({ unit: "audio_seconds", units: 14_128, measured: "complete" });
   });
 
-  it("prices token counts beside `audio_ms` by whichever the price has, the time first", () => {
-    const both = { input_tokens: 100, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 50, audio_ms: 3000 };
+  it("prices token counts beside an audio length by whichever the price has, the time first", () => {
+    const both = { input_tokens: 100, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 50, units_audio_seconds: 3000 };
     expect(replay(both, priced(TOKENS))).toEqual({ cost: 200_000, unit: "tokens", units: 150, rank: 0, measured: "complete" });
     expect(replay(both, priced({ per_minute: 6_000_000 }))).toEqual({ cost: 300_000, unit: "audio_seconds", units: 3000, rank: 0, measured: "complete" });
     expect(replay(both, priced({ ...TOKENS, per_minute: 6_000_000 }))).toEqual({ cost: 300_000, unit: "audio_seconds", units: 3000, rank: 0, measured: "complete" });
     expect(keptUnpriced(both)).toEqual({ unit: "tokens", units: 150, measured: "complete" });
   });
 
-  it("prices `images` alone and beside token counts", () => {
-    const alone = { ...NO_TOKENS, images: 2 };
-    const withTokens = { input_tokens: 10, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 16_384, images: 2 };
+  it("prices an image count alone and beside token counts", () => {
+    const alone = { ...NO_TOKENS, units_images: 2 };
+    const withTokens = { input_tokens: 10, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 16_384, units_images: 2 };
     expect(replay(alone, priced({ per_image: 30_000_000 }))).toEqual({ cost: 60_000_000, unit: "images", units: 2, rank: 0, measured: "complete" });
     expect(replay(alone, priced(TOKENS))).toBeNull();
     expect(replay(withTokens, priced({ per_image: 30_000_000 }))).toEqual({ cost: 60_000_000, unit: "images", units: 2, rank: 0, measured: "complete" });
@@ -279,29 +278,8 @@ describe("historical replay of stored measures", () => {
     expect(keptUnpriced(withTokens)).toEqual({ unit: "tokens", units: 16_394, measured: "complete" });
   });
 
-  it("reads `units_audio_seconds` over `audio_ms`, a zero too, and falls back to `audio_ms` when it is not a valid count", () => {
-    const price = priced(PER_HOUR);
-    expect(replay({ ...NO_TOKENS, audio_ms: 4710, units_audio_seconds: 9000 }, price)).toMatchObject({ unit: "audio_seconds", units: 9000, cost: 500_000 });
-    expect(replay({ ...NO_TOKENS, audio_ms: 4710, units_audio_seconds: 0 }, price)).toMatchObject({ unit: "audio_seconds", units: 0, cost: 0 });
-    for (const invalid of [-1, 1.5, "9000", 2 ** 53]) {
-      expect(replay({ ...NO_TOKENS, audio_ms: 4710, units_audio_seconds: invalid }, price), String(invalid)).toMatchObject({ units: 4710, cost: 261_667 });
-    }
-    // Never added together.
-    expect(keptUnpriced({ ...NO_TOKENS, audio_ms: 4710, units_audio_seconds: 9000 })).toEqual({ unit: "audio_seconds", units: 9000, measured: "complete" });
-  });
-
-  it("reads `units_images` over `images`, a zero too, and falls back to `images` when it is not a valid count", () => {
-    const price = priced({ per_image: 30_000_000 });
-    expect(replay({ ...NO_TOKENS, images: 2, units_images: 3 }, price)).toMatchObject({ unit: "images", units: 3, cost: 90_000_000 });
-    expect(replay({ ...NO_TOKENS, images: 2, units_images: 0 }, price)).toMatchObject({ unit: "images", units: 0, cost: 0 });
-    for (const invalid of [-1, 1.5, "3", 2 ** 53]) {
-      expect(replay({ ...NO_TOKENS, images: 2, units_images: invalid }, price), String(invalid)).toMatchObject({ units: 2, cost: 60_000_000 });
-    }
-    expect(keptUnpriced({ ...NO_TOKENS, images: 2, units_images: 3 })).toEqual({ unit: "images", units: 3, measured: "complete" });
-  });
-
   it("keeps a large stored image count exact", () => {
-    expect(keptUnpriced({ ...NO_TOKENS, images: 1_000_000_000_000_001 })).toEqual({ unit: "images", units: 1_000_000_000_000_001, measured: "complete" });
+    expect(keptUnpriced({ ...NO_TOKENS, units_images: 1_000_000_000_000_001 })).toEqual({ unit: "images", units: 1_000_000_000_000_001, measured: "complete" });
   });
 });
 
