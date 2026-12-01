@@ -689,6 +689,95 @@ describe("Finish", () => {
   });
 });
 
+describe("a new connection sealed under one mode and written after it changed", () => {
+  const CONSOLE = "https://console.gateway.test";
+
+  /** The approval page's call: from the console's own origin, with nobody signed in. */
+  async function page(path: string, body: unknown) {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request(`${CONSOLE}${path}`, { method: "POST", headers: { "content-type": "application/json", origin: CONSOLE }, body: JSON.stringify(body) }),
+      env,
+      ctx,
+    );
+    const text = await response.text();
+    await waitOnExecutionContext(ctx);
+    return { status: response.status, text, body: (text ? JSON.parse(text) : null) as Record<string, any> };
+  }
+
+  /** Runs `change` once, right after the first key is sealed and before the connection is written. */
+  function changeAfterSealing(change: () => Promise<unknown>) {
+    const raced = { changed: false };
+    setVaultForTests((environment) => {
+      const local = localVault(environment);
+      return {
+        ...local,
+        seal: async (...args: Parameters<VaultClient["seal"]>) => {
+          const blob = await local.seal(...args);
+          if (!raced.changed) {
+            raced.changed = true;
+            await change();
+          }
+          return blob;
+        },
+      };
+    });
+    return raced;
+  }
+
+  const CASES = [
+    {
+      name: "sealed with the KEK alone, then split keys turned on",
+      before: async (_accountId: string) => undefined,
+      change: (accountId: string) => enableSplitKeys(accountId),
+    },
+    {
+      name: "sealed to the root, then split keys turned off",
+      before: (accountId: string) => enableSplitKeys(accountId),
+      change: (accountId: string) => env.DB.prepare("DELETE FROM account_key_root WHERE account_id = ?").bind(accountId).run(),
+    },
+  ];
+
+  describe.each(CASES)("$name", ({ before, change }) => {
+    it("refuses a direct create, adds nothing, and adds it when sent again", async () => {
+      const { accountId, caller } = await person();
+      await before(accountId);
+      const request = { type: "openai", name: "OpenAI", slug: "raced", secret: SECRET };
+      const raced = changeAfterSealing(() => change(accountId));
+      const refused = await send(caller, "POST", "/v2/admin/providers", request);
+      expect(raced.changed).toBe(true);
+      expect(refused).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+      expect(JSON.stringify(refused.body)).not.toContain(SECRET);
+      expect((await send(caller, "GET", "/v2/admin/providers")).body.providers).toEqual([]);
+
+      setVaultForTests(localVault);
+      expect((await send(caller, "POST", "/v2/admin/providers", request)).status).toBe(201);
+    });
+
+    it("refuses an approval, adds nothing, keeps the step open, and adds it when approved again", async () => {
+      const { accountId, caller } = await person();
+      await before(accountId);
+      const opened = await send(caller, "POST", "/v2/admin/provider-handoffs", { type: "openai", name: "OpenAI", slug: "raced" });
+      expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+      const submit = { proof: new URL(opened.body.url).hash.slice(1), secret: SECRET };
+      const raced = changeAfterSealing(() => change(accountId));
+      const refused = await page(`/v2/console/handoffs/${opened.body.id}/submit`, submit);
+      expect(raced.changed).toBe(true);
+      expect(refused.status, refused.text).toBe(409);
+      expect(refused.body.error.code).toBe("conflict");
+      expect(refused.text).not.toContain(SECRET);
+      expect((await send(caller, "GET", "/v2/admin/providers")).body.providers).toEqual([]);
+      const operation = await send(caller, "GET", `/v2/admin/operations/${opened.body.id}`);
+      expect(operation.body.state).toBe("pending");
+      expect(operation.body.result).toBeUndefined();
+
+      setVaultForTests(localVault);
+      expect((await page(`/v2/console/handoffs/${opened.body.id}/submit`, submit)).body).toEqual({ state: "completed" });
+      expect((await send(caller, "GET", "/v2/admin/providers")).body.providers).toHaveLength(1);
+    });
+  });
+});
+
 describe("turning split keys off before Finish", () => {
   it("deletes the root, its copy and everything made for it, and every key keeps working", async () => {
     const { accountId, caller } = await person();
