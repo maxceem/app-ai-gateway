@@ -17,6 +17,7 @@ import {
   STALE_SESSION_GRACE_MS,
   writeCheckpoint,
   type SessionRow, CHECKPOINT_SETTINGS_DEADLINE_MS } from "../src/ledger/sessions.ts";
+import type { SessionSpec } from "../src/providers/operation.ts";
 import { OPEN_WORK_HANDLERS, PROVIDER_LOOKUPS, runSweep, SWEEP_MAX_TRIES, type OpenWorkHandler } from "../src/ledger/sweep.ts";
 import { LEDGER_LATE_BOOKING_DAYS } from "../src/ledger/late-booking.ts";
 import { recordLedgerEntry, utcDay, type ChargeRow } from "../src/ledger/write.ts";
@@ -896,9 +897,10 @@ describe("the sweep", () => {
       .run();
     await runSweep(env, ledger(), { now: T0 });
     expect(await rows(id)).toMatchObject([{ tries: 1, last_error: "no cost lookup for provider xai" }]);
-    // Only a stored row can name such a provider: the table is typed by the declared lookups (`SessionSpec.lookup`), each one
-    // required, so a declared lookup without its handler is a type error. This line fails if the table is loosened again.
-    // @ts-expect-error The table needs its entries.
+    // Only a stored row can name such a provider: every lookup a session declares (`SessionSpec.lookup`) has its handler,
+    // and the table stays one that requires its entries. Either line is a type error otherwise.
+    void (PROVIDER_LOOKUPS satisfies Record<NonNullable<SessionSpec["lookup"]>, OpenWorkHandler>);
+    // @ts-expect-error A table that takes any string accepts an empty one.
     void ({} satisfies typeof PROVIDER_LOOKUPS);
   });
 
