@@ -126,6 +126,12 @@ export const ConsoleCapabilitiesSchema = z
     supportEmail: z.string().optional(),
     termsOfServiceUrl: z.string().optional(),
     privacyPolicyUrl: z.string().optional(),
+    /**
+     * Paddle's client-side token, a public value the payment page opens Paddle
+     * Checkout with. One that starts with `test_` is a sandbox token. Only
+     * where the deployment has billing and the token is set.
+     */
+    paddleClientToken: z.string().optional(),
     /** The gateway's release, which the CLI compares with its own after a failure. Absent on older gateways. */
     serverVersion: z.string().optional(),
   })

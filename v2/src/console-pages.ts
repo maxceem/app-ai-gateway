@@ -27,6 +27,7 @@ const CONSOLE_PAGES = [
   "/prices",
   "/billing",
   "/checkout",
+  "/pay",
   "/verify-email",
 ] as const;
 
