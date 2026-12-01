@@ -46,10 +46,6 @@ export interface UsageObservation extends TokenCounts {
    * what they mean.
    */
   readonly reportedModes?: Readonly<Record<string, string>>;
-  /** Seconds of audio a transcription reports, for a model priced by time. */
-  readonly audioSeconds?: number;
-  /** Images an image API reports it made, for a model priced per image. */
-  readonly images?: number;
   /**
    * The answer reported no token counts, only a duration or an image count.
    * Its zero token counts are not a measure: a token-priced model cannot be
@@ -58,11 +54,18 @@ export interface UsageObservation extends TokenCounts {
   readonly noTokens?: true;
   /**
    * Counts in units other than tokens, each a whole number at its unit's
-   * scale (`src/pricing/units.ts`): characters, milliseconds of video,
-   * credits at 1000 per credit, and so on. A transcription's duration and an
-   * image API's image count stay in `audioSeconds` and `images`.
+   * scale (`src/pricing/units.ts`): characters, milliseconds of audio or
+   * video, images, credits at 1000 per credit, and so on. Pricing and storage
+   * read every such measure here, and only here.
    */
   readonly units?: Readonly<Partial<Record<Unit, number>>>;
+  /**
+   * Units the provider reported in a figure that cannot be counted: an audio
+   * length too large to be a whole number of milliseconds. Never billed, and
+   * never read as 0 or as absent: a price that would bill one is refused, so
+   * the charge is unresolved (`unitOptions` in `src/pricing/tokens.ts`).
+   */
+  readonly unusableUnits?: readonly Unit[];
   /**
    * The units in `units` that were worked out from the request, not reported
    * by the provider (a request measure, or a response header's estimate). A
@@ -114,8 +117,8 @@ export interface UsageObservation extends TokenCounts {
   readonly reportedPriceKeys?: Readonly<Record<string, readonly (string | null)[]>>;
   /**
    * The audio's channels, for a meter that bills audio once per channel only
-   * when the request asks for it (Deepgram's `multichannel`): `audioSeconds`
-   * is one channel's length until then.
+   * when the request asks for it (Deepgram's `multichannel`): a reader's
+   * `audioSeconds` is one channel's length (`ReadUsage`).
    */
   readonly audioChannels?: number;
   /**
@@ -127,10 +130,25 @@ export interface UsageObservation extends TokenCounts {
   readonly reportedModels?: readonly (readonly string[])[];
 }
 
-/** Whether a usage measures anything a price could bill: tokens, or a count above 0 in another unit. */
+/**
+ * What a usage reader takes from an answer: a usage, with a transcription's
+ * length still in raw seconds. The meter turns those into
+ * `units.audio_seconds`, once (`attemptUsage` in `src/proxy/meter.ts`);
+ * nothing after it reads `audioSeconds`.
+ */
+export type ReadUsage = UsageObservation & {
+  /** Seconds of audio a transcription reports, as the answer gives them. */
+  readonly audioSeconds?: number;
+};
+
+/**
+ * Whether a usage measures anything a price could bill: tokens, or a count
+ * above 0 in another unit. A count too large to keep (`unusableUnits`) is a
+ * measure too: it is never read as nothing.
+ */
 export function hasMeasure(usage: UsageObservation): boolean {
-  if ((usage.audioSeconds ?? 0) > 0 || (usage.images ?? 0) > 0) return true;
   if (Object.values(usage.units ?? {}).some((count) => count !== undefined && count > 0)) return true;
+  if ((usage.unusableUnits?.length ?? 0) > 0) return true;
   if (usage.noTokens === true) return false;
   return usage.inputTokens + usage.cachedInputTokens + usage.cacheWriteTokens + usage.outputTokens > 0;
 }

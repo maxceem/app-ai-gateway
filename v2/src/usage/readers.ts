@@ -23,7 +23,7 @@
 import type { ApiStyle, ProviderCostReport, UsageHeader } from "../providers/operation.ts";
 import { costReader } from "./cost-reports.ts";
 import { framer, isEventStream, type BodyDocument, type SseFrame } from "./frames.ts";
-import type { Modality, ModalityCounts, TokenVariants, UsageObservation } from "./observation.ts";
+import type { Modality, ModalityCounts, ReadUsage, TokenVariants, UsageObservation } from "./observation.ts";
 import type { PathTree } from "./skim.ts";
 import { VARIANTS } from "./token-rates.ts";
 
@@ -230,7 +230,7 @@ const EMPTY_USAGE: UsageObservation = { inputTokens: 0, cachedInputTokens: 0, ca
  * the usage bills, and `duration` is the length of the audio as transcribed.
  * Mistral names the billed audio `prompt_audio_seconds`, beside its tokens.
  */
-export function audioUsage(value: unknown, countedInput: readonly Modality[] = NOTHING_COUNTED): UsageObservation | null {
+export function audioUsage(value: unknown, countedInput: readonly Modality[] = NOTHING_COUNTED): ReadUsage | null {
   const root = asRecord(value);
   if (!root) return null;
   const usage = asRecord(root.usage);
@@ -243,7 +243,7 @@ export function audioUsage(value: unknown, countedInput: readonly Modality[] = N
 }
 
 /** ElevenLabs' speech to text: the audio's length, `audio_duration_secs`. It reports no tokens. */
-export function elevenLabsTranscriptionUsage(value: unknown): UsageObservation | null {
+export function elevenLabsTranscriptionUsage(value: unknown): ReadUsage | null {
   const seconds = nonNegativeNumber(asRecord(value)?.audio_duration_secs);
   return seconds === null ? null : { ...EMPTY_USAGE, audioSeconds: seconds, noTokens: true };
 }
@@ -266,7 +266,7 @@ const REPORTED_NAME = /^[A-Za-z0-9_.-]{1,64}$/u;
  * - The models that served it (`metadata.model_info`: each one's `arch` and
  *   `name`), so a fallback to another model is seen.
  */
-export function deepgramListenUsage(value: unknown): UsageObservation | null {
+export function deepgramListenUsage(value: unknown): ReadUsage | null {
   const root = asRecord(value);
   const metadata = asRecord(root?.metadata);
   const results = asRecord(root?.results);
@@ -321,7 +321,8 @@ export function imagesUsage(value: unknown, countedInput: readonly Modality[] = 
   const images = typeof reported === "number" && Number.isSafeInteger(reported) && reported >= 0 ? reported : null;
   const tokens = openAiUsage(root, countedInput);
   if (images === null) return tokens;
-  return tokens === null ? { ...EMPTY_USAGE, images, noTokens: true } : { ...tokens, images };
+  // A whole count already: kept as it is, never rescaled.
+  return tokens === null ? { ...EMPTY_USAGE, units: { images }, noTokens: true } : { ...tokens, units: { ...tokens.units, images } };
 }
 
 const ANTHROPIC_COUNTS = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"] as const;
@@ -587,7 +588,7 @@ function chatReducer(counted: readonly Modality[]): Reducer<UsageObservation | n
 }
 
 /** The reducer of an API style's usage. `counted` is what the provider always counts in the input. */
-export function usageReducer(style: ApiStyle, counted: readonly Modality[] = NOTHING_COUNTED): Reducer<UsageObservation | null> {
+export function usageReducer(style: ApiStyle, counted: readonly Modality[] = NOTHING_COUNTED): Reducer<ReadUsage | null> {
   switch (style) {
     case "openai-chat":
     case "openai-completions":
@@ -675,7 +676,7 @@ function closingReader(style: ApiStyle): { frame(frame: SseFrame): void; settle(
 
 /** What a response says about itself, read as it streamed past. */
 export interface BodyReading {
-  readonly usage: UsageObservation | null;
+  readonly usage: ReadUsage | null;
   /** The provider's own cost report, when the operation has one. */
   readonly providerCostUsd: number | null;
   /** The model the answer says served it. */
@@ -787,12 +788,12 @@ function headerCount(value: string | null): number | null {
  * headers are sent before the body, and Kimi documents that a stream's split
  * is not in them.
  */
-export function withHeaderVariants(
-  usage: UsageObservation,
+export function withHeaderVariants<U extends UsageObservation>(
+  usage: U,
   headers: Headers,
   contentType: string,
   reported: readonly UsageHeader[],
-): UsageObservation {
+): U {
   if (isEventStream(contentType) || reported.length === 0) return usage;
   let found = usage.tokenVariants as VariantCounts | undefined;
   for (const report of reported) {

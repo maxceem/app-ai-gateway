@@ -3,13 +3,11 @@
  *
  * Token buckets keep their own columns too. The measures add what a token
  * count alone cannot price again: each modality's share of a side, each
- * variant's share of a bucket, the seconds of audio or the images a model
- * priced by time or per image bills, and the service mode that served the
- * request when it is not standard, the counts in other units (characters,
- * credits, ...) and the price key values the request named. So the sweep can price an
+ * variant's share of a bucket, the service mode that served the request when
+ * it is not standard, the counts in other units (an audio length, images,
+ * characters, credits, ...) and the price key values the request named. So the sweep can price an
  * `unresolved` charge later exactly as the request would have been.
  */
-import { toMilli } from "../money.ts";
 import { UNITS, type Unit } from "../providers/operation.ts";
 import type { Modality, ModalityCounts, TokenVariants, UsageObservation } from "./observation.ts";
 import { isStandardMode, parseServiceModeName, serviceModeName, STANDARD_MODE, type ServiceMode } from "./service-modes.ts";
@@ -65,14 +63,13 @@ export function usageMeasures(usage: UsageObservation, mode: ServiceMode, reason
     const count = counts?.[variant.name];
     if (count !== undefined && count > 0) measures[`${variant.field}_tokens`] = count;
   }
-  // Seconds at the fixed scale, so the stored figure is a whole number.
-  if (usage.audioSeconds !== undefined) measures.audio_ms = toMilli(usage.audioSeconds);
-  if (usage.images !== undefined) measures.images = usage.images;
   if (usage.noTokens === true) measures.no_tokens = 1;
   for (const unit of UNITS) {
     const counted = usage.units?.[unit];
     if (counted !== undefined) measures[`units_${unit}`] = counted;
   }
+  // A count too large to keep is no stored number, but its unit is kept, so the sweep refuses a price it would bill as live pricing did.
+  if (usage.unusableUnits !== undefined && usage.unusableUnits.length > 0) measures.unusable_units = usage.unusableUnits.join(",");
   if (usage.estimatedUnits !== undefined && usage.estimatedUnits.length > 0) measures.estimated_units = usage.estimatedUnits.join(",");
   if (usage.secondaryUnits !== undefined && usage.secondaryUnits.length > 0) measures.secondary_units = usage.secondaryUnits.join(",");
   if (usage.reportMissing === true) measures.report_missing = 1;
@@ -128,8 +125,6 @@ export function usageFromMeasures(
       if (Array.isArray(list) && list.every((one) => typeof one === "string")) priceKeyChoices[name.slice("choices_".length)] = list;
     }
   }
-  const audioMs = count(measures, "audio_ms");
-  const images = count(measures, "images");
   const usage: UsageObservation = {
     inputTokens: input,
     cachedInputTokens: count(measures, "cached_input_tokens") ?? 0,
@@ -137,12 +132,13 @@ export function usageFromMeasures(
     outputTokens: output,
     ...(modalityTokens.input !== undefined || modalityTokens.output !== undefined ? { modalityTokens } : {}),
     ...(tokenVariants !== undefined ? { tokenVariants: tokenVariants as TokenVariants } : {}),
-    ...(audioMs !== undefined ? { audioSeconds: audioMs / 1000 } : {}),
-    ...(images !== undefined ? { images } : {}),
     ...(count(measures, "no_tokens") !== undefined ? { noTokens: true as const } : {}),
     ...(Object.keys(units).length > 0 ? { units } : {}),
     ...(typeof measures.estimated_units === "string"
       ? { estimatedUnits: measures.estimated_units.split(",").filter((unit): unit is Unit => (UNITS as readonly string[]).includes(unit)) }
+      : {}),
+    ...(typeof measures.unusable_units === "string"
+      ? { unusableUnits: measures.unusable_units.split(",").filter((unit): unit is Unit => (UNITS as readonly string[]).includes(unit)) }
       : {}),
     ...(typeof measures.secondary_units === "string"
       ? { secondaryUnits: measures.secondary_units.split(",").filter((unit): unit is Unit => (UNITS as readonly string[]).includes(unit)) }

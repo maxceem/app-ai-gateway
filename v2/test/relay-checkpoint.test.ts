@@ -554,6 +554,9 @@ describe(`checkpoint (split keys ${splitKeysOn ? "on" : "off"})`, () => {
       { id: `${ticket.sid}:slice:1:transcription:gpt-4o-transcribe`, model: "gpt-4o-transcribe", cost_nano: 250_000, price_source: "list_rate", session_ms: 0, input_tokens: 60 },
       { id: `${ticket.sid}:slice:1:transcription:whisper-1`, model: "whisper-1", cost_nano: 320_000, price_source: "list_rate", session_ms: 0, input_tokens: 0 },
     ]);
+    // A slice's transcription audio is stored as `units_audio_seconds`, which `billableTime` in `src/ledger/sessions.ts` reads.
+    const whisper = JSON.parse((await booked(`${ticket.sid}:slice:1:transcription:whisper-1`))!.measures_json) as Record<string, unknown>;
+    expect(whisper).toMatchObject({ units_audio_seconds: 3_200 });
   });
 
   it("bills a GPT-Live session's time by the minute, and books each backend call apart at its own model's price, the 12-hour write at its rate (step 9g)", async () => {
