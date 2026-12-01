@@ -14,7 +14,7 @@
  */
 import type { Context } from "hono";
 import {
-  BILLING_SERVICE_ID,
+  billingServiceId,
   billingPlanLimits,
   billingRpcError,
   invalidateBillingAccess,
@@ -209,13 +209,13 @@ export const BILLING_CATALOG_DEADLINE_MS = 3_000;
  * answers `billing_unavailable` rather than leaving the console waiting
  * (Sol 7b-8). A read only, so cutting it off changes nothing.
  */
-export function readCatalog(runtime: BillingRuntime, deadlineMs: number = BILLING_CATALOG_DEADLINE_MS) {
-  return rpc(() => withDeadline(Promise.resolve(runtime.listPlans({ serviceId: BILLING_SERVICE_ID })), deadlineMs, "reading the plans"));
+export function readCatalog(runtime: BillingRuntime, serviceId: string, deadlineMs: number = BILLING_CATALOG_DEADLINE_MS) {
+  return rpc(() => withDeadline(Promise.resolve(runtime.listPlans({ serviceId })), deadlineMs, "reading the plans"));
 }
 
 export async function listBillingPlans(c: AdminContext): Promise<Response> {
   const runtime = billingCaller(c);
-  const { plans } = await readCatalog(runtime);
+  const { plans } = await readCatalog(runtime, billingServiceId(c.env));
   return c.json({ plans } satisfies OperationResponse<"listBillingPlans">);
 }
 
@@ -246,7 +246,7 @@ export async function startCheckout(c: AdminContext): Promise<Response> {
   // reconciling a second one paid, is its job, not this gateway's.
   const created = rpc(() =>
     runtime.createCheckout({
-      serviceId: BILLING_SERVICE_ID,
+      serviceId: billingServiceId(c.env),
       tenantId: accountId,
       planKey: input.planKey,
       billingPeriod: input.billingPeriod,
@@ -275,7 +275,7 @@ export async function changePlan(c: AdminContext): Promise<Response> {
   const accountId = c.get("actor").accountId;
   const result = await rpc(() =>
     runtime.changePlan({
-      serviceId: BILLING_SERVICE_ID,
+      serviceId: billingServiceId(c.env),
       tenantId: accountId,
       planKey: input.planKey,
       billingPeriod: input.billingPeriod,
@@ -285,7 +285,7 @@ export async function changePlan(c: AdminContext): Promise<Response> {
       expectedPriceAmountCents: input.price.priceAmountCents,
     }),
   );
-  invalidateBillingAccess(accountId);
+  invalidateBillingAccess(c.env, accountId);
   return c.json({
     ok: true,
     ...confirmationPage(c.env, result.requiredActionUrl),
@@ -300,14 +300,14 @@ export async function resumeSubscription(c: AdminContext): Promise<Response> {
   // no price. The billing service refuses another plan or period.
   const result = await rpc(() =>
     runtime.resumeSubscription({
-      serviceId: BILLING_SERVICE_ID,
+      serviceId: billingServiceId(c.env),
       tenantId: accountId,
       planKey: input.planKey,
       billingPeriod: input.billingPeriod,
       expectedSubscriptionId: input.subscriptionId,
     }),
   );
-  invalidateBillingAccess(accountId);
+  invalidateBillingAccess(c.env, accountId);
   return c.json({
     ok: true,
     ...confirmationPage(c.env, result.requiredActionUrl),
@@ -318,7 +318,7 @@ export async function cancelSubscription(c: AdminContext): Promise<Response> {
   const runtime = billingManager(c);
   const input = await parseBody(c, BillingCancelRequestSchema);
   const accountId = c.get("actor").accountId;
-  await rpc(() => runtime.cancelSubscription({ serviceId: BILLING_SERVICE_ID, tenantId: accountId, expectedSubscriptionId: input.subscriptionId }));
-  invalidateBillingAccess(accountId);
+  await rpc(() => runtime.cancelSubscription({ serviceId: billingServiceId(c.env), tenantId: accountId, expectedSubscriptionId: input.subscriptionId }));
+  invalidateBillingAccess(c.env, accountId);
   return c.json({ ok: true } satisfies OperationResponse<"cancelSubscription">);
 }
