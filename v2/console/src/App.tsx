@@ -9,6 +9,7 @@ import { AppDetailPage, DEFAULT_APP_TAB } from "@/pages/app-detail";
 import { AppsPage } from "@/pages/apps";
 import { BillingPage } from "@/pages/billing";
 import { CheckoutPage } from "@/pages/checkout";
+import { PayPage } from "@/pages/pay";
 import { PricesPage } from "@/pages/prices";
 import { ProvidersPage } from "@/pages/providers";
 import { ApprovePage } from "@/pages/approve";
@@ -144,6 +145,8 @@ export default function App() {
         <Route path="/reveal/:id" element={<RevealPage />} />
         {/* Where the link in a verification email lands. The link is the proof, so no sign-in. */}
         <Route path="/verify-email" element={<VerifyEmailPage />} />
+        {/* Where a Paddle payment link lands. Paddle's own emails link here too, so no sign-in. */}
+        <Route path="/pay" element={<PayPage />} />
         <Route path="*" element={<AuthenticatedConsole />} />
       </Routes>
       <Toaster position="top-center" />

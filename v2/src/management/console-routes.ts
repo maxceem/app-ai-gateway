@@ -57,6 +57,7 @@ const path = (name: OperationName): string => honoPath(CATALOG[name].path);
 
 consoleRoutes.get(path("getConsoleCapabilities"), (c) => {
   const supportEmail = supportInbox(c.env);
+  const paddleToken = hostedDeployment(c.env) ? setting(c.env, "PADDLE_CLIENT_TOKEN") : undefined;
   return c.json({
     billing: hostedDeployment(c.env),
     registrationOpen: registrationOpen(c.env),
@@ -67,6 +68,7 @@ consoleRoutes.get(path("getConsoleCapabilities"), (c) => {
     ...(supportEmail === null ? {} : { supportEmail }),
     ...(setting(c.env, "TERMS_OF_SERVICE_URL") === undefined ? {} : { termsOfServiceUrl: setting(c.env, "TERMS_OF_SERVICE_URL") }),
     ...(setting(c.env, "PRIVACY_POLICY_URL") === undefined ? {} : { privacyPolicyUrl: setting(c.env, "PRIVACY_POLICY_URL") }),
+    ...(paddleToken === undefined ? {} : { paddleClientToken: paddleToken }),
     serverVersion: SERVER_VERSION,
   } satisfies OperationResponse<"getConsoleCapabilities">);
 });

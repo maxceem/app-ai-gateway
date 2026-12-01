@@ -172,6 +172,16 @@ billing operations answer 404 and nothing is counted against a plan.
   `CONSOLE_ORIGIN` (or the gateway's own origin without one). The billing provider has no page
   for an abandoned checkout; the billing service keeps the console's billing page with it.
   A checkout page on a custom domain needs that domain in `BILLING_PAYMENT_HOSTS`.
+- `PADDLE_CLIENT_TOKEN`: optional, Paddle's client-side token, a public value. The console's
+  `/pay` page opens Paddle Checkout with it. A token that starts with `test_` opens the sandbox.
+  To use Paddle:
+  - set the billing service's `paddleCheckoutUrl` to `https://<console host>/pay`;
+  - in each Paddle environment you use (sandbox, then live), set the default payment link to
+    the same address (Checkout > Checkout configuration). Paddle refuses to create transactions
+    without one, and its emails send people there to update a payment method;
+  - list the console host in `BILLING_PAYMENT_HOSTS`;
+  - before going live, get the console's domain approved in Paddle (Website approval). Live
+    refuses a default payment link on a domain it hasn't approved. Then set a live token.
 
 ## Apps built for v1
 

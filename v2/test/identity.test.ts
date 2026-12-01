@@ -164,6 +164,14 @@ describe("who may sign up", () => {
     expect(capabilities.registrationOpen).toBe(false);
   });
 
+  it("gives the console Paddle's client token only where billing is on and the token is set", async () => {
+    const capabilitiesOf = async (environment: Record<string, unknown>) =>
+      (await (await call(deployment(environment), "/v2/console/capabilities")).json()) as { paddleClientToken?: string };
+    expect((await capabilitiesOf({ BILLING: {}, PADDLE_CLIENT_TOKEN: "test_abc" })).paddleClientToken).toBe("test_abc");
+    expect((await capabilitiesOf({ BILLING: {} })).paddleClientToken).toBeUndefined();
+    expect((await capabilitiesOf({ PADDLE_CLIENT_TOKEN: "test_abc" })).paddleClientToken).toBeUndefined();
+  });
+
   it("stays open on a hosted deployment whatever the list says", async () => {
     const hosted = deployment({ ALLOWED_REGISTRATION_EMAILS: "", BILLING: {} });
     const capabilities = (await (await call(hosted, "/v2/console/capabilities")).json()) as { registrationOpen: boolean };

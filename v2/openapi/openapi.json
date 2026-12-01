@@ -7463,6 +7463,9 @@
           "privacyPolicyUrl": {
             "type": "string"
           },
+          "paddleClientToken": {
+            "type": "string"
+          },
           "serverVersion": {
             "type": "string"
           }
