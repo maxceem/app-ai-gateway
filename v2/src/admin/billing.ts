@@ -285,7 +285,7 @@ export async function changePlan(c: AdminContext): Promise<Response> {
       expectedPriceAmountCents: input.price.priceAmountCents,
     }),
   );
-  invalidateBillingAccess(accountId);
+  invalidateBillingAccess(c.env, accountId);
   return c.json({
     ok: true,
     ...confirmationPage(c.env, result.requiredActionUrl),
@@ -307,7 +307,7 @@ export async function resumeSubscription(c: AdminContext): Promise<Response> {
       expectedSubscriptionId: input.subscriptionId,
     }),
   );
-  invalidateBillingAccess(accountId);
+  invalidateBillingAccess(c.env, accountId);
   return c.json({
     ok: true,
     ...confirmationPage(c.env, result.requiredActionUrl),
@@ -319,6 +319,6 @@ export async function cancelSubscription(c: AdminContext): Promise<Response> {
   const input = await parseBody(c, BillingCancelRequestSchema);
   const accountId = c.get("actor").accountId;
   await rpc(() => runtime.cancelSubscription({ serviceId: billingServiceId(c.env), tenantId: accountId, expectedSubscriptionId: input.subscriptionId }));
-  invalidateBillingAccess(accountId);
+  invalidateBillingAccess(c.env, accountId);
   return c.json({ ok: true } satisfies OperationResponse<"cancelSubscription">);
 }

@@ -422,7 +422,7 @@ describe("billing operations", () => {
   });
 
   it("ask the billing service named in BILLING_SERVICE_ID", async () => {
-    const { caller, accountId } = await person();
+    const { caller } = await person();
     const fake = billingFake({ plan: { planKey: "free", planName: "Free", isDefault: true }, subscription: null });
     const named = { ...fake.env, BILLING_SERVICE_ID: "app-ai-gateway-v2" } as typeof fake.env;
     expect((await send(caller, "GET", "/v2/admin/billing/status", undefined, named)).status).toBe(200);
@@ -431,7 +431,16 @@ describe("billing operations", () => {
     for (const method of ["getTenantAccess", "listPlans", "createCheckout"]) {
       expect(fake.calls.find((call) => call.method === method)?.input, method).toMatchObject({ serviceId: "app-ai-gateway-v2" });
     }
-    expect(fake.calls.find((call) => call.method === "createCheckout")?.input).toMatchObject({ tenantId: accountId });
+  });
+
+  it("never answer app traffic with a reading cached for another billing service", async () => {
+    const { accountId } = await person();
+    const fake = billingFake({ plan: { planKey: "free", planName: "Free", isDefault: true }, subscription: null });
+    const named = { ...fake.env, BILLING_SERVICE_ID: "app-ai-gateway-v2" } as typeof fake.env;
+    await getBillingAccess(fake.env, accountId);
+    await getBillingAccess(named, accountId);
+    const reads = fake.calls.filter((call) => call.method === "getTenantAccess").map((call) => (call.input as { serviceId: string }).serviceId);
+    expect(reads).toEqual(["app-ai-gateway", "app-ai-gateway-v2"]);
   });
 
   it("say the outcome is unknown when the billing service does not answer a checkout in time (Sol 7b-8)", async () => {

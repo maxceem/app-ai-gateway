@@ -25,13 +25,18 @@ import { ttlCache } from "../core/ttl-cache.ts";
 import { setting } from "../auth/settings.ts";
 import { billingBinding, billingErrorCodeOf, type BillingRuntime } from "./contract.ts";
 
-/**
- * This product's id in the billing service: `BILLING_SERVICE_ID`, or
- * `app-ai-gateway` when it isn't set. A deployment can name its own service,
- * so it bills through another payment account without touching this one.
- */
+/** This product's id in the billing service: `BILLING_SERVICE_ID`, or `app-ai-gateway` when it isn't set. */
 export function billingServiceId(env: Env): string {
   return setting(env, "BILLING_SERVICE_ID") ?? "app-ai-gateway";
+}
+
+/**
+ * The caches' key: the service and the account. Cloudflare may keep a running
+ * isolate when only a setting changes, so a reading from another service must
+ * never answer for this one.
+ */
+function cacheKey(env: Env, accountId: string): string {
+  return `${billingServiceId(env)}/${accountId}`;
 }
 
 export const BILLING_ACCESS_CACHE_TTL_MS = 30_000;
@@ -45,7 +50,7 @@ export const BILLING_UNAVAILABLE_RETRY_AFTER_SECONDS = 5;
 /** How long app traffic waits for billing. Past it, the request is answered as if billing had failed. */
 export const APP_TRAFFIC_BILLING_DEADLINE_MS = 1_000;
 
-/** Keyed by account ids that came from D1, so not attacker-growable. */
+/** Keyed by {@link cacheKey}, with account ids that came from D1, so not attacker-growable. */
 const billingAccessCache = ttlCache<string, Promise<GatewayBillingAccess>>({
   name: "billing-access",
   ttlMs: BILLING_ACCESS_CACHE_TTL_MS,
@@ -67,8 +72,8 @@ const lastKnownAccess = ttlCache<string, GatewayBillingAccess & { state: "billed
  * app traffic falls back on while billing cannot answer, and a console action
  * never takes that away.
  */
-export function invalidateBillingAccess(accountId: string): void {
-  billingAccessCache.delete(accountId);
+export function invalidateBillingAccess(env: Env, accountId: string): void {
+  billingAccessCache.delete(cacheKey(env, accountId));
 }
 
 function entitlementEndsAt(access: GatewayBillingAccess): number | null {
@@ -95,23 +100,23 @@ function accessFrom(accountId: string, answer: BillingAccess): GatewayBillingAcc
   return value;
 }
 
-async function loadBillingAccess(binding: BillingRuntime, serviceId: string, accountId: string): Promise<GatewayBillingAccess> {
+async function loadBillingAccess(binding: BillingRuntime, serviceId: string, accountId: string, key: string): Promise<GatewayBillingAccess> {
   try {
     return accessFrom(accountId, await binding.getTenantAccess({ serviceId, tenantId: accountId }));
   } catch (error) {
     const code = billingErrorCodeOf(error);
     log("error", "billing_access_failed", { account: accountId, billingErrorCode: code, error: errorFacts(error) });
-    return withoutBilling(accountId, code);
+    return withoutBilling(key, accountId, code);
   }
 }
 
 /** While billing cannot answer: the last known plan if there is one, otherwise unavailable. */
-function withoutBilling(accountId: string, code?: string | null): GatewayBillingAccess {
-  const known = lastKnownAccess.get(accountId);
+function withoutBilling(key: string, accountId: string, code?: string | null): GatewayBillingAccess {
+  const known = lastKnownAccess.get(key);
   if (known) {
     const endsAt = entitlementEndsAt(known);
     if (endsAt === null || endsAt > Date.now()) {
-      const ageMs = Date.now() - (lastKnownAccess.peek(accountId)?.storedAt ?? 0);
+      const ageMs = Date.now() - (lastKnownAccess.peek(key)?.storedAt ?? 0);
       log("warn", "billing_access_stale", { account: accountId, ageMs, billingErrorCode: code ?? null });
       return { ...known, stale: true, ...(code ? { billingErrorCode: code } : {}) };
     }
@@ -124,26 +129,27 @@ export function getBillingAccess(env: Env, accountId: string): Promise<GatewayBi
   const binding = billingBinding(env);
   if (binding === null) return Promise.resolve({ state: "self_hosted" });
   const now = Date.now();
-  const cached = billingAccessCache.get(accountId, now);
+  const key = cacheKey(env, accountId);
+  const cached = billingAccessCache.get(key, now);
   if (cached) return cached;
-  billingAccessCache.delete(accountId);
-  const pending = loadBillingAccess(binding, billingServiceId(env), accountId);
-  billingAccessCache.set(accountId, pending, { storedAt: now });
+  billingAccessCache.delete(key);
+  const pending = loadBillingAccess(binding, billingServiceId(env), accountId, key);
+  billingAccessCache.set(key, pending, { storedAt: now });
   // A fresh answer keeps the full TTL, or less if the entitlement ends sooner,
   // and becomes the last known plan. Anything else is held only for the retry
   // interval. A read that is no longer the account's cached one stores
   // nothing at all, neither here nor as the last known plan: a change made
   // since dropped it, or a newer read replaced it (Sol 7b-8).
   void pending.then((access) => {
-    if (billingAccessCache.peek(accountId)?.value !== pending) return;
+    if (billingAccessCache.peek(key)?.value !== pending) return;
     if (access.state === "billed" && !access.stale) {
-      lastKnownAccess.set(accountId, access, { storedAt: now });
+      lastKnownAccess.set(key, access, { storedAt: now });
       const endsAt = entitlementEndsAt(access);
       if (endsAt === null) return;
-      billingAccessCache.set(accountId, pending, { storedAt: now, ttlMs: Math.min(BILLING_ACCESS_CACHE_TTL_MS, endsAt - now) });
+      billingAccessCache.set(key, pending, { storedAt: now, ttlMs: Math.min(BILLING_ACCESS_CACHE_TTL_MS, endsAt - now) });
       return;
     }
-    billingAccessCache.set(accountId, pending, { storedAt: now, ttlMs: BILLING_UNAVAILABLE_RETRY_AFTER_SECONDS * 1_000 });
+    billingAccessCache.set(key, pending, { storedAt: now, ttlMs: BILLING_UNAVAILABLE_RETRY_AFTER_SECONDS * 1_000 });
   });
   return pending;
 }
@@ -213,7 +219,7 @@ export async function getAppTrafficBillingAccess(
   }
   waitUntil(pending);
   log("warn", "billing_access_slow", { account: accountId, deadlineMs });
-  return withoutBilling(accountId);
+  return withoutBilling(cacheKey(env, accountId), accountId);
 }
 
 /**
