@@ -17,7 +17,7 @@ import {
   STALE_SESSION_GRACE_MS,
   writeCheckpoint,
   type SessionRow, CHECKPOINT_SETTINGS_DEADLINE_MS } from "../src/ledger/sessions.ts";
-import { OPEN_WORK_HANDLERS, runSweep, SWEEP_MAX_TRIES, type OpenWorkHandler } from "../src/ledger/sweep.ts";
+import { OPEN_WORK_HANDLERS, PROVIDER_LOOKUPS, runSweep, SWEEP_MAX_TRIES, type OpenWorkHandler } from "../src/ledger/sweep.ts";
 import { LEDGER_LATE_BOOKING_DAYS } from "../src/ledger/late-booking.ts";
 import { recordLedgerEntry, utcDay, type ChargeRow } from "../src/ledger/write.ts";
 import { nano } from "../src/money.ts";
@@ -896,6 +896,9 @@ describe("the sweep", () => {
       .run();
     await runSweep(env, ledger(), { now: T0 });
     expect(await rows(id)).toMatchObject([{ tries: 1, last_error: "no cost lookup for provider xai" }]);
+    // Only a stored row can name such a provider: a lookup a session declares (`SessionSpec.lookup`) without its handler is a type error.
+    // @ts-expect-error The table needs an entry for every declared lookup.
+    void ({} satisfies typeof PROVIDER_LOOKUPS);
   });
 
   it("settles a closed session and prices an unresolved charge through its handlers; a repeat run changes nothing", async () => {
