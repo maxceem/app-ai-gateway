@@ -28,6 +28,7 @@ import { errorFacts } from "../core/error-facts.ts";
 import { UNRESOLVED_FIRST_TRY_MS } from "../proxy/call-charge.ts";
 import { log } from "../core/log.ts";
 import type { NanoDollars } from "../money.ts";
+import type { SessionSpec } from "../providers/operation.ts";
 import type { BudgetScope, SessionEndReason, SessionMode, SessionSlot } from "./labels.ts";
 import { utcMonthDays } from "../limits/spend.ts";
 import { bookingTooLate, logTooLate, sessionStartTakesBookings } from "./late-booking.ts";
@@ -81,7 +82,7 @@ export interface SessionRow {
    * The provider whose record is looked up for that total after the session ends (an ElevenLabs agent's, 11a):
    * the session's row comes with the open work that does it. Absent for a session with none.
    */
-  readonly lookup?: string | null;
+  readonly lookup?: SessionSpec["lookup"] | null;
 }
 
 /** The open-work row that settles a session: one per session, moved by `close`. */

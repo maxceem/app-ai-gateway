@@ -896,8 +896,9 @@ describe("the sweep", () => {
       .run();
     await runSweep(env, ledger(), { now: T0 });
     expect(await rows(id)).toMatchObject([{ tries: 1, last_error: "no cost lookup for provider xai" }]);
-    // Only a stored row can name such a provider: a lookup a session declares (`SessionSpec.lookup`) without its handler is a type error.
-    // @ts-expect-error The table needs an entry for every declared lookup.
+    // Only a stored row can name such a provider: the table is typed by the declared lookups (`SessionSpec.lookup`), each one
+    // required, so a declared lookup without its handler is a type error. This line fails if the table is loosened again.
+    // @ts-expect-error The table needs its entries.
     void ({} satisfies typeof PROVIDER_LOOKUPS);
   });
 
