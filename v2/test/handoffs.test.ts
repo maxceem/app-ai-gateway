@@ -11,8 +11,11 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import worker from "../src/index.ts";
-import { attestAuthentication, clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedHuman, seedManagementKey } from "./helpers.ts";
-import { enableSplitKeys } from "./split-keys.ts";
+import { additionalData, open, secretContext } from "../vault/src/seal.js";
+import { isSplit, newRoot, openSecretWithRoot } from "../vault/src/split.js";
+import { attestAuthentication, clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedAppKey, seedHuman, seedManagementKey } from "./helpers.ts";
+import { TEST_VAULT_ENV } from "./local-vault.ts";
+import { enableSplitKeys, rootOf } from "./split-keys.ts";
 
 beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
 
@@ -214,6 +217,75 @@ describe("adding a provider connection through a person", () => {
     expect(row!.cloudflare_gateway_json).not.toContain(TOKEN);
   });
 
+  it("with split keys on, seals the key and the token to the root for the gateway named, and an app key's call carries both", async () => {
+    const { caller, accountId } = await person();
+    await enableSplitKeys(accountId);
+    const TOKEN = "cf-token-entered-by-a-person-42";
+    const opened = await send(caller, "POST", "/v2/admin/provider-handoffs", {
+      type: "openai",
+      name: "OpenAI via Cloudflare",
+      slug: "openai-split",
+      cloudflareGateway: { accountId: "acct", gatewayId: "gw" },
+    });
+    expect(opened.status, opened.text).toBe(201);
+    const approved = await page(`/v2/console/handoffs/${opened.body.id}/submit`, { proof: proofOf(opened.body.url), secret: KEY, cloudflareToken: TOKEN });
+    expect(approved.body).toEqual({ state: "completed" });
+    const status = await send(caller, "GET", `/v2/admin/operations/${opened.body.id}`);
+    expect(status.body).toMatchObject({ state: "completed", result: { provider: { slug: "openai-split" } } });
+    for (const text of [approved.text, status.text]) {
+      expect(text).not.toContain(KEY);
+      expect(text).not.toContain(TOKEN);
+    }
+
+    // Opening the KEK's seal leaves each one still sealed to the account's root, for this connection and gateway only.
+    const row = await env.DB.prepare("SELECT id, secret_blob, cloudflare_gateway_json FROM provider_connection WHERE account_id = ? AND slug = 'openai-split'")
+      .bind(accountId)
+      .first<{ id: string; secret_blob: string; cloudflare_gateway_json: string }>();
+    const stored = [
+      { kind: "providerKey", identity: [accountId, row!.id, "openai", "https://gateway.ai.cloudflare.com/v1/acct/gw/", "", ""], blob: row!.secret_blob, plaintext: KEY },
+      { kind: "cloudflareGatewayToken", identity: [accountId, row!.id, "acct", "gw"], blob: JSON.parse(row!.cloudflare_gateway_json).token_blob as string, plaintext: TOKEN },
+    ] as const;
+    const otherRoot = (await newRoot()).privateKey;
+    for (const { kind, identity, blob, plaintext } of stored) {
+      const inner = await open(TEST_VAULT_ENV, kind, [...identity], blob);
+      expect(isSplit(inner)).toBe(true);
+      const aad = additionalData(secretContext(kind, [...identity]));
+      expect(await openSecretWithRoot(rootOf(accountId), aad, inner)).toBe(plaintext);
+      await expect(openSecretWithRoot(otherRoot, aad, inner)).rejects.toThrow();
+    }
+    // The key is sealed for the gateway, not for the provider's own host.
+    await expect(open(TEST_VAULT_ENV, "providerKey", [accountId, row!.id, "openai", "", "", ""], row!.secret_blob)).rejects.toThrow();
+
+    // An app key with its keyslot sends a call through the gateway the person approved, with both credentials.
+    const app = await send(caller, "POST", "/v2/admin/apps", {
+      name: "Split app",
+      without_first_key: true,
+      config: { ...apiKeyConfig, routing: { providers: { "openai-split": { operations: ["openai.chat"] } } } },
+    });
+    expect(app.status, app.text).toBe(201);
+    const appKey = await seedAppKey(app.body.app.id);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "c1", choices: [], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request(`${API}/v2/apps/${app.body.app.id}/proxy/openai-split/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${appKey.key}`, "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-4o-mini", messages: [] }),
+      }),
+      env,
+      ctx,
+    );
+    const answer = await response.text();
+    await waitOnExecutionContext(ctx);
+    expect(response.status, answer).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [input, init] = fetchSpy.mock.calls[0]!;
+    expect(String(input)).toBe("https://gateway.ai.cloudflare.com/v1/acct/gw/openai/chat/completions");
+    const headers = new Headers(init?.headers);
+    expect(headers.get("authorization")).toBe(`Bearer ${KEY}`);
+    expect(headers.get("cf-aig-authorization")).toBe(`Bearer ${TOKEN}`);
+  });
+
   it("refuses Cloudflare ids that would move the address once parsed, when opened and again when approved", async () => {
     const { caller } = await person();
     for (const gatewayId of [".", ".."]) {
@@ -285,6 +357,49 @@ describe("adding a provider connection through a person", () => {
     expect(approved.text).not.toContain(KEY);
     const providers = (await send(caller, "GET", "/v2/admin/providers")).body.providers;
     expect(providers.map((provider: { name: string }) => provider.name)).toEqual(["First"]);
+    expect((await send(caller, "GET", `/v2/admin/operations/${opened.body.id}`)).body.state).toBe("pending");
+  });
+
+  it("refuses an approval whose rates could not bill the calls apps already route to its slug, and keeps the step open", async () => {
+    const { caller } = await person();
+    const first = await send(caller, "POST", "/v2/admin/providers", { type: "openai", name: "First", slug: "house", secret: "sk-other-key-000000000", pricing: { house: { input: 1, output: 2 } } });
+    expect(first.status, first.text).toBe(201);
+    const app = await send(caller, "POST", "/v2/admin/apps", {
+      name: "Routed app",
+      config: { ...apiKeyConfig, routing: { providers: { house: { operations: ["openai.chat"], models: ["house"] } } } },
+    });
+    expect(app.status, app.text).toBe(201);
+    expect((await send(caller, "DELETE", `/v2/admin/providers/${first.body.provider.id}`)).status).toBe(200);
+    // Opening does not judge the apps: the step opens with no rates for the app's `house`.
+    const opened = await send(caller, "POST", "/v2/admin/provider-handoffs", { type: "openai", name: "Again", slug: "house" });
+    expect(opened.status, opened.text).toBe(201);
+    const approved = await page(`/v2/console/handoffs/${opened.body.id}/submit`, { proof: proofOf(opened.body.url), secret: KEY });
+    expect(approved.status, approved.text).toBe(400);
+    expect(approved.body.error.code).toBe("pricing_not_configured");
+    expect(approved.text).not.toContain(KEY);
+    expect((await send(caller, "GET", "/v2/admin/providers")).body.providers).toEqual([]);
+    expect((await send(caller, "GET", `/v2/admin/operations/${opened.body.id}`)).body.state).toBe("pending");
+  });
+
+  it("judges a mode rate again on approval, so a step opened before the check adds nothing", async () => {
+    const { caller } = await person();
+    const opened = await send(caller, "POST", "/v2/admin/provider-handoffs", {
+      type: "mistral",
+      name: "Mistral",
+      slug: "mistral-stored",
+      pricing: { "mistral-small-latest": { input: 0.1, output: 0.3 } },
+    });
+    expect(opened.status, opened.text).toBe(201);
+    // A step stored before the check existed: its reviewed rate has a mode no call is billed at.
+    const row = await env.DB.prepare("SELECT payload FROM mgmt_operation WHERE id = ?").bind(opened.body.id).first<{ payload: string }>();
+    const payload = JSON.parse(row!.payload) as { review: { pricing: Record<string, Record<string, unknown>> } };
+    payload.review.pricing["mistral-small-latest"]!.modes = { eu: { factor: 1.1 } };
+    await env.DB.prepare("UPDATE mgmt_operation SET payload = ? WHERE id = ?").bind(JSON.stringify(payload), opened.body.id).run();
+    const approved = await page(`/v2/console/handoffs/${opened.body.id}/submit`, { proof: proofOf(opened.body.url), secret: KEY });
+    expect(approved.status, approved.text).toBe(400);
+    expect(approved.text).toContain("modes.eu");
+    expect(approved.text).not.toContain(KEY);
+    expect((await send(caller, "GET", "/v2/admin/providers")).body.providers).toEqual([]);
     expect((await send(caller, "GET", `/v2/admin/operations/${opened.body.id}`)).body.state).toBe("pending");
   });
 
