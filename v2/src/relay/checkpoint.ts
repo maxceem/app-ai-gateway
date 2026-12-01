@@ -549,8 +549,7 @@ function otherModelCharge(
     cachedInputTokens: usage.cachedInputTokens,
     cacheWriteTokens: usage.cacheWriteTokens,
     outputTokens: usage.outputTokens,
-    // A slice keeps every count as `units_<unit>`, its transcription's audio length too, as it always has.
-    measures: usageMeasures(usage, STANDARD_MODE, [], "units"),
+    measures: usageMeasures(usage, STANDARD_MODE),
   };
 }
 

@@ -37,35 +37,18 @@ export const ESTIMATE_REASONS = ["service_mode", "served_model", "unpriced_optio
 export type EstimateReason = (typeof ESTIMATE_REASONS)[number];
 
 /**
- * The keys a call has always stored a reported audio length and image count
- * under, beside the `units_<unit>` keys of every other count. A count worked
- * out from the request, and any count a live session's slice holds, is
- * stored as `units_<unit>`. Both read back the same (`usageFromMeasures`).
- * Calls keep these keys, so a deployment rolled back to an earlier release
- * reads the rows a later one wrote as it wrote them itself.
+ * The keys earlier v2 releases stored a call's reported audio length and
+ * image count under. Only read now (`usageFromMeasures`): every count is
+ * written as `units_<unit>`.
  */
-const CALL_KEYS: Readonly<Partial<Record<Unit, string>>> = { audio_seconds: "audio_ms", images: "images" };
-
-/**
- * How a usage's counts are stored: `call` for an attempt's charge, which
- * keeps a reported audio length and image count under `CALL_KEYS`, and
- * `units` for a live session's slices, which keep every count as
- * `units_<unit>`.
- */
-export type MeasureKeys = "call" | "units";
+const OLD_KEYS: Readonly<Partial<Record<Unit, string>>> = { audio_seconds: "audio_ms", images: "images" };
 
 /**
  * `reasons`: why any price of it is an estimate (`ESTIMATE_REASONS`). Kept as
  * `estimate_reasons`, so a later pricing is marked the same way; a mode the
- * gateway does not know is kept as `service_mode_unknown` too. `keys`: how its
- * counts are stored (`MeasureKeys`).
+ * gateway does not know is kept as `service_mode_unknown` too.
  */
-export function usageMeasures(
-  usage: UsageObservation,
-  mode: ServiceMode,
-  reasons: readonly EstimateReason[] = [],
-  keys: MeasureKeys = "call",
-): Record<string, number | string> {
+export function usageMeasures(usage: UsageObservation, mode: ServiceMode, reasons: readonly EstimateReason[] = []): Record<string, number | string> {
   const measures: Record<string, number | string> = {
     input_tokens: usage.inputTokens,
     cached_input_tokens: usage.cachedInputTokens,
@@ -87,17 +70,10 @@ export function usageMeasures(
     const count = counts?.[variant.name];
     if (count !== undefined && count > 0) measures[`${variant.field}_tokens`] = count;
   }
-  // A call's reported audio length (already whole milliseconds) and image count, under the keys calls have always used.
-  const callKey = (unit: Unit): string | undefined => (keys === "call" && usage.estimatedUnits?.includes(unit) !== true ? CALL_KEYS[unit] : undefined);
-  for (const unit of Object.keys(CALL_KEYS) as Unit[]) {
-    const counted = usage.units?.[unit];
-    const key = callKey(unit);
-    if (counted !== undefined && key !== undefined) measures[key] = counted;
-  }
   if (usage.noTokens === true) measures.no_tokens = 1;
   for (const unit of UNITS) {
     const counted = usage.units?.[unit];
-    if (counted !== undefined && callKey(unit) === undefined) measures[`units_${unit}`] = counted;
+    if (counted !== undefined) measures[`units_${unit}`] = counted;
   }
   // A count too large to keep is no stored number, but its unit is kept, so the sweep refuses a price it would bill as live pricing did.
   if (usage.unusableUnits !== undefined && usage.unusableUnits.length > 0) measures.unusable_units = usage.unusableUnits.join(",");
@@ -156,10 +132,10 @@ export function usageFromMeasures(
       if (Array.isArray(list) && list.every((one) => typeof one === "string")) priceKeyChoices[name.slice("choices_".length)] = list;
     }
   }
-  // A call's own keys (`CALL_KEYS`), read into the same units: a valid
-  // `units_<unit>` count wins, a 0 too; one that is not a valid count leaves
-  // the call's key to stand. Never added together, nor scaled again.
-  for (const [unit, key] of Object.entries(CALL_KEYS) as [Unit, string][]) {
+  // The keys earlier releases wrote (`OLD_KEYS`), read into the same units: a
+  // valid `units_<unit>` count wins, a 0 too; one that is not a valid count
+  // leaves the old key to stand. Never added together, nor scaled again.
+  for (const [unit, key] of Object.entries(OLD_KEYS) as [Unit, string][]) {
     const value = count(measures, key);
     if (value !== undefined && units[unit] === undefined) units[unit] = value;
   }

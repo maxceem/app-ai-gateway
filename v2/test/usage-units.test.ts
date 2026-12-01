@@ -113,7 +113,8 @@ describe("ElevenLabs speech to text with no usable local rate", () => {
     const [charge] = await chargesOf(appId);
     expect(charge).toMatchObject({ price_source: "unresolved", cost_nano: null, unit: "credits", units: 5000, measured: "complete" });
     // The audio's length is stored in milliseconds, 4.7090625 s rounded up once.
-    expect(measuresOf(charge)).toMatchObject({ audio_ms: 4710, units_credits: 5000, secondary_units: "audio_seconds", no_tokens: 1 });
+    expect(measuresOf(charge)).toMatchObject({ units_audio_seconds: 4710, units_credits: 5000, secondary_units: "audio_seconds", no_tokens: 1 });
+    expect(measuresOf(charge)).not.toHaveProperty("audio_ms");
     expect(await rollupOf(appId)).toEqual([{ unit: "credits", charges: 1, unpriced_charges: 1, cost_nano: 0, units: 5000 }]);
   });
 
@@ -143,7 +144,7 @@ describe("ElevenLabs speech to text with no usable local rate", () => {
     await upload(`/v2/apps/${appId}/proxy/${slug}/v1/speech-to-text`, key, { model_id: "scribe_v9", file: new Blob([new Uint8Array(8)]) });
     const [charge] = await chargesOf(appId);
     expect(charge).toMatchObject({ price_source: "provider_usd", cost_nano: 500_000, unit: "credits", units: 5000, measured: "complete" });
-    expect(measuresOf(charge)).toMatchObject({ audio_ms: 4710, units_credits: 5000 });
+    expect(measuresOf(charge)).toMatchObject({ units_audio_seconds: 4710, units_credits: 5000 });
     expect(await priceUnresolvedCharge(ledger(), env.DB, { chargeId: String(charge!.id), now: Date.now() })).toMatchObject({ status: "already" });
     expect(await rollupOf(appId)).toEqual([{ unit: "credits", charges: 1, unpriced_charges: 0, cost_nano: 500_000, units: 5000 }]);
   });
@@ -167,7 +168,7 @@ describe("Deepgram's audio length through the meter", () => {
       ["audio_seconds", 4710, 337_550, "complete"],
       ["audio_seconds", 14_128, 1_012_507, "complete"],
     ]);
-    expect(charges.map((charge) => measuresOf(charge).audio_ms)).toEqual([4710, 14_128]);
+    expect(charges.map((charge) => measuresOf(charge).units_audio_seconds)).toEqual([4710, 14_128]);
   });
 
   it("keeps a charge whose duration is too large to price: unresolved, never $0, and logged", async () => {
@@ -177,7 +178,7 @@ describe("Deepgram's audio length through the meter", () => {
     const [charge] = await chargesOf(appId);
     // Kept under its unit with no count: never an unsafe figure in the rollup, never 0.
     expect(charge).toMatchObject({ status: "ok", price_source: "unresolved", cost_nano: null, unit: "audio_seconds", units: null, measured: "complete" });
-    expect(measuresOf(charge)).not.toHaveProperty("audio_ms");
+    expect(measuresOf(charge)).not.toHaveProperty("units_audio_seconds");
     expect(logged("usage_measure_unusable", "error")).toBe(true);
     expect(logged("price_candidate_too_large", "warn")).toBe(true);
     expect(logged("usage_unresolved_cost", "error")).toBe(true);
@@ -219,7 +220,7 @@ describe("image counts through the meter", () => {
     });
     const [charge] = await chargesOf(appId);
     expect(charge).toMatchObject({ unit: "images", units: 1_000_000_000_000_001, cost_nano: null, price_source: "unresolved" });
-    expect(measuresOf(charge).images).toBe(1_000_000_000_000_001);
+    expect(measuresOf(charge).units_images).toBe(1_000_000_000_000_001);
   });
 });
 
@@ -407,7 +408,7 @@ describe("a raw audio length that cannot be counted", () => {
     // The sweep refuses it too, from the stored measures: never the tokens alone as if exact.
     const stored = usageMeasures(tokens, STANDARD_MODE);
     expect(stored).toMatchObject({ unusable_units: "audio_seconds" });
-    expect(stored).not.toHaveProperty("audio_ms");
+    expect(stored).not.toHaveProperty("units_audio_seconds");
     expect(priceInServedMode(priced({ input: 1_000_000_000, output: 1_000_000_000, per_minute: 6_000_000 }), usageFromMeasures(stored)!.usage)).toBeNull();
     expect(priceInServedMode(priced({ input: 1_000_000_000, output: 1_000_000_000 }), tokens)).toMatchObject({ unit: "tokens", units: 6 });
   });
@@ -433,9 +434,9 @@ describe("a provider's report and the request's estimate of the same unit", () =
     expect(usage.estimatedUnits).toBeUndefined();
     expect(priceInServedMode(priced({ per_image: 30_000_000 }), usage)).toMatchObject({ unit: "images", units: 0, cost: 0, measured: "complete", estimated: false });
     expect(chargedMeasure(null, usage)).toEqual({ unit: "images", units: 0, measured: "complete" });
-    // Stored as a call's reported count, and priced the same again.
+    // Stored as a reported count, and priced the same again.
     const measures = usageMeasures(usage, STANDARD_MODE);
-    expect(measures).toMatchObject({ images: 0 });
+    expect(measures).toMatchObject({ units_images: 0 });
     expect(measures).not.toHaveProperty("estimated_units");
     expect(priceInServedMode(priced({ per_image: 30_000_000 }), usageFromMeasures(measures)!.usage)).toMatchObject({ units: 0, cost: 0, measured: "complete" });
   });
@@ -451,7 +452,7 @@ describe("a provider's report and the request's estimate of the same unit", () =
     const usage = attemptUsage(imagesOp, { requestUsage: requestUsage(imagesOp, fields({ n: 3 })) }, imagesUsage({ usage: { output_tokens: 10 } }), new Headers())!;
     expect(usage).toMatchObject({ units: { images: 3 }, estimatedUnits: ["images"] });
     expect(priceInServedMode(priced({ per_image: 30_000_000 }), usage)).toMatchObject({ unit: "images", units: 3, measured: "estimated" });
-    // Stored as an estimate, under `units_images`, as before.
+    // Stored as an estimate.
     expect(usageMeasures(usage, STANDARD_MODE)).toMatchObject({ units_images: 3, estimated_units: "images" });
   });
 
