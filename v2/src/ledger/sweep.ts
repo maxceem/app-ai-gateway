@@ -25,6 +25,7 @@ import { settleSession } from "./sessions.ts";
 import { KEY_COPIES_FIELD, KEY_COPIES_REMOVED } from "./write.ts";
 import { checkJob } from "../jobs/jobs.ts";
 import { elevenlabsLookup } from "../relay/elevenlabs-agent.ts";
+import type { SessionSpec } from "../providers/operation.ts";
 
 
 /** Rows taken per run. Small, so one run stays well inside a cron invocation. */
@@ -78,19 +79,25 @@ export type OpenWorkHandler = (
 const DONE: HandlerResult = { done: true };
 const retry = (reason: string): HandlerResult => ({ done: false, reason });
 
+/** A lookup a session can declare (`SessionSpec.lookup`), stored on its work row as `providerType`. */
+type ProviderLookupName = NonNullable<SessionSpec["lookup"]>;
+
 /**
  * Provider cost lookups, by provider type (ElevenLabs' conversation record).
- * Each provider's step adds its entry. A Deepgram stream has none: it is
- * billed by its minutes, which match Deepgram's own (a real run, 10a).
- * Work for a provider with no entry waits. Job checks need no table: one
- * handler reads every provider's jobs from its description (`../jobs/jobs.ts`).
+ * Every lookup a session declares needs its entry here: a missing one is a
+ * type error. A Deepgram stream has none: it is billed by its minutes, which
+ * match Deepgram's own (a real run, 10a). A stored row may still name a
+ * provider with no entry (written by another version): it waits. Job checks
+ * need no table: one handler reads every provider's jobs from its
+ * description (`../jobs/jobs.ts`).
  */
-export const PROVIDER_LOOKUPS: Record<string, OpenWorkHandler> = {
+export const PROVIDER_LOOKUPS: Readonly<Record<ProviderLookupName, OpenWorkHandler>> = {
   // ElevenLabs' conversation record after an agent call (11a).
   elevenlabs: (env, item, context) => elevenlabsLookup(env, item, context),
 };
 
-function byProvider(table: Record<string, OpenWorkHandler>, what: string): OpenWorkHandler {
+/** Runs the item's provider's entry. The stored name is any string, so it is checked, never trusted to be a key. */
+function byProvider(table: Readonly<Record<string, OpenWorkHandler>>, what: string): OpenWorkHandler {
   return async (env, item, context) => {
     const provider = item.detail?.providerType;
     const handler = typeof provider === "string" && Object.hasOwn(table, provider) ? table[provider] : undefined;
