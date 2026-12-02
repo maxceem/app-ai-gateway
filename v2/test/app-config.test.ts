@@ -178,13 +178,13 @@ describe("issuer settings", () => {
 
 describe("App Attest settings", () => {
   it.each([
-    ["a short team id", { team_id: "AAAA" }, "team_id must contain ten uppercase letters or digits"],
-    ["a lowercase team id", { team_id: "aaaaaaaaaa" }, "team_id must contain ten uppercase letters or digits"],
-    ["a bundle id with no dot", { bundle_id: "app" }, "bundle_id must be a reverse DNS identifier"],
+    ["a short team id", { team_id: "AAAA" }, "team_id: must be 10 uppercase letters or digits"],
+    ["a lowercase team id", { team_id: "aaaaaaaaaa" }, "team_id: must be 10 uppercase letters or digits"],
+    ["a bundle id with no dot", { bundle_id: "app" }, "bundle_id: must be a reverse DNS identifier"],
     ["no environments", { environments: [] }, "environments must name at least one environment"],
     ["a repeated environment", { environments: ["production", "production"] }, "environments cannot repeat a value"],
     ["an unknown environment", { environments: ["staging"] }, "environments"],
-    ["an unknown verify_on", { verify_on: "sometimes" }, "verify_on must be one of every_request, token_exchange"],
+    ["an unknown verify_on", { verify_on: "sometimes" }, "verify_on: must be one of every_request, token_exchange"],
   ])("refuses %s", (_label, change, message) => {
     expect(problem(attestApp(change))).toContain(message);
   });

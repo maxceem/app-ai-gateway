@@ -72,8 +72,14 @@ export const KEY_HEADERS = Object.freeze({
  */
 export const CLOUDFLARE_SLUGS = Object.freeze({
   anthropic: "anthropic",
+  baseten: "baseten",
+  cerebras: "cerebras",
+  deepseek: "deepseek",
   gemini: "google-ai-studio",
+  groq: "groq",
+  mistral: "mistral",
   openai: "openai",
+  openrouter: "openrouter",
   perplexity: "perplexity-ai",
   xai: "grok",
 });

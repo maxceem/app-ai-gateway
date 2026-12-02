@@ -165,3 +165,15 @@ export function formatUnits(unit: string, units: number): string {
   return `${formatCompact(amount)} ${unit.replaceAll("_", " ")}`;
 }
 
+
+/**
+ * A schema message as the console shows it under a field: the shared schemas
+ * word messages to follow a field's path in an API error ("must be …"), so the
+ * console starts it with a capital and ends it with a full stop.
+ */
+export function sentence(message: string): string {
+  const text = message.trim();
+  if (text === "") return text;
+  const capital = text[0]!.toUpperCase() + text.slice(1);
+  return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+}

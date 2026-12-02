@@ -83,7 +83,7 @@ describe("PayPage", () => {
     expect(fake.paddle.Checkout.close).toHaveBeenCalledTimes(1);
     expect(fake.leave).not.toHaveBeenCalled();
     expect(await screen.findByText(/may be out of date/i)).toBeTruthy();
-    expect(screen.getByRole("link", { name: /go to billing/i }).getAttribute("href")).toBe("/billing");
+    expect(screen.getByRole("link", { name: /go to plans/i }).getAttribute("href")).toBe("/billing");
   });
 
   it("says what is wrong when the link has no transaction, the deployment has no token, or Paddle.js fails to load", async () => {

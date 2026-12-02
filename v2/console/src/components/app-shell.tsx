@@ -7,7 +7,9 @@ import { SidebarContent } from "@/components/app-sidebar";
 import { Brand } from "@/components/brand";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { BillingBanner } from "@/components/plan-summary";
+import { VerifyEmailBanner } from "@/components/verify-email-banner";
 import { useCheckoutSuccessToast } from "@/lib/checkout-return";
+import { UnsavedDraftProvider } from "@/lib/unsaved-draft";
 
 /**
  * Below `lg` the sidebar becomes a drawer, so the same header carries the
@@ -50,20 +52,24 @@ export function AppShell({ children }: { children: ReactNode }) {
   // A completed checkout returns to a console page with a marker to announce.
   useCheckoutSuccessToast();
   return (
-    <div className="min-h-dvh bg-sidebar">
-      <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 lg:block">
-        <SidebarContent />
-      </aside>
+    // Around both halves: a page reports unsaved changes, the sidebar says so.
+    <UnsavedDraftProvider>
+      <div className="min-h-dvh bg-sidebar">
+        <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 lg:block">
+          <SidebarContent />
+        </aside>
 
-      <div className="flex min-h-dvh flex-col lg:pl-64">
-        <MobileHeader />
-        <main className="min-w-0 flex-1 bg-background lg:my-2 lg:mr-2 lg:rounded-xl lg:border lg:shadow-sm">
-          <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-            <BillingBanner />
-            {children}
-          </div>
-        </main>
+        <div className="flex min-h-dvh flex-col lg:pl-64">
+          <MobileHeader />
+          <main className="min-w-0 flex-1 bg-background lg:my-2 lg:mr-2 lg:rounded-xl lg:border lg:shadow-sm">
+            <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+              <VerifyEmailBanner />
+              <BillingBanner />
+              {children}
+            </div>
+          </main>
+        </div>
       </div>
-    </div>
+    </UnsavedDraftProvider>
   );
 }

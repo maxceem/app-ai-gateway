@@ -118,7 +118,7 @@ describe("Errors tab", () => {
 
   it("shows no App Review alert when Apple's network is not among the failures", async () => {
     renderTab({ data: summary({ failing_networks: [{ network_asn: 7922, network_name: "Comcast", count: 9, last_seen: "2026-08-29T08:00:00.000Z" }] }) });
-    await screen.findByText("No failures in this range.");
+    await screen.findByText("No failed requests in this range.");
     expect(screen.queryByText(/on Apple's network/u)).toBeNull();
   });
 
@@ -195,7 +195,7 @@ describe("Errors tab", () => {
         apple_failures: null,
       }),
     });
-    await screen.findByText("No failures in this range.");
+    await screen.findByText("No failed requests in this range.");
     expect(screen.queryByText(/on Apple's network/u)).toBeNull();
   });
 

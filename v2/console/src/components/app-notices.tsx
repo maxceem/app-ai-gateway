@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { KeyRound, TriangleAlert } from "lucide-react";
+import { AlertCircle, KeyRound, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { retiringModels, type RetiringModel } from "@/lib/app-notices";
 import { providerLabel } from "@/lib/providers";
@@ -7,18 +7,54 @@ import { useAppKeys, usePrices, useProviders } from "@/lib/queries";
 import type { App } from "@/lib/types";
 
 /**
- * What the app page says above whichever tab is open: the gateway's own
- * warnings about the app, models it names that are leaving our price list,
- * and a key-protected app with no active key. Each is silent when there is
- * nothing to say, or while what it needs has not loaded.
+ * What the app page says above whichever section is open, as v1 did: the
+ * gateway's own warnings about the app, providers it allows that you have
+ * not added, models it names that are leaving our price list, and a server
+ * app with no active key. Each is silent when there is nothing to say, or
+ * while what it needs has not loaded. `keysInView` leaves out the keys
+ * notice where the keys themselves are shown.
  */
-export function AppNotices({ app }: { app: App }) {
+export function AppNotices({ app, keysInView = false }: { app: App; keysInView?: boolean }) {
   return (
     <>
       <AppWarningsAlert app={app} />
+      <MissingProvidersAlert app={app} />
       <RetiringModelsNotice app={app} />
-      {app.config.authentication.type === "api_key" ? <NoKeysNotice app={app} /> : null}
+      {app.config.authentication.type === "api_key" && !keysInView ? <NoKeysNotice app={app} /> : null}
     </>
+  );
+}
+
+/**
+ * Providers the app allows that no longer exist among yours, so those
+ * requests fail with `provider_not_configured` until one is added with the
+ * same slug. Non-blocking: the app itself is configured correctly.
+ */
+function MissingProvidersAlert({ app }: { app: App }) {
+  const providers = useProviders();
+  const list = providers.data?.providers;
+  // Say nothing until the list is known, rather than flashing a false warning.
+  if (!Array.isArray(list)) return null;
+  const known = new Set(list.map((connection) => connection.slug));
+  const missing = Object.keys(app.config.routing.providers).filter((slug) => !known.has(slug));
+  if (missing.length === 0) return null;
+  return (
+    <Alert>
+      <AlertCircle />
+      <AlertTitle>
+        No credential for <span className="font-mono">{missing.join(", ")}</span>
+      </AlertTitle>
+      <AlertDescription>
+        <p>
+          This app allows {missing.length === 1 ? "a provider" : "providers"} you have not configured, so those requests fail with{" "}
+          <code className="font-mono text-xs">provider_not_configured</code>.{" "}
+          <Link to="/providers" className="underline underline-offset-4">
+            Add a provider key
+          </Link>
+          .
+        </p>
+      </AlertDescription>
+    </Alert>
   );
 }
 
@@ -113,7 +149,7 @@ function NoKeysNotice({ app }: { app: App }) {
       <AlertTitle>This app has no active API key</AlertTitle>
       <AlertDescription>
         Nothing can call it until one is created.{" "}
-        <Link to={`/apps/${encodeURIComponent(app.id)}/keys`} className="underline underline-offset-4">
+        <Link to={`/apps/${encodeURIComponent(app.id)}/sign-in`} className="underline underline-offset-4">
           Create an API key
         </Link>
       </AlertDescription>

@@ -151,6 +151,8 @@ export const deepseek = defineProvider({
   label: "DeepSeek",
   // DeepSeek's base URL has no `v1` segment; `v1/` is accepted as well.
   hosts: { main: "api.deepseek.com" },
+  // Cloudflare AI Gateway: `deepseek/chat/completions`, the path as DeepSeek has it.
+  cloudflareGateway: { slug: "deepseek" },
   auth: { header: "authorization", format: "Bearer {key}" },
   probe: { path: "models" },
   serviceModes: NO_SERVICE_TIERS,
@@ -168,6 +170,8 @@ export const groq = defineProvider({
   label: "Groq",
   // Groq's OpenAI-compatible API lives under `openai/v1/`.
   hosts: { main: "api.groq.com" },
+  // Cloudflare AI Gateway: `groq/chat/completions`; its name stands for `openai/v1/`.
+  cloudflareGateway: { slug: "groq", stripPathPrefix: "openai/v1/" },
   auth: { header: "authorization", format: "Bearer {key}" },
   probe: { path: "openai/v1/models" },
   // `performance`, and `auto` which may be served from it, draw on reserved
@@ -193,6 +197,8 @@ export const mistral = defineProvider({
   modelAuthor: "Mistral",
   label: "Mistral",
   hosts: { main: "api.mistral.ai" },
+  // Cloudflare AI Gateway: `mistral/v1/chat/completions`, the path as Mistral has it.
+  cloudflareGateway: { slug: "mistral" },
   otherHosts: ["api.eu.mistral.ai", "api.us.mistral.ai"],
   auth: { header: "authorization", format: "Bearer {key}" },
   probe: { path: "v1/models" },
@@ -256,6 +262,8 @@ export const cerebras = defineProvider({
   type: "cerebras",
   label: "Cerebras",
   hosts: { main: "api.cerebras.ai" },
+  // Cloudflare AI Gateway: `cerebras/chat/completions`; its name stands for `v1/`.
+  cloudflareGateway: { slug: "cerebras", stripPathPrefix: "v1/" },
   auth: { header: "authorization", format: "Bearer {key}" },
   probe: { path: "v1/models" },
   // Its `priority`, `auto` and `flex` tiers run only on dedicated endpoints,
@@ -303,6 +311,8 @@ export const baseten = defineProvider({
   label: "Baseten",
   // The Model APIs inference host. `api.baseten.co` is the management plane.
   hosts: { main: "inference.baseten.co" },
+  // Cloudflare AI Gateway: `baseten/v1/chat/completions`, the path as Baseten has it.
+  cloudflareGateway: { slug: "baseten" },
   auth: { header: "authorization", format: "Bearer {key}" },
   probe: { path: "v1/models" },
   serviceModes: [{ names: ["service_tier"], axis: "tier", values: { default: "standard", flex: "flex", priority: "priority" } }],

@@ -1,28 +1,123 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, Ban, CheckCircle2, Cloud, DollarSign, Globe, KeyRound, ListTree, Pencil, Plus, Power, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  CircleDollarSign,
+  CirclePlay,
+  CircleSlash,
+  CircleX,
+  Cloud,
+  Globe,
+  Info,
+  ListTree,
+  Pencil,
+  Plus,
+  RotateCw,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CloudflareGatewayIcon, ProviderIcon, ProviderName } from "@/components/brand-icon";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { Field, PageHeader } from "@/components/field";
+import { EmptyState, Field, PageHeader } from "@/components/field";
 import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
-import { RelativeTime } from "@/components/relative-time";
 import { RowAction, RowActions } from "@/components/row-actions";
+import { PLAIN_FIELD, SECRET_FIELD } from "@/lib/secret-field";
 import { cloudflareCapable, keyDestinationText, PROVIDER_TYPES, providerLabel, suggestedPath } from "@/lib/providers";
 import { cloudflareIdProblem, normalizedBaseUrl } from "@providers/destinations";
 import { ApiError } from "@/lib/api";
-import { useCreateProvider, useDeleteProvider, useFreshProvider, useProviders, useTestProvider, useUpdateProvider } from "@/lib/queries";
+import { useApps, useCreateProvider, useDeleteProvider, useFreshProvider, useProviders, useTestProvider, useUpdateProvider } from "@/lib/queries";
 import { emptyRow, formCanShow, hiddenFields, jsonPriceProblem, pricingOf, rowProblems, rowsOf, severalUnits, TOKEN_FIELDS, UNIT_FIELDS, type PriceRow } from "@/lib/pricing-form";
-import type { ProviderConnection, ProviderTestResult } from "@/lib/types";
+import type { App, ProviderConnection, ProviderTestResult } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { parsePathLines, pathLine } from "@contracts/path-lines";
+
+
+const errorMessage = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+
+/** The muted marker a turned-off connection carries in the list. */
+function DisabledBadge() {
+  return (
+    <Badge variant="outline" className="border-muted-foreground/30 text-muted-foreground">
+      disabled
+    </Badge>
+  );
+}
+
+/** One labelled thing a row authenticates with, beside its siblings. */
+function AuthLine({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      {label}: <span className="font-mono text-xs">{value}</span>
+    </div>
+  );
+}
+
+/**
+ * How the connection authenticates: the tail of its own key, the host it is
+ * sent to when that is not the provider's own, and the gateway it goes
+ * through, if any.
+ */
+function Auth({ provider }: { provider: ProviderConnection }) {
+  const viaGateway = Boolean(provider.cloudflareGateway);
+  return (
+    <div className="space-y-0.5">
+      {provider.secretHint ? (
+        <AuthLine label="API key" value={`…${provider.secretHint}`} />
+      ) : viaGateway ? null : (
+        <div>API key</div>
+      )}
+      {provider.baseUrl ? <AuthLine label="Base URL" value={provider.baseUrl} /> : null}
+      {viaGateway ? (
+        <div className="inline-flex items-center gap-1.5">
+          {/* The space keeps "Gateway: Cloudflare AI Gateway" one phrase when read as text. */}
+          Gateway:{" "}
+          <CloudflareGatewayIcon />
+          Cloudflare AI Gateway
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The apps whose settings name a connection's slug: in their routing, or in a
+ * Custom Endpoint or its fallbacks.
+ */
+function appsNaming(apps: readonly App[], slug: string): string[] {
+  return apps
+    .filter((app) => {
+      const config = app.config;
+      if (Object.hasOwn(config.routing.providers, slug)) return true;
+      return Object.values(config.endpoints ?? {}).some(
+        (endpoint) => endpoint.provider === slug || (endpoint.fallback ?? []).some((fallback) => fallback.provider === slug),
+      );
+    })
+    .map((app) => app.name);
+}
+
+function ReferencingApps({ slug, names }: { slug: string; names: string[] }) {
+  if (names.length === 0) return null;
+  return (
+    <p>
+      <span className="font-medium text-foreground">{names.join(", ")}</span> {names.length === 1 ? "names" : "name"}{" "}
+      <span className="font-mono text-foreground">{slug}</span> in its configuration.
+    </p>
+  );
+}
 
 /**
  * Provider connections: one provider's key, saved once and used by every app
@@ -33,6 +128,8 @@ export function ProvidersPage() {
   const list = useProviders();
   const update = useUpdateProvider();
   const remove = useDeleteProvider();
+  // Informational only: the warnings name the apps that will notice.
+  const apps = useApps();
   const [adding, setAdding] = useState(false);
   // By id, so the dialog always saves at the revision the list last read.
   const [rotatingId, setRotatingId] = useState<string | null>(null);
@@ -49,6 +146,7 @@ export function ProvidersPage() {
     if (cloudflareId !== null && list.data && routing === null) setCloudflareId(null);
   }, [cloudflareId, list.data, routing]);
   const [removing, setRemoving] = useState<ProviderConnection | null>(null);
+  const [disabling, setDisabling] = useState<ProviderConnection | null>(null);
   // By id too, for the same reason.
   const [pathsId, setPathsId] = useState<string | null>(null);
   const listing = list.data?.providers.find((provider) => provider.id === pathsId) ?? null;
@@ -63,25 +161,32 @@ export function ProvidersPage() {
   }, [pathsId, list.data, listing]);
 
   const providers = list.data?.providers ?? [];
+  const referencingApps = (slug: string) => appsNaming(apps.data?.apps ?? [], slug);
 
-  const toggle = async (provider: ProviderConnection) => {
-    const status = provider.status === "active" ? "disabled" : "active";
+  const setStatus = async (provider: ProviderConnection, status: "active" | "disabled") => {
     try {
       await update.mutateAsync({ id: provider.id, body: { revision: provider.revision, status } });
-      toast.success(status === "active" ? "Connection turned on" : "Connection turned off");
+      toast.success(status === "active" ? `Enabled ${provider.name}` : `Disabled ${provider.name}`);
+      return true;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not change the connection");
+      toast.error(errorMessage(error, status === "active" ? "Could not enable the provider" : "Could not disable the provider"));
+      return false;
     }
+  };
+
+  const confirmDisable = async () => {
+    if (!disabling) return;
+    if (await setStatus(disabling, "disabled")) setDisabling(null);
   };
 
   const confirmRemove = async () => {
     if (!removing) return;
     try {
       await remove.mutateAsync(removing.id);
-      toast.success("Connection removed");
+      toast.success(`Deleted ${removing.name}`);
       setRemoving(null);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not remove the connection");
+      toast.error(errorMessage(error, "Could not delete the provider"));
     }
   };
 
@@ -89,7 +194,7 @@ export function ProvidersPage() {
     <div className="space-y-6">
       <PageHeader
         title="Providers"
-        description="Your keys for AI providers. Apps call a provider through one of these connections."
+        description="Set up the AI providers your apps use."
         action={
           <GuardedButton size="sm" onClick={() => setAdding(true)}>
             <Plus className="size-4" />
@@ -102,7 +207,7 @@ export function ProvidersPage() {
         <Alert variant="destructive">
           <AlertCircle />
           <AlertTitle>Could not load providers</AlertTitle>
-          <AlertDescription>{list.error instanceof Error ? list.error.message : "Unknown error"}</AlertDescription>
+          <AlertDescription>{errorMessage(list.error, "Unknown error")}</AlertDescription>
         </Alert>
       ) : null}
 
@@ -113,63 +218,64 @@ export function ProvidersPage() {
               <TableHead>Name</TableHead>
               <TableHead>Provider</TableHead>
               <TableHead>Slug</TableHead>
-              <TableHead>Key</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Updated</TableHead>
+              <TableHead>Auth</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {list.isPending ? (
-              [0, 1].map((row) => (
+              [0, 1, 2].map((row) => (
                 <TableRow key={row}>
-                  <TableCell colSpan={7}>
+                  <TableCell colSpan={5}>
                     <Skeleton className="h-5 w-full" />
                   </TableCell>
                 </TableRow>
               ))
             ) : providers.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
-                  No providers yet. Add one to let your apps call it.
+                <TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
+                  No providers yet. Add a key per provider, or route one through a gateway.
                 </TableCell>
               </TableRow>
             ) : (
               providers.map((provider) => (
                 <TableRow key={provider.id}>
-                  <TableCell className="font-medium">{provider.name}</TableCell>
-                  <TableCell>{providerLabel(provider.type)}</TableCell>
-                  <TableCell className="font-mono text-xs">{provider.slug}</TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
-                    {provider.secretHint ? `…${provider.secretHint}` : "—"}
-                    {provider.cloudflareGateway ? <div className="font-sans">via Cloudflare AI Gateway</div> : null}
+                  <TableCell className="font-medium">
+                    <span className="flex items-center gap-2">
+                      {provider.name}
+                      {provider.status === "disabled" ? <DisabledBadge /> : null}
+                    </span>
                   </TableCell>
-                  <TableCell>{provider.status === "active" ? "On" : <span className="text-muted-foreground">Off</span>}</TableCell>
-                  <TableCell className="text-muted-foreground">
-                    <RelativeTime value={provider.updatedAt} />
+                  <TableCell>
+                    <Badge variant="secondary">
+                      <ProviderIcon type={provider.type} />
+                      {providerLabel(provider.type)}
+                    </Badge>
+                  </TableCell>
+                  {/* The slug is a URL segment, so it is shown exactly as typed. */}
+                  <TableCell className="font-mono text-xs">{provider.slug}</TableCell>
+                  <TableCell className="text-sm text-muted-foreground">
+                    <Auth provider={provider} />
                   </TableCell>
                   <TableCell className="text-right">
                     <RowActions label={provider.name}>
+                      {/* Pricing is readable by anyone; its dialog guards the save. */}
+                      <DropdownMenuItem onSelect={() => setPricesId(provider.id)}>
+                        <CircleDollarSign />
+                        Pricing
+                      </DropdownMenuItem>
+                      <RowAction onSelect={() => setRotatingId(provider.id)}>
+                        <RotateCw />
+                        Update key
+                      </RowAction>
                       <RowAction onSelect={() => setRenamingId(provider.id)}>
                         <Pencil />
                         Rename
                       </RowAction>
-                      <RowAction onSelect={() => setRotatingId(provider.id)}>
-                        <KeyRound />
-                        Replace key
-                      </RowAction>
-                      <RowAction onSelect={() => setPathsId(provider.id)}>
-                        <ListTree />
-                        {provider.type === "custom" ? "Paths" : "Passthrough paths"}
-                      </RowAction>
-                      <RowAction onSelect={() => setPricesId(provider.id)}>
-                        <DollarSign />
-                        Your prices
-                      </RowAction>
                       {provider.type !== "custom" && !provider.cloudflareGateway ? (
                         <RowAction onSelect={() => setHostId(provider.id)}>
                           <Globe />
-                          Host
+                          Base URL
                         </RowAction>
                       ) : null}
                       {cloudflareCapable(provider.type) ? (
@@ -178,13 +284,25 @@ export function ProvidersPage() {
                           Cloudflare AI Gateway
                         </RowAction>
                       ) : null}
-                      <RowAction onSelect={() => void toggle(provider)}>
-                        {provider.status === "active" ? <Ban /> : <Power />}
-                        {provider.status === "active" ? "Turn off" : "Turn on"}
+                      <RowAction onSelect={() => setPathsId(provider.id)}>
+                        <ListTree />
+                        {provider.type === "custom" ? "Paths" : "Passthrough paths"}
                       </RowAction>
+                      <DropdownMenuSeparator />
+                      {provider.status === "disabled" ? (
+                        <RowAction onSelect={() => void setStatus(provider, "active")}>
+                          <CirclePlay />
+                          Enable provider
+                        </RowAction>
+                      ) : (
+                        <RowAction onSelect={() => setDisabling(provider)}>
+                          <CircleSlash />
+                          Disable provider
+                        </RowAction>
+                      )}
                       <RowAction destructive onSelect={() => setRemoving(provider)}>
                         <Trash2 />
-                        Remove
+                        Delete provider
                       </RowAction>
                     </RowActions>
                   </TableCell>
@@ -195,7 +313,7 @@ export function ProvidersPage() {
         </Table>
       </Card>
 
-      <AddProviderDialog open={adding} onOpenChange={setAdding} />
+      <AddProviderDialog open={adding} onOpenChange={setAdding} providers={providers} />
       {/* Keyed by connection, so each replace starts with an empty draft. */}
       <ReplaceKeyDialog key={rotatingId ?? "none"} provider={rotating} onClose={() => setRotatingId(null)} />
       <CloudflareDialog key={`cf-${cloudflareId ?? "none"}`} provider={routing} onClose={() => setCloudflareId(null)} />
@@ -209,60 +327,101 @@ export function ProvidersPage() {
         onOpenChange={(open) => {
           if (!open) setRemoving(null);
         }}
-        title="Remove provider"
+        title="Delete provider"
         description={
-          <p>
-            Apps that name <span className="font-medium text-foreground">{removing?.slug}</span> stop reaching
-            this provider, usually within a minute. Their settings keep the name, so a new connection with the same
-            slug serves their new requests.
-          </p>
+          <>
+            <p>
+              Apps using{" "}
+              <span className="font-medium text-foreground">{removing ? providerLabel(removing.type) : ""}</span> start
+              failing within a minute, and any custom pricing on this provider is deleted with it.
+            </p>
+            {removing ? <ReferencingApps slug={removing.slug} names={referencingApps(removing.slug)} /> : null}
+            <p>
+              This cannot be undone. Update the key instead if you only want to replace it, or disable the provider to
+              pause it and keep the key.
+            </p>
+          </>
         }
-        confirmLabel="Remove"
+        confirmLabel="Delete provider"
         destructive
         pending={remove.isPending}
         onConfirm={() => void confirmRemove()}
+      />
+
+      <ConfirmDialog
+        open={disabling !== null}
+        onOpenChange={(open) => {
+          if (!open) setDisabling(null);
+        }}
+        title="Disable provider"
+        description={
+          <>
+            <p>
+              Requests to <span className="font-mono text-foreground">{disabling?.slug ?? ""}</span> start failing within
+              a minute.
+            </p>
+            {disabling ? <ReferencingApps slug={disabling.slug} names={referencingApps(disabling.slug)} /> : null}
+          </>
+        }
+        confirmLabel="Disable provider"
+        pending={update.isPending}
+        onConfirm={() => void confirmDisable()}
       />
     </div>
   );
 }
 
+type TestStatus = "works" | "unconfirmed" | "failed";
+
 /**
  * What a key test found, in words. Only `rejected` suggests the key is wrong;
- * anything else proves nothing either way and never stops a save.
+ * anything else proves nothing either way and never stops a save. `type` names
+ * the provider, and `viaGateway` says the answer came through Cloudflare AI
+ * Gateway.
  */
-export function testResultText(result: ProviderTestResult): { ok: boolean; text: string } {
-  if (result.validated) return { ok: true, text: "The provider accepted this key." };
+export function testResultText(
+  result: ProviderTestResult,
+  type = "",
+  viaGateway = false,
+): { ok: boolean; status: TestStatus; text: string } {
+  if (result.validated) return { ok: true, status: "works", text: "Works. The provider accepted this credential." };
+  const label = type ? providerLabel(type) : "The provider";
+  const responder = viaGateway ? "The gateway" : label;
+  const answered = result.status === undefined ? "answered unexpectedly" : `answered with HTTP ${result.status}`;
   switch (result.reason) {
     case "rejected":
-      return { ok: false, text: "The provider refused this key. Check it, unless it is restricted so it cannot list models." };
-    case "no_probe":
-      return { ok: true, text: "This provider has no free call to test a key with. You can still save it." };
-    case "unreachable":
-      return { ok: true, text: "The provider did not answer in time, so the key is not proven. You can still save it." };
-    default:
       return {
-        ok: true,
-        text: `The provider answered ${result.status ?? "unexpectedly"}, which proves nothing either way. You can still save it.`,
+        ok: false,
+        status: "failed",
+        text: viaGateway
+          ? `The gateway ${answered}. Check that it holds a stored key for ${label}, or that the key you entered is right.`
+          : `${label} ${answered}, so this key could not be used, unless it is restricted so it cannot list models.`,
       };
+    case "no_probe":
+      return { ok: true, status: "unconfirmed", text: `There is no test call for ${label}, so nothing was checked. Save it if you know it is right.` };
+    case "unreachable":
+      return { ok: true, status: "unconfirmed", text: `${responder} did not answer in time, so nothing is proven either way.` };
+    default:
+      return { ok: true, status: "unconfirmed", text: `${responder} ${answered}, so nothing is proven either way.` };
   }
 }
 
-/** A test's answer, or `failed` when the test itself could not run. */
-type TestOutcome = ProviderTestResult | "failed" | null;
+/** A test's answer, or why the test itself could not run. */
+type TestOutcome = ProviderTestResult | { failed: string } | null;
 
-function TestResult({ result }: { result: TestOutcome }) {
+const TEST_STYLES = {
+  works: { icon: CircleCheck, className: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" },
+  unconfirmed: { icon: Info, className: "bg-muted text-muted-foreground" },
+  failed: { icon: AlertCircle, className: "bg-destructive/10 text-destructive" },
+} as const;
+
+function TestResult({ result, type, viaGateway = false }: { result: TestOutcome; type: string; viaGateway?: boolean }) {
   if (!result) return null;
-  if (result === "failed") {
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        The key could not be tested just now. You can still save it.
-      </p>
-    );
-  }
-  const { ok, text } = testResultText(result);
+  const { status, text } = "failed" in result ? { status: "failed" as const, text: result.failed } : testResultText(result, type, viaGateway);
+  const { icon: Icon, className } = TEST_STYLES[status];
   return (
-    <p role="status" className={ok ? "flex items-start gap-1.5 text-sm text-muted-foreground" : "text-sm text-destructive"}>
-      {result.validated ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> : null}
+    <p role="status" className={cn("flex items-start gap-2 rounded-md px-3 py-2 text-xs", className)}>
+      <Icon className="mt-px size-3.5 shrink-0" />
       {text}
     </p>
   );
@@ -294,7 +453,7 @@ function useKeyTest() {
     };
     test
       .mutateAsync(body)
-      .then(keep, () => keep("failed"))
+      .then(keep, (error: unknown) => keep({ failed: errorMessage(error, "The credential could not be checked") }))
       .finally(() => test.reset());
   };
   const clear = () => {
@@ -344,6 +503,9 @@ function cloudflareBody(draft: CloudflareDraft): CloudflareBody {
   return { accountId: draft.accountId.trim(), gatewayId: draft.gatewayId.trim(), ...(draft.token ? { token: draft.token } : {}) };
 }
 
+const CLOUDFLARE_TOKEN_DOCS = "https://developers.cloudflare.com/ai-gateway/configuration/authentication/";
+
+/** The account, the gateway and its token: what Cloudflare AI Gateway is reached with. */
 function CloudflareFields({
   draft,
   onChange,
@@ -357,67 +519,119 @@ function CloudflareFields({
 }) {
   return (
     <>
-      <label className="flex items-center gap-2 text-sm font-medium">
-        <Checkbox checked={draft.on} onCheckedChange={(checked) => onChange({ ...draft, on: checked === true, token: "" })} />
-        Send through Cloudflare AI Gateway
-      </label>
-      {draft.on ? (
-        <>
-          <Field label="Cloudflare account ID" htmlFor="cloudflare-account">
-            <Input
-              id="cloudflare-account"
-              value={draft.accountId}
-              autoComplete="off"
-              // The token belongs to the account and gateway it was typed for.
-              onChange={(event) => onChange({ ...draft, accountId: event.target.value, token: "" })}
-            />
-            {idProblem(draft.accountId, stored?.accountId) === null ? null : <p className="text-sm text-destructive">{idProblem(draft.accountId, stored?.accountId)}</p>}
-          </Field>
-          <Field label="Cloudflare gateway ID" htmlFor="cloudflare-gateway">
-            <Input
-              id="cloudflare-gateway"
-              value={draft.gatewayId}
-              autoComplete="off"
-              onChange={(event) => onChange({ ...draft, gatewayId: event.target.value, token: "" })}
-            />
-            {idProblem(draft.gatewayId, stored?.gatewayId) === null ? null : <p className="text-sm text-destructive">{idProblem(draft.gatewayId, stored?.gatewayId)}</p>}
-          </Field>
-          <Field
-            label="Cloudflare token"
-            htmlFor="cloudflare-token"
-            hint={
-              tokenOptional
-                ? "Leave it empty to keep the stored token. A new account or gateway needs its token."
-                : "Stored encrypted. It is never shown again, only its last characters."
-            }
-          >
-            <Input
-              id="cloudflare-token"
-              type="password"
-              value={draft.token}
-              autoComplete="off"
-              onChange={(event) => onChange({ ...draft, token: event.target.value })}
-            />
-          </Field>
-        </>
-      ) : null}
+      <Field label="Cloudflare Account ID" htmlFor="cloudflare-account">
+        <Input
+          id="cloudflare-account"
+          {...PLAIN_FIELD}
+          value={draft.accountId}
+          // The token belongs to the account and gateway it was typed for.
+          onChange={(event) => onChange({ ...draft, accountId: event.target.value, token: "" })}
+        />
+        {idProblem(draft.accountId, stored?.accountId) === null ? null : <p className="text-sm text-destructive">{idProblem(draft.accountId, stored?.accountId)}</p>}
+      </Field>
+      <Field label="Cloudflare Gateway ID" htmlFor="cloudflare-gateway">
+        <Input
+          id="cloudflare-gateway"
+          {...PLAIN_FIELD}
+          value={draft.gatewayId}
+          onChange={(event) => onChange({ ...draft, gatewayId: event.target.value, token: "" })}
+        />
+        {idProblem(draft.gatewayId, stored?.gatewayId) === null ? null : <p className="text-sm text-destructive">{idProblem(draft.gatewayId, stored?.gatewayId)}</p>}
+      </Field>
+      <Field
+        label="Gateway token"
+        htmlFor="cloudflare-token"
+        hint={
+          tokenOptional ? (
+            "Leave it empty to keep the stored token. A new account or gateway needs its token."
+          ) : (
+            <a className="underline underline-offset-4" href={CLOUDFLARE_TOKEN_DOCS} target="_blank" rel="noreferrer">
+              How to create the token
+            </a>
+          )
+        }
+      >
+        <Input
+          id="cloudflare-token"
+          {...SECRET_FIELD}
+          value={draft.token}
+          onChange={(event) => onChange({ ...draft, token: event.target.value })}
+        />
+      </Field>
     </>
   );
 }
 
-function AddProviderDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+/**
+ * A button that opens the add-provider dialog wherever it is placed, as v1's
+ * did: the Getting started panel in the sidebar uses it.
+ */
+export function AddProviderButton({ label = "Add provider", size = "sm" }: { label?: string; size?: "sm" | "xs" }) {
+  const [open, setOpen] = useState(false);
+  const list = useProviders();
+  return (
+    <>
+      <GuardedButton size={size} onClick={() => setOpen(true)}>
+        {label}
+      </GuardedButton>
+      <AddProviderDialog open={open} onOpenChange={setOpen} providers={list.data?.providers ?? []} />
+    </>
+  );
+}
+
+/**
+ * The add form's Provider choice for Cloudflare AI Gateway. It is not a
+ * provider type: a connection through the gateway is saved as the provider
+ * behind it, with `cloudflareGateway` set. The `@` keeps it apart from every
+ * type.
+ */
+const VIA_CLOUDFLARE = "@cloudflare-ai-gateway";
+
+/** The add form's first group: every provider type called directly. Vercel AI Gateway and Custom come after. */
+const DIRECT_TYPES = PROVIDER_TYPES.filter((entry) => entry.type !== "vercel" && entry.type !== "custom");
+
+/** The provider types Cloudflare AI Gateway can route to. */
+const CLOUDFLARE_TYPES = PROVIDER_TYPES.filter((entry) => cloudflareCapable(entry.type));
+/** The choice the add form starts on, in both lists: OpenAI, else the list's first. */
+const startOn = (types: readonly { type: string }[]) => (types.some((entry) => entry.type === "openai") ? "openai" : (types[0]?.type ?? ""));
+
+function AddProviderDialog({
+  open,
+  onOpenChange,
+  providers,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  providers: readonly ProviderConnection[];
+}) {
   const create = useCreateProvider();
   const test = useKeyTest();
-  const [type, setType] = useState(PROVIDER_TYPES[0]?.type ?? "");
+  const [choice, setChoice] = useState(startOn(DIRECT_TYPES));
+  const [behind, setBehind] = useState(startOn(CLOUDFLARE_TYPES));
+  // Through the gateway, the connection is saved as the provider behind it.
+  const viaCloudflare = choice === VIA_CLOUDFLARE;
+  const type = viaCloudflare ? behind : choice;
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
+  const [slugTaken, setSlugTaken] = useState(false);
   const [cloudflare, setCloudflare] = useState<CloudflareDraft>(NO_CLOUDFLARE);
   const [custom, setCustom] = useState<CustomDraft>(NO_CUSTOM);
   const [host, setHost] = useState("");
+  const [moreOptions, setMoreOptions] = useState(false);
+  const slugInput = useRef<HTMLInputElement>(null);
+  // Focus follows the person's own action: opening the dialog must not take it off the first field.
+  const focusSlug = useRef(false);
+  useEffect(() => {
+    if (!focusSlug.current || !slugInput.current) return;
+    focusSlug.current = false;
+    slugInput.current.focus();
+  });
+  // Only the default slug being taken asks for one; a refused save asks in every case the console cannot see.
+  // A turned-off connection keeps its slug, so it counts too.
+  const defaultSlugTaken = (candidate: string) => providers.some((provider) => provider.slug === candidate);
+  const slugRequired = slugTaken || defaultSlugTaken(type);
   const slugInvalid = slug !== "" && !SLUG.test(slug);
   const isCustom = type === "custom";
-  // Through Cloudflare, the key is optional: Cloudflare can use the keys it stores.
-  const viaCloudflare = cloudflareCapable(type) && cloudflare.on;
   // The base URL is judged only on the route that uses it.
   const hostChecked = !isCustom && !viaCloudflare ? checkedHost(host) : null;
   const hostProblem = hostChecked !== null && !hostChecked.ok ? hostChecked.message : null;
@@ -428,38 +642,76 @@ function AddProviderDialog({ open, onOpenChange }: { open: boolean; onOpenChange
     baseUrl: isCustom ? savedBase(customChecked) : savedBase(hostChecked),
     cloudflareGateway: viaCloudflare ? { accountId: cloudflare.accountId.trim(), gatewayId: cloudflare.gatewayId.trim() } : null,
   });
-  const [secret, setSecret] = useBoundSecret(JSON.stringify([type, destinations, isCustom ? [custom.header.trim().toLowerCase(), custom.format] : null]));
-  // Through Cloudflare, the destination is named only once both ids say which gateway it is.
-  const gatewayNamed = !viaCloudflare || (cloudflare.accountId.trim() !== "" && cloudflare.gatewayId.trim() !== "");
-  const sentTo = destinations === "" || !gatewayNamed ? "" : ` Sent only to ${destinations}.`;
+  const [secret, setSecret, keyCleared] = useBoundSecret(JSON.stringify([type, destinations, isCustom ? [custom.header.trim().toLowerCase(), custom.format] : null]));
+  const keyHint =
+    keyCleared && secret === ""
+      ? "Enter the key again: it was cleared when the address changed."
+      : viaCloudflare
+        ? "Leave it empty to use the provider keys stored in your Cloudflare AI Gateway."
+        : isCustom
+          ? "Sent in the API key header you set above."
+          : undefined;
 
   const reset = () => {
+    setChoice(startOn(DIRECT_TYPES));
+    setBehind(startOn(CLOUDFLARE_TYPES));
     setHost("");
+    setMoreOptions(false);
     setName("");
     setSlug("");
+    setSlugTaken(false);
     setSecret("");
     setCloudflare(NO_CLOUDFLARE);
     setCustom(NO_CUSTOM);
     test.clear();
   };
-  const ready = cloudflareReady(cloudflare, false) && (secret !== "" || viaCloudflare) && (!isCustom || customReady(custom)) && hostProblem === null;
+  // Through Cloudflare, the key is optional: Cloudflare can use the keys it stores.
+  const ready = cloudflareReady({ ...cloudflare, on: viaCloudflare }, false) && (secret !== "" || viaCloudflare) && (!isCustom || customReady(custom)) && hostProblem === null;
   // A new setting always carries its token.
   const route = viaCloudflare
     ? { cloudflareGateway: { accountId: cloudflare.accountId.trim(), gatewayId: cloudflare.gatewayId.trim(), token: cloudflare.token } }
     : isCustom
-      ? { baseUrl: custom.baseUrl.trim(), auth: { header: custom.header.trim().toLowerCase(), format: custom.format } }
+      ? { baseUrl: custom.baseUrl.trim(), auth: { header: custom.header.trim().toLowerCase(), format: storedFormat(custom.format) } }
       : host.trim() !== ""
         ? { baseUrl: host.trim() }
         : {};
 
+  // The slug follows the type that is saved: the provider behind the gateway, through Cloudflare.
+  const slugFor = (nextType: string) => {
+    setSlugTaken(false);
+    test.clear();
+    if (defaultSlugTaken(nextType)) focusSlug.current = true;
+    // The field is about to disappear; a hidden value must not be sent.
+    else setSlug("");
+  };
+
+  const chooseProvider = (value: string) => {
+    setChoice(value);
+    setCloudflare(NO_CLOUDFLARE);
+    setCustom(NO_CUSTOM);
+    setHost("");
+    slugFor(value === VIA_CLOUDFLARE ? behind : value);
+  };
+
+  // The gateway's own fields stay: they name the gateway, not the provider behind it.
+  const chooseBehind = (value: string) => {
+    setBehind(value);
+    slugFor(value);
+  };
+
   const submit = async () => {
     try {
-      await create.mutateAsync({ type, name: name.trim(), ...(secret ? { secret } : {}), ...(slug ? { slug } : {}), ...route });
-      toast.success("Provider added");
+      await create.mutateAsync({ type, name: name.trim(), ...(secret ? { secret } : {}), ...(slugRequired && slug ? { slug } : {}), ...route });
+      toast.success(`Added ${providerLabel(type)}`);
       reset();
       onOpenChange(false);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not add the provider");
+      // A slug the console could not see is taken: ask for one.
+      if (error instanceof ApiError && error.status === 409 && error.code === "conflict") {
+        setSlugTaken(true);
+        focusSlug.current = true;
+      }
+      toast.error(errorMessage(error, "Could not store the credential"));
     } finally {
       create.reset();
     }
@@ -475,69 +727,85 @@ function AddProviderDialog({ open, onOpenChange }: { open: boolean; onOpenChange
       title="Add a provider"
       submitLabel="Add provider"
       pending={create.isPending}
-      disabled={!type || !name.trim() || !ready || slugInvalid}
+      disabled={!type || !name.trim() || !ready || (slugRequired && (slug === "" || slugInvalid))}
       onSubmit={() => void submit()}
-    >
-      <Field label="Provider" htmlFor="provider-type">
-        <Select
-          value={type}
-          onValueChange={(value) => {
-            setType(value);
-            setCloudflare(NO_CLOUDFLARE);
-            setCustom(NO_CUSTOM);
-            setHost("");
-            test.clear();
-          }}
+      secondaryAction={
+        <Button
+          type="button"
+          variant="secondary"
+          // Away from Cancel and Add provider: a dry run is not a way out of the form.
+          className="sm:mr-auto"
+          disabled={!ready || test.pending}
+          onClick={() => test.run({ type, ...(secret ? { secret } : {}), ...route })}
         >
+          Test provider
+        </Button>
+      }
+    >
+      <Field label="Name" htmlFor="provider-name" hint="How this provider is named in the list.">
+        <Input
+          id="provider-name"
+          {...PLAIN_FIELD}
+          value={name}
+          maxLength={100}
+          placeholder="Prod OpenAI"
+          autoFocus
+          onChange={(event) => setName(event.target.value)}
+        />
+      </Field>
+      <Field label="Provider" htmlFor="provider-type">
+        <Select value={choice} onValueChange={chooseProvider}>
           <SelectTrigger id="provider-type" className="w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {PROVIDER_TYPES.map((entry) => (
+            {DIRECT_TYPES.map((entry) => (
               <SelectItem key={entry.type} value={entry.type}>
-                {entry.label}
+                <ProviderName type={entry.type} />
               </SelectItem>
             ))}
+            <SelectSeparator />
+            <SelectItem value="vercel">
+              <ProviderName type="vercel" />
+            </SelectItem>
+            <SelectItem value={VIA_CLOUDFLARE}>
+              <span className="inline-flex items-center gap-1.5">
+                <CloudflareGatewayIcon />
+                Cloudflare AI Gateway
+              </span>
+            </SelectItem>
+            <SelectItem value="custom">
+              <ProviderName type="custom" />
+            </SelectItem>
           </SelectContent>
         </Select>
       </Field>
-      <Field label="Name" htmlFor="provider-name" hint="Name it so you can tell connections apart.">
-        <Input id="provider-name" value={name} maxLength={100} autoComplete="off" onChange={(event) => setName(event.target.value)} />
-      </Field>
-      <Field
-        label="Slug"
-        htmlFor="provider-slug"
-        hint="How apps name this connection in their requests. Leave it empty to use the provider's own name."
-      >
-        <Input
-          id="provider-slug"
-          value={slug}
-          placeholder={type}
-          autoComplete="off"
-          aria-invalid={slugInvalid || undefined}
-          onChange={(event) => setSlug(event.target.value)}
-        />
-        {slugInvalid ? <p className="text-sm text-destructive">Use lowercase letters, digits and dashes.</p> : null}
-      </Field>
-      {cloudflareCapable(type) ? (
-        <CloudflareFields
-          draft={cloudflare}
-          onChange={(next) => {
-            setCloudflare(next);
-            test.clear();
-          }}
-        />
-      ) : null}
-      {!isCustom && !viaCloudflare ? (
-        <HostField
-          id="provider-host"
-          value={host}
-          problem={hostProblem}
-          onChange={(next) => {
-            setHost(next);
-            test.clear();
-          }}
-        />
+      {/* Right under the choice, before any setting: what a custom provider gets. */}
+      {isCustom ? <TrustNotice subject="Custom providers" /> : null}
+      {viaCloudflare ? (
+        <>
+          <Field label="Provider behind the gateway" htmlFor="provider-behind">
+            <Select value={behind} onValueChange={chooseBehind}>
+              <SelectTrigger id="provider-behind" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {CLOUDFLARE_TYPES.map((entry) => (
+                  <SelectItem key={entry.type} value={entry.type}>
+                    <ProviderName type={entry.type} />
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <CloudflareFields
+            draft={cloudflare}
+            onChange={(next) => {
+              setCloudflare(next);
+              test.clear();
+            }}
+          />
+        </>
       ) : null}
       {isCustom ? (
         <CustomFields
@@ -548,83 +816,135 @@ function AddProviderDialog({ open, onOpenChange }: { open: boolean; onOpenChange
           }}
         />
       ) : null}
-      <Field
-        label="API key"
-        htmlFor="provider-secret"
-        hint={
-          (viaCloudflare
-            ? "Optional through Cloudflare: leave it empty to use the keys stored in your Cloudflare AI Gateway. Stored encrypted if given."
-            : isCustom
-              ? "Stored encrypted, and sent in the header you name. It is never shown again, only its last characters."
-              : "Stored encrypted. It is never shown again, only its last characters.") +
-          sentTo +
-          " Changing where requests go clears it."
-        }
-      >
-        <div className="flex gap-2">
-          <Input
-            id="provider-secret"
-            type="password"
-            value={secret}
-            autoComplete="off"
-            onChange={(event) => {
-              setSecret(event.target.value);
-              test.clear();
-            }}
-          />
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!ready || test.pending}
-            onClick={() => test.run({ type, ...(secret ? { secret } : {}), ...route })}
-          >
-            Test key
-          </Button>
-        </div>
+      <Field label={viaCloudflare ? "Provider API key (optional)" : "API key"} htmlFor="provider-secret" hint={keyHint}>
+        <Input
+          id="provider-secret"
+          {...SECRET_FIELD}
+          value={secret}
+          placeholder="sk-…"
+          onChange={(event) => {
+            setSecret(event.target.value);
+            test.clear();
+          }}
+        />
       </Field>
-      <TestResult result={test.result} />
+      {slugRequired ? (
+        <Field
+          label="Slug"
+          htmlFor="provider-slug"
+          hint={
+            <>
+              Another instance already uses <code className="font-mono">{type}</code>, so this one needs its own{" "}
+              <code className="font-mono">/proxy/&lt;slug&gt;/…</code> segment.
+            </>
+          }
+        >
+          <Input
+            id="provider-slug"
+            ref={slugInput}
+            {...PLAIN_FIELD}
+            className="font-mono"
+            value={slug}
+            placeholder={`${type}-dev`}
+            aria-invalid={slugInvalid || undefined}
+            onChange={(event) => setSlug(event.target.value)}
+          />
+          {slugInvalid ? <p className="text-sm text-destructive">Use lowercase letters, digits and dashes.</p> : null}
+        </Field>
+      ) : null}
+      {!isCustom && !viaCloudflare ? (
+        <div className="space-y-4">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground"
+            aria-expanded={moreOptions || host !== ""}
+            aria-controls="provider-more-options"
+            onClick={() => setMoreOptions((open) => !(open || host !== ""))}
+          >
+            {moreOptions || host !== "" ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+            Additional options
+          </button>
+          {/* Open while it holds a base URL, so a value in use is never hidden. */}
+          {moreOptions || host !== "" ? (
+            <div id="provider-more-options">
+              <HostField
+                id="provider-host"
+                label="Base URL (optional)"
+                value={host}
+                problem={hostProblem}
+                onChange={(next) => {
+                  setHost(next);
+                  test.clear();
+                }}
+              />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <TestResult result={test.result} type={type} viaGateway={viaCloudflare} />
     </FormDialog>
   );
 }
+
 
 /** A custom provider's base URL and key header, as the add form holds them, and the trust choice. */
 interface CustomDraft {
   baseUrl: string;
   header: string;
   format: string;
-  trusted: boolean;
 }
 
-const NO_CUSTOM: CustomDraft = { baseUrl: "", header: "authorization", format: "Bearer {key}", trusted: false };
+/**
+ * Where the key goes in a custom provider's key format, as the form shows it.
+ * The API's own word for it is `{key}`; `storedFormat` turns one into the other.
+ */
+const KEY_PLACEHOLDER = "{API_KEY}";
 
-/** Complete enough to send: an https base URL, a header, a format with `{key}` once, and the trust choice made. */
+/** The format as the API takes it: `{API_KEY}` becomes `{key}`, and a `{key}` typed as it is stays. */
+function storedFormat(format: string): string {
+  return format.split(KEY_PLACEHOLDER).join("{key}");
+}
+
+const NO_CUSTOM: CustomDraft = { baseUrl: "", header: "authorization", format: `Bearer ${KEY_PLACEHOLDER}` };
+
+/** Complete enough to send: an https base URL, a header, and a format with the key's place once. */
 function customReady(draft: CustomDraft): boolean {
   return (
-    draft.trusted &&
     draft.baseUrl.trim().startsWith("https://") &&
     draft.header.trim() !== "" &&
-    draft.format.split("{key}").length === 2
+    storedFormat(draft.format).split("{key}").length === 2
   );
 }
 
 /**
- * What passing paths through gives up (plan section 4.5), said where a person
- * makes the choice: listing paths on a provider, or adding a custom one.
+ * What the gateway does, and does not, for paths it passes through as they
+ * are (plan section 4.5), said where a person lists them: on a custom provider,
+ * or a provider's passthrough paths.
  */
-export function TrustNotice() {
+export function TrustNotice({ subject }: { subject: string }) {
   return (
     <Alert>
-      <AlertCircle />
-      <AlertTitle>Paths you list are passed through as they are</AlertTitle>
-      <AlertDescription>
-        <ul className="list-disc space-y-1 pl-4">
-          <li>A path without a price is not priced, so your budgets do not limit it. Request limits still apply.</li>
-          <li>
-            Ids the provider returns, such as file or job ids, are not tied to the app. Another app with the same provider key
-            could read them.
-          </li>
-          <li>For such paths, use a provider key of their own.</li>
-        </ul>
+      <AlertDescription className="space-y-3">
+        <div>
+          <p className="flex items-center gap-1.5 font-medium text-foreground">
+            <CircleCheck aria-hidden className="size-4 text-emerald-600 dark:text-emerald-400" />
+            {subject} support:
+          </p>
+          <ul className="pl-[1.375rem]">
+            <li className="flex gap-1.5"><span aria-hidden>•</span>Your API key stays protected in the gateway, never in your app.</li>
+            <li className="flex gap-1.5"><span aria-hidden>•</span>Request limits apply.</li>
+          </ul>
+        </div>
+        <div>
+          <p className="flex items-center gap-1.5 font-medium text-foreground">
+            <CircleX aria-hidden className="size-4 text-red-600 dark:text-red-400" />
+            {subject} don't support:
+          </p>
+          <ul className="pl-[1.375rem]">
+            <li className="flex gap-1.5"><span aria-hidden>•</span>Spending is not counted.</li>
+            <li className="flex gap-1.5"><span aria-hidden>•</span>Spending limits don't apply.</li>
+          </ul>
+        </div>
       </AlertDescription>
     </Alert>
   );
@@ -633,11 +953,7 @@ export function TrustNotice() {
 function CustomFields({ draft, onChange }: { draft: CustomDraft; onChange: (draft: CustomDraft) => void }) {
   return (
     <>
-      <Field
-        label="Base URL"
-        htmlFor="custom-base-url"
-        hint="Public https only. The gateway cannot tell where a public name points, so name only a host you trust."
-      >
+      <Field label="Base URL" htmlFor="custom-base-url">
         <Input
           id="custom-base-url"
           value={draft.baseUrl}
@@ -646,20 +962,12 @@ function CustomFields({ draft, onChange }: { draft: CustomDraft; onChange: (draf
           onChange={(event) => onChange({ ...draft, baseUrl: event.target.value })}
         />
       </Field>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Key header" htmlFor="custom-header">
-          <Input id="custom-header" value={draft.header} autoComplete="off" onChange={(event) => onChange({ ...draft, header: event.target.value })} />
-        </Field>
-        <Field label="Key format" htmlFor="custom-format" hint="{key} is where the key goes.">
-          <Input id="custom-format" value={draft.format} autoComplete="off" onChange={(event) => onChange({ ...draft, format: event.target.value })} />
-        </Field>
-      </div>
-      <p className="text-sm text-muted-foreground">You list its paths after adding it. Every path it serves is one you list.</p>
-      <TrustNotice />
-      <label className="flex items-center gap-2 text-sm font-medium">
-        <Checkbox checked={draft.trusted} onCheckedChange={(checked) => onChange({ ...draft, trusted: checked === true })} />
-        I understand, and want to add this provider
-      </label>
+      <Field label="API key header" htmlFor="custom-header">
+        <Input id="custom-header" value={draft.header} autoComplete="off" onChange={(event) => onChange({ ...draft, header: event.target.value })} />
+      </Field>
+      <Field label="API key format" htmlFor="custom-format" hint={`${KEY_PLACEHOLDER} is replaced with the API key.`}>
+        <Input id="custom-format" value={draft.format} autoComplete="off" onChange={(event) => onChange({ ...draft, format: event.target.value })} />
+      </Field>
     </>
   );
 }
@@ -837,7 +1145,6 @@ function PathsDialog({ provider, onClose }: { provider: ProviderConnection | nul
   // The paths the draft was made from, saved at the revision it was opened at (`useOpenedRevision`).
   const [listed, setListed] = useState(provider?.passthrough ?? []);
   const [text, setText] = useState(listed.map(pathLine).join("\n"));
-  const [trusted, setTrusted] = useState(false);
   const [fields, setFields] = useState<Record<string, FieldSetting[]>>(() => fieldsOf(listed));
   // Field values as typed so far, by path and field (`textKey`): saving checks the ones still shown.
   const [texts, setTexts] = useState<Record<string, string>>({});
@@ -853,8 +1160,6 @@ function PathsDialog({ provider, onClose }: { provider: ProviderConnection | nul
     onClose,
   );
   const parsed = parsePathLines(text, custom);
-  // A first listing on a built-in provider needs the choice made; a custom provider made it when added.
-  const choosing = !custom && listed.length === 0;
   const paths = "paths" in parsed ? parsed.paths : null;
   const type = provider?.type ?? "";
   const saved = new Set(listed.map(pathKey));
@@ -904,7 +1209,7 @@ function PathsDialog({ provider, onClose }: { provider: ProviderConnection | nul
       }
       submitLabel="Save paths"
       pending={update.isPending}
-      disabled={opened.conflict || opened.reloading || paths === null || (choosing && paths.length > 0 && !trusted)}
+      disabled={opened.conflict || opened.reloading || paths === null}
       onSubmit={() => void save()}
     >
       {opened.conflict ? (
@@ -939,13 +1244,7 @@ function PathsDialog({ provider, onClose }: { provider: ProviderConnection | nul
           {parsed.problem}
         </p>
       ) : null}
-      <TrustNotice />
-      {choosing ? (
-        <label className="flex items-center gap-2 text-sm font-medium">
-          <Checkbox checked={trusted} onCheckedChange={(checked) => setTrusted(checked === true)} />
-          I understand, and want these paths passed through
-        </label>
-      ) : null}
+      <TrustNotice subject="Listed paths" />
       {paths?.map((path) => (
         <SafeDefaults
           key={pathKey(path)}
@@ -978,10 +1277,10 @@ function ReplaceKeyDialog({ provider, onClose }: { provider: ProviderConnection 
     try {
       await update.mutateAsync({ id: provider.id, body: { revision: opened.revision, secret } });
       if (!opened.mounted.current) return;
-      toast.success("Key replaced");
+      toast.success(`Updated the key for ${provider.name}`);
       onClose();
     } catch (error) {
-      opened.failed(error, "Could not replace the key");
+      opened.failed(error, "Could not update the credential");
     } finally {
       update.reset();
     }
@@ -993,45 +1292,45 @@ function ReplaceKeyDialog({ provider, onClose }: { provider: ProviderConnection 
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title="Replace the key"
-      description={provider ? `Apps using ${provider.slug} switch to the new key, usually within a minute.` : undefined}
-      submitLabel="Replace key"
+      title={`Update the key for ${provider?.name ?? ""}`}
+      description="The new credential replaces the old one in place. Custom pricing is kept, and requests pick it up within a minute."
+      submitLabel="Update key"
       pending={update.isPending}
       disabled={opened.conflict || opened.reloading || !secret}
       onSubmit={() => void submit()}
+      secondaryAction={
+        // Through Cloudflare the key goes to the gateway, whose token stays at the gateway: there is nothing to test it with here.
+        provider?.cloudflareGateway ? null : (
+          <Button
+            type="button"
+            variant="secondary"
+            className="sm:mr-auto"
+            disabled={!secret || !provider || test.pending || opened.conflict}
+            // Against the connection's own host, if it has one.
+            onClick={() =>
+              provider &&
+              test.run({ type: provider.type, secret, ...(provider.baseUrl ? { baseUrl: provider.baseUrl } : {}), ...(provider.auth ? { auth: provider.auth } : {}) })
+            }
+          >
+            Test key
+          </Button>
+        )
+      }
     >
       {opened.conflict ? <ConflictNotice reloading={opened.reloading} onReload={() => void opened.reload()} /> : null}
-      <Field label="New API key" htmlFor="provider-new-secret" hint={destinations ? `Sent only to ${destinations}.` : undefined}>
-        <div className="flex gap-2">
-          <Input
-            id="provider-new-secret"
-            type="password"
-            value={secret}
-            autoComplete="off"
-            disabled={opened.conflict}
-            onChange={(event) => {
-              setSecret(event.target.value);
-              test.clear();
-            }}
-          />
-          {/* Through Cloudflare the key goes to the gateway, whose token stays at the gateway: there is nothing to test it with here. */}
-          {provider?.cloudflareGateway ? null : (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={!secret || !provider || test.pending || opened.conflict}
-              // Against the connection's own host, if it has one.
-              onClick={() =>
-                provider &&
-                test.run({ type: provider.type, secret, ...(provider.baseUrl ? { baseUrl: provider.baseUrl } : {}), ...(provider.auth ? { auth: provider.auth } : {}) })
-              }
-            >
-              Test key
-            </Button>
-          )}
-        </div>
+      <Field label="New API key" htmlFor="provider-new-secret">
+        <Input
+          id="provider-new-secret"
+          {...SECRET_FIELD}
+          value={secret}
+          disabled={opened.conflict}
+          onChange={(event) => {
+            setSecret(event.target.value);
+            test.clear();
+          }}
+        />
       </Field>
-      <TestResult result={test.result} />
+      <TestResult result={test.result} type={provider?.type ?? ""} />
     </FormDialog>
   );
 }
@@ -1040,18 +1339,31 @@ function ReplaceKeyDialog({ provider, onClose }: { provider: ProviderConnection 
  * A built-in provider's own host, replaced: a self-hosted server, a regional
  * host or Azure OpenAI. Requests are still priced from our list.
  */
-function HostField({ id, value, problem, onChange }: { id: string; value: string; problem: string | null; onChange: (value: string) => void }) {
+function HostField({
+  id,
+  label,
+  value,
+  problem,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  problem: string | null;
+  onChange: (value: string) => void;
+}) {
   return (
     <Field
-      label="Base URL (optional)"
+      label={label}
       htmlFor={id}
-      hint="Send requests to another host, such as a self-hosted server, a regional host or Azure OpenAI. Leave it empty to use the provider's own host. Prices still come from our list."
+      hint="Only if the provider runs somewhere else, such as Azure, vLLM, a regional host or your own proxy. Enter the base address only, without an endpoint path."
     >
       <Input
         id={id}
+        {...PLAIN_FIELD}
+        className="font-mono"
         value={value}
-        placeholder="https://"
-        autoComplete="off"
+        placeholder="https://my-vllm.example.com/v1/"
         aria-invalid={problem !== null || undefined}
         onChange={(event) => onChange(event.target.value)}
       />
@@ -1073,14 +1385,16 @@ function checkedHost(typed: string, stored: string | null = null): ReturnType<ty
  * earlier destination never brings it back, so a test or a save can only send
  * a key to where the person typed it for.
  */
-function useBoundSecret(binding: string): [string, (value: string) => void] {
-  const [state, setState] = useState({ binding, value: "" });
-  const set = (value: string) => setState({ binding, value });
+function useBoundSecret(binding: string): [string, (value: string) => void, boolean] {
+  const [state, setState] = useState({ binding, value: "", cleared: false });
+  const set = (value: string) => setState({ binding, value, cleared: false });
   if (state.binding !== binding) {
-    setState({ binding, value: "" });
-    return ["", set];
+    // Whether a typed key was dropped, so the form can say why the field is empty.
+    const cleared = state.value !== "" || state.cleared;
+    setState({ binding, value: "", cleared });
+    return ["", set, cleared];
   }
-  return [state.value, set];
+  return [state.value, set, state.cleared];
 }
 
 /**
@@ -1178,10 +1492,10 @@ function RenameDialog({ provider, onClose }: { provider: ProviderConnection | nu
     try {
       await update.mutateAsync({ id: provider.id, body: { revision: opened.revision, name: trimmed } });
       if (!opened.mounted.current) return;
-      toast.success("Connection renamed");
+      toast.success(`Renamed to ${trimmed}`);
       onClose();
     } catch (error) {
-      opened.failed(error, "Could not rename the connection");
+      opened.failed(error, "Could not rename the provider");
     } finally {
       update.reset();
     }
@@ -1193,16 +1507,16 @@ function RenameDialog({ provider, onClose }: { provider: ProviderConnection | nu
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title="Rename the connection"
-      description={provider ? `Apps keep naming it ${provider.slug}: the slug does not change.` : undefined}
-      submitLabel="Rename"
+      title="Rename provider"
+      description={provider ? `Only the display name changes. Apps keep calling it by its slug, ${provider.slug}.` : undefined}
+      submitLabel="Save name"
       pending={update.isPending}
       disabled={opened.conflict || opened.reloading || trimmed === "" || trimmed === stored}
       onSubmit={() => void submit()}
     >
       {opened.conflict ? <ConflictNotice reloading={opened.reloading} onReload={() => void opened.reload()} /> : null}
       <Field label="Name" htmlFor="provider-rename">
-        <Input id="provider-rename" value={name} maxLength={100} autoComplete="off" readOnly={opened.reloading} onChange={(event) => setName(event.target.value)} />
+        <Input id="provider-rename" {...PLAIN_FIELD} value={name} maxLength={100} readOnly={opened.reloading} onChange={(event) => setName(event.target.value)} />
       </Field>
     </FormDialog>
   );
@@ -1275,16 +1589,29 @@ function HostDialog({ provider, onClose }: { provider: ProviderConnection | null
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title="Host"
-      description="Where this connection's requests go."
+      title="Base URL"
       submitLabel="Save"
       pending={update.isPending}
       disabled={opened.conflict || opened.reloading || !ready}
       onSubmit={() => void save()}
+      secondaryAction={
+        needsKey || toOwnHost ? (
+          <Button
+            type="button"
+            variant="secondary"
+            className="sm:mr-auto"
+            disabled={!secret || invalid || !provider || test.pending || opened.conflict}
+            onClick={() => provider && test.run({ type: provider.type, secret, ...(next === "" ? {} : { baseUrl: next }) })}
+          >
+            Test key
+          </Button>
+        ) : null
+      }
     >
       {opened.conflict ? <ConflictNotice reloading={opened.reloading} onReload={() => void opened.reload()} /> : null}
       <HostField
         id="provider-host-change"
+        label="Base URL"
         value={host}
         problem={checked !== null && !checked.ok ? checked.message : null}
         onChange={(value) => {
@@ -1304,32 +1631,21 @@ function HostDialog({ provider, onClose }: { provider: ProviderConnection | null
           <Field
             label={toOwnHost ? "Or a replacement key" : "API key"}
             htmlFor="provider-host-secret"
-            hint={`${toOwnHost ? "A key typed here replaces the current one." : "A key goes only where it was given, so a new host needs it again."} Sent only to ${destinations}. Changing the address clears it.`}
+            hint={`${toOwnHost ? "A key typed here replaces the current one." : "The stored key is never sent to a new origin, so a new host needs it again."} Sent only to ${destinations}. Changing the address clears it.`}
           >
-            <div className="flex gap-2">
-              <Input
-                id="provider-host-secret"
-                type="password"
-                value={secret}
-                autoComplete="off"
-                disabled={opened.conflict}
-                onChange={(event) => {
-                  setSecret(event.target.value);
-                  if (event.target.value !== "") setKeepKey(false);
-                  test.clear();
-                }}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                disabled={!secret || invalid || !provider || test.pending || opened.conflict}
-                onClick={() => provider && test.run({ type: provider.type, secret, ...(next === "" ? {} : { baseUrl: next }) })}
-              >
-                Test key
-              </Button>
-            </div>
+            <Input
+              id="provider-host-secret"
+              {...SECRET_FIELD}
+              value={secret}
+              disabled={opened.conflict}
+              onChange={(event) => {
+                setSecret(event.target.value);
+                if (event.target.value !== "") setKeepKey(false);
+                test.clear();
+              }}
+            />
           </Field>
-          <TestResult result={test.result} />
+          <TestResult result={test.result} type={type} />
         </>
       ) : null}
     </FormDialog>
@@ -1417,9 +1733,8 @@ function CloudflareDialog({ provider, onClose }: { provider: ProviderConnection 
         <Field label="The provider's API key" htmlFor="cloudflare-direct-secret" hint={`Sent only to ${direct}.`}>
           <Input
             id="cloudflare-direct-secret"
-            type="password"
+            {...SECRET_FIELD}
             value={secret}
-            autoComplete="off"
             disabled={blocked}
             onChange={(event) => setSecret(event.target.value)}
           />
@@ -1461,9 +1776,8 @@ function CloudflareDialog({ provider, onClose }: { provider: ProviderConnection 
       >
         <Input
           id="cloudflare-provider-secret"
-          type="password"
+          {...SECRET_FIELD}
           value={secret}
-          autoComplete="off"
           disabled={storedKeys || blocked}
           onChange={(event) => setSecret(event.target.value)}
         />
@@ -1584,10 +1898,10 @@ function PricesDialog({ provider, onClose }: { provider: ProviderConnection | nu
     if (!provider || "problem" in parsed) return;
     try {
       await update.mutateAsync({ id: provider.id, body: { revision: opened.revision, pricing: parsed.pricing } });
-      toast.success(parsed.pricing === null ? "Your prices removed" : "Your prices saved");
+      toast.success(`Updated pricing for ${provider.name}`);
       if (opened.mounted.current) onClose();
     } catch (error) {
-      opened.failed(error, "Could not save the prices");
+      opened.failed(error, "Could not save the pricing");
     } finally {
       update.reset();
     }
@@ -1601,9 +1915,10 @@ function PricesDialog({ provider, onClose }: { provider: ProviderConnection | nu
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title="Your prices"
-      description="Your own prices for this connection's models, in dollars. Use them for a model our price list does not have, or to replace a listed price."
-      submitLabel="Save prices"
+      title="Custom model pricing"
+      description="For models the built-in price list does not cover, or prices it in a way you disagree with. Enter $0 for a model that is genuinely free. A cache price left blank bills at the input price."
+      submitLabel="Save pricing"
+      className="sm:max-w-3xl"
       pending={update.isPending}
       disabled={opened.conflict || reloading || "problem" in parsed}
       onSubmit={() => void submit()}
@@ -1619,8 +1934,7 @@ function PricesDialog({ provider, onClose }: { provider: ProviderConnection | nu
       ) : null}
       {mode === "form" ? (
         <fieldset className="space-y-3" disabled={reloading} aria-busy={reloading}>
-          <p className="text-sm text-muted-foreground">Token rates are per million tokens. A unit rate is per the unit you pick.</p>
-          {rows.length === 0 ? <p className="text-sm text-muted-foreground">No prices of your own. Our price list is used.</p> : null}
+          {rows.length === 0 ? <EmptyState>No custom prices for this provider.</EmptyState> : null}
           {rows.map((row, index) => (
             <PriceRowFields
               key={row.key}
@@ -1632,7 +1946,7 @@ function PricesDialog({ provider, onClose }: { provider: ProviderConnection | nu
           ))}
           <Button type="button" variant="outline" size="sm" onClick={() => setRows([...rows, emptyRow()])}>
             <Plus className="size-4" />
-            Add a model
+            Add model
           </Button>
         </fieldset>
       ) : (
@@ -1700,7 +2014,7 @@ function PriceRowFields({
       {problems.model ? <p className="text-sm text-destructive">{problems.model}</p> : null}
       <div className="grid grid-cols-3 gap-2">
         {TOKEN_FIELDS.map(({ field, label }) => (
-          <Field key={field} label={`${label} $/1M`} htmlFor={`${id}-${field}`}>
+          <Field key={field} label={`${field === "cached_input" ? "Cached" : label} $/1M`} htmlFor={`${id}-${field}`}>
             <Input
               id={`${id}-${field}`}
               inputMode="decimal"

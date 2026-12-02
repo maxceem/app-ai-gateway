@@ -117,7 +117,7 @@ export function PayPage({
                 <AlertDescription>{problem}</AlertDescription>
               </Alert>
               <Button asChild variant="outline" className="w-full">
-                <Link to={BILLING_PATH}>Go to Billing</Link>
+                <Link to={BILLING_PATH}>Go to plans</Link>
               </Button>
             </>
           ) : (

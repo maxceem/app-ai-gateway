@@ -41,14 +41,21 @@ function renderSignIn() {
 /** The field a label names: its label, input and any problem said under it. */
 const fieldOf = (label: string) => screen.getByLabelText(label).closest("div.space-y-2") as HTMLElement;
 
-const saveButton = () => screen.getByRole("button", { name: "Save sign-in" });
+/** v1's save bar: shown only while there is something to save. */
+const saveButton = () => screen.getByRole("button", { name: "Save changes" });
+
+/** Whether nothing can be saved: no save bar, or its button is disabled. */
+const saveDisabled = () => {
+  const button = screen.queryByRole("button", { name: "Save changes" });
+  return button === null || button.hasAttribute("disabled");
+};
 
 /** Saves, and waits until the page shows the save went through and the form is clean again. */
 async function saveAndSettle() {
   const saved = vi.spyOn(toast, "success");
   await userEvent.click(saveButton());
-  await waitFor(() => expect(saved).toHaveBeenCalledWith("Sign-in saved"));
-  await waitFor(() => expect(saveButton().hasAttribute("disabled")).toBe(true));
+  await waitFor(() => expect(saved).toHaveBeenCalledWith("Auth policy saved"));
+  await waitFor(() => expect(saveDisabled()).toBe(true));
 }
 
 afterEach(() => {
@@ -89,15 +96,15 @@ describe("Sign-in tab", () => {
     await userEvent.clear(team);
     await userEvent.type(team, "short");
 
-    expect(within(fieldOf("Apple Team ID")).getByRole("alert").textContent).toBe("team_id must contain ten uppercase letters or digits");
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(within(fieldOf("Apple Team ID")).getByRole("alert").textContent).toBe("Must be 10 uppercase letters or digits, like ABCDE12345.");
+    expect(saveDisabled()).toBe(true);
   });
 
   it("signs a server app's users in through Auth0, paid users only, with a RevenueCat entitlement", async () => {
     const server = appServer(testApp());
     renderSignIn();
 
-    await userEvent.click(await screen.findByRole("radio", { name: /Signed-in users only/ }));
+    await userEvent.click(await screen.findByRole("radio", { name: /Require sign-in/ }));
     await chooseOption("Identity provider", "Auth0");
     await userEvent.type(screen.getByLabelText("Tenant domain"), "my-tenant.us.auth0.com");
     await userEvent.type(screen.getByLabelText("API identifier"), "https://api.my-app.com");
@@ -167,10 +174,10 @@ describe("Sign-in tab", () => {
 
     await userEvent.click(await screen.findByRole("radio", { name: /Your server sends the user id/ }));
     expect(screen.queryByLabelText("Firebase project id")).toBeNull();
-    await userEvent.click(screen.getByRole("radio", { name: /Signed-in users only/ }));
+    await userEvent.click(screen.getByRole("radio", { name: /Require sign-in/ }));
 
     expect((screen.getByLabelText("Firebase project id") as HTMLInputElement).value).toBe("my-project");
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
   });
 
   it("asks for a provider's own inputs, such as a Supabase project ref", async () => {
@@ -180,8 +187,12 @@ describe("Sign-in tab", () => {
     await screen.findByLabelText("Firebase project id");
     await chooseOption("Identity provider", "Supabase Auth");
 
+    // Saving waits for it at once; the message waits until the field is left empty.
+    expect(saveDisabled()).toBe(true);
+    expect(screen.queryByText("Enter the project ref.")).toBeNull();
+    await userEvent.click(screen.getByLabelText("Project ref"));
+    await userEvent.tab();
     expect(screen.getByText("Enter the project ref.")).toBeTruthy();
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
   });
 
   it("stores an equals claim as the type chosen, starting from the empty claim paid users only adds", async () => {
@@ -191,7 +202,7 @@ describe("Sign-in tab", () => {
     // Choosing paid users only adds an empty claim, which cannot be saved as it is.
     await userEvent.click(await screen.findByRole("radio", { name: /Paid users only/ }));
     expect(screen.getAllByLabelText("Path")).toHaveLength(1);
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
 
     await userEvent.type(screen.getByLabelText("Path"), "tier");
     await chooseOption("Match", "equals number");
@@ -224,7 +235,7 @@ describe("Sign-in tab", () => {
     const server = appServer(appWith({ type: "api_key", end_user: { source: "header", header: "x-user" } }));
     renderSignIn();
 
-    await userEvent.click(await screen.findByRole("radio", { name: /No end users/ }));
+    await userEvent.click(await screen.findByRole("radio", { name: /Don't identify users/ }));
     await saveAndSettle();
     await userEvent.click(screen.getByRole("radio", { name: /Your server sends the user id/ }));
 
@@ -311,7 +322,7 @@ describe("Sign-in tab", () => {
 
     expect(((await screen.findByLabelText("Path")) as HTMLInputElement).value).toBe("billing.entitlements");
     expect((screen.getByLabelText("Value") as HTMLInputElement).value).toBe("pro");
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
   });
 
   it("adds a RevenueCat entitlement as one more row, keeping the claims already there", async () => {
@@ -343,7 +354,7 @@ describe("Sign-in tab", () => {
     await chooseOption("Match", "equals true or false");
     expect(screen.getByRole("combobox", { name: "Value" }).textContent).toContain("false");
     // The same claim as stored: nothing to save.
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
   });
 
   it("asks for true or false when a value cannot become one", async () => {
@@ -354,7 +365,7 @@ describe("Sign-in tab", () => {
     await screen.findByLabelText("Path");
     await chooseOption("Match", "equals true or false");
     expect(screen.getByText("Choose true or false.")).toBeTruthy();
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
   });
 
   it("saves a change of a claim's match type alone, text 3 becoming the number 3", async () => {
@@ -363,9 +374,9 @@ describe("Sign-in tab", () => {
     renderSignIn();
 
     await screen.findByLabelText("Path");
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
     await chooseOption("Match", "equals number");
-    expect(saveButton().hasAttribute("disabled")).toBe(false);
+    expect(saveDisabled()).toBe(false);
     await saveAndSettle();
 
     expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/authentication/end_user/issuer/required_claims", value: [{ path: "tier", equals: 3 }] }]);
@@ -376,7 +387,7 @@ describe("Sign-in tab", () => {
     renderSignIn();
 
     await userEvent.click(await screen.findByRole("radio", { name: /Token exchange/ }));
-    expect(saveButton().hasAttribute("disabled")).toBe(false);
+    expect(saveDisabled()).toBe(false);
     await saveAndSettle();
 
     expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/authentication/app_attest/verify_on", value: "token_exchange" }]);
@@ -405,7 +416,7 @@ describe("Sign-in tab", () => {
     await chooseOption("Match", "contains");
     expect((screen.getByLabelText("Value") as HTMLInputElement).value).toBe("pro");
     expect((screen.getByLabelText("Value 2") as HTMLInputElement).value).toBe("max");
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
   });
 
   it("counts a number back at its stored value as no edit", async () => {
@@ -415,10 +426,10 @@ describe("Sign-in tab", () => {
 
     await screen.findByLabelText("Path");
     await chooseOption("Match", "equals text");
-    expect(saveButton().hasAttribute("disabled")).toBe(false);
+    expect(saveDisabled()).toBe(false);
     await chooseOption("Match", "equals number");
     expect((screen.getByLabelText("Value") as HTMLInputElement).value).toBe("1.05");
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
   });
 
   it("adds a second RevenueCat entitlement to the same row, as an alternative", async () => {
@@ -477,14 +488,14 @@ describe("Sign-in tab", () => {
     await userEvent.type(screen.getByLabelText("Value"), "9007199254740993");
 
     expect(screen.getByText(/This number cannot be kept exactly. A large id must be text/)).toBeTruthy();
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
 
     // The same limit, however the whole number is written.
     for (const spelling of ["9007199254740992.0", "9.007199254740992e15"]) {
       await userEvent.clear(screen.getByLabelText("Value"));
       await userEvent.type(screen.getByLabelText("Value"), spelling);
       expect(screen.getByText(/This number cannot be kept exactly. A large id must be text/)).toBeTruthy();
-      expect(saveButton().hasAttribute("disabled")).toBe(true);
+      expect(saveDisabled()).toBe(true);
     }
 
     // A safe whole number written with a fraction or an exponent is fine.
@@ -494,7 +505,7 @@ describe("Sign-in tab", () => {
     await userEvent.clear(screen.getByLabelText("Value"));
     await userEvent.type(screen.getByLabelText("Value"), "3e2");
     expect(screen.queryByText(/cannot be kept exactly|Enter a number/)).toBeNull();
-    expect(saveButton().hasAttribute("disabled")).toBe(false);
+    expect(saveDisabled()).toBe(false);
   });
 
   it("asks for an equals rule on RevenueCat's claim to be changed by hand, adding no row", async () => {
@@ -506,7 +517,7 @@ describe("Sign-in tab", () => {
 
     expect(screen.getByRole("status").textContent).toMatch(/already compares it with equals/);
     expect(screen.getAllByLabelText("Path")).toHaveLength(1);
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
   });
 
   it("brings a custom issuer's audiences back after a look at another provider", async () => {
@@ -523,7 +534,7 @@ describe("Sign-in tab", () => {
     expect((screen.getByLabelText("Audience (aud)") as HTMLInputElement).value).toBe("one");
     expect((screen.getByLabelText("Audience 2") as HTMLInputElement).value).toBe("two");
     expect((screen.getByLabelText("Audience 3") as HTMLInputElement).value).toBe("three");
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
     expect(server.patches).toEqual([]);
   });
 
@@ -534,7 +545,7 @@ describe("Sign-in tab", () => {
 
     expect((await screen.findByRole("combobox", { name: "Identity provider" })).textContent).toContain("Custom issuer");
     expect((screen.getByLabelText("JWKS URL") as HTMLInputElement).value).toBe(FIREBASE_ISSUER.jwks_url);
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
   });
 
   it("refuses a number whose typed digits a whole reading would lose", async () => {
@@ -547,7 +558,7 @@ describe("Sign-in tab", () => {
       await userEvent.clear(screen.getByLabelText("Value"));
       await userEvent.type(screen.getByLabelText("Value"), typed);
       expect(screen.getByText(/This number cannot be kept exactly/)).toBeTruthy();
-      expect(saveButton().hasAttribute("disabled")).toBe(true);
+      expect(saveDisabled()).toBe(true);
     }
   });
 
@@ -563,7 +574,7 @@ describe("Sign-in tab", () => {
 
     const notice = (await screen.findByText("Not saved")).closest("[role=alert]") as HTMLElement;
     expect(within(notice).getByText("cannot be xi-api-key: the gateway already uses that header")).toBeTruthy();
-    expect(saveButton().hasAttribute("disabled")).toBe(false);
+    expect(saveDisabled()).toBe(false);
   });
 
   it("says what is wrong when the only value with a line break is removed", async () => {
@@ -574,7 +585,7 @@ describe("Sign-in tab", () => {
 
     const field = screen.getByText("Audience (aud)").closest("div.space-y-2") as HTMLElement;
     expect(within(field).getByRole("alert")).toBeTruthy();
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
   });
 
   it("drops the console's label for a paid check when Any signed-in user ends it", async () => {
@@ -610,7 +621,7 @@ describe("Sign-in tab", () => {
     server.state.refuse = { status: 400, code: "invalid_request", message: "config.limits.per_user: needs an authentication.end_user source other than none" };
     renderSignIn();
 
-    await userEvent.click(await screen.findByRole("radio", { name: /No end users/ }));
+    await userEvent.click(await screen.findByRole("radio", { name: /Don't identify users/ }));
     await userEvent.click(saveButton());
 
     const notice = (await screen.findByText("Not saved")).closest("[role=alert]") as HTMLElement;
@@ -629,7 +640,7 @@ describe("Sign-in tab", () => {
 
     expect(await screen.findByText("This app changed since you started editing")).toBeTruthy();
     expect((screen.getByLabelText("Apple Team ID") as HTMLInputElement).value).toBe("ZYXWV98765");
-    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    expect(saveDisabled()).toBe(true);
     expect(server.patches).toEqual([]);
 
     await userEvent.click(screen.getByRole("button", { name: "Discard my edits" }));
@@ -654,6 +665,7 @@ describe("Sign-in tab", () => {
   it("offers nothing to save until something changes", async () => {
     appServer(appWith(IOS_AUTH));
     renderSignIn();
-    expect((await screen.findByRole("button", { name: "Save sign-in" })).hasAttribute("disabled")).toBe(true);
+    await screen.findByLabelText("Apple Team ID");
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
   });
 });

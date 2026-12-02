@@ -50,11 +50,11 @@ describe("ApprovePage", () => {
     expect(JSON.parse(String(init!.body))).toEqual({ proof: PROOF });
 
     // Pasted, as a person enters a key, and much faster than typing it.
-    await userEvent.click(screen.getByLabelText(/provider key/i));
+    await userEvent.click(screen.getByLabelText(/provider credential/i));
     await userEvent.paste(KEY);
     await userEvent.click(screen.getByRole("button", { name: /approve/i }));
 
-    expect(await screen.findByText(/provider connection added/i)).toBeTruthy();
+    expect(await screen.findByText(/^approved$/i)).toBeTruthy();
     const [, sent] = calls(fetchMock, SUBMIT_URL)[0]!;
     expect(JSON.parse(String(sent!.body))).toEqual({ proof: PROOF, secret: KEY });
     expect(screen.queryByDisplayValue(KEY)).toBeNull();
@@ -78,16 +78,15 @@ describe("ApprovePage", () => {
     renderApprove();
     expect(await screen.findByText("acct")).toBeTruthy();
     expect(screen.getByText("gw")).toBeTruthy();
-    expect(screen.getByText(/sends it only to your Cloudflare AI Gateway/i)).toBeTruthy();
     const approve = screen.getByRole("button", { name: /approve/i }) as HTMLButtonElement;
     // The provider key is optional; the token is not.
-    expect(screen.getByLabelText(/provider key \(optional\)/i)).toBeTruthy();
+    expect(screen.getByLabelText(/provider credential \(optional\)/i)).toBeTruthy();
     expect(approve.disabled).toBe(true);
     await userEvent.click(screen.getByLabelText(/cloudflare token/i));
     await userEvent.paste(TOKEN);
     expect(approve.disabled).toBe(false);
     await userEvent.click(approve);
-    expect(await screen.findByText(/provider connection added/i)).toBeTruthy();
+    expect(await screen.findByText(/^approved$/i)).toBeTruthy();
     const [, sent] = calls(fetchMock, SUBMIT_URL)[0]!;
     expect(JSON.parse(String(sent!.body))).toEqual({ proof: PROOF, cloudflareToken: TOKEN });
     expect(screen.queryByDisplayValue(TOKEN)).toBeNull();
@@ -100,7 +99,7 @@ describe("ApprovePage", () => {
     expect(await screen.findByText("Acme")).toBeTruthy();
     expect(screen.getByText("acc_1234")).toBeTruthy();
     expect(screen.getByText("https://api.openai.com/")).toBeTruthy();
-    expect(screen.getByText(/sends it only to the provider/i)).toBeTruthy();
+    expect(screen.getByText(/submitted directly to your gateway and stored encrypted/i)).toBeTruthy();
   });
 
   it("warns that a custom address receives the key, and promises nothing", async () => {
@@ -113,7 +112,6 @@ describe("ApprovePage", () => {
 
     expect(await screen.findByText(/names its own address/i)).toBeTruthy();
     expect(screen.getByText(/whoever controls that address receives the key/i)).toBeTruthy();
-    expect(screen.queryByText(/sends it only to the provider/i)).toBeNull();
   });
 
   it("locks the key field while the approval is sent", async () => {
@@ -126,20 +124,20 @@ describe("ApprovePage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderApprove();
 
-    const field = await screen.findByLabelText(/provider key/i);
+    const field = await screen.findByLabelText(/provider credential/i);
     await userEvent.click(field);
     await userEvent.paste(KEY);
     await userEvent.click(screen.getByRole("button", { name: /approve/i }));
     await waitFor(() => expect(field.closest("fieldset")!.disabled).toBe(true));
     answer(new Response(JSON.stringify({ state: "completed" }), { status: 200 }));
-    expect(await screen.findByText(/provider connection added/i)).toBeTruthy();
+    expect(await screen.findByText(/^approved$/i)).toBeTruthy();
   });
 
-  it("declines without a key", async () => {
+  it("denies without a key", async () => {
     const fetchMock = stubApi({ [DENY_URL]: { body: { state: "denied" } }, [DETAILS_URL]: details() });
     renderApprove();
 
-    await userEvent.click(await screen.findByRole("button", { name: /decline/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /^deny$/i }));
     expect(await screen.findByText(/nothing was changed/i)).toBeTruthy();
     expect(calls(fetchMock, SUBMIT_URL)).toHaveLength(0);
     const [, sent] = calls(fetchMock, DENY_URL)[0]!;
@@ -150,9 +148,9 @@ describe("ApprovePage", () => {
     stubApi({ [DETAILS_URL]: details({ kind: "provider.rotate-key", review: { type: "openai", name: "Prod", slug: "openai", baseUrl: null, destinations: ["https://api.openai.com/"], secretHint: "wxyz" } }) });
     renderApprove();
 
-    expect(await screen.findByText(/replace a provider key/i)).toBeTruthy();
+    expect(await screen.findByText(/rotate the provider credential/i)).toBeTruthy();
     expect(screen.getByText("…wxyz")).toBeTruthy();
-    expect(screen.getByLabelText(/new provider key/i)).toBeTruthy();
+    expect(screen.getByLabelText(/provider credential/i)).toBeTruthy();
   });
 
   it("says why the request cannot be answered", async () => {
@@ -182,7 +180,7 @@ describe("ApprovePage", () => {
     stubApi({ [DETAILS_URL]: details({ state: "completed" }) });
     renderApprove();
 
-    expect(await screen.findByText(/provider connection added/i)).toBeTruthy();
-    expect(screen.queryByLabelText(/provider key/i)).toBeNull();
+    expect(await screen.findByText(/^approved$/i)).toBeTruthy();
+    expect(screen.queryByLabelText(/provider credential/i)).toBeNull();
   });
 });

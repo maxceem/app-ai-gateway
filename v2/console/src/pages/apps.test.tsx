@@ -7,42 +7,104 @@ import { renderAuthenticated } from "@/test/render";
 
 afterEach(() => vi.unstubAllGlobals());
 
+const NO_USAGE = { charges: 0, failed: 0, unpriced: 0, cost_nano: 0, cost_usd: 0, input_tokens: 0, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 0, session_ms: 0 };
+
+/** An iOS app with a $10 monthly budget for the whole app, whose users sign-in records. */
+const IOS_APP = testApp({
+  config: {
+    ...testApp().config,
+    authentication: { type: "apple_app_attest", end_user: { source: "app_install" }, app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.app" } },
+    limits: {
+      ...testApp().config.limits,
+      per_app: { requests: { per_minute: null, per_day: null }, spending: { monthly_nano: 10_000_000_000 } },
+    },
+  },
+});
+
+/** The header's "New app" button: with no apps, the empty card offers a second one. */
+async function openNewApp() {
+  await userEvent.click((await screen.findAllByRole("button", { name: /new app/i }))[0]!);
+}
+
 describe("AppsPage", () => {
-  it("lists apps with their kind and providers, linking to each", async () => {
+  it("lists apps as v1 did: the name linking to the app, v1's columns, and the row's arrow", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ apps: [testApp()] }))));
     renderAuthenticated(<AppsPage />);
     const link = await screen.findByRole("link", { name: "My app" });
     expect(link.getAttribute("href")).toBe("/apps/my-app");
-    expect(screen.getByText("Server (app key)")).toBeTruthy();
-    expect(screen.getByText("openai")).toBeTruthy();
+    expect(screen.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["App", "Budget", "Users", "Charges", "Tokens", ""]);
+    // No subtitle under the title, as in v1.
+    expect(screen.queryByText(/Each app calls AI providers/u)).toBeNull();
+    // An app that is on carries no badge; v2's Kind, Providers, Status and Updated columns are gone.
+    expect(screen.queryByText("disabled")).toBeNull();
+    expect(screen.queryByText("Server (app key)")).toBeNull();
   });
 
-  it("shows the month's totals for all your apps, deleted ones included, and each app's line", async () => {
-    const line = { charges: 0, failed: 0, unpriced: 0, cost_nano: 0, cost_usd: 0, input_tokens: 0, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 0, session_ms: 0 };
+  it("marks an app that is off, as v1 did", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ apps: [testApp({ status: "disabled" })] }))));
+    renderAuthenticated(<AppsPage />);
+    expect(await screen.findByText("disabled")).toBeTruthy();
+  });
+
+  it("shows v1's empty card, with its own New app button, when there are no apps", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ apps: [] }))));
+    renderAuthenticated(<AppsPage />);
+    expect(await screen.findByText("No apps yet")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    const buttons = screen.getAllByRole("button", { name: /new app/i });
+    expect(buttons).toHaveLength(2);
+    await userEvent.click(buttons[1]!);
+    expect(screen.getByRole("dialog", { name: "Create a new application" })).toBeTruthy();
+  });
+
+  it("shows the month's totals, deleted apps included, and each app's budget, users and charges", async () => {
     const usage = {
       month: "2026-11",
-      totals: { ...line, charges: 12, failed: 2, unpriced: 1, cost_nano: 3_500_000_000, cost_usd: 3.5, input_tokens: 1_000, output_tokens: 500 },
+      totals: { ...NO_USAGE, charges: 12, failed: 2, unpriced: 1, cost_nano: 3_500_000_000, cost_usd: 3.5, input_tokens: 1_000, output_tokens: 500 },
       apps: [
-        { app_id: "my-app", name: "My app", deleted: false, ...line, charges: 7, failed: 2, unpriced: 3, cost_nano: 2_000_000_000, cost_usd: 2 },
-        { app_id: "gone-app", name: null, deleted: true, ...line, charges: 5, cost_nano: 1_500_000_000, cost_usd: 1.5 },
+        { app_id: "my-app", name: "My app", deleted: false, ...NO_USAGE, charges: 7, failed: 2, unpriced: 3, cost_nano: 2_000_000_000, cost_usd: 2 },
+        { app_id: "gone-app", name: null, deleted: true, ...NO_USAGE, charges: 5, cost_nano: 1_500_000_000, cost_usd: 1.5 },
       ],
       first_usage_day: "2026-10-03",
     };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
-      new Response(JSON.stringify(String(input).startsWith("/v2/admin/usage") ? usage : { apps: [testApp()] })),
-    );
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/v2/admin/usage")) return Response.json(usage);
+      if (url.startsWith("/v2/admin/apps/my-app/users")) {
+        const total = url.includes("status=blocked") ? 1 : 5;
+        return Response.json({ app_id: "my-app", month: "2026-11", total, limit: 1, offset: 0, users: [] });
+      }
+      return Response.json({ apps: [IOS_APP] });
+    });
     vi.stubGlobal("fetch", fetchMock);
     renderAuthenticated(<AppsPage />);
     expect(await screen.findByText("$3.50")).toBeTruthy();
-    expect(screen.getByText("includes 1 deleted app")).toBeTruthy();
+    expect(screen.getByText("includes 1 deleted app · 1 unpriced")).toBeTruthy();
     expect(screen.getByText("12")).toBeTruthy();
     expect(screen.getByText("2 failed", { selector: "p" })).toBeTruthy();
-    // The app's own line: its charges and spend this month.
+    expect(screen.getByText("1 app")).toBeTruthy();
+    // The app's users, as the card's total and its own cell, with the blocked ones under it.
+    await waitFor(() => expect(screen.getAllByText("5")).toHaveLength(2));
+    expect(screen.getByText("1 blocked")).toBeTruthy();
+    // The app's own line: its spend against its budget, and its charges with the failed ones.
+    expect(screen.getByRole("progressbar", { name: "Monthly budget used" }).getAttribute("aria-valuetext")).toBe("$2.00 of $10.00");
     expect(screen.getByText("7")).toBeTruthy();
-    expect(screen.getByText("$2.00")).toBeTruthy();
+    expect(screen.getByText("2 failed", { selector: "span" })).toBeTruthy();
     // So an app whose charges are unpriced does not just read as its dollars.
     expect(screen.getByText("3 unpriced")).toBeTruthy();
     expect(fetchMock.mock.calls.some(([input]) => /^\/v2\/admin\/usage\?month=\d{4}-\d{2}$/u.test(String(input)))).toBe(true);
+  });
+
+  it("does not count users a server names in a header, which only its Users tab lists", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith("/v2/admin/usage")
+        ? Response.json({ month: "2026-11", totals: NO_USAGE, apps: [], first_usage_day: null })
+        : Response.json({ apps: [testApp()] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderAuthenticated(<AppsPage />);
+    await screen.findByRole("link", { name: "My app" });
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/users"))).toBe(false);
   });
 
   it("shows unavailable, never old figures, when the month's usage cannot be read (Neon 7b-6)", async () => {
@@ -53,12 +115,13 @@ describe("AppsPage", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     renderAuthenticated(<AppsPage />);
-    expect((await screen.findAllByText("unavailable")).length).toBe(4);
-    expect(screen.queryByText("all your apps")).toBeNull();
+    // Spend, Charges and Tokens; Users comes from another read.
+    expect((await screen.findAllByText("unavailable")).length).toBe(3);
+    expect(screen.queryByText("month to date")).toBeNull();
     expect(screen.queryByText(/failed$/u)).toBeNull();
   });
 
-  it("creates a server app and shows its first key once", async () => {
+  it("creates a server app and shows its first key once, as v1 did", async () => {
     const created = { app: testApp({ id: "new-app" }), api_key: { id: "k1", name: "Default", key: "agw_app_secret", key_prefix: "agw_app_", created_at: "2026-11-01T00:00:00.000Z" } };
     // The server makes the first key only once the state says split keys are off.
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -71,15 +134,18 @@ describe("AppsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     const { router } = renderAuthenticated(<AppsPage />);
 
-    await userEvent.click(await screen.findByRole("button", { name: /new app/i }));
-    await userEvent.click(screen.getByLabelText(/^name$/i));
+    await openNewApp();
+    expect(screen.getByRole("dialog", { name: "Create a new application" })).toBeTruthy();
+    // No type is chosen at first, so the first step cannot be passed on a name alone.
+    await userEvent.click(screen.getByLabelText("Application name"));
     await userEvent.paste("Backend");
+    expect(screen.getByRole("button", { name: "Next" }).hasAttribute("disabled")).toBe(true);
     await userEvent.click(screen.getByRole("radio", { name: /server/i }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    // Who may call has no default answer: nothing is chosen, and the app cannot be created yet.
-    expect(screen.getAllByRole("radio").every((radio) => radio.getAttribute("aria-checked") === "false")).toBe(true);
-    expect(screen.getByRole("button", { name: /create app/i }).hasAttribute("disabled")).toBe(true);
-    await userEvent.click(screen.getByRole("radio", { name: /No end users/ }));
+    expect(screen.getByRole("heading", { name: "User sign-in (optional)" })).toBeTruthy();
+    // Sign-in is optional: no user identity is chosen to start with, and the app can be created as it is.
+    expect(screen.getByRole("radio", { name: /Don't identify users/ }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("button", { name: /create app/i }).hasAttribute("disabled")).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: /create app/i }));
 
     await waitFor(() => {
@@ -89,20 +155,25 @@ describe("AppsPage", () => {
         config: { authentication: { type: "api_key", end_user: { source: "none" } } },
       });
     });
-    expect(await screen.findByDisplayValue("agw_app_secret")).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Your application is ready" })).toBeTruthy();
+    expect(screen.getByDisplayValue("agw_app_secret")).toBeTruthy();
+    expect(screen.getByText("Base URL")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: /saved this key/i }));
-    await waitFor(() => expect(router.location.pathname).toBe("/apps/new-app"));
+    // As v1, the new app opens on its providers.
+    await waitFor(() => expect(router.location.pathname).toBe("/apps/new-app/providers"));
   });
 
   it("will not create an iOS app without a valid team id and bundle id", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ apps: [] }))));
     renderAuthenticated(<AppsPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /new app/i }));
-    await userEvent.type(screen.getByLabelText(/^name$/i), "Phone");
+    await openNewApp();
+    await userEvent.type(screen.getByLabelText("Application name"), "Phone");
+    await userEvent.click(screen.getByRole("radio", { name: /iOS application/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByRole("heading", { name: "Application identity" })).toBeTruthy();
     await userEvent.type(screen.getByLabelText(/team id/i), "short");
     await userEvent.type(screen.getByLabelText(/bundle id/i), "com.example.app");
-    expect(screen.getByText("team_id must contain ten uppercase letters or digits")).toBeTruthy();
+    expect(screen.getByText("Must be 10 uppercase letters or digits, like ABCDE12345.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Next" }).hasAttribute("disabled")).toBe(true);
   });
 
@@ -115,26 +186,32 @@ describe("AppsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     const { router } = renderAuthenticated(<AppsPage />);
 
-    await userEvent.click(await screen.findByRole("button", { name: /new app/i }));
-    await userEvent.type(screen.getByLabelText(/^name$/i), "Phone");
+    await openNewApp();
+    await userEvent.type(screen.getByLabelText("Application name"), "Phone");
+    await userEvent.click(screen.getByRole("radio", { name: /iOS application/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     await userEvent.type(screen.getByLabelText(/team id/i), "abcde12345");
     await userEvent.type(screen.getByLabelText(/bundle id/i), "com.example.app");
     await userEvent.click(screen.getByRole("checkbox", { name: /Development/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    // Who may call has no default answer for an iOS app either.
-    expect(screen.getAllByRole("radio").every((radio) => radio.getAttribute("aria-checked") === "false")).toBe(true);
-    expect(screen.getByRole("button", { name: /^(Next|Create app)$/ }).hasAttribute("disabled")).toBe(true);
-    await userEvent.click(screen.getByRole("radio", { name: /Signed-in users only/ }));
+    // An iOS app starts with sign-in not required either.
+    expect(screen.getByRole("radio", { name: /Don't require sign-in/ }).getAttribute("aria-checked")).toBe("true");
+    await userEvent.click(screen.getByRole("radio", { name: /Require sign-in/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByRole("button", { name: "Next" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText("Enter the firebase project id.")).toBeTruthy();
+    // Nothing is pointed out on arrival; leaving the field empty does.
+    expect(screen.queryByText("Enter the Firebase project id.")).toBeNull();
+    expect(screen.queryByText(/too small/i)).toBeNull();
+    await userEvent.click(screen.getByLabelText("Firebase project id"));
+    await userEvent.tab();
+    expect(screen.getByText("Enter the Firebase project id.")).toBeTruthy();
     await userEvent.type(screen.getByLabelText("Firebase project id"), "my-project");
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.getByRole("radio", { name: /Signed-in users only/ }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: /Require sign-in/ }).getAttribute("aria-checked")).toBe("true");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     expect((screen.getByLabelText("Firebase project id") as HTMLInputElement).value).toBe("my-project");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByRole("heading", { name: "Subscription check" })).toBeTruthy();
     await userEvent.click(screen.getByRole("radio", { name: /Paid users only/ }));
     expect(screen.getByRole("button", { name: /create app/i }).hasAttribute("disabled")).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "Add RevenueCat entitlement" }));
@@ -165,30 +242,53 @@ describe("AppsPage", () => {
         },
       });
     });
-    await waitFor(() => expect(router.location.pathname).toBe("/apps/phone"));
+    await waitFor(() => expect(router.location.pathname).toBe("/apps/phone/providers"));
   });
 
-  it("forgets a paid answer when the app's kind changes", async () => {
+  it("lets someone without the provider's details go back and allow every install, as v1 did", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ apps: [] }))));
+    renderAuthenticated(<AppsPage />);
+    await openNewApp();
+    await userEvent.type(screen.getByLabelText("Application name"), "Phone");
+    await userEvent.click(screen.getByRole("radio", { name: /iOS application/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    await userEvent.type(screen.getByLabelText(/team id/i), "ABCDE12345");
+    await userEvent.type(screen.getByLabelText(/bundle id/i), "com.example.app");
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    await userEvent.click(screen.getByRole("radio", { name: /Require sign-in/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    await userEvent.click(screen.getByRole("button", { name: "Allow unauthenticated users for now" }));
+    expect(screen.getByRole("heading", { name: "User sign-in (optional)" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Don't require sign-in/ }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("button", { name: /create app/i }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("forgets a paid answer when the app's type changes, but keeps the iOS identity typed", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ apps: [] }))));
     renderAuthenticated(<AppsPage />);
 
-    await userEvent.click(await screen.findByRole("button", { name: /new app/i }));
-    await userEvent.type(screen.getByLabelText(/^name$/i), "Backend");
+    await openNewApp();
+    await userEvent.type(screen.getByLabelText("Application name"), "Backend");
+    await userEvent.click(screen.getByRole("radio", { name: /iOS application/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    await userEvent.type(screen.getByLabelText(/team id/i), "ABCDE12345");
+    await userEvent.type(screen.getByLabelText(/bundle id/i), "com.example.app");
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
     await userEvent.click(screen.getByRole("radio", { name: /server/i }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    await userEvent.click(screen.getByRole("radio", { name: /Signed-in users only/ }));
+    await userEvent.click(screen.getByRole("radio", { name: /Require sign-in/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     await userEvent.type(screen.getByLabelText("Firebase project id"), "my-project");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     await userEvent.click(screen.getByRole("radio", { name: /Paid users only/ }));
 
     for (let step = 0; step < 3; step += 1) await userEvent.click(screen.getByRole("button", { name: "Back" }));
-    await userEvent.click(screen.getByRole("radio", { name: /iOS app/ }));
+    await userEvent.click(screen.getByRole("radio", { name: /iOS application/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    await userEvent.type(screen.getByLabelText(/team id/i), "ABCDE12345");
-    await userEvent.type(screen.getByLabelText(/bundle id/i), "com.example.app");
+    expect((screen.getByLabelText(/team id/i) as HTMLInputElement).value).toBe("ABCDE12345");
+    expect((screen.getByLabelText(/bundle id/i) as HTMLInputElement).value).toBe("com.example.app");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    await userEvent.click(screen.getByRole("radio", { name: /Signed-in users only/ }));
+    await userEvent.click(screen.getByRole("radio", { name: /Require sign-in/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     await userEvent.type(screen.getByLabelText("Firebase project id"), "my-project");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));

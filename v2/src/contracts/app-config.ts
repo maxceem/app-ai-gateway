@@ -163,16 +163,16 @@ const NoEndUserSchema = z.object({ source: z.literal("none") }).strict();
  * trust the device to name itself.
  */
 const ApiKeyEndUserSchema = z.discriminatedUnion("source", [NoEndUserSchema, HeaderEndUserSchema, IssuerEndUserSchema], {
-  error: "authentication.end_user.source must be one of none, header, issuer",
+  error: "must be one of none, header, issuer",
 });
 const AppAttestEndUserSchema = z.discriminatedUnion("source", [IssuerEndUserSchema, AppInstallEndUserSchema], {
-  error: "authentication.end_user.source must be one of issuer, app_install",
+  error: "must be one of issuer, app_install",
 });
 
 /** An iOS app's Apple team id. Shared with `patch_app`'s shortcut (`../mcp/shortcuts.ts`). */
-export const AppleTeamIdSchema = z.string().trim().regex(APPLE_TEAM_ID, { error: "team_id must contain ten uppercase letters or digits" });
+export const AppleTeamIdSchema = z.string().trim().regex(APPLE_TEAM_ID, { error: "must be 10 uppercase letters or digits, like ABCDE12345" });
 /** An iOS app's bundle id. Shared with `patch_app`'s shortcut. */
-export const AppleBundleIdSchema = z.string().trim().regex(APPLE_BUNDLE_ID, { error: "bundle_id must be a reverse DNS identifier" });
+export const AppleBundleIdSchema = z.string().trim().regex(APPLE_BUNDLE_ID, { error: "must be a reverse DNS identifier, like com.example.app" });
 /** The App Attest environments an iOS app accepts, at least one and none twice. Shared with `patch_app`'s shortcut. */
 export const AppAttestEnvironmentsSchema = z
   .array(z.enum(APP_ATTEST_ENVIRONMENTS))
@@ -200,7 +200,7 @@ const AppleAppAttestAuthenticationSchema = z
          * gateway token is exchanged.
          */
         verify_on: z
-          .enum(APP_ATTEST_VERIFY_ON, { error: "verify_on must be one of every_request, token_exchange" })
+          .enum(APP_ATTEST_VERIFY_ON, { error: "must be one of every_request, token_exchange" })
           .default("every_request"),
       })
       .strict(),
@@ -269,13 +269,13 @@ export const ProviderRoutingSchema = z
      */
     operations: z
       .array(z.string().trim().min(1).max(100))
-      .min(1, { error: "operations must name at least one operation" })
-      .refine((values) => new Set(values).size === values.length, { error: "operations cannot repeat a value" }),
+      .min(1, { error: "must name at least one operation" })
+      .refine((values) => new Set(values).size === values.length, { error: "cannot repeat a value" }),
     /** Allowed models. Without it, any model with a price. */
     models: z
       .array(ModelNameSchema)
-      .min(1, { error: "models must name at least one model, or be left out" })
-      .refine((values) => new Set(values).size === values.length, { error: "models cannot repeat a value" })
+      .min(1, { error: "must name at least one model, or be left out" })
+      .refine((values) => new Set(values).size === values.length, { error: "cannot repeat a value" })
       .optional(),
     /** The most output tokens a request may ask for. Written into the request when it asks for none. */
     max_output_tokens: z.number().int().positive().optional(),

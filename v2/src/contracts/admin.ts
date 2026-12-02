@@ -431,7 +431,7 @@ export const ProviderCreateRequestSchema = z
   .object({
     type: z.string().trim().min(1),
     name: z.string().trim().min(1).max(100),
-    slug: z.string().regex(PROVIDER_SLUG_PATTERN, { error: "slug must be lowercase letters, digits and dashes" }).optional(),
+    slug: z.string().regex(PROVIDER_SLUG_PATTERN, { error: "must be lowercase letters, digits and dashes" }).optional(),
     /** The provider's key. Optional only through Cloudflare AI Gateway, which can use the keys it stores. */
     secret: ProviderSecretSchema.optional(),
     baseUrl: z.string().optional(),
@@ -520,8 +520,8 @@ export const AppPatchRequestSchema = z
     revision: z.number().int().positive().optional(),
     operations: z
       .array(AppPatchOperationSchema)
-      .min(1, { error: "operations must name at least one change" })
-      .max(APP_PATCH_MAX_OPERATIONS, { error: `operations can name at most ${APP_PATCH_MAX_OPERATIONS} changes` }),
+      .min(1, { error: "must name at least one change" })
+      .max(APP_PATCH_MAX_OPERATIONS, { error: `can name at most ${APP_PATCH_MAX_OPERATIONS} changes` }),
   })
   .strict()
   .meta({ id: "AppPatchRequest" });

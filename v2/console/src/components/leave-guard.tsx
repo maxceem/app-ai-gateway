@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useBlocker } from "react-router-dom";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { isLeavingForAccountSwitch } from "@/lib/tab-account";
+import { useReportUnsaved } from "@/lib/unsaved-draft";
 
 /**
  * The guards holding unsaved changes now, each by the way it asks the person.
@@ -34,6 +35,8 @@ export function confirmLeaving(): Promise<boolean> {
 export function LeaveGuard({ dirty, releaseRef }: { dirty: boolean; releaseRef?: { current: (() => void) | null } }) {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  // Said in the sidebar too, under the app's name, where it is seen from every section (v1).
+  useReportUnsaved(dirty);
   // Set by a page about to leave on purpose, such as after deleting what it edits: the next move goes unasked.
   const released = useRef(false);
   if (releaseRef) releaseRef.current = () => {

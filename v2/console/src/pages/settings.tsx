@@ -15,7 +15,6 @@ import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/field";
 import { useConsoleSession } from "@/lib/console-session";
 import { authErrorMessage } from "@/lib/auth-errors";
-import { ROLE_LABELS } from "@/lib/permissions";
 import { useChangePassword } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { CONSOLE_VERSION } from "@/lib/version";
@@ -92,7 +91,7 @@ export function SettingsPage() {
 }
 
 function AccountSection() {
-  const { session, account, role } = useConsoleSession();
+  const { session } = useConsoleSession();
   const user = session.user;
 
   return (
@@ -103,8 +102,6 @@ function AccountSection() {
       <CardContent className="space-y-3 text-sm">
         <Row label="Name" value={user.name || "—"} />
         <Row label="Email" value={user.email ?? "—"} />
-        <Row label="Account" value={account.name} />
-        <Row label="Role" value={ROLE_LABELS[role]} />
       </CardContent>
     </Card>
   );

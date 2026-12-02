@@ -20,8 +20,8 @@
  * only again starts from a blank claim. Discard brings the stored ones back.
  */
 import { useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Braces, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { AuthBrandIcon } from "@/components/brand-icon";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -50,6 +50,7 @@ import {
   type IssuerAuthentication,
 } from "@contracts/app-config";
 import { sameJson } from "@contracts/canonical-json";
+import { sentence } from "@/lib/format";
 
 // ---------------------------------------------------------------------------
 // The draft
@@ -253,6 +254,13 @@ export function shownField(path: string, fields: readonly string[] = Object.valu
 /** Problems by path inside `authentication`, such as `app_attest.team_id`. */
 export type AuthIssues = Map<string, string>;
 
+/** A field's label inside a sentence: lower case, except a brand or an acronym that leads it ("Firebase project id", "API identifier"). */
+function inSentence(label: string): string {
+  const first = label.split(" ")[0] ?? "";
+  const kept = first === first.toUpperCase() || ["Firebase", "Supabase", "Auth0", "Clerk"].includes(first);
+  return kept ? label : label[0]!.toLowerCase() + label.slice(1);
+}
+
 /**
  * What is wrong with a draft, by the contract's schema and the form's own
  * rules, keyed by where. Fields this console does not know, which a newer
@@ -266,14 +274,14 @@ export function signInIssues(draft: SignInDraft): AuthIssues {
     for (const issue of parsed.error.issues) {
       if (issue.code === "unrecognized_keys") continue;
       const where = issue.path.map(String).join(".");
-      if (!issues.has(where)) issues.set(where, issue.message);
+      if (!issues.has(where)) issues.set(where, sentence(issue.message));
     }
   }
   if (draft.source === "issuer") {
     const form = draft.issuer;
     // A named provider asks for its own inputs; a custom issuer is judged by the gateway's schema alone.
     const missing = form.provider === "custom" ? undefined : missingInputs(issuerPreset(form.provider), form.values)[0];
-    if (missing) issues.set("end_user.issuer.preset", `Enter the ${missing.label.toLowerCase()}.`);
+    if (missing) issues.set("end_user.issuer.preset", `Enter the ${inSentence(missing.label)}.`);
     form.claims.forEach((row, index) => {
       if (!unfinished(row)) return;
       issues.set(
@@ -334,13 +342,13 @@ function exactNumber(text: string): boolean {
 // App Attest
 
 const VERIFY_ON_CHOICES: Choice<"every_request" | "token_exchange">[] = [
-  { value: "every_request", label: "Every request", description: "Each request carries a fresh App Attest assertion. A copied token is worthless." },
+  { value: "every_request", label: "Every request", description: "Each request carries a fresh App Attest assertion." },
   { value: "token_exchange", label: "Token exchange", description: "The assertion is checked once per hourly token. Requests carry only the token." },
 ];
 
-const ENVIRONMENT_LABELS: Record<AppAttestEnvironment, string> = {
-  production: "Production (App Store and TestFlight builds)",
-  development: "Development (builds run from Xcode)",
+const ENVIRONMENTS: Record<AppAttestEnvironment, { label: string; hint: string }> = {
+  production: { label: "Production", hint: "Builds signed for TestFlight and the App Store." },
+  development: { label: "Development", hint: "Builds run from Xcode, which attest in Apple's development environment." },
 };
 
 /**
@@ -368,7 +376,19 @@ export function AppAttestFields({
   return (
     <div className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Apple Team ID" htmlFor="apple-team-id" hint="Ten letters and digits, in your Apple developer account under Membership details.">
+        <Field
+          label="Apple Team ID"
+          htmlFor="apple-team-id"
+          hint={
+            <>
+              In your Apple Developer account under{" "}
+              <a href="https://developer.apple.com/account#MembershipDetailsCard" target="_blank" rel="noreferrer" className="underline underline-offset-4">
+                Membership details
+              </a>
+              .
+            </>
+          }
+        >
           <Input
             id="apple-team-id"
             value={value.team_id}
@@ -381,7 +401,24 @@ export function AppAttestFields({
           />
           <Problem>{value.team_id ? issueAt(issues, "app_attest.team_id") : undefined}</Problem>
         </Field>
-        <Field label="Bundle ID" htmlFor="apple-bundle-id" hint="Such as com.example.app, from your target's Signing & Capabilities in Xcode.">
+        <Field
+          label="Bundle ID"
+          htmlFor="apple-bundle-id"
+          hint={
+            <>
+              In Xcode, on your target&apos;s{" "}
+              <a
+                href="https://developer.apple.com/documentation/xcode/configuring-the-build-settings-of-a-target#Set-the-bundle-ID"
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-4"
+              >
+                Signing &amp; Capabilities
+              </a>{" "}
+              tab.
+            </>
+          }
+        >
           <Input
             id="apple-bundle-id"
             value={value.bundle_id}
@@ -396,19 +433,43 @@ export function AppAttestFields({
         </Field>
       </div>
       <fieldset className="space-y-2">
-        <legend className="text-sm font-medium">Accepted builds</legend>
+        <legend className="text-sm font-medium">iOS app environment</legend>
         {APP_ATTEST_ENVIRONMENTS.map((environment) => (
-          <label key={environment} className="flex items-center gap-2 text-sm">
-            <Checkbox checked={environments.includes(environment)} disabled={disabled} onCheckedChange={(checked) => toggle(environment, checked === true)} />
-            {ENVIRONMENT_LABELS[environment]}
-          </label>
+          <div key={environment} className="flex items-start gap-2.5">
+            <Checkbox
+              id={`env-${environment}`}
+              checked={environments.includes(environment)}
+              disabled={disabled}
+              onCheckedChange={(checked) => toggle(environment, checked === true)}
+            />
+            <div className="-mt-0.5">
+              <Label htmlFor={`env-${environment}`} className="text-sm font-normal">
+                {ENVIRONMENTS[environment].label}
+              </Label>
+              <p className="text-xs text-muted-foreground">{ENVIRONMENTS[environment].hint}</p>
+            </div>
+          </div>
         ))}
+        {environments.includes("development") && withVerifyOn ? (
+          <p className="flex items-start gap-2 rounded-md bg-amber-500/[0.08] p-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-400">
+            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+            <span>
+              Any device carrying your team's provisioning profile can attest against this app. Keep this on a development bundle id rather
+              than the one you ship.
+            </span>
+          </p>
+        ) : null}
+        {withVerifyOn ? (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Which of Apple's two environments this app accepts attestations from. Removing one also stops the keys it already registered.
+          </p>
+        ) : null}
         <Problem>{issueAt(issues, "app_attest.environments")}</Problem>
       </fieldset>
       {withVerifyOn ? (
-        <Field label="Check App Attest on">
+        <Field label="Verify App Attest on">
           <ChoiceList
-            label="Check App Attest on"
+            label="Verify App Attest on"
             choices={VERIFY_ON_CHOICES}
             value={value.verify_on ?? "every_request"}
             disabled={disabled}
@@ -424,14 +485,14 @@ export function AppAttestFields({
 // Who may call
 
 export const IOS_USER_CHOICES: Choice<UserSource>[] = [
-  { value: "issuer", label: "Signed-in users only", description: "Users sign in through your identity provider, and the gateway checks their sign-in token." },
-  { value: "app_install", label: "Anyone with the app", description: "No sign-in. Each install counts as one user." },
+  { value: "app_install", label: "Don't require sign-in", description: "Anyone using your app can call. Each install counts as one user." },
+  { value: "issuer", label: "Require sign-in", description: "Only users signed in to your app can call. Each account counts as one user." },
 ];
 
 export const SERVER_USER_CHOICES: Choice<UserSource>[] = [
-  { value: "issuer", label: "Signed-in users only", description: "Your server forwards each user's sign-in token, and the gateway checks it." },
-  { value: "header", label: "Your server sends the user id", description: `In a header, ${DEFAULT_END_USER_HEADER} unless you name another.` },
-  { value: "none", label: "No end users", description: "Calls are not linked to any user, and limits apply to the app as a whole." },
+  { value: "none", label: "Don't identify users", description: "Calls are not linked to any user." },
+  { value: "header", label: "Your server sends the user id", description: `In the ${DEFAULT_END_USER_HEADER} header of each call. Each id counts as one user.` },
+  { value: "issuer", label: "Require sign-in", description: "Your server passes on each user's sign-in token. Each account counts as one user." },
 ];
 
 /** Who may call: the choice, and the header a server sends the user id in. */
@@ -449,19 +510,23 @@ export function UserSourceFields({
   return (
     <div className="space-y-4">
       <ChoiceList
-        label="Who may call"
+        label="User sign-in"
         choices={draft.original.type === "api_key" ? SERVER_USER_CHOICES : IOS_USER_CHOICES}
         value={draft.source}
         disabled={disabled}
         onChange={(source) => onChange({ ...draft, source })}
       />
       {draft.source === "header" ? (
-        <Field label="Header name" htmlFor="end-user-header" hint="Removed before the call reaches the provider.">
+        <Field
+          label="Header name"
+          htmlFor="end-user-header"
+          hint={`Lowercased, and removed before the request reaches the provider. Defaults to ${DEFAULT_END_USER_HEADER}.`}
+        >
           <Input
             id="end-user-header"
             value={draft.header}
             placeholder={DEFAULT_END_USER_HEADER}
-            className="max-w-80 font-mono text-xs"
+            className="max-w-[320px] font-mono text-xs"
             autoComplete="off"
             disabled={disabled}
             onChange={(event) => onChange({ ...draft, header: event.target.value })}
@@ -566,6 +631,8 @@ export function IdentityProviderFields({
   onChange: (next: IssuerForm) => void;
 }) {
   const preset = issuerPreset(form.provider);
+  // A missing value is pointed out under its own field, once the person has left that field: never on arrival.
+  const [visited, setVisited] = useState<ReadonlySet<string>>(new Set());
   const choose = (provider: IssuerProvider) => {
     if (provider === form.provider) return;
     // What this editor holds is remembered; another editor gets back what it held, or starts afresh.
@@ -585,18 +652,18 @@ export function IdentityProviderFields({
           <SelectContent>
             {ISSUER_PRESETS.map((item) => (
               <SelectItem key={item.id} value={item.id}>
-                {item.label}
+                {/* v1's preset names: led by the vendor's mark, or by braces for a custom issuer, which names no vendor. */}
+                <span className="inline-flex items-center gap-1.5">
+                  <AuthBrandIcon id={item.id} />
+                  {item.id === "custom" ? <Braces aria-hidden className="size-[1.15em] shrink-0 text-current" strokeWidth={1.8} /> : null}
+                  {item.label}
+                </span>
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
         <p className="text-xs text-muted-foreground">{preset.description}</p>
       </Field>
-      {preset.warning ? (
-        <Alert>
-          <AlertDescription>{preset.warning}</AlertDescription>
-        </Alert>
-      ) : null}
       {form.provider === "custom" ? (
         <>
           <Field label="JWKS URL" htmlFor="issuer-jwks_url" hint="Where the issuer publishes its keys, over HTTPS.">
@@ -636,21 +703,36 @@ export function IdentityProviderFields({
         </>
       ) : (
         <>
-          {preset.inputs.map((input) => (
-            <Field key={input.key} label={input.label} htmlFor={`issuer-${input.key}`} hint={input.hint}>
-              <Input
-                id={`issuer-${input.key}`}
-                value={form.values[input.key] ?? ""}
-                placeholder={input.placeholder}
-                className="font-mono text-xs"
-                autoComplete="off"
-                required
-                disabled={disabled}
-                onChange={(event) => onChange({ ...form, values: { ...form.values, [input.key]: event.target.value } })}
-              />
-            </Field>
-          ))}
-          <Problem>{issues.get("end_user.issuer.preset") ?? problem}</Problem>
+          {preset.inputs.map((input, index) => {
+            const empty = (form.values[input.key] ?? "").trim() === "";
+            const last = index === preset.inputs.length - 1;
+            // Under the field it is about, before its hint, as every field's problem is. A value still missing is
+            // named first; what the preset builds from the values is judged, under the last one, once none is.
+            const shown = !visited.has(input.key)
+              ? undefined
+              : empty
+                ? `Enter the ${inSentence(input.label)}.`
+                : last && missingInputs(preset, form.values).length === 0
+                  ? problem
+                  : undefined;
+            return (
+              <Field key={input.key} label={input.label} htmlFor={`issuer-${input.key}`} hint={input.hint}>
+                <Input
+                  id={`issuer-${input.key}`}
+                  value={form.values[input.key] ?? ""}
+                  placeholder={input.placeholder}
+                  className="font-mono text-xs"
+                  autoComplete="off"
+                  // Not `required`: browsers then show their own "fill out this field" tooltip; the form says it in its own words.
+                  aria-required
+                  disabled={disabled}
+                  onBlur={() => setVisited((seen) => new Set(seen).add(input.key))}
+                  onChange={(event) => onChange({ ...form, values: { ...form.values, [input.key]: event.target.value } })}
+                />
+                <Problem>{shown}</Problem>
+              </Field>
+            );
+          })}
         </>
       )}
     </div>
@@ -663,8 +745,8 @@ export function IdentityProviderFields({
 type Subscription = "any" | "paid";
 
 const SUBSCRIPTION_CHOICES: Choice<Subscription>[] = [
-  { value: "any", label: "Any signed-in user", description: "Signing in is enough. Payment is not checked." },
-  { value: "paid", label: "Paid users only", description: "The sign-in token must carry the claims listed below." },
+  { value: "paid", label: "Paid users only", description: "The sign-in token must carry a claim that says the user has paid." },
+  { value: "any", label: "Any signed-in user", description: "Signing in is enough. Nothing about payment is checked." },
 ];
 
 /**
@@ -692,9 +774,9 @@ export function SubscriptionFields({
   };
   return (
     <div className="space-y-4">
-      <ChoiceList label="Paid users only" choices={SUBSCRIPTION_CHOICES} value={paid ? "paid" : "any"} disabled={disabled} onChange={choose} />
+      <ChoiceList label="Subscription check" choices={SUBSCRIPTION_CHOICES} value={paid ? "paid" : "any"} disabled={disabled} onChange={choose} />
       {paid ? (
-        <div className="space-y-4 border-t pt-4">
+        <div className="space-y-4 border-t pt-6">
           <ClaimsEditor rows={form.claims} issues={issues} disabled={disabled} onChange={(claims) => onChange({ ...form, claims })} />
         </div>
       ) : null}

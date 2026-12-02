@@ -1,8 +1,34 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
-import { AlertCircle, ArrowLeft, Ban, CheckCircle2, CircleSlash, Copy, KeyRound, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeftRight,
+  Ban,
+  ChartNoAxesColumn,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  CircleSlash,
+  Copy,
+  Gauge,
+  Hourglass,
+  KeySquare,
+  LayoutDashboard,
+  Loader2,
+  Plug,
+  RefreshCw,
+  Route,
+  Search,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+  TriangleAlert,
+  Users,
+  Waypoints,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -13,20 +39,23 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
+import { hasProviderMark, ProviderIcon } from "@/components/brand-icon";
+import { BudgetCell } from "@/components/budget";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { Field } from "@/components/field";
-import { FormDialog } from "@/components/form-dialog";
+import { EmptyState, Field, PageHeader, SectionHeader } from "@/components/field";
 import { GuardedButton } from "@/components/guarded-button";
+import { Hint } from "@/components/hint";
+import { PageActionProvider } from "@/components/page-action";
+import { MonthPicker } from "@/components/pickers";
 import { RelativeTime } from "@/components/relative-time";
-import { RowAction, RowActions } from "@/components/row-actions";
-import { SecretRevealDialog } from "@/components/secret-reveal-dialog";
+import { SaveBar } from "@/components/save-bar";
 import { useConsoleSession } from "@/lib/console-session";
 import { linkedAccount } from "@/lib/auth-redirect";
 import { currentSearch } from "@/lib/tab-account";
 import { useSaveApp } from "@/lib/save-app";
-import { formatCost, formatNumber } from "@/lib/format";
+import { currentMonth, formatCompact, formatCost, formatNumber, formatRelative } from "@/lib/format";
 import { dollarsToNano, nanoToDollarText, nanoToDollars } from "@/lib/money";
-import { operationsOf, providerLabel } from "@/lib/providers";
+import { operationsOf } from "@/lib/providers";
 import {
   useApp,
   useFirstCall,
@@ -34,28 +63,21 @@ import {
   useAppSnippet,
   useAppJobs,
   JOBS_REFRESH_MS,
-  useAppKeys,
   useAppSeenUsers,
   useAppUsers,
-  useCreateAppKey,
-  useCreateAppKeyInBrowser,
   useDeleteApp,
   useProviders,
-  useRevokeAppKey,
-  useReadSplitKeys,
   useSplitKeys,
-  useSplitKeysSupport,
   useUserAction,
   useValidateApp,
   useSelectAccount,
 } from "@/lib/queries";
-import type { App, AppConfig, AppSnippetExample, JobSummary } from "@/lib/types";
-import { ApiError, call } from "@/lib/api";
+import type { App, AppConfig, AppSnippetExample, EndUser, JobSummary } from "@/lib/types";
+import { call } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
-import { splitKeysActive, UNSUPPORTED_BROWSER, type SplitKeys } from "@/lib/split-keys";
+import { splitKeysActive, type SplitKeys } from "@/lib/split-keys";
 import { IosSharesTab } from "@/pages/app-shares";
 import { cn } from "@/lib/utils";
-import { appKind } from "@/pages/apps";
 import { SignInTab } from "@/pages/app-auth";
 import { AppNotices } from "@/components/app-notices";
 import { LeaveGuard } from "@/components/leave-guard";
@@ -69,34 +91,65 @@ const UsageTab = lazy(async () => ({ default: (await import("@/pages/app-usage")
 interface Tab {
   slug: string;
   label: string;
-  /** Only for some apps: keys exist only for server apps, iOS shares only for iOS apps with split keys. */
+  /** The mark beside the section in the sidebar, as v1 had. */
+  icon: typeof ShieldCheck;
+  /** The line under the section's title, as v1 had on a few sections. */
+  description?: string;
+  /** Only for some apps: iOS shares only for iOS apps with split keys. */
   shown?: (app: App, split: SplitKeys | undefined) => boolean;
 }
 
-const TABS: Tab[] = [
-  { slug: "overview", label: "Overview" },
-  { slug: "usage", label: "Usage" },
-  { slug: "errors", label: "Errors" },
-  { slug: "sign-in", label: "Sign-in" },
-  { slug: "providers", label: "Providers" },
-  { slug: "rewrites", label: "Rewrites" },
-  { slug: "endpoints", label: "Custom Endpoints" },
-  { slug: "limits", label: "Limits" },
-  { slug: "users", label: "Users" },
-  { slug: "jobs", label: "Jobs" },
-  { slug: "keys", label: "Keys", shown: (app) => app.config.authentication.type === "api_key" },
-  { slug: "ios-shares", label: "iOS shares", shown: (app, split) => isAppAttest(app) && splitKeysActive(split) },
-  { slug: "settings", label: "Settings" },
+/**
+ * An app's sections, in v1's names, marks and order: the configuration
+ * first, then what it produced, then the record itself. The sidebar lists
+ * them while an app is open, as v1's did. Sections v1 did not have sit beside
+ * the closest one: iOS shares after Auth policy, Jobs after Usage, Overview
+ * before Settings.
+ */
+export const APP_TABS: Tab[] = [
+  { slug: "sign-in", label: "Auth policy", icon: ShieldCheck },
+  {
+    slug: "ios-shares",
+    label: "iOS shares",
+    icon: KeySquare,
+    description: "Your app sends an iOS share when it gets a token, so the gateway can open your provider keys for its requests. To rotate a share, ship a version with a new one, then revoke the old one.",
+    shown: (app, split) => isAppAttest(app) && splitKeysActive(split),
+  },
+  { slug: "providers", label: "Provider access", icon: Waypoints },
+  { slug: "rewrites", label: "Model rewrites", icon: ArrowLeftRight, description: "When the app asks for one model, use another instead." },
+  { slug: "endpoints", label: "Custom endpoints", icon: Route, description: "Your custom endpoints that call real provider endpoints underneath." },
+  { slug: "limits", label: "Limits", icon: Gauge },
+  { slug: "users", label: "Users", icon: Users },
+  { slug: "usage", label: "Usage", icon: ChartNoAxesColumn },
+  { slug: "jobs", label: "Jobs", icon: Hourglass },
+  { slug: "errors", label: "Errors", icon: ShieldAlert },
+  { slug: "overview", label: "Overview", icon: LayoutDashboard },
+  { slug: "settings", label: "Settings", icon: Settings },
 ];
 
-export const DEFAULT_APP_TAB = "overview";
+export const DEFAULT_APP_TAB = "sign-in";
 
-const isAppAttest = (app: App) => app.config.authentication.type === "apple_app_attest";
+/**
+ * Slugs that open another section. A server app's keys are part of Auth
+ * policy, as in v1, but links to `keys` (the split-keys page, a new app with
+ * split keys on) still open them there.
+ */
+const TAB_ALIASES: Record<string, string> = { keys: "sign-in", auth: "sign-in", "custom-endpoints": "endpoints" };
+
+/** The section a URL's tab segment opens. */
+export const appTabFor = (requested: string): string => TAB_ALIASES[requested] ?? requested;
+
+/** The sections this app has. Before the app is read, those every app has. */
+export function visibleAppTabs(app: App | undefined, split: SplitKeys | undefined): Tab[] {
+  return APP_TABS.filter((entry) => entry.shown === undefined || (app !== undefined && entry.shown(app, split)));
+}
+
+export const isAppAttest = (app: App) => app.config.authentication.type === "apple_app_attest";
 
 /**
  * A Keys page link for another account than the tab's. A member is offered
  * to switch this tab to it, as the account menu does, which then shows the
- * app's Keys tab there; anyone else sees nothing of its keys. Membership is
+ * app's keys there; anyone else sees nothing of its keys. Membership is
  * read fresh, never taken from the link.
  */
 function LinkedAccount({ accountId }: { accountId: string }) {
@@ -146,14 +199,21 @@ function LinkedAccount({ accountId }: { accountId: string }) {
   );
 }
 
+/**
+ * One app. As in v1, the sidebar names it and lists its sections, and the
+ * content is headed by the section it shows, in the sidebar's own words.
+ */
 export function AppDetailPage() {
-  const { appId = "", tab = DEFAULT_APP_TAB } = useParams();
+  const { appId = "", tab: requested = DEFAULT_APP_TAB } = useParams();
+  const tab = appTabFor(requested);
   const app = useApp(appId);
   // Only an iOS app's page asks: its iOS shares tab exists only with split keys on or moving.
   const split = useSplitKeys(app.data !== undefined && isAppAttest(app.data.app));
   const { account } = useConsoleSession();
   // A Keys page link names its app's account (split keys on); only this page reads it.
-  const linked = tab === "keys" ? linkedAccount(currentSearch()) : null;
+  const linked = requested === "keys" ? linkedAccount(currentSearch()) : null;
+  // Where a section puts the action that creates its rows, beside the title.
+  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
 
   if (linked !== null && linked !== account.id) return <LinkedAccount accountId={linked} />;
   if (app.isPending) return <Skeleton className="h-40 w-full" />;
@@ -162,72 +222,56 @@ export function AppDetailPage() {
       <Alert variant="destructive">
         <AlertCircle />
         <AlertTitle>Could not load this app</AlertTitle>
-        <AlertDescription>{app.error instanceof Error ? app.error.message : "It may have been deleted."}</AlertDescription>
+        <AlertDescription>
+          {app.error instanceof Error ? app.error.message : "It may have been deleted."}
+          <Link to="/apps" className="underline underline-offset-4">
+            Back to apps
+          </Link>
+        </AlertDescription>
       </Alert>
     );
   }
   const data = app.data.app;
   // A link straight to the iOS shares waits for the split-key state rather than leaving it.
   if (tab === "ios-shares" && isAppAttest(data) && split.isPending) return <Skeleton className="h-40 w-full" />;
-  const tabs = TABS.filter((entry) => entry.shown?.(data, split.data) ?? true);
-  const active = tabs.find((entry) => entry.slug === tab);
+  // Keys are a server app's: an iOS app's link to them opens the default section.
+  const tabs = visibleAppTabs(data, split.data);
+  const active = requested === "keys" && isAppAttest(data) ? undefined : tabs.find((entry) => entry.slug === tab);
   if (!active) return <Navigate to={`/apps/${encodeURIComponent(appId)}/${DEFAULT_APP_TAB}`} replace />;
+  // Under app_install every user is an install, so the list is named for what its rows are.
+  const installsOnly = isAppAttest(data) && data.config.authentication.end_user.source === "app_install";
+  const title = active.slug === "users" && installsOnly ? "Installs" : active.label;
 
   return (
-    <div className="space-y-6">
-      <div className="space-y-1">
-        <Link to="/apps" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="size-4" />
-          Apps
-        </Link>
-        <h1 className="text-2xl font-semibold tracking-tight">{data.name}</h1>
-        <p className="text-sm text-muted-foreground">
-          {appKind(data)} · <span className="font-mono">{data.id}</span>
-          {data.status === "disabled" ? " · Off" : null}
-        </p>
-      </div>
+    // Room at the foot for the bar a section with unsaved changes shows there.
+    <div className="space-y-6 pb-24">
+      <PageHeader title={title} description={active.description} action={<div ref={setActionSlot} className="flex items-center gap-2 empty:hidden" />} />
 
-      <nav aria-label="App sections" className="flex gap-1 overflow-x-auto border-b">
-        {tabs.map((entry) => (
-          <Link
-            key={entry.slug}
-            to={`/apps/${encodeURIComponent(appId)}/${entry.slug}`}
-            aria-current={entry.slug === active.slug ? "page" : undefined}
-            className={cn(
-              "-mb-px border-b-2 px-3 py-2 text-sm font-medium",
-              entry.slug === active.slug
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {entry.label}
-          </Link>
-        ))}
-      </nav>
-
-      <AppNotices app={data} />
+      {/* Not on Auth policy, where the keys themselves are in view. */}
+      <AppNotices app={data} keysInView={active.slug === "sign-in"} />
 
       {/* Keyed by the app, so moving straight from one cached app to another starts every
           tab afresh: no page cursor, filter or draft carries over to the wrong app. */}
-      <Fragment key={data.id}>
-        {active.slug === "overview" ? <OverviewTab app={data} /> : null}
-        {active.slug === "usage" ? (
-          <Suspense fallback={<Skeleton className="h-40 w-full" />}>
-            <UsageTab app={data} />
-          </Suspense>
-        ) : null}
-        {active.slug === "errors" ? <ErrorsTab appId={data.id} /> : null}
-        {active.slug === "sign-in" ? <SignInTab app={data} /> : null}
-        {active.slug === "providers" ? <ProvidersTab app={data} /> : null}
-        {active.slug === "rewrites" ? <RewritesTab app={data} /> : null}
-        {active.slug === "endpoints" ? <EndpointsTab app={data} /> : null}
-        {active.slug === "limits" ? <LimitsTab app={data} /> : null}
-        {active.slug === "users" ? <UsersTab app={data} /> : null}
-        {active.slug === "jobs" ? <JobsTab app={data} /> : null}
-        {active.slug === "keys" ? <KeysTab app={data} /> : null}
-        {active.slug === "ios-shares" && splitKeysActive(split.data) ? <IosSharesTab app={data} split={split.data} /> : null}
-        {active.slug === "settings" ? <SettingsTab app={data} /> : null}
-      </Fragment>
+      <PageActionProvider value={actionSlot}>
+        <Fragment key={data.id}>
+          {active.slug === "overview" ? <OverviewTab app={data} /> : null}
+          {active.slug === "usage" ? (
+            <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+              <UsageTab app={data} />
+            </Suspense>
+          ) : null}
+          {active.slug === "errors" ? <ErrorsTab appId={data.id} /> : null}
+          {active.slug === "sign-in" ? <SignInTab app={data} /> : null}
+          {active.slug === "providers" ? <ProvidersTab app={data} /> : null}
+          {active.slug === "rewrites" ? <RewritesTab app={data} /> : null}
+          {active.slug === "endpoints" ? <EndpointsTab app={data} /> : null}
+          {active.slug === "limits" ? <LimitsTab app={data} /> : null}
+          {active.slug === "users" ? <UsersTab app={data} installsOnly={installsOnly} /> : null}
+          {active.slug === "jobs" ? <JobsTab app={data} /> : null}
+          {active.slug === "ios-shares" && splitKeysActive(split.data) ? <IosSharesTab app={data} split={split.data} /> : null}
+          {active.slug === "settings" ? <SettingsTab app={data} /> : null}
+        </Fragment>
+      </PageActionProvider>
     </div>
   );
 }
@@ -340,7 +384,6 @@ function OverviewTab({ app }: { app: App }) {
  * the console and `agw app snippet` always show the same ones.
  */
 export function FirstRequests({ app, base }: { app: App; base: string }) {
-  const snippet = useAppSnippet(app.id);
   return (
     <Card>
       <CardHeader>
@@ -351,22 +394,29 @@ export function FirstRequests({ app, base }: { app: App; base: string }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
-        {snippet.isPending ? (
-          <Skeleton className="h-16 w-full" />
-        ) : snippet.isError || !snippet.data ? (
-          <p className="text-destructive">Could not load the example requests.</p>
-        ) : (
-          <>
-            {snippet.data.examples.map((example) => (
-              <SnippetExample key={`${example.provider ?? ""}/${example.endpoint ?? ""}/${example.style ?? example.operation}`} example={example} />
-            ))}
-            {snippet.data.notes.map((note) => (
-              <p key={note} className="text-xs break-words text-muted-foreground">{note}</p>
-            ))}
-          </>
-        )}
+        <SnippetExamples appId={app.id} />
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * The example requests and their notes, as the gateway wrote them. Shared by
+ * the Overview and the Getting started panel's code example.
+ */
+export function SnippetExamples({ appId }: { appId: string }) {
+  const snippet = useAppSnippet(appId);
+  if (snippet.isPending) return <Skeleton className="h-16 w-full" />;
+  if (snippet.isError || !snippet.data) return <p className="text-destructive">Could not load the example requests.</p>;
+  return (
+    <>
+      {snippet.data.examples.map((example) => (
+        <SnippetExample key={`${example.provider ?? ""}/${example.endpoint ?? ""}/${example.style ?? example.operation}`} example={example} />
+      ))}
+      {snippet.data.notes.map((note) => (
+        <p key={note} className="text-xs break-words text-muted-foreground">{note}</p>
+      ))}
+    </>
   );
 }
 
@@ -426,6 +476,8 @@ interface RoutingDraft {
   operations: string[];
   models: string;
   maxOutputTokens: string;
+  /** "Selected models" was chosen, though none is typed yet: empty still allows every model. */
+  choosingModels?: boolean;
 }
 
 type ProviderRouting = AppConfig["routing"]["providers"][string];
@@ -451,11 +503,41 @@ export function routingOf(draft: RoutingDraft): ProviderRouting | null {
   };
 }
 
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/** What a collapsed row says it allows, as v1's one line: operations, models, output cap. */
+function routingSummary(routing: ProviderRouting): string {
+  const models = routing.models?.length ?? 0;
+  return [
+    count(routing.operations.length, "operation"),
+    models === 0 ? "all models" : count(models, "model"),
+    routing.max_output_tokens ? `up to ${routing.max_output_tokens.toLocaleString("en-US")} output tokens` : "no output cap",
+  ].join(" · ");
+}
+
+/** The small muted marker on a row whose provider is turned off or gone. */
+function RowStateBadge({ state }: { state: "disabled" | "deleted" }) {
+  return (
+    <Badge variant="outline" className="border-muted-foreground/30 text-[11px] font-normal text-muted-foreground">
+      {state}
+    </Badge>
+  );
+}
+
+const MODEL_MODES = { all: "All models", selected: "Selected models" } as const;
+
+/**
+ * Which providers the app may call, as v1's Provider access: one row per
+ * provider, switched on or off, opened to restrict it. v2 names the
+ * operations each provider serves where v1 named its endpoints, and has no
+ * "all providers" mode: an app calls only the providers switched on here.
+ */
 function ProvidersTab({ app }: { app: App }) {
   const providers = useProviders();
   const { save, pending } = useSaveApp(app);
   const routing = app.config.routing.providers;
   const [drafts, setDrafts] = useState<Record<string, RoutingDraft>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   useEffect(() => setDrafts({}), [app.revision]);
 
   const connections = providers.data?.providers ?? [];
@@ -466,7 +548,7 @@ function ProvidersTab({ app }: { app: App }) {
     setDrafts((current) => ({ ...current, [slug]: { ...draftFor(slug), ...next } }));
   const dirty = Object.keys(drafts).length > 0;
 
-  const invalid = connections.some((connection) => {
+  const invalid = connections.find((connection) => {
     const draft = draftFor(connection.slug);
     const max = draft.maxOutputTokens.trim();
     return draft.allowed && (draft.operations.length === 0 || (max !== "" && !/^[1-9]\d*$/u.test(max)));
@@ -495,115 +577,182 @@ function ProvidersTab({ app }: { app: App }) {
       </Alert>
     );
   }
-  if (connections.length === 0 && removed.length === 0) {
-    return (
-      <Alert>
-        <AlertTitle>No providers yet</AlertTitle>
-        <AlertDescription>
-          <span>
-            Add a provider first, then come back to allow it. <Link className="underline" to="/providers">Go to providers</Link>.
-          </span>
-        </AlertDescription>
-      </Alert>
-    );
-  }
 
   return (
     <div className="space-y-4">
       <LeaveGuard dirty={dirty} />
-      <p className="text-sm text-muted-foreground">
-        The app may call only what is allowed here. Leave models empty to allow every model with a price.
-      </p>
-      {connections.map((connection) => {
-        const draft = draftFor(connection.slug);
-        const operations = operationsOf(connection);
-        return (
-          <Card key={connection.id}>
-            <CardContent className="space-y-3">
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <Checkbox
-                  checked={draft.allowed}
-                  // Every field is locked while a save runs, so its answer never wipes a later edit.
-                  disabled={pending}
-                  aria-label={`Allow ${connection.slug}`}
-                  onCheckedChange={(checked) =>
-                    change(connection.slug, {
-                      allowed: checked === true,
-                      // The first operation, so a newly allowed connection is valid as it stands.
-                      operations: checked === true && draft.operations.length === 0 && operations[0] ? [operations[0].name] : draft.operations,
-                    })
-                  }
-                />
-                {connection.name} <span className="font-mono text-xs text-muted-foreground">{connection.slug}</span>
-                <span className="text-xs font-normal text-muted-foreground">{providerLabel(connection.type)}</span>
-                {connection.status === "disabled" ? <span className="text-xs font-normal text-muted-foreground">(turned off)</span> : null}
-              </label>
-              {draft.allowed ? (
-                <div className="space-y-3 pl-6">
-                  <div className="space-y-1">
-                    <p className="text-sm">Operations</p>
-                    <div className="flex flex-wrap gap-x-4 gap-y-1">
-                      {operations.map((operation) => (
-                        <label key={operation.name} className="flex items-center gap-1.5 text-sm">
-                          <Checkbox
-                            checked={draft.operations.includes(operation.name)}
-                            disabled={pending}
-                            onCheckedChange={(checked) =>
-                              change(connection.slug, {
-                                operations: checked === true
-                                  ? [...draft.operations, operation.name]
-                                  : draft.operations.filter((name) => name !== operation.name),
-                              })
-                            }
-                          />
-                          <span className="font-mono text-xs">{operation.name}</span>
-                          {operation.session ? <span className="text-xs text-muted-foreground">(live session)</span> : null}
-                        </label>
-                      ))}
+      <Card className="gap-0 py-0">
+        <CardContent className="px-0">
+          {connections.length === 0 && removed.length === 0 ? (
+            <div className="px-6 py-5">
+              <EmptyState>No providers to choose from. Add one on the Providers page, then come back to allow this app to call it.</EmptyState>
+            </div>
+          ) : (
+            <ul className="divide-y">
+              {connections.map((connection) => {
+                const draft = draftFor(connection.slug);
+                const operations = operationsOf(connection);
+                const open = draft.allowed && (expanded[connection.slug] ?? false);
+                const panelId = `routing-${connection.slug}`;
+                const modelMode = draft.models.trim() !== "" || draft.choosingModels ? "selected" : "all";
+                return (
+                  <li key={connection.id}>
+                    <div className="flex items-center gap-3 px-6 py-3">
+                      <span
+                        className={cn(
+                          "flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground",
+                          !draft.allowed && "opacity-60",
+                        )}
+                      >
+                        {/* A provider type v1 had no mark for gets the Providers page's own glyph. */}
+                        {hasProviderMark(connection.type) ? <ProviderIcon type={connection.type} className="size-4" /> : <Plug className="size-4" />}
+                      </span>
+                      <div className={cn("min-w-0 flex-1", !draft.allowed && "opacity-60")}>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="text-sm font-medium">{connection.name}</span>
+                          <span className="font-mono text-xs text-muted-foreground">/proxy/{connection.slug}/…</span>
+                          {connection.status === "disabled" ? <RowStateBadge state="disabled" /> : null}
+                        </div>
+                        {draft.allowed ? (
+                          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                            {routingOf(draft) ? routingSummary(routingOf(draft)!) : null}
+                          </p>
+                        ) : null}
+                      </div>
+                      <Switch
+                        aria-label={`Enable ${connection.slug}`}
+                        checked={draft.allowed}
+                        // Every field is locked while a save runs, so its answer never wipes a later edit.
+                        disabled={pending}
+                        onCheckedChange={(checked) =>
+                          change(connection.slug, {
+                            allowed: checked,
+                            // The first operation, so a newly allowed connection is valid as it stands.
+                            operations: checked && draft.operations.length === 0 && operations[0] ? [operations[0].name] : draft.operations,
+                          })
+                        }
+                      />
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className={cn("size-8", !draft.allowed && "invisible")}
+                        aria-label={`Restrictions for ${connection.slug}`}
+                        aria-expanded={open}
+                        aria-controls={panelId}
+                        onClick={() => setExpanded((current) => ({ ...current, [connection.slug]: !open }))}
+                      >
+                        <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} />
+                      </Button>
                     </div>
-                    {draft.operations.length === 0 ? <p className="text-sm text-destructive">Allow at least one operation.</p> : null}
+                    {open ? (
+                      <div id={panelId} className="space-y-5 border-t bg-muted/30 px-6 py-4">
+                        <div className="space-y-2">
+                          <Label>Operations this provider serves</Label>
+                          <div className="flex flex-wrap gap-x-4 gap-y-1">
+                            {operations.map((operation) => (
+                              <label key={operation.name} className="flex items-center gap-1.5 text-sm">
+                                <Checkbox
+                                  checked={draft.operations.includes(operation.name)}
+                                  disabled={pending}
+                                  onCheckedChange={(checked) =>
+                                    change(connection.slug, {
+                                      operations: checked === true
+                                        ? [...draft.operations, operation.name]
+                                        : draft.operations.filter((name) => name !== operation.name),
+                                    })
+                                  }
+                                />
+                                <span className="font-mono text-xs">{operation.name}</span>
+                                {operation.session ? <span className="text-xs text-muted-foreground">(live session)</span> : null}
+                              </label>
+                            ))}
+                          </div>
+                          {draft.operations.length === 0 ? <p className="text-xs text-destructive">Allow at least one operation.</p> : null}
+                        </div>
+                        <div className="space-y-3">
+                          <div className="space-y-2 sm:max-w-xs">
+                            <Label htmlFor={`models-mode-${connection.slug}`}>Models this provider serves</Label>
+                            <Select
+                              value={modelMode}
+                              disabled={pending}
+                              onValueChange={(next) =>
+                                change(connection.slug, next === "all" ? { models: "", choosingModels: false } : { choosingModels: true })
+                              }
+                            >
+                              <SelectTrigger id={`models-mode-${connection.slug}`} className="w-full bg-background">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {(Object.keys(MODEL_MODES) as (keyof typeof MODEL_MODES)[]).map((mode) => (
+                                  <SelectItem key={mode} value={mode}>
+                                    {MODEL_MODES[mode]}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          {modelMode === "selected" ? (
+                            <Field label="Models" htmlFor={`models-${connection.slug}`} hint="Separated by commas. Only models with a price are served.">
+                              <Input
+                                id={`models-${connection.slug}`}
+                                value={draft.models}
+                                placeholder="gpt-5.5-mini"
+                                className="bg-background font-mono text-xs"
+                                disabled={pending}
+                                autoComplete="off"
+                                onChange={(event) => change(connection.slug, { models: event.target.value })}
+                              />
+                            </Field>
+                          ) : null}
+                        </div>
+                        <Field label="Max output tokens" htmlFor={`max-${connection.slug}`}>
+                          <Input
+                            id={`max-${connection.slug}`}
+                            inputMode="numeric"
+                            className="max-w-[200px] bg-background"
+                            value={draft.maxOutputTokens}
+                            placeholder="No cap"
+                            disabled={pending}
+                            autoComplete="off"
+                            onChange={(event) => change(connection.slug, { maxOutputTokens: event.target.value })}
+                          />
+                        </Field>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+              {removed.map((slug) => (
+                <li key={slug}>
+                  <div className="flex items-center gap-3 px-6 py-3">
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                      <CircleSlash className="size-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="text-sm font-medium">{slug}</span>
+                        <span className="font-mono text-xs text-muted-foreground">/proxy/{slug}/…</span>
+                        <RowStateBadge state="deleted" />
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        No provider has this slug any more. Its settings stay as they were. Add a provider with this slug on the Providers page to bring it back.
+                      </p>
+                    </div>
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="Models" htmlFor={`models-${connection.slug}`} hint="Separated by commas. Empty allows every priced model.">
-                      <Input
-                        id={`models-${connection.slug}`}
-                        value={draft.models}
-                        disabled={pending}
-                        autoComplete="off"
-                        onChange={(event) => change(connection.slug, { models: event.target.value })}
-                      />
-                    </Field>
-                    <Field label="Most output tokens" htmlFor={`max-${connection.slug}`} hint="Optional.">
-                      <Input
-                        id={`max-${connection.slug}`}
-                        inputMode="numeric"
-                        value={draft.maxOutputTokens}
-                        disabled={pending}
-                        autoComplete="off"
-                        onChange={(event) => change(connection.slug, { maxOutputTokens: event.target.value })}
-                      />
-                    </Field>
-                  </div>
-                </div>
-              ) : null}
-            </CardContent>
-          </Card>
-        );
-      })}
-      {removed.map((slug) => (
-        <Alert key={slug}>
-          <AlertTitle>
-            <span className="font-mono">{slug}</span> was removed
-          </AlertTitle>
-          <AlertDescription>
-            Its settings stay as they were. Add a provider with this slug to bring it back.
-          </AlertDescription>
-        </Alert>
-      ))}
-      <GuardedButton disabled={!dirty || invalid || pending} onClick={() => void submit()}>
-        {pending ? <Loader2 className="size-4 animate-spin" /> : null}
-        Save providers
-      </GuardedButton>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+      <SaveBar
+        dirty={dirty}
+        pending={pending}
+        name={app.name}
+        reason={invalid ? `Check the settings of ${invalid.slug}: allow at least one operation, and use a whole number for max output tokens.` : undefined}
+        onSave={() => void submit()}
+        onDiscard={() => setDrafts({})}
+      />
     </div>
   );
 }
@@ -639,37 +788,62 @@ export function scopeOf(draft: ScopeDraft): { requests: { per_minute: number | n
   return { requests: { per_minute: perMinute, per_day: perDay }, monthly_nano: monthly };
 }
 
-const BUDGET_SCOPE_LABELS = {
-  install: "Each install",
-  user: "Each signed-in user",
-  apple_account: "Each Apple Account",
+/**
+ * Whose month a budget is, as the hint under it finishes "per … per month".
+ * On an iOS app `user` is always a signed-in person; a server app's user is
+ * whoever its server names, so there it stays plain.
+ */
+const BUDGET_SCOPE_NOUNS = {
+  apple_account: "Apple Account",
+  install: "install",
+  user: "signed-in user",
 } as const;
+
+type BudgetScope = keyof typeof BUDGET_SCOPE_NOUNS;
+
+/** The hint under a budget once one is set: how much, per whom, and when it stops. */
+function budgetHint(dollars: string, per: string): string | undefined {
+  const nano = dollars.trim() === "" ? null : dollarsToNano(dollars);
+  return nano === null ? undefined : `${formatCost(nanoToDollars(nano))} per ${per} per month. Settled from completed requests, so it stops the request after the one that crosses it.`;
+}
 
 function ScopeFields({
   id,
   draft,
   disabled,
+  per,
   onChange,
+  children,
 }: {
   id: string;
   draft: ScopeDraft;
   disabled?: boolean;
+  /** Who one budget belongs to, for the hint under it. */
+  per: string;
   onChange: (next: Partial<ScopeDraft>) => void;
+  children?: React.ReactNode;
 }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-3">
-      <Field label="Requests per minute" htmlFor={`${id}-minute`}>
-        <Input id={`${id}-minute`} inputMode="numeric" disabled={disabled} value={draft.perMinute} onChange={(event) => onChange({ perMinute: event.target.value })} />
-      </Field>
-      <Field label="Requests per day" htmlFor={`${id}-day`}>
-        <Input id={`${id}-day`} inputMode="numeric" disabled={disabled} value={draft.perDay} onChange={(event) => onChange({ perDay: event.target.value })} />
-      </Field>
-      <Field label="Monthly budget ($)" htmlFor={`${id}-budget`}>
-        <Input id={`${id}-budget`} inputMode="decimal" disabled={disabled} value={draft.monthlyDollars} onChange={(event) => onChange({ monthlyDollars: event.target.value })} />
-      </Field>
-    </div>
+    <>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Requests per minute" htmlFor={`${id}-minute`}>
+          <Input id={`${id}-minute`} inputMode="numeric" placeholder="Unlimited" disabled={disabled} value={draft.perMinute} onChange={(event) => onChange({ perMinute: event.target.value })} />
+        </Field>
+        <Field label="Requests per day" htmlFor={`${id}-day`}>
+          <Input id={`${id}-day`} inputMode="numeric" placeholder="Unlimited" disabled={disabled} value={draft.perDay} onChange={(event) => onChange({ perDay: event.target.value })} />
+        </Field>
+      </div>
+      <div className="space-y-4 border-t pt-4">
+        <Field label="Monthly spending budget (USD)" htmlFor={`${id}-budget`} hint={budgetHint(draft.monthlyDollars, per)}>
+          <Input id={`${id}-budget`} inputMode="decimal" placeholder="Unlimited" disabled={disabled} value={draft.monthlyDollars} onChange={(event) => onChange({ monthlyDollars: event.target.value })} />
+        </Field>
+        {children}
+      </div>
+    </>
   );
 }
+
+const NOT_A_LIMIT = "Use whole numbers for requests, and an amount like 25 or 0.50 for the budget.";
 
 function LimitsTab({ app }: { app: App }) {
   const { save, pending } = useSaveApp(app);
@@ -677,18 +851,20 @@ function LimitsTab({ app }: { app: App }) {
   const [perUser, setPerUser] = useState(() => scopeDraft(limits.per_user));
   const [perApp, setPerApp] = useState(() => scopeDraft(limits.per_app));
   const [budgetScope, setBudgetScope] = useState(limits.per_user.spending.scope ?? "");
-  useEffect(() => {
+  const reset = () => {
     setPerUser(scopeDraft(limits.per_user));
     setPerApp(scopeDraft(limits.per_app));
     setBudgetScope(limits.per_user.spending.scope ?? "");
-  }, [app.revision, limits]);
+  };
+  useEffect(reset, [app.revision, limits]);
 
-  const namesUsers = authentication.end_user.source !== "none";
-  const scopes = authentication.type === "api_key"
-    ? (["user"] as const)
-    : authentication.end_user.source === "issuer"
-      ? (["install", "user", "apple_account"] as const)
-      : (["install", "apple_account"] as const);
+  // An app that names no end users has nobody for a per-user limit to apply to.
+  const identifiesUsers = authentication.end_user.source !== "none";
+  // An iOS app's request limits count per install; its budget per the scope chosen below.
+  const perInstall = authentication.type === "apple_app_attest";
+  const userScopeAllowed = perInstall && authentication.end_user.source === "issuer";
+  // An unwritten scope is the gateway's default: the Apple Account on an iOS app.
+  const shownScope: BudgetScope = perInstall ? ((budgetScope || "apple_account") as BudgetScope) : "user";
   const user = scopeOf(perUser);
   const whole = scopeOf(perApp);
   const limitsDirty =
@@ -715,45 +891,90 @@ function LimitsTab({ app }: { app: App }) {
   return (
     <div className="space-y-4">
       <LeaveGuard dirty={limitsDirty} />
-      <p className="text-sm text-muted-foreground">Leave a field empty for no limit. Budgets are in dollars a month.</p>
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm">For each of the app's users</CardTitle>
-          {!namesUsers ? <CardDescription>This app names no end users, so it can only be limited as a whole.</CardDescription> : null}
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <ScopeFields id="per-user" draft={perUser} disabled={!namesUsers || pending} onChange={(next) => setPerUser({ ...perUser, ...next })} />
-          {namesUsers ? (
-            <Field label="Whose month the budget counts" htmlFor="budget-scope">
-              <Select value={budgetScope || "default"} disabled={pending} onValueChange={(value) => setBudgetScope(value === "default" ? "" : value)}>
-                <SelectTrigger id="budget-scope" className="w-64">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="default">The default for this app</SelectItem>
-                  {scopes.map((scope) => (
-                    <SelectItem key={scope} value={scope}>{BUDGET_SCOPE_LABELS[scope]}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          ) : null}
-          {user === null ? <p className="text-sm text-destructive">Use whole numbers for requests, and an amount like 25 or 0.50 for the budget.</p> : null}
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm">For the whole app</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <ScopeFields id="per-app" draft={perApp} disabled={pending} onChange={(next) => setPerApp({ ...perApp, ...next })} />
-          {whole === null ? <p className="text-sm text-destructive">Use whole numbers for requests, and an amount like 25 or 0.50 for the budget.</p> : null}
-        </CardContent>
-      </Card>
-      <GuardedButton disabled={!user || !whole || pending} onClick={() => void submit()}>
-        {pending ? <Loader2 className="size-4 animate-spin" /> : null}
-        Save limits
-      </GuardedButton>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            {/* Not "per-install" on an iOS app: only its request limits are, and its budget follows the scope chosen below. */}
+            <CardTitle className="text-sm">{perInstall ? "End-user limits" : "Per-user limits"}</CardTitle>
+            {perInstall ? (
+              <p className="text-xs text-muted-foreground">
+                Requests are counted per install: one copy of the app on one device. The budget is measured as chosen below.
+              </p>
+            ) : null}
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <ScopeFields
+              id="per-user"
+              draft={perUser}
+              per={perInstall ? BUDGET_SCOPE_NOUNS[shownScope] : "user"}
+              disabled={!identifiesUsers || pending}
+              onChange={(next) => setPerUser({ ...perUser, ...next })}
+            >
+              {perInstall ? (
+                <Field label="Budget measured per" htmlFor="budget-scope" hint="Who one monthly budget belongs to. Open the list for what each option counts together.">
+                  <Select
+                    value={shownScope}
+                    disabled={pending}
+                    // The default stays unwritten, as the gateway reads an absent scope.
+                    onValueChange={(value) => setBudgetScope(value === "apple_account" && limits.per_user.spending.scope === undefined ? "" : value)}
+                  >
+                    <SelectTrigger id="budget-scope" className="w-[180px]" size="sm" aria-label="Budget measured per">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="w-80 max-w-[calc(100vw-2rem)]">
+                      <SelectItem value="apple_account" description="One budget per Apple Account, across all devices and reinstalls.">
+                        Apple Account
+                      </SelectItem>
+                      <SelectItem value="install" description="One budget per install. Reinstalling the app resets it.">
+                        Install
+                      </SelectItem>
+                      <SelectItem
+                        value="user"
+                        disabled={!userScopeAllowed}
+                        description={userScopeAllowed ? "One budget per signed-in person, on all their devices." : "Needs sign-in. Set it up under Auth policy → User sign-in."}
+                      >
+                        Signed-in user
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              ) : null}
+            </ScopeFields>
+            {user === null ? <p className="text-xs text-destructive">{NOT_A_LIMIT}</p> : null}
+            {identifiesUsers ? null : (
+              <Alert role="status">
+                <TriangleAlert />
+                <AlertDescription>
+                  <p>
+                    Per-user limits cannot be set.{" "}
+                    <Link to={`/apps/${encodeURIComponent(app.id)}/sign-in`} className="underline underline-offset-4">
+                      Turn on user authentication
+                    </Link>{" "}
+                    to use them.
+                  </p>
+                </AlertDescription>
+              </Alert>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">Per-app limits</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <ScopeFields id="per-app" draft={perApp} per="application" disabled={pending} onChange={(next) => setPerApp({ ...perApp, ...next })} />
+            {whole === null ? <p className="text-xs text-destructive">{NOT_A_LIMIT}</p> : null}
+          </CardContent>
+        </Card>
+      </div>
+      <SaveBar
+        dirty={limitsDirty}
+        pending={pending}
+        name={app.name}
+        reason={!user || !whole ? "Fix the limits marked above." : undefined}
+        onSave={() => void submit()}
+        onDiscard={reset}
+      />
     </div>
   );
 }
@@ -763,96 +984,189 @@ function LimitsTab({ app }: { app: App }) {
 
 const PAGE = 50;
 
-function UsersTab({ app }: { app: App }) {
+function UsersTab({ app, installsOnly }: { app: App; installsOnly: boolean }) {
+  const appAttest = app.config.authentication.type === "apple_app_attest";
+  const noun = installsOnly ? "install" : "user";
+  const perUser = app.config.limits.per_user.spending;
+  const budget = perUser.monthly_nano === null ? null : nanoToDollars(perUser.monthly_nano);
+  // Whose month the budget is: the scope, or the gateway's default for the app.
+  const budgetScope = perUser.scope ?? (appAttest ? "apple_account" : "user");
+  // A row's spend is what the budget measures only when the row is what the
+  // budget belongs to: a user, or one install under an install budget.
+  const budgetIsRows = (user: EndUser) => budgetScope === "user" || (budgetScope === "install" && user.is_install);
+  const partialSpendTitle = (user: EndUser) =>
+    budget === null
+      ? "No monthly budget"
+      : `${user.is_install ? "Spent by this install" : "Spent across this user's installs"}; the ${formatCost(budget)} budget applies to each ${budgetScope === "apple_account" ? "Apple Account, across all of its installs" : "install"}`;
+  const [month, setMonth] = useState(currentMonth());
   const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<"all" | "active" | "blocked">("all");
   const [offset, setOffset] = useState(0);
-  const users = useAppUsers(app.id, { query: search.trim() || undefined, limit: PAGE, offset });
+  const [pendingUser, setPendingUser] = useState<EndUser | null>(null);
+  // The gateway reads the current month and every status unless told otherwise.
+  const users = useAppUsers(app.id, {
+    query: search.trim() || undefined,
+    ...(month === currentMonth() ? {} : { month }),
+    ...(status === "all" ? {} : { status }),
+    limit: PAGE,
+    offset,
+  });
   const action = useUserAction(app.id);
   const list = users.data?.users ?? [];
   const total = users.data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE));
+  const page = Math.floor(offset / PAGE);
 
-  const act = async (userId: string, block: boolean) => {
+  const apply = async () => {
+    if (!pendingUser) return;
+    const block = pendingUser.status === "active";
     try {
-      await action.mutateAsync({ userId, block });
-      toast.success(block ? "User blocked" : "User unblocked");
+      await action.mutateAsync({ userId: pendingUser.id, block });
+      toast.success(block ? `Blocked ${pendingUser.id}` : `Unblocked ${pendingUser.id}`);
+      setPendingUser(null);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not change the user");
+      toast.error(error instanceof Error ? error.message : "Could not update the user");
     }
   };
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">
-          The app's users this month{users.data ? ` (${users.data.month})` : ""}, with what they spent.
-        </p>
-        <Input
-          aria-label="Search users"
-          placeholder="Search by user id"
-          className="h-8 w-64"
-          value={search}
-          onChange={(event) => {
-            setSearch(event.target.value);
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[220px] flex-1">
+          <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            aria-label={installsOnly ? "Search install id" : "Search user id"}
+            value={search}
+            placeholder={installsOnly ? "Search install id" : "Search user id"}
+            className="h-9 pl-8 font-mono text-xs"
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setOffset(0);
+            }}
+          />
+        </div>
+        <Select
+          value={status}
+          onValueChange={(next) => {
+            setStatus(next as typeof status);
+            setOffset(0);
+          }}
+        >
+          <SelectTrigger className="w-[140px]" size="sm" aria-label="Status">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{installsOnly ? "All installs" : "All users"}</SelectItem>
+            <SelectItem value="active">Active</SelectItem>
+            <SelectItem value="blocked">Blocked</SelectItem>
+          </SelectContent>
+        </Select>
+        <MonthPicker
+          value={month}
+          onChange={(next) => {
+            setMonth(next);
             setOffset(0);
           }}
         />
       </div>
+
       <Card className="overflow-hidden py-0">
         <Table>
           <TableHeader>
-            <TableRow>
-              <TableHead>User</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Requests</TableHead>
-              <TableHead className="text-right">Cost</TableHead>
+            <TableRow className="hover:bg-transparent">
+              <TableHead>{installsOnly ? "Install" : "User"}</TableHead>
+              <TableHead>{appAttest && !installsOnly ? "Installs" : "Attestation"}</TableHead>
               <TableHead>Last seen</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead className="text-right">Requests</TableHead>
+              <TableHead className="text-right">Tokens</TableHead>
+              <TableHead className="text-right">Budget</TableHead>
+              <TableHead className="w-24" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {users.isPending ? (
-              <TableRow>
-                <TableCell colSpan={6}>
-                  <Skeleton className="h-5 w-full" />
-                </TableCell>
-              </TableRow>
+              [0, 1, 2].map((row) => (
+                <TableRow key={row}>
+                  <TableCell colSpan={7}>
+                    <Skeleton className="h-8 w-full" />
+                  </TableCell>
+                </TableRow>
+              ))
             ) : users.isError ? (
               <TableRow>
-                <TableCell colSpan={6} className="py-10 text-center text-sm text-destructive">
-                  Could not load the users. {users.error instanceof Error ? users.error.message : ""}
+                <TableCell colSpan={7} className="py-10 text-center text-sm text-destructive">
+                  Could not load the {noun}s. {users.error instanceof Error ? users.error.message : ""}
                 </TableCell>
               </TableRow>
             ) : list.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
-                  No users yet.
+                <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
+                  No {noun}s yet. A row appears once a client completes its first token exchange.
                 </TableCell>
               </TableRow>
             ) : (
               list.map((user) => (
                 <TableRow key={user.id}>
-                  <TableCell className="max-w-72 font-mono text-xs break-all">{user.id}</TableCell>
-                  <TableCell>{user.status === "blocked" ? <span className="text-destructive">Blocked</span> : "Active"}</TableCell>
-                  <TableCell className="text-right tabular-nums">{formatNumber(user.usage.charges)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{formatCost(nanoToDollars(user.usage.cost_nano))}</TableCell>
-                  <TableCell className="text-muted-foreground">{user.last_seen_at ? <RelativeTime value={user.last_seen_at} /> : "—"}</TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs break-all">{user.id}</span>
+                      {user.status === "blocked" ? (
+                        <Badge variant="outline" className="border-destructive/40 text-destructive">
+                          blocked
+                        </Badge>
+                      ) : null}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    {appAttest && !installsOnly && user.installs > 0 ? (
+                      <Hint content="App Attest keys this user holds: one per install">
+                        <span className="tabular text-xs">{formatNumber(user.installs)}</span>
+                      </Hint>
+                    ) : user.is_install ? (
+                      <Badge variant="secondary" className="text-[11px] font-normal">
+                        registered
+                      </Badge>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">{user.is_virtual ? "server attributed" : "issuer token"}</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{formatRelative(user.last_seen_at)}</TableCell>
+                  <TableCell className="tabular text-right">{formatNumber(user.usage.charges)}</TableCell>
+                  <TableCell className="tabular text-right">
+                    {formatCompact(user.usage.input_tokens + user.usage.cached_input_tokens + user.usage.output_tokens)}
+                  </TableCell>
+                  <TableCell className="tabular text-right">
+                    {budgetIsRows(user) ? (
+                      <BudgetCell spent={nanoToDollars(user.usage.cost_nano)} budget={budget} />
+                    ) : (
+                      // The budget is each install's or each Apple Account's, and this row is
+                      // not one of them: no single bar says where anyone stands.
+                      <Hint content={partialSpendTitle(user)}>
+                        <span className="whitespace-nowrap">{formatCost(nanoToDollars(user.usage.cost_nano))}</span>
+                      </Hint>
+                    )}
+                  </TableCell>
                   <TableCell className="text-right">
                     {/* A user only usage names has no record to block. */}
-                    {user.is_virtual ? null : (
-                      <RowActions label={user.id}>
-                        {user.status === "blocked" ? (
-                          <RowAction onSelect={() => void act(user.id, false)}>
-                            <CheckCircle2 />
-                            Unblock
-                          </RowAction>
-                        ) : (
-                          <RowAction destructive onSelect={() => void act(user.id, true)}>
-                            <Ban />
-                            Block
-                          </RowAction>
-                        )}
-                      </RowActions>
-                    )}
+                    <GuardedButton
+                      variant="ghost"
+                      size="sm"
+                      disabled={user.is_virtual}
+                      onClick={() => setPendingUser(user)}
+                      className={user.status === "active" ? "text-destructive" : undefined}
+                    >
+                      {user.status === "active" ? (
+                        <>
+                          <Ban className="size-3.5" />
+                          Block
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="size-3.5" />
+                          Unblock
+                        </>
+                      )}
+                    </GuardedButton>
                   </TableCell>
                 </TableRow>
               ))
@@ -860,20 +1174,41 @@ function UsersTab({ app }: { app: App }) {
           </TableBody>
         </Table>
       </Card>
-      {total > PAGE ? (
-        <div className="flex items-center justify-end gap-2 text-sm">
-          <span className="text-muted-foreground">
-            {offset + 1}–{Math.min(offset + PAGE, total)} of {total}
-          </span>
-          <Button size="sm" variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
+
+      <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <span>
+          {formatNumber(total)} {noun}s · page {page + 1} of {pages}
+        </span>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
             Previous
           </Button>
-          <Button size="sm" variant="outline" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>
+          <Button variant="outline" size="sm" disabled={page + 1 >= pages} onClick={() => setOffset(offset + PAGE)}>
             Next
           </Button>
         </div>
-      ) : null}
-      <SeenUsers appId={app.id} search={search.trim()} />
+      </div>
+
+      <SeenUsers appId={app.id} search={search.trim()} month={month} />
+
+      <ConfirmDialog
+        open={pendingUser !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingUser(null);
+        }}
+        title={pendingUser?.status === "active" ? `Block ${pendingUser.id}?` : `Unblock ${pendingUser?.id ?? ""}?`}
+        description={
+          pendingUser?.status === "active" ? (
+            <p>Their sign-in and requests are refused within ten seconds, even with an unexpired gateway token, and their live sessions stop.</p>
+          ) : (
+            <p>Their requests are served again within ten seconds.</p>
+          )
+        }
+        confirmLabel={pendingUser?.status === "active" ? "Block user" : "Unblock user"}
+        destructive={pendingUser?.status === "active"}
+        pending={action.isPending}
+        onConfirm={() => void apply()}
+      />
     </div>
   );
 }
@@ -883,59 +1218,62 @@ function UsersTab({ app }: { app: App }) {
  * header: a second list under the users sign-in recorded, paged on its own
  * from a cursor. A page can hold fewer than a full page and still have a next.
  */
-function SeenUsers({ appId, search }: { appId: string; search: string }) {
+function SeenUsers({ appId, search, month }: { appId: string; search: string; month: string }) {
   // The cursor of each page shown so far; the last is the current one.
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
-  const seen = useAppSeenUsers(appId, { query: search || undefined, limit: PAGE, cursor });
+  const seen = useAppSeenUsers(appId, { query: search || undefined, ...(month === currentMonth() ? {} : { month }), limit: PAGE, cursor });
   const list = seen.data?.users ?? [];
   const next = seen.data?.next_cursor ?? null;
   const first = cursors.length === 1;
-  useEffect(() => setCursors([undefined]), [search]);
+  useEffect(() => setCursors([undefined]), [search, month]);
   // Shown once the first page has someone, or a next page, or failed to load (so the failure is
   // seen). A later page keeps the section, with Previous and Next, while it loads and when it fails.
   if (first && !seen.isError && (seen.isPending || (list.length === 0 && next === null))) return null;
 
   return (
-    <section className="space-y-2" aria-label="Also seen in usage">
-      <h3 className="text-sm font-medium">Also seen in usage</h3>
-      <p className="text-sm text-muted-foreground">User ids the app's requests named that sign-in never recorded, such as an end-user header.</p>
+    <section className="space-y-3" aria-label="Also seen in usage">
+      <SectionHeader title="Also seen in usage" description="User ids the app's requests named that sign-in never recorded, such as an end-user header." />
       <Card className="overflow-hidden py-0">
         <Table>
           <TableHeader>
-            <TableRow>
+            <TableRow className="hover:bg-transparent">
               <TableHead>User</TableHead>
-              <TableHead className="text-right">Requests</TableHead>
-              <TableHead className="text-right">Cost</TableHead>
               <TableHead>Last seen</TableHead>
+              <TableHead className="text-right">Requests</TableHead>
+              <TableHead className="text-right">Tokens</TableHead>
+              <TableHead className="text-right">Cost</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {seen.isPending ? (
               <TableRow>
-                <TableCell colSpan={4}>
-                  <Skeleton className="h-5 w-full" />
+                <TableCell colSpan={5}>
+                  <Skeleton className="h-8 w-full" />
                 </TableCell>
               </TableRow>
             ) : seen.isError ? (
               <TableRow>
-                <TableCell colSpan={4} className="py-6 text-center text-sm text-destructive">
+                <TableCell colSpan={5} className="py-6 text-center text-sm text-destructive">
                   Could not load this page. {seen.error instanceof Error ? seen.error.message : ""}
                 </TableCell>
               </TableRow>
             ) : list.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={4} className="py-6 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={5} className="py-6 text-center text-sm text-muted-foreground">
                   None on this page.
                 </TableCell>
               </TableRow>
             ) : (
               list.map((user) => (
                 <TableRow key={user.id}>
-                  <TableCell className="max-w-72 font-mono text-xs break-all">{user.id}</TableCell>
-                  <TableCell className="text-right tabular-nums">{formatNumber(user.usage.charges)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{formatCost(nanoToDollars(user.usage.cost_nano))}</TableCell>
-                  <TableCell className="text-muted-foreground">{user.last_seen_at ? <RelativeTime value={user.last_seen_at} /> : "—"}</TableCell>
+                  <TableCell className="font-mono text-xs break-all">{user.id}</TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{formatRelative(user.last_seen_at)}</TableCell>
+                  <TableCell className="tabular text-right">{formatNumber(user.usage.charges)}</TableCell>
+                  <TableCell className="tabular text-right">
+                    {formatCompact(user.usage.input_tokens + user.usage.cached_input_tokens + user.usage.output_tokens)}
+                  </TableCell>
+                  <TableCell className="tabular text-right">{formatCost(nanoToDollars(user.usage.cost_nano))}</TableCell>
                 </TableRow>
               ))
             )}
@@ -1101,203 +1439,6 @@ function JobsTab({ app }: { app: App }) {
 }
 
 // ---------------------------------------------------------------------------
-// Keys (server apps)
-
-function KeysTab({ app }: { app: App }) {
-  const keysList = useAppKeys(app.id);
-  const create = useCreateAppKey(app.id);
-  // With split keys on or moving, the key is made in this browser after the passkey unlocks the account's keys.
-  const split = useSplitKeys();
-  const inBrowser = useCreateAppKeyInBrowser(app.id);
-  const revoke = useRevokeAppKey(app.id);
-  const [naming, setNaming] = useState(false);
-  const [name, setName] = useState("");
-  const [created, setCreated] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState<string | null>(null);
-  const list = keysList.data?.keys ?? [];
-  const browserMade = splitKeysActive(split.data);
-  const supported = useSplitKeysSupport(browserMade);
-  const readSplitKeys = useReadSplitKeys();
-  const unsupported = browserMade && supported === false;
-  const switched = "Split keys are on for this account now, so the key is made in this browser with your passkey. Try again.";
-  const unknown = "Could not read whether split keys are on for this account, so no key was made. Try again.";
-
-  // One attempt at a time, locked before the state is read, so a second click can't start another.
-  const submitting = useRef(false);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async () => {
-    if (submitting.current) return;
-    submitting.current = true;
-    setBusy(true);
-    try {
-      const state = split.data;
-      // Not knowing is never taken as off: the server would make a key it sees.
-      if (state === undefined) {
-        void split.refetch();
-        toast.error(unknown);
-        return;
-      }
-      if (splitKeysActive(state)) {
-        setCreated(await inBrowser.mutateAsync({ split: state, name: name.trim() }));
-      } else {
-        // Read again first: another tab may have turned split keys on, and the server would then make a key it sees.
-        // Only an answer that says off in so many words lets the server make the key.
-        const fresh = await readSplitKeys().catch(() => undefined);
-        if (fresh?.mode !== "off") {
-          toast.error(splitKeysActive(fresh) ? switched : unknown);
-          return;
-        }
-        setCreated((await create.mutateAsync(name.trim())).key);
-      }
-      setNaming(false);
-      setName("");
-    } catch (error) {
-      if (error instanceof ApiError && error.code === "split_keys_unsupported") {
-        // Split keys were turned on since the page read them: the next try makes the key here.
-        void split.refetch();
-        toast.error(switched);
-        return;
-      }
-      toast.error(error instanceof Error ? error.message : "Could not create the key");
-    } finally {
-      submitting.current = false;
-      setBusy(false);
-    }
-  };
-
-  const confirmRevoke = async () => {
-    if (!revoking) return;
-    try {
-      await revoke.mutateAsync(revoking);
-      toast.success("App key revoked");
-      setRevoking(null);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not revoke the key");
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">Your server sends one of these keys with every call.</p>
-        <GuardedButton size="sm" reason={unsupported ? "This browser can't use split keys." : undefined} onClick={() => setNaming(true)}>
-          <Plus className="size-4" />
-          New key
-        </GuardedButton>
-      </div>
-      {unsupported ? (
-        <Alert variant="destructive">
-          <AlertCircle />
-          <AlertTitle>A supported browser is needed</AlertTitle>
-          <AlertDescription>{UNSUPPORTED_BROWSER}</AlertDescription>
-        </Alert>
-      ) : null}
-      <Card className="overflow-hidden py-0">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Key</TableHead>
-              <TableHead>Created</TableHead>
-              <TableHead>Last used</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {keysList.isPending ? (
-              <TableRow>
-                <TableCell colSpan={6}>
-                  <Skeleton className="h-5 w-full" />
-                </TableCell>
-              </TableRow>
-            ) : keysList.isError ? (
-              <TableRow>
-                <TableCell colSpan={6} className="py-10 text-center text-sm text-destructive">
-                  Could not load the keys. {keysList.error instanceof Error ? keysList.error.message : ""}
-                </TableCell>
-              </TableRow>
-            ) : list.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">No keys.</TableCell>
-              </TableRow>
-            ) : (
-              list.map((key) => (
-                <TableRow key={key.id}>
-                  <TableCell className="font-medium">{key.name}</TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">{key.key_prefix}…</TableCell>
-                  <TableCell className="text-muted-foreground"><RelativeTime value={key.created_at} /></TableCell>
-                  <TableCell className="text-muted-foreground">{key.last_used_at ? <RelativeTime value={key.last_used_at} /> : "Never"}</TableCell>
-                  <TableCell>{key.status === "active" ? "Active" : <span className="text-muted-foreground">Revoked</span>}</TableCell>
-                  <TableCell className="text-right">
-                    {key.status === "active" ? (
-                      <RowActions label={key.name}>
-                        <RowAction destructive onSelect={() => setRevoking(key.id)}>
-                          <KeyRound />
-                          Revoke key
-                        </RowAction>
-                      </RowActions>
-                    ) : null}
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </Card>
-
-      <FormDialog
-        open={naming}
-        onOpenChange={setNaming}
-        title="Create an app key"
-        description={browserMade ? "Your passkey unlocks your keys, and the key is made in this browser." : undefined}
-        submitLabel="Create key"
-        pending={busy || create.isPending || inBrowser.isPending || split.isPending || (browserMade && supported === undefined)}
-        disabled={!name.trim() || unsupported}
-        onSubmit={() => void submit()}
-      >
-        <Field label="Key name" htmlFor="app-key-name">
-          <Input id="app-key-name" value={name} maxLength={100} autoFocus autoComplete="off" onChange={(event) => setName(event.target.value)} />
-        </Field>
-      </FormDialog>
-
-      <SecretRevealDialog
-        open={created !== null}
-        title="Copy your app key now"
-        description={
-          browserMade ? (
-            <>This is the only time the key is shown. It was made in this browser, and the gateway never saw it.</>
-          ) : (
-            <>This is the only time the key is shown. The gateway stores only a hash.</>
-          )
-        }
-        label="App key"
-        secret={created ?? ""}
-        onAcknowledge={() => {
-          setCreated(null);
-          create.reset();
-          inBrowser.reset();
-        }}
-      />
-
-      <ConfirmDialog
-        open={revoking !== null}
-        onOpenChange={(open) => {
-          if (!open) setRevoking(null);
-        }}
-        title="Revoke app key"
-        description={<p>Calls with this key are refused, usually within a minute. This cannot be undone.</p>}
-        confirmLabel="Revoke key"
-        destructive
-        pending={revoke.isPending}
-        onConfirm={() => void confirmRevoke()}
-      />
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
 /** Whether typed JSON means the same as the stored text, ignoring layout. */
 function sameJson(typed: string, stored: string): boolean {
   try {
@@ -1321,6 +1462,7 @@ function SettingsTab({ app }: { app: App }) {
   const [name, setName] = useState(app.name);
   const [text, setText] = useState(stored);
   const [deleting, setDeleting] = useState(false);
+  const [copied, setCopied] = useState(false);
   // What each draft started from. When the stored value changes, an untouched
   // draft follows it, and so does one that now matches it (such as after its
   // own save). An edited draft is kept, and the page says the saved version
@@ -1392,7 +1534,7 @@ function SettingsTab({ app }: { app: App }) {
   const confirmDelete = async () => {
     try {
       await remove.mutateAsync(app.id);
-      toast.success("App deleted");
+      toast.success(`Deleted ${app.name}`);
       // Nothing is left to save once the app is gone.
       releaseLeave.current?.();
       await navigate("/apps", { replace: true });
@@ -1400,6 +1542,18 @@ function SettingsTab({ app }: { app: App }) {
       toast.error(error instanceof Error ? error.message : "Could not delete the app");
     }
   };
+
+  const copyId = async () => {
+    try {
+      await navigator.clipboard.writeText(app.id);
+      setCopied(true);
+      toast.success("Application id copied");
+    } catch {
+      toast.error("Could not copy the application id");
+    }
+  };
+  const authentication = app.config.authentication;
+  const exchanges = authentication.type === "apple_app_attest" || authentication.end_user.source === "issuer";
 
   return (
     <div className="space-y-4">
@@ -1418,29 +1572,65 @@ function SettingsTab({ app }: { app: App }) {
       ) : null}
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-sm">Name and status</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex max-w-md items-end gap-2">
-            <div className="flex-1 space-y-2">
-              <Label htmlFor="app-rename">Name</Label>
+        <CardContent className="space-y-5">
+          <Field label="Name" htmlFor="app-rename">
+            <div className="flex max-w-md items-center gap-2">
               <Input id="app-rename" value={name} maxLength={100} disabled={readOnly || pending} onChange={(event) => setName(event.target.value)} />
+              <GuardedButton variant="outline" disabled={!name.trim() || name.trim() === app.name || pending} onClick={() => void saveName()}>
+                Rename
+              </GuardedButton>
             </div>
-            <GuardedButton variant="outline" disabled={!name.trim() || name.trim() === app.name || pending} onClick={() => void saveName()}>
-              Rename
-            </GuardedButton>
-          </div>
-          <div className="flex items-center gap-3 text-sm">
-            <span>{app.status === "active" ? "The app is on and serves calls." : "The app is off: every call is refused."}</span>
-            <GuardedButton
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={() => void save({ status: app.status === "active" ? "disabled" : "active" }, app.status === "active" ? "App turned off" : "App turned on")}
-            >
-              {app.status === "active" ? "Turn off" : "Turn on"}
-            </GuardedButton>
+          </Field>
+          <Field label="Application id">
+            <div className="flex items-center gap-1">
+              <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">{app.id}</code>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-7 text-muted-foreground"
+                aria-label="Copy application id"
+                onClick={() => void copyId()}
+              >
+                {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+              </Button>
+            </div>
+          </Field>
+          <Field label="Client base URL">
+            <code className="block rounded-md bg-muted px-3 py-2 font-mono text-xs break-all">
+              {window.location.origin}/v2/apps/{app.id}/proxy/&#123;provider&#125;/&#123;provider_path&#125;
+            </code>
+            <p className="text-xs text-muted-foreground">
+              {exchanges ? (
+                <>
+                  Auth exchange lives at <span className="font-mono">/v2/apps/{app.id}/auth/token</span>.
+                </>
+              ) : (
+                <>
+                  Clients send their API key as the <span className="font-mono">Authorization</span> bearer credential; this app has no
+                  token exchange.
+                </>
+              )}
+            </p>
+          </Field>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent>
+          <div className="flex items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-sm font-medium">App enabled</p>
+              <p className="text-xs text-muted-foreground">
+                Turned off, this app refuses every request. Nothing is deleted, and turning it back on restores it as it was.
+              </p>
+            </div>
+            <Switch
+              aria-label="App enabled"
+              checked={app.status === "active"}
+              disabled={readOnly || pending}
+              onCheckedChange={(checked) => void save({ status: checked ? "active" : "disabled" }, checked ? "App turned on" : "App turned off")}
+            />
           </div>
         </CardContent>
       </Card>
@@ -1449,10 +1639,7 @@ function SettingsTab({ app }: { app: App }) {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm">Configuration</CardTitle>
-          <CardDescription>
-            The whole configuration: sign-in, providers and limits. Checked in full before it is saved.
-          </CardDescription>
+          <SectionHeader title="Configuration" description="The whole configuration: sign-in, providers and limits. Checked in full before it is saved." />
         </CardHeader>
         <CardContent className="space-y-3">
           <Textarea
@@ -1477,24 +1664,33 @@ function SettingsTab({ app }: { app: App }) {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="border-destructive/40">
         <CardHeader>
-          <CardTitle className="text-sm">Delete this app</CardTitle>
-          <CardDescription>Every call it makes is refused, and its keys stop working.</CardDescription>
+          <SectionHeader
+            title="Delete this app"
+            description="Clients of this app stop working immediately. Registered users and App Attest keys are removed. Usage history is kept for accounting."
+            action={
+              <GuardedButton variant="destructive" size="sm" disabled={remove.isPending} onClick={() => setDeleting(true)}>
+                Delete app
+              </GuardedButton>
+            }
+          />
         </CardHeader>
-        <CardContent>
-          <GuardedButton variant="destructive" onClick={() => setDeleting(true)}>
-            <Trash2 className="size-4" />
-            Delete app
-          </GuardedButton>
-        </CardContent>
       </Card>
 
       <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}
-        title="Delete app"
-        description={<p>This deletes <span className="font-medium text-foreground">{app.name}</span>. It cannot be undone.</p>}
+        title={`Delete ${app.name}?`}
+        description={
+          <>
+            <p>
+              Clients of this app stop working immediately. Registered users and App Attest keys are removed; usage history is kept for
+              accounting.
+            </p>
+            <p>This cannot be undone.</p>
+          </>
+        }
         confirmLabel="Delete app"
         confirmWord={app.id}
         destructive
@@ -1511,7 +1707,7 @@ function SettingsTab({ app }: { app: App }) {
 const MEDIA_KINDS = [
   ["images", "Images"],
   ["audio", "Audio"],
-  ["files", "Files"],
+  ["files", "Other files"],
 ] as const;
 
 type KeptMedia = Record<(typeof MEDIA_KINDS)[number][0], boolean>;
@@ -1558,23 +1754,22 @@ function ConversationStorage({ app, onChanged }: { app: App; onChanged: (changed
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-sm">Conversation history</CardTitle>
-        <CardDescription>
-          {available ? (
-            <>
-              Keeps a copy of each request and response. Download them with <code>agw app conversations</code>.
-            </>
-          ) : (
-            "Not set up on this deployment: it needs a CONVERSATIONS bucket."
-          )}
-        </CardDescription>
-      </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex max-w-md items-center justify-between gap-4">
-          <Label htmlFor="conversation-store">Store conversations</Label>
+        <div className="flex items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-sm font-medium">Conversation history</p>
+            <p className="text-xs text-muted-foreground">
+              {available ? (
+                <>
+                  Keeps a history of each request and response. Download it with <code>agw app conversations</code>.
+                </>
+              ) : (
+                "Not set up on this deployment: it needs a CONVERSATIONS bucket."
+              )}
+            </p>
+          </div>
           <Switch
-            id="conversation-store"
+            aria-label="Conversation history"
             checked={draft.store}
             disabled={readOnly || pending || (!available && !draft.store)}
             onCheckedChange={(checked) => setDraft({ ...draft, store: checked })}
@@ -1611,7 +1806,7 @@ function ConversationStorage({ app, onChanged }: { app: App; onChanged: (changed
                 onChange={(event) => setDraft({ ...draft, days: event.target.value })}
               />
               {daysValid ? (
-                <p className="text-xs text-muted-foreground">Stored days older than this are deleted once a day.</p>
+                <p className="text-xs text-muted-foreground">Nightly maintenance deletes stored days older than this.</p>
               ) : (
                 <p className="text-sm text-destructive">
                   Use a whole number from {CONVERSATION_RETENTION_DAYS.min} to {CONVERSATION_RETENTION_DAYS.max}.
@@ -1620,10 +1815,12 @@ function ConversationStorage({ app, onChanged }: { app: App; onChanged: (changed
             </Field>
           </>
         ) : null}
-        <GuardedButton disabled={!changed || (draft.store && !daysValid) || pending} onClick={() => void submit()}>
-          {pending ? <Loader2 className="size-4 animate-spin" /> : null}
-          Save conversation history
-        </GuardedButton>
+        {changed || pending ? (
+          <GuardedButton size="sm" disabled={(draft.store && !daysValid) || pending} onClick={() => void submit()}>
+            {pending ? <Loader2 className="size-4 animate-spin" /> : null}
+            Save conversation history
+          </GuardedButton>
+        ) : null}
       </CardContent>
     </Card>
   );

@@ -58,7 +58,7 @@ function DeviceShell({ children }: { children: React.ReactNode }) {
     <AuthLayout>
       <Card className="w-full max-w-sm">
         <CardHeader className="grid-rows-[auto] gap-0">
-          <CardTitle>Sign in a CLI</CardTitle>
+          <CardTitle>Connect a CLI</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">{children}</CardContent>
       </Card>
@@ -71,7 +71,7 @@ function SignedOut({ back }: { back: string }) {
   const capabilities = useCapabilities();
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">Sign in to choose which of your accounts the CLI may use.</p>
+      <p className="text-sm text-muted-foreground">Sign in to connect this CLI to your account.</p>
       {capabilities.data?.googleAuth ? <GoogleButton returnPath={back} /> : null}
       <div className="grid gap-2">
         <Button asChild className="w-full">
@@ -133,10 +133,10 @@ function CodeEntry({ prefilled, onFound }: { prefilled: string; onFound: (found:
 
   return (
     <>
-      <p className="text-sm text-muted-foreground">Enter the code your terminal shows.</p>
+      <p className="text-sm text-muted-foreground">Enter the pairing code your terminal shows.</p>
       <form onSubmit={(event) => void submit(event)} className="space-y-4">
         <div className="space-y-2">
-          <Label htmlFor="device-code">Code</Label>
+          <Label htmlFor="device-code">Pairing code</Label>
           <Input
             id="device-code"
             value={input}
@@ -160,20 +160,20 @@ function CodeEntry({ prefilled, onFound }: { prefilled: string; onFound: (found:
         </div>
         {invalid ? (
           <p role="alert" className="text-sm text-destructive">
-            A code is eight letters and digits, like ABCD-EFGH.
+            A pairing code is eight letters and digits, like ABCD-EFGH.
           </p>
-        ) : lookup.isError ? (
+        ) : lookup.error instanceof ApiError && lookup.error.status === 404 ? (
           <Alert role="alert">
-            <AlertTitle>
-              {lookup.error instanceof ApiError && lookup.error.status === 404
-                ? "No sign-in matches that code"
-                : "Could not look up the code"}
-            </AlertTitle>
+            <AlertTitle>No request matches that code</AlertTitle>
             <AlertDescription>
-              {authErrorMessage(lookup.error, "Could not look up the code.")} If the command has finished
-              or timed out, run it again for a new code.
+              Check it against your terminal. If the command has finished or timed out, run
+              it again for a new code.
             </AlertDescription>
           </Alert>
+        ) : lookup.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {authErrorMessage(lookup.error, "Could not look up the code")}
+          </p>
         ) : null}
         <Button type="submit" className="w-full" disabled={lookup.isPending || !input.trim()}>
           {lookup.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
@@ -245,7 +245,7 @@ function Decision({ found, onRestart }: { found: Found; onRestart: () => void })
     return (
       <>
         <Alert variant="destructive" role="alert">
-          <AlertTitle>This sign-in can no longer be approved</AlertTitle>
+          <AlertTitle>This request can no longer be approved</AlertTitle>
           <AlertDescription>
             {authErrorMessage(details.error, "It has expired or was already answered.")} Run the command
             again for a new code.
@@ -262,7 +262,7 @@ function Decision({ found, onRestart }: { found: Found; onRestart: () => void })
     return (
       <Alert role="status">
         {answer === "denied" ? <XCircle className="size-4" /> : <CheckCircle2 className="size-4" />}
-        <AlertTitle>{answer === "denied" ? "Sign-in declined" : "CLI signed in"}</AlertTitle>
+        <AlertTitle>{answer === "denied" ? "Request declined" : "Return to your terminal"}</AlertTitle>
         <AlertDescription>
           {answer === "denied"
             ? "The CLI was told no. You can close this tab."
@@ -334,6 +334,19 @@ function Settled({ state }: { state: DeviceDetails["state"] }) {
   );
 }
 
+/** The code the terminal prints, large enough to compare at a glance (v1's). */
+function PairingCode({ code }: { code: string }) {
+  return (
+    <div className="space-y-1 rounded-md border bg-muted/40 px-3 py-3 text-center">
+      <p className="text-[11px] tracking-wide text-muted-foreground uppercase">Pairing code</p>
+      <p className="font-mono text-3xl font-semibold tracking-[0.15em]">{code}</p>
+      <p className="text-xs text-muted-foreground">
+        Check that it matches the code in your terminal.
+      </p>
+    </div>
+  );
+}
+
 /**
  * The code to compare, the client, the account and the grant. One account
  * needs no question and is named; several are offered with none chosen,
@@ -365,10 +378,7 @@ function AllowForm({
 
   return (
     <form onSubmit={submit} className="space-y-4">
-      <Field label="Code">
-        <p className="font-mono text-lg font-semibold tracking-widest">{details.userCode}</p>
-        <p className="text-xs text-muted-foreground">It must be the same code your terminal shows.</p>
-      </Field>
+      {details.userCode ? <PairingCode code={details.userCode} /> : null}
       <label className="flex items-start gap-2 text-sm">
         <input
           type="checkbox"
@@ -394,9 +404,9 @@ function AllowForm({
         </Field>
       ) : (
         <div className="space-y-1">
-          <p className="text-sm font-medium">Which account may the CLI use?</p>
+          <p className="text-sm font-medium">Which account should this CLI use?</p>
           <ChoiceList
-            label="Account for the CLI"
+            label="Account for this CLI"
             value={selected}
             onChange={setChosen}
             choices={accounts.map((account) => ({
@@ -410,7 +420,7 @@ function AllowForm({
 
       <div className="space-y-1">
         <p className="text-sm font-medium">What may it do?</p>
-        <ChoiceList label="Grant for the CLI" choices={GRANTS} value={grant} onChange={setGrant} />
+        <ChoiceList label="Grant for this CLI" choices={GRANTS} value={grant} onChange={setGrant} />
       </div>
 
       <Button type="submit" className="w-full" disabled={busy || !selected || !matches}>

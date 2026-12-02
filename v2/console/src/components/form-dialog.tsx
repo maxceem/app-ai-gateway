@@ -89,8 +89,9 @@ export function FormDialog({
               <DialogDescription className="text-pretty">{description}</DialogDescription>
             ) : null}
             {/* Every field and action is locked while the form saves, so what
-                the dialog shows is always what was sent. */}
-            <fieldset disabled={pending} className="contents">
+                the dialog shows is always what was sent. It spaces the fields
+                itself: the body's spacing reaches only its direct children. */}
+            <fieldset disabled={pending} className="min-w-0 space-y-4">
               {children}
             </fieldset>
           </DialogBody>

@@ -23,3 +23,14 @@ export function AuthOutcomeBadge({ outcome }: { outcome: string }) {
     </Badge>
   );
 }
+
+/** Says an app is off, and nothing when it is on, as v1 did: in the apps list and under the app's name in the sidebar. */
+export function AppStatusBadge({ status }: { status: "active" | "disabled" }) {
+  if (status === "active") return null;
+  return (
+    <Badge variant="outline" className="gap-1.5 border-muted-foreground/30 text-muted-foreground">
+      <span className="size-1.5 rounded-full bg-muted-foreground" />
+      disabled
+    </Badge>
+  );
+}

@@ -68,7 +68,7 @@ export const REJECTION_REASON_LABELS: Record<string, string> = {
   provider_disabled: "Provider turned off",
   pricing_not_configured: "Model has no price",
   max_output_tokens_exceeded: "Output limit exceeded",
-  endpoint_not_found: "Custom Endpoint not found",
+  endpoint_not_found: "Endpoint not found",
   payload_too_large: "Request too large",
 };
 
@@ -167,7 +167,7 @@ export function ErrorsTab({ appId }: { appId: string }) {
         <CardHeader className="pt-6">
           <SectionHeader
             title="Failures by cause"
-            description="Sign-in failures, failed provider requests, and sampled refusals before a provider call, busiest first. Sample counts are not exact request totals."
+            description="Authentication failures, provider errors, and sampled pre-provider refusals, busiest first. Sample counts are not exact request totals."
             action={<RangePicker value={days} onChange={setDays} />}
           />
         </CardHeader>
@@ -182,7 +182,7 @@ export function ErrorsTab({ appId }: { appId: string }) {
             </div>
           ) : outcomes.length === 0 ? (
             <div className="px-6 pb-6">
-              <EmptyState>No failures in this range.</EmptyState>
+              <EmptyState>No failed requests in this range.</EmptyState>
             </div>
           ) : (
             <Table>
@@ -274,7 +274,7 @@ export function ErrorsTab({ appId }: { appId: string }) {
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead>When</TableHead>
-                <TableHead>User / app key</TableHead>
+                <TableHead>User / API key</TableHead>
                 <TableHead>Reason</TableHead>
                 <TableHead>Scope</TableHead>
                 <TableHead>Attempted operation</TableHead>
@@ -311,7 +311,7 @@ export function ErrorsTab({ appId }: { appId: string }) {
                     <TableCell className="text-xs whitespace-nowrap text-muted-foreground">{formatDateTime(event.created_at)}</TableCell>
                     <TableCell className="font-mono text-xs">
                       {event.user_id ?? event.app_key_id ? (
-                        <FullIds ids={[{ label: event.user_id ? "User" : "App key", value: (event.user_id ?? event.app_key_id)! }]}>
+                        <FullIds ids={[{ label: event.user_id ? "User" : "API key", value: (event.user_id ?? event.app_key_id)! }]}>
                           <span>{shortId((event.user_id ?? event.app_key_id)!)}</span>
                         </FullIds>
                       ) : (
@@ -465,7 +465,7 @@ export function ErrorsTab({ appId }: { appId: string }) {
                       {event.claim_delay_ms === null ? (
                         "—"
                       ) : (
-                        <Hint content="This exchange ended a wait for an entitlement claim to reach the issuer.">
+                        <Hint content="This exchange ended a wait for an entitlement claim to propagate.">
                           <span className="text-amber-600 dark:text-amber-400">{formatDuration(event.claim_delay_ms)}</span>
                         </Hint>
                       )}

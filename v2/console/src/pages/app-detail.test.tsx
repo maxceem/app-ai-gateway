@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { Link, Route, Routes } from "react-router-dom";
 import { toast } from "sonner";
 import { AppDetailPage, JOB_CHECK_OVERDUE_MS, jobCheckOverdue, routingOf, scopeOf } from "./app-detail";
+import { SidebarContent } from "@/components/app-sidebar";
 import { testApp } from "@/test/fixtures";
 import { renderAuthenticated, settled } from "@/test/render";
 
@@ -68,6 +69,19 @@ function renderTab(tab: string, capabilities: { conversationStorage?: boolean } 
   );
 }
 
+/** The page beside the sidebar, which lists the app's sections while it is open, as in v1. */
+function renderWithRail(tab: string, capabilities: { conversationStorage?: boolean } = {}) {
+  return renderAuthenticated(
+    <>
+      <SidebarContent />
+      <Routes>
+        <Route path="/apps/:appId/:tab" element={<AppDetailPage />} />
+      </Routes>
+    </>,
+    { route: `/apps/my-app/${tab}`, capabilities },
+  );
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe("routingOf and scopeOf", () => {
@@ -95,8 +109,8 @@ describe("AppDetailPage", () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("providers");
 
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Allow openai-eu" }));
-    await userEvent.click(screen.getByRole("button", { name: /save providers/i }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Enable openai-eu" }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
     const body = putBody(fetchMock);
@@ -112,8 +126,8 @@ describe("AppDetailPage", () => {
     const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: withRewrites } }, [`PUT ${APP_URL}`]: { body: { app: withRewrites } } });
     renderTab("providers");
 
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Allow openai-eu" }));
-    await userEvent.click(screen.getByRole("button", { name: /save providers/i }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Enable openai-eu" }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
     expect(putBody(fetchMock).config.routing.model_rewrites).toEqual({ house: "gpt-a" });
@@ -123,10 +137,10 @@ describe("AppDetailPage", () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("limits");
 
-    const budgets = await screen.findAllByLabelText(/monthly budget/i);
+    const budgets = await screen.findAllByLabelText(/monthly spending budget/i);
     await userEvent.type(budgets[0]!, "1.25");
     await userEvent.type(screen.getAllByLabelText(/requests per minute/i)[1]!, "600");
-    await userEvent.click(screen.getByRole("button", { name: /save limits/i }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
     const { limits } = putBody(fetchMock).config;
@@ -143,7 +157,7 @@ describe("AppDetailPage", () => {
     renderTab("limits");
 
     await userEvent.type((await screen.findAllByLabelText(/requests per minute/i))[1]!, "600");
-    await userEvent.click(screen.getByRole("button", { name: /save limits/i }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
     const { limits } = putBody(fetchMock).config;
@@ -156,7 +170,7 @@ describe("AppDetailPage", () => {
     const error = vi.spyOn(toast, "error");
     renderTab("limits");
     await userEvent.type((await screen.findAllByLabelText(/requests per day/i))[1]!, "5");
-    await userEvent.click(screen.getByRole("button", { name: /save limits/i }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/changed since you opened it/i)));
   });
 
@@ -169,10 +183,11 @@ describe("AppDetailPage", () => {
 
     const row = (await screen.findByText("user-a")).closest("tr")!;
     expect(within(row).getByText("$1.50")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Actions for header-only" })).toBeNull();
+    // A user only usage names has no record to block.
+    expect((within(screen.getByText("header-only").closest("tr")!).getByRole("button", { name: /block/i }) as HTMLButtonElement).disabled).toBe(true);
 
-    await userEvent.click(within(row).getByRole("button", { name: "Actions for user-a" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /block/i }));
+    await userEvent.click(within(row).getByRole("button", { name: /block/i }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Block user" }));
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([input, init]) => String(input) === "/v2/admin/apps/my-app/users/user-a/block" && init?.method === "POST")).toBe(true),
     );
@@ -393,9 +408,11 @@ describe("AppDetailPage", () => {
         },
       },
     });
-    renderTab("overview");
-    expect(await screen.findByRole("link", { name: "Providers" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Keys" })).toBeNull();
+    renderTab("keys");
+    // Keys are part of Auth policy, and a server app's: an iOS app's link to them opens Auth policy without them.
+    expect(await screen.findByRole("heading", { name: "Auth policy" })).toBeTruthy();
+    expect(await screen.findByLabelText("Apple Team ID")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /new key/i })).toBeNull();
   });
 
   const CHECK = { [`GET ${APP_URL}/check`]: { body: { app_id: "my-app", ready: true, providers: [], limitations: [] } } };
@@ -481,11 +498,16 @@ describe("AppDetailPage", () => {
     expect(writeText).toHaveBeenCalledWith(curl);
   });
 
-  it("offers the Usage and Errors tabs beside the others", async () => {
+  it("lists its sections in the sidebar, not in a row of its own (v1)", async () => {
     stub(CHECK);
-    renderTab("overview");
-    expect((await screen.findByRole("link", { name: "Usage" })).getAttribute("href")).toBe("/apps/my-app/usage");
-    expect(screen.getByRole("link", { name: "Errors" }).getAttribute("href")).toBe("/apps/my-app/errors");
+    renderWithRail("overview");
+    const sections = await screen.findByRole("navigation", { name: "My app sections" });
+    expect(within(sections).getByRole("link", { name: "Usage" }).getAttribute("href")).toBe("/apps/my-app/usage");
+    expect(within(sections).getByRole("link", { name: "Errors" }).getAttribute("href")).toBe("/apps/my-app/errors");
+    expect(within(sections).getByRole("link", { name: "Overview" }).getAttribute("aria-current")).toBe("page");
+    // Once: the page itself lists none.
+    expect(screen.getAllByRole("navigation")).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Usage" })).toHaveLength(1);
   });
 
   it("starts an app's tabs afresh when moving straight from one app to another (Neon 7b-6)", async () => {
@@ -520,6 +542,7 @@ describe("AppDetailPage", () => {
     const user = userEvent.setup({ delay: null });
     const { client } = renderAuthenticated(
       <>
+        <SidebarContent />
         <Link to="/apps/app-one/errors">To app one</Link>
         <Link to="/apps/app-two/errors">To app two</Link>
         <Routes>
@@ -529,9 +552,9 @@ describe("AppDetailPage", () => {
       { route: "/apps/app-two/errors" },
     );
     // App two is read once, so it is cached when the person comes back to it.
-    await screen.findByRole("heading", { name: "app-two" });
+    await screen.findByText("app-two");
     await user.click(screen.getByRole("link", { name: "To app one" }));
-    await screen.findByRole("heading", { name: "app-one" });
+    await screen.findByText("app-one");
     await settled(client);
     const listUrls = () =>
       fetchMock.mock.calls.map(([input]) => String(input)).filter((url) => /\/(auth|rejection)-events\?/u.test(url));
@@ -539,7 +562,7 @@ describe("AppDetailPage", () => {
     await waitFor(() => expect(listUrls().some((url) => url.includes("cursor-of-app-one"))).toBe(true));
     const before = listUrls().length;
     await user.click(screen.getByRole("link", { name: "To app two" }));
-    await screen.findByRole("heading", { name: "app-two" });
+    await screen.findByText("app-two");
     await settled(client);
     // Back on app two, straight from the cache: its own first pages, never app one's cursors.
     expect(listUrls().slice(before).every((url) => !url.includes("before="))).toBe(true);
@@ -570,8 +593,8 @@ describe("AppDetailPage", () => {
 
   it("asks before leaving Settings with an unsaved conversation-history change, once for the whole tab", async () => {
     stub();
-    const { router } = renderTab("settings", { conversationStorage: true });
-    await userEvent.click(await screen.findByRole("switch", { name: "Store conversations" }));
+    const { router } = renderWithRail("settings", { conversationStorage: true });
+    await userEvent.click(await screen.findByRole("switch", { name: "Conversation history" }));
     await userEvent.click(screen.getByRole("link", { name: "Limits" }));
     expect(await screen.findAllByText(/leave without saving/i)).toHaveLength(1);
     expect(router.location.pathname).toBe("/apps/my-app/settings");
@@ -581,7 +604,7 @@ describe("AppDetailPage", () => {
 
   it("asks before leaving Settings with an unsaved configuration", async () => {
     stub();
-    const { router } = renderTab("settings");
+    const { router } = renderWithRail("settings");
     const box = await screen.findByRole("textbox", { name: "Configuration" });
     fireEvent.change(box, { target: { value: "{}" } });
     await userEvent.click(screen.getByRole("link", { name: "Limits" }));
@@ -706,15 +729,15 @@ describe("AppDetailPage", () => {
     );
     const view = renderTab("limits");
     await userEvent.type((await screen.findAllByLabelText(/requests per minute/i))[1]!, "600");
-    await userEvent.click(screen.getByRole("button", { name: /save limits/i }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect((screen.getAllByLabelText(/requests per minute/i)[1] as HTMLInputElement).disabled).toBe(true));
     answer(new Response(JSON.stringify({ app: testApp({ revision: 3 }) })));
     view.unmount();
 
     renderTab("providers");
-    await userEvent.click(await screen.findByLabelText("Allow openai-eu"));
-    await userEvent.click(screen.getByRole("button", { name: /save providers/i }));
-    await waitFor(() => expect((screen.getByLabelText("Allow openai") as HTMLButtonElement).disabled).toBe(true));
+    await userEvent.click(await screen.findByLabelText("Enable openai-eu"));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect((screen.getByLabelText("Enable openai") as HTMLButtonElement).disabled).toBe(true));
     answer(new Response(JSON.stringify({ app: testApp({ revision: 3 }) })));
   });
 
@@ -810,7 +833,7 @@ describe("AppDetailPage", () => {
     });
     const view = renderTab("keys");
     expect(await screen.findByText(/could not load the keys/i)).toBeTruthy();
-    expect(screen.queryByText("No keys.")).toBeNull();
+    expect(screen.queryByText("No API keys yet.")).toBeNull();
     view.unmount();
     renderTab("users");
     expect(await screen.findByText(/could not load the users/i)).toBeTruthy();
@@ -832,7 +855,7 @@ describe("AppDetailPage", () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("settings", { conversationStorage: true });
 
-    await userEvent.click(await screen.findByRole("switch", { name: "Store conversations" }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Conversation history" }));
     await userEvent.click(screen.getByRole("switch", { name: "Audio" }));
     const days = screen.getByLabelText("Keep for (days)");
     await userEvent.clear(days);
@@ -848,7 +871,7 @@ describe("AppDetailPage", () => {
   it("refuses days out of range before saving", async () => {
     stub();
     renderTab("settings", { conversationStorage: true });
-    await userEvent.click(await screen.findByRole("switch", { name: "Store conversations" }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Conversation history" }));
     const days = screen.getByLabelText("Keep for (days)");
     await userEvent.clear(days);
     await userEvent.type(days, "401");
@@ -859,7 +882,7 @@ describe("AppDetailPage", () => {
   it("cannot turn conversation history on where the deployment has no bucket", async () => {
     stub();
     renderTab("settings");
-    expect(((await screen.findByRole("switch", { name: "Store conversations" })) as HTMLButtonElement).disabled).toBe(true);
+    expect(((await screen.findByRole("switch", { name: "Conversation history" })) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/not set up on this deployment/i)).toBeTruthy();
   });
 
@@ -867,7 +890,7 @@ describe("AppDetailPage", () => {
     const storing = testApp({ config: { ...testApp().config, conversations: { store: true, keep: { images: true, audio: true, files: true }, retention_days: 180 } } });
     const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: storing } }, [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("settings");
-    await userEvent.click(await screen.findByRole("switch", { name: "Store conversations" }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Conversation history" }));
     await userEvent.click(screen.getByRole("button", { name: /save conversation history/i }));
     await waitFor(() => expect(putBody(fetchMock)?.config.conversations).toEqual({ store: false, keep: { images: true, audio: true, files: true }, retention_days: 180 }));
   });
