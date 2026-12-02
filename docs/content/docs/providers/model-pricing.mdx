@@ -33,20 +33,12 @@ provider's own model ID. It is market data, not something you set, so it
 changes with the gateway. Self-hosted gateways get changes when you update
 your deployment.
 
-You can read it in three places:
+You can read it in two places:
 
-- the console's **Prices** page, with a filter;
 - `GET /v2/admin/prices`;
 - the file `/models.json` beside the console, such as
   [`https://console.appaigateway.com/models.json`](https://console.appaigateway.com/models.json).
   Any web page may read it.
-
-The **Prices** page shows, for each model, its **Provider**, **Kind**,
-**Input** and **Output** prices, **Other rates** and **Notes**. Input and output
-are in dollars per million units: tokens for text models, and the model's own
-unit for the rest. Other rates are per second, minute, hour, image, video,
-request, or the provider's own billed unit. A model with a higher price for
-long prompts shows both.
 
 ### What an entry holds
 

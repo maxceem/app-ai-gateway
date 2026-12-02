@@ -10,7 +10,6 @@ import { AppsPage } from "@/pages/apps";
 import { BillingPage } from "@/pages/billing";
 import { CheckoutPage } from "@/pages/checkout";
 import { PayPage } from "@/pages/pay";
-import { PricesPage } from "@/pages/prices";
 import { ProvidersPage } from "@/pages/providers";
 import { ApprovePage } from "@/pages/approve";
 import { DevicePage } from "@/pages/device";
@@ -79,7 +78,6 @@ function AuthenticatedConsole() {
           {/* v1's sidebar addresses, which people may have bookmarked. */}
           <Route path="/providers/:section" element={<Navigate to="/providers" replace />} />
           <Route path="/keys" element={<Navigate to="/access" replace />} />
-          <Route path="/prices" element={<PricesPage />} />
           <Route path="/access" element={<AccessPage />} />
           {capabilities.data.billing ? <Route path="/billing" element={<BillingPage />} /> : null}
           {/* Whatever the deployment sells: without billing it sends the person on to the apps. */}
