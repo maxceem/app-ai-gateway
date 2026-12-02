@@ -40,7 +40,7 @@ import { MonthPicker } from "@/components/pickers";
 import { StatCard } from "@/components/stat-card";
 import { AppStatusBadge } from "@/components/status-badge";
 import { call } from "@/lib/api";
-import { currentMonth, formatCompact, formatCost, formatNumber, totalTokens } from "@/lib/format";
+import { currentMonth, formatCost, formatNumber, monthLabel } from "@/lib/format";
 import { nanoToDollars } from "@/lib/money";
 import { keys, useAccountUsage, useApps, useCreateApp, useReadSplitKeys, type UserQuery } from "@/lib/queries";
 import { splitKeysActive } from "@/lib/split-keys";
@@ -94,6 +94,8 @@ export function AppsPage() {
   const apps = useApps();
   const [creating, setCreating] = useState(false);
   const [month, setMonth] = useState(currentMonth());
+  // The month the cards are for, named on each: "in December 2026".
+  const inMonth = `in ${monthLabel(month)}`;
   // The account's month: totals over every app, deleted ones included (their usage is kept), and a line per app.
   const usage = useAccountUsage(month);
   const list = apps.data?.apps ?? [];
@@ -171,15 +173,17 @@ export function AppsPage() {
         <StatCard
           label="Spend"
           value={figure(formatCost(totals?.cost_usd), "w-20")}
-          detail={detail(spendNotes.length > 0 ? spendNotes.join(" · ") : "month to date")}
+          detail={detail([inMonth, ...spendNotes].join(" · "))}
         />
-        <StatCard label="Users" value={usersValue} detail={`${formatNumber(list.length)} ${list.length === 1 ? "app" : "apps"}`} />
+        {/* Requests are v2's charges: calls, live-session slices and job estimates. */}
+        <StatCard label="Requests" value={figure(formatNumber(totals?.charges))} detail={detail(inMonth)} />
         <StatCard
-          label="Charges"
-          value={figure(formatNumber(totals?.charges))}
-          detail={detail(totals && totals.failed > 0 ? `${formatNumber(totals.failed)} failed` : "month to date")}
+          label="Errors"
+          value={figure(formatNumber(totals?.failed))}
+          detail={detail(totals && totals.charges > 0 ? `${inMonth} · ${shareOf(totals.failed, totals.charges)} of requests` : inMonth)}
         />
-        <StatCard label="Tokens" value={figure(formatCompact(totals ? totalTokens(totals) : null))} detail={detail("all buckets")} />
+        {/* Last, and "all time": the one card that is not for the month above. */}
+        <StatCard label="Users" value={usersValue} detail="all time" />
       </div>
 
       {/* Kept while the list loads, so the skeleton rows stand in for it. */}
@@ -191,9 +195,9 @@ export function AppsPage() {
                 <TableHead>App</TableHead>
                 {/* The order the cards above read in. */}
                 <TableHead className="text-right">Budget</TableHead>
+                <TableHead className="text-right">Requests</TableHead>
+                <TableHead className="text-right">Errors</TableHead>
                 <TableHead className="text-right">Users</TableHead>
-                <TableHead className="text-right">Charges</TableHead>
-                <TableHead className="text-right">Tokens</TableHead>
                 <TableHead className="w-8" />
               </TableRow>
             </TableHeader>
@@ -240,6 +244,18 @@ export function AppsPage() {
                           )}
                         </TableCell>
                         <TableCell className="tabular text-right">
+                          {usageCell(formatNumber(line?.charges ?? 0))}
+                        </TableCell>
+                        <TableCell className="tabular text-right">
+                          {usageCell(
+                            (line?.failed ?? 0) > 0 ? (
+                              <span className="text-amber-600 dark:text-amber-400">{formatNumber(line?.failed)}</span>
+                            ) : (
+                              formatNumber(0)
+                            ),
+                          )}
+                        </TableCell>
+                        <TableCell className="tabular text-right">
                           {users === undefined ? (
                             <Hint content="Users your server names in a header are listed on the app's Users tab.">
                               <span className="relative text-muted-foreground">—</span>
@@ -256,21 +272,6 @@ export function AppsPage() {
                               ) : null}
                             </>
                           )}
-                        </TableCell>
-                        <TableCell className="tabular text-right">
-                          {usageCell(
-                            <>
-                              {formatNumber(line?.charges ?? 0)}
-                              {(line?.failed ?? 0) > 0 ? (
-                                <span className="block text-[11px] text-amber-600 dark:text-amber-400">
-                                  {formatNumber(line?.failed)} failed
-                                </span>
-                              ) : null}
-                            </>,
-                          )}
-                        </TableCell>
-                        <TableCell className="tabular text-right">
-                          {usageCell(formatCompact(line ? totalTokens(line) : 0))}
                         </TableCell>
                         <TableCell>
                           <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
@@ -311,6 +312,13 @@ function startingDraft(kind: Kind, identity?: AppAttestSettings): SignInDraft {
 }
 
 type StepId = "basics" | "identity" | "users" | "provider" | "paid";
+
+/** One count as a share of another, for a card's detail line: "2.5%", or "<0.1%" for a share too small to round to it. */
+function shareOf(part: number, whole: number): string {
+  const percent = (part / whole) * 100;
+  if (part > 0 && percent < 0.1) return "<0.1%";
+  return `${Number(percent.toFixed(1))}%`;
+}
 
 /** v1's steps: the name read out for each footer dot, and the heading and line above each step after the first. */
 const STEPS: Record<StepId, { label: string; subtitle?: string; text?: string }> = {

@@ -32,7 +32,7 @@ describe("AppsPage", () => {
     renderAuthenticated(<AppsPage />);
     const link = await screen.findByRole("link", { name: "My app" });
     expect(link.getAttribute("href")).toBe("/apps/my-app");
-    expect(screen.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["App", "Budget", "Users", "Charges", "Tokens", ""]);
+    expect(screen.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["App", "Budget", "Requests", "Errors", "Users", ""]);
     // No subtitle under the title, as in v1.
     expect(screen.queryByText(/Each app calls AI providers/u)).toBeNull();
     // An app that is on carries no badge; v2's Kind, Providers, Status and Updated columns are gone.
@@ -79,17 +79,18 @@ describe("AppsPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderAuthenticated(<AppsPage />);
     expect(await screen.findByText("$3.50")).toBeTruthy();
-    expect(screen.getByText("includes 1 deleted app · 1 unpriced")).toBeTruthy();
+    expect(screen.getByText(/^in \w+ \d{4} · includes 1 deleted app · 1 unpriced$/u)).toBeTruthy();
     expect(screen.getByText("12")).toBeTruthy();
-    expect(screen.getByText("2 failed", { selector: "p" })).toBeTruthy();
-    expect(screen.getByText("1 app")).toBeTruthy();
+    // Errors: the failed requests, and their share of all requests.
+    expect(screen.getByText(/^in \w+ \d{4} · 16\.7% of requests$/u)).toBeTruthy();
+    expect(screen.getByText("all time")).toBeTruthy();
     // The app's users, as the card's total and its own cell, with the blocked ones under it.
     await waitFor(() => expect(screen.getAllByText("5")).toHaveLength(2));
     expect(screen.getByText("1 blocked")).toBeTruthy();
-    // The app's own line: its spend against its budget, and its charges with the failed ones.
+    // The app's own line: its spend against its budget, its requests, and its errors.
     expect(screen.getByRole("progressbar", { name: "Monthly budget used" }).getAttribute("aria-valuetext")).toBe("$2.00 of $10.00");
     expect(screen.getByText("7")).toBeTruthy();
-    expect(screen.getByText("2 failed", { selector: "span" })).toBeTruthy();
+    expect(screen.getByText("2", { selector: "span" })).toBeTruthy();
     // So an app whose charges are unpriced does not just read as its dollars.
     expect(screen.getByText("3 unpriced")).toBeTruthy();
     expect(fetchMock.mock.calls.some(([input]) => /^\/v2\/admin\/usage\?month=\d{4}-\d{2}$/u.test(String(input)))).toBe(true);
@@ -115,10 +116,10 @@ describe("AppsPage", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     renderAuthenticated(<AppsPage />);
-    // Spend, Charges and Tokens; Users comes from another read.
+    // Spend, Requests and Errors; Users comes from another read.
     expect((await screen.findAllByText("unavailable")).length).toBe(3);
-    expect(screen.queryByText("month to date")).toBeNull();
-    expect(screen.queryByText(/failed$/u)).toBeNull();
+    expect(screen.queryByText(/^in \w+ \d{4}/u)).toBeNull();
+    expect(screen.queryByText(/of requests$/u)).toBeNull();
   });
 
   it("creates a server app and shows its first key once, as v1 did", async () => {
