@@ -105,6 +105,18 @@ describe("routingOf and scopeOf", () => {
 });
 
 describe("AppDetailPage", () => {
+  it("sends a section that has no parts of its own back to its own address", async () => {
+    stub({});
+    const { router } = renderAuthenticated(
+      <Routes>
+        <Route path="/apps/:appId/:tab" element={<AppDetailPage />} />
+        <Route path="/apps/:appId/:tab/:section" element={<AppDetailPage />} />
+      </Routes>,
+      { route: "/apps/my-app/limits/whatever" },
+    );
+    await waitFor(() => expect(router.location.pathname).toBe("/apps/my-app/limits"));
+  });
+
   it("allows another connection with its first operation, saving at the read revision", async () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("providers");

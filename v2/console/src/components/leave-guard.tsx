@@ -31,10 +31,23 @@ export function confirmLeaving(): Promise<boolean> {
  *
  * `dirty` is read through a ref, so a page that saves and moves on in the
  * same breath is never stopped by the value of an earlier render.
+ *
+ * `samePage` says which other addresses still show this draft, such as Auth
+ * policy's levels: moving to one of them keeps the draft, so it is not asked.
  */
-export function LeaveGuard({ dirty, releaseRef }: { dirty: boolean; releaseRef?: { current: (() => void) | null } }) {
+export function LeaveGuard({
+  dirty,
+  releaseRef,
+  samePage,
+}: {
+  dirty: boolean;
+  releaseRef?: { current: (() => void) | null };
+  samePage?: (pathname: string) => boolean;
+}) {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const samePageRef = useRef(samePage);
+  samePageRef.current = samePage;
   // Said in the sidebar too, under the app's name, where it is seen from every section (v1).
   useReportUnsaved(dirty);
   // Set by a page about to leave on purpose, such as after deleting what it edits: the next move goes unasked.
@@ -47,6 +60,7 @@ export function LeaveGuard({ dirty, releaseRef }: { dirty: boolean; releaseRef?:
       released.current = false;
       return false;
     }
+    if (samePageRef.current?.(nextLocation.pathname)) return false;
     return dirtyRef.current && currentLocation.pathname !== nextLocation.pathname;
   });
 

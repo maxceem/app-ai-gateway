@@ -72,6 +72,8 @@ function AuthenticatedConsole() {
           <Route path="/apps" element={<AppsPage />} />
           <Route path="/apps/:appId" element={<Navigate to={DEFAULT_APP_TAB} replace />} />
           <Route path="/apps/:appId/:tab" element={<AppDetailPage />} />
+          {/* A part of a section with its own address, as in v1: Auth policy's levels. */}
+          <Route path="/apps/:appId/:tab/:section" element={<AppDetailPage />} />
           <Route path="/providers" element={<ProvidersPage />} />
           {/* v1's sidebar addresses, which people may have bookmarked. */}
           <Route path="/providers/:section" element={<Navigate to="/providers" replace />} />

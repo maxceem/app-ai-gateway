@@ -16,11 +16,11 @@
  * draft, after a save or a discard, starts from the stored block alone.
  *
  * The paid check is the one choice that does not remember its claims, on
- * purpose: choosing Any signed-in user clears them, so choosing Paid users
+ * purpose: choosing Don't require a subscription clears them, so choosing Require a subscription
  * only again starts from a blank claim. Discard brings the stored ones back.
  */
-import { useState } from "react";
-import { Braces, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Braces, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 import { AuthBrandIcon } from "@/components/brand-icon";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -51,6 +51,7 @@ import {
 } from "@contracts/app-config";
 import { sameJson } from "@contracts/canonical-json";
 import { sentence } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
 // The draft
@@ -70,7 +71,7 @@ export interface ClaimRow {
   original: ClaimRequirement | null;
   path: string;
   mode: ClaimMode;
-  /** `contains` values, one per input. */
+  /** `contains` values, one per tag, kept exactly as typed or stored. */
   values: string[];
   /** Whether the stored `contains` was a list: one value of one that was not stays a plain string. */
   listed: boolean;
@@ -123,7 +124,7 @@ export interface SignInDraft {
 }
 
 function rowOf(claim: ClaimRequirement): ClaimRow {
-  const row: ClaimRow = { original: claim, path: claim.path, mode: "contains", values: [""], listed: false, text: "", earlier: {} };
+  const row: ClaimRow = { original: claim, path: claim.path, mode: "contains", values: [], listed: false, text: "", earlier: {} };
   if (claim.equals !== undefined) {
     const mode: ClaimMode = typeof claim.equals === "number" ? "number" : typeof claim.equals === "boolean" ? "boolean" : "string";
     return { ...row, mode, text: String(claim.equals) };
@@ -132,9 +133,9 @@ function rowOf(claim: ClaimRequirement): ClaimRow {
   return { ...row, values: Array.isArray(contains) ? [...contains] : [contains], listed: Array.isArray(contains) };
 }
 
-/** A new claim row, contains, with one empty value. */
+/** A new claim row, contains, with no values yet. */
 export function newClaimRow(path = ""): ClaimRow {
-  return { original: null, path, mode: "contains", values: [""], listed: false, text: "", earlier: {} };
+  return { original: null, path, mode: "contains", values: [], listed: false, text: "", earlier: {} };
 }
 
 function issuerFormOf(stored: IssuerAuthentication): IssuerForm {
@@ -191,7 +192,7 @@ function issuerFields(form: IssuerForm): Pick<IssuerAuthentication, "jwks_url" |
 
 function issuerOf(form: IssuerForm): IssuerAuthentication {
   const issuer: IssuerAuthentication = { ...form.original, ...issuerFields(form), required_claims: form.claims.map(claimOf) };
-  // Choosing Any signed-in user drops the console's own label for the check it ends; otherwise the label stays as stored.
+  // Choosing Don't require a subscription drops the console's own label for the check it ends; otherwise the label stays as stored.
   if (form.claims.length === 0 && form.original.required_claims.length > 0) delete issuer.entitlement;
   // The provider label is written only when the editor shown is not the one the stored issuer opens in.
   if (form.provider !== matchIssuerPreset(form.original).preset.id) issuer.provider = form.provider;
@@ -348,7 +349,7 @@ const ENVIRONMENTS: Record<AppAttestEnvironment, { label: string; hint: string }
 
 /**
  * The team and bundle Apple attests, and which environments are accepted.
- * `detailed` adds the two notes about environments; the wizard leaves them out.
+ * `detailed` adds the warning shown while Development is on; the wizard leaves it out.
  *
  * When the assertion is checked (`verify_on`) is not shown: every request, the
  * default, is right for every app. An app set to check once per token keeps
@@ -454,14 +455,9 @@ export function AppAttestFields({
           <p className="flex items-start gap-2 rounded-md bg-amber-500/[0.08] p-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-400">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
             <span>
-              Any device carrying your team's provisioning profile can attest against this app. Keep this on a development bundle id rather
-              than the one you ship.
+              Don't use this app for builds you publish to the App Store: use it only for development and testing. With Development on,
+              any device with your team's development profile can call through this app, not only real installs of your app.
             </span>
-          </p>
-        ) : null}
-        {detailed ? (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            Which of Apple's two environments this app accepts attestations from. Removing one also stops the keys it already registered.
           </p>
         ) : null}
         <Problem>{issueAt(issues, "app_attest.environments")}</Problem>
@@ -729,20 +725,20 @@ export function IdentityProviderFields({
 }
 
 // ---------------------------------------------------------------------------
-// Paid users only
+// Subscription check
 
 type Subscription = "any" | "paid";
 
 const SUBSCRIPTION_CHOICES: Choice<Subscription>[] = [
-  { value: "paid", label: "Paid users only", description: "The sign-in token must carry a claim that says the user has paid." },
-  { value: "any", label: "Any signed-in user", description: "Signing in is enough. Nothing about payment is checked." },
+  { value: "any", label: "Don't require a subscription", description: "Any signed-in user can call." },
+  { value: "paid", label: "Require a subscription", description: "Only users who paid can call. Your sign-in provider marks them as paid." },
 ];
 
 /**
  * Whether signed-in users must also have paid, and which claims say so. Paid
  * means there is at least one claim, as the gateway checks it: choosing it
  * adds an empty claim to fill in, the last claim cannot be removed, and the
- * check is turned off only by choosing Any signed-in user. RevenueCat is a
+ * check is turned off only by choosing Don't require a subscription. RevenueCat is a
  * helper that adds an entitlement in the shape it writes, not a mode.
  */
 export function SubscriptionFields({
@@ -763,7 +759,7 @@ export function SubscriptionFields({
   };
   return (
     <div className="space-y-4">
-      <ChoiceList label="Subscription check" choices={SUBSCRIPTION_CHOICES} value={paid ? "paid" : "any"} disabled={disabled} onChange={choose} />
+      <ChoiceList label="Subscription check (optional)" choices={SUBSCRIPTION_CHOICES} value={paid ? "paid" : "any"} disabled={disabled} onChange={choose} />
       {paid ? (
         <div className="space-y-4 border-t pt-6">
           <ClaimsEditor rows={form.claims} issues={issues} disabled={disabled} onChange={(claims) => onChange({ ...form, claims })} />
@@ -791,12 +787,127 @@ function rowIn(row: ClaimRow, mode: ClaimMode): ClaimRow {
   const back = earlier[mode];
   if (back !== undefined) return { ...row, mode, values: back.values, text: back.text, earlier };
   const carried = row.mode === "contains" ? (row.values[0] ?? "") : row.text;
-  if (mode === "contains") return { ...row, mode, values: [carried], earlier };
+  // An empty text becomes no value at all: a tag is never empty.
+  if (mode === "contains") return { ...row, mode, values: carried === "" ? [] : [carried], earlier };
   if (mode === "boolean") return { ...row, mode, text: carried === "true" || carried === "false" ? carried : "", earlier };
   return { ...row, mode, text: carried, earlier };
 }
 
-/** Every claim the token must carry, one row each. */
+/** No problems, for claim rows not yet visited. */
+const NO_ISSUES: AuthIssues = new Map();
+
+/** What a claim row with no name, or no value, says under it. */
+const CLAIM_INCOMPLETE = "Enter a claim name and at least one value.";
+
+/**
+ * The columns of a claim row once there is room for one line: claim, match,
+ * value, remove. The column titles use the same ones, so they line up. With
+ * less room, a row stacks its fields instead, and the titles are hidden.
+ */
+const CLAIM_COLUMNS = "@xl:grid-cols-[minmax(0,1fr)_12rem_minmax(0,1.5fr)_2.25rem]";
+
+/** Whether a value has a line break, which a one-line input would change. */
+const multiline = (value: string) => /[\r\n]/u.test(value);
+
+/**
+ * A claim's `contains` values, as tags in one field. Enter, or leaving the
+ * field, adds what was typed as one more tag. A comma does not: a value may
+ * contain one. Backspace in the empty input removes the last tag. An empty
+ * value is never added. A value with a line break shows as it is and can
+ * only be removed, because a one-line input would change it.
+ *
+ * The values are exactly the tags, in order. What is typed but not yet added
+ * is not part of them.
+ */
+function ClaimValueTags({
+  id,
+  claim,
+  values,
+  invalid,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  /** The claim's number, counted from 1, for the names screen readers say. */
+  claim: number;
+  values: string[];
+  invalid?: boolean;
+  disabled?: boolean;
+  onChange: (next: string[]) => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const add = () => {
+    if (typed.trim() !== "") onChange([...values, typed]);
+    setTyped("");
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      // Never submits a form. Enter that ends an input method's composition is not an add.
+      event.preventDefault();
+      if (!event.nativeEvent.isComposing) add();
+    } else if (event.key === "Backspace" && typed === "" && values.length > 0) {
+      event.preventDefault();
+      onChange(values.slice(0, -1));
+    }
+  };
+  return (
+    <div
+      className={cn(
+        "flex min-h-9 w-full min-w-0 flex-wrap items-center gap-1 rounded-md border border-input bg-transparent px-1 py-0.5 shadow-xs transition-[color,box-shadow] dark:bg-input/30",
+        "focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50",
+        invalid && "border-destructive ring-destructive/20 dark:ring-destructive/40",
+        disabled && "cursor-not-allowed opacity-50",
+      )}
+      // A click on the field's empty space types into it, as in any input.
+      onClick={(event) => {
+        if (event.target === event.currentTarget) input.current?.focus();
+      }}
+    >
+      {values.length > 0 ? (
+        <ul role="list" aria-label={`Values of claim ${claim}`} className="contents">
+          {values.map((value, index) => (
+            <li
+              key={index}
+              className="inline-flex max-w-full min-w-0 items-center gap-0.5 rounded bg-muted py-0.5 pr-0.5 pl-1.5 font-mono text-xs"
+              title={multiline(value) ? "This value has a line break, so you can only remove it here." : undefined}
+            >
+              <span className="min-w-0 break-all whitespace-pre-wrap">{value}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${value.replace(/\s+/gu, " ").trim()}`}
+                className="shrink-0 rounded-sm p-0.5 text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none"
+                disabled={disabled}
+                onClick={() => {
+                  onChange(values.filter((_, position) => position !== index));
+                  input.current?.focus();
+                }}
+              >
+                <X className="size-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <input
+        ref={input}
+        id={id}
+        aria-label={`Value ${claim}`}
+        aria-invalid={invalid || undefined}
+        value={typed}
+        placeholder="Type and press Enter"
+        className="h-7 min-w-32 flex-1 bg-transparent px-1.5 font-mono text-xs outline-none placeholder:font-sans placeholder:text-muted-foreground disabled:cursor-not-allowed"
+        autoComplete="off"
+        disabled={disabled}
+        onChange={(event) => setTyped(event.target.value)}
+        onKeyDown={onKeyDown}
+        onBlur={add}
+      />
+    </div>
+  );
+}
+
+/** Every claim the token must carry, one line each. */
 function ClaimsEditor({
   rows,
   issues,
@@ -809,6 +920,16 @@ function ClaimsEditor({
   onChange: (next: ClaimRow[]) => void;
 }) {
   const [helperNote, setHelperNote] = useState<string | null>(null);
+  // A claim row's problems are pointed out once the person has left one of its fields: never on arrival.
+  const [visited, setVisited] = useState<ReadonlySet<number>>(new Set());
+  const visit = (index: number) => setVisited((seen) => (seen.has(index) ? seen : new Set(seen).add(index)));
+  // The value field to focus once the row it belongs to is on the page.
+  const focusValue = useRef<number | null>(null);
+  useEffect(() => {
+    if (focusValue.current === null) return;
+    document.getElementById(`claim-value-${focusValue.current}`)?.focus();
+    focusValue.current = null;
+  });
   const replace = (index: number, row: ClaimRow) => {
     setHelperNote(null);
     onChange(rows.map((item, position) => (position === index ? row : item)));
@@ -822,137 +943,160 @@ function ClaimsEditor({
       return;
     }
     setHelperNote(null);
-    // One RevenueCat row: a second entitlement is another value of it, so either admits the user.
+    // One RevenueCat row: a second entitlement is another value of it, so either admits the user. Its value field is
+    // where that value is typed, so it gets the focus.
     const index = rows.findIndex((row) => row.path.trim() === REVENUECAT_CLAIM_PATH);
     if (index !== -1) {
-      onChange(rows.map((row, position) => (position === index ? { ...row, values: [...row.values, ""] } : row)));
+      document.getElementById(`claim-value-${index}`)?.focus();
       return;
     }
     // A claim not started yet, such as the one choosing paid users adds, becomes the RevenueCat one.
     const blank = rows.findIndex((row) => row.original === null && row.path.trim() === "" && row.mode === "contains" && row.values.every((value) => value === ""));
+    focusValue.current = blank !== -1 ? blank : rows.length;
     if (blank !== -1) onChange(rows.map((row, position) => (position === blank ? newClaimRow(REVENUECAT_CLAIM_PATH) : row)));
     else onChange([...rows, newClaimRow(REVENUECAT_CLAIM_PATH)]);
   };
   return (
-    <div className="space-y-3">
+    <div className="@container space-y-3">
+      <div className="space-y-1">
+        <h4 className="text-sm font-medium">Subscription claims</h4>
+        <p className="text-xs text-muted-foreground">The sign-in token must have every claim below.</p>
+      </div>
+      <div className="space-y-4 @xl:space-y-2">
+        {/* The column titles, once. Each field also has its own name, such as "Claim 1", for screen readers. */}
+        <div aria-hidden className={cn("hidden gap-2 text-xs font-medium text-muted-foreground @xl:grid", CLAIM_COLUMNS)}>
+          <span>Claim</span>
+          <span>Match</span>
+          <span>Value</span>
+        </div>
+        {rows.map((row, index) => {
+          const claim = index + 1;
+          const rowIssues = visited.has(index) ? issues : NO_ISSUES;
+          const at = `end_user.issuer.required_claims.${index}`;
+          const valueAt = `${at}.${row.mode === "contains" ? "contains" : "equals"}`;
+          const nameMissing = row.path.trim() === "";
+          // True or false not chosen yet has its own message.
+          const valueMissing = row.mode === "contains" ? row.values.length === 0 : row.mode !== "boolean" && row.text.trim() === "";
+          const wrong = issueAt(rowIssues, at) !== undefined;
+          // One message per claim, under it: the first of its problems, the claim name before the value. Anything
+          // not under one field is said too, so no problem is ever hidden.
+          const problem = !wrong
+            ? undefined
+            : nameMissing || valueMissing
+              ? CLAIM_INCOMPLETE
+              : (issueAt(rowIssues, `${at}.path`) ?? issueAt(rowIssues, valueAt) ?? issueAt(rowIssues, at));
+          const pathWrong = wrong && (nameMissing || issueAt(rowIssues, `${at}.path`) !== undefined);
+          const valueWrong = wrong && (valueMissing || issueAt(rowIssues, valueAt) !== undefined);
+          return (
+            <div key={index} className="space-y-1.5" onBlur={() => visit(index)}>
+              {/* One line with room for it; stacked without. Every field is the same height. */}
+              <div className={cn("grid grid-cols-[minmax(0,1fr)_2.25rem] items-start gap-2", CLAIM_COLUMNS)}>
+                <Input
+                  id={`claim-path-${index}`}
+                  aria-label={`Claim ${claim}`}
+                  aria-invalid={pathWrong || undefined}
+                  value={row.path}
+                  placeholder="entitlements"
+                  className="col-start-1 row-start-1 font-mono text-xs @xl:col-start-1 @xl:row-start-1"
+                  autoComplete="off"
+                  disabled={disabled}
+                  onChange={(event) => replace(index, { ...row, path: event.target.value })}
+                />
+                <Select value={row.mode} disabled={disabled} onValueChange={(mode) => replace(index, rowIn(row, mode as ClaimMode))}>
+                  <SelectTrigger
+                    id={`claim-mode-${index}`}
+                    aria-label={`Match ${claim}`}
+                    className="col-start-1 row-start-2 w-full @xl:col-start-2 @xl:row-start-1"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(CLAIM_MODE_LABELS) as ClaimMode[]).map((item) => (
+                      <SelectItem key={item} value={item}>
+                        {CLAIM_MODE_LABELS[item]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <div className="col-start-1 row-start-3 min-w-0 @xl:col-start-3 @xl:row-start-1">
+                  {row.mode === "boolean" ? (
+                    <Select value={row.text} disabled={disabled} onValueChange={(text) => replace(index, { ...row, text })}>
+                      <SelectTrigger id={`claim-value-${index}`} aria-label={`Value ${claim}`} aria-invalid={valueWrong || undefined} className="w-full">
+                        <SelectValue placeholder="Choose" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="true">true</SelectItem>
+                        <SelectItem value="false">false</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  ) : row.mode === "contains" ? (
+                    <ClaimValueTags
+                      id={`claim-value-${index}`}
+                      claim={claim}
+                      values={row.values}
+                      invalid={valueWrong}
+                      disabled={disabled}
+                      onChange={(values) => replace(index, { ...row, values })}
+                    />
+                  ) : (
+                    <Input
+                      id={`claim-value-${index}`}
+                      aria-label={`Value ${claim}`}
+                      aria-invalid={valueWrong || undefined}
+                      value={row.text}
+                      inputMode={row.mode === "number" ? "decimal" : undefined}
+                      placeholder={row.mode === "number" ? "3" : "pro"}
+                      className="font-mono text-xs"
+                      autoComplete="off"
+                      disabled={disabled}
+                      onChange={(event) => replace(index, { ...row, text: event.target.value })}
+                    />
+                  )}
+                </div>
+                {/* The last claim stays: the paid check is turned off only by choosing Don't require a subscription. */}
+                {rows.length > 1 ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="col-start-2 row-start-1 text-muted-foreground @xl:col-start-4 @xl:row-start-1"
+                    aria-label={`Remove claim ${claim}`}
+                    disabled={disabled}
+                    onClick={() => onChange(rows.filter((_, position) => position !== index))}
+                  >
+                    <X className="size-4" />
+                  </Button>
+                ) : null}
+              </div>
+              <Problem>{problem}</Problem>
+              {row.mode === "contains" && row.values.some(multiline) ? (
+                <p className="text-xs text-muted-foreground">A value with a line break can only be removed here. To change it, use the CLI or the API.</p>
+              ) : null}
+              {row.path.trim() === REVENUECAT_CLAIM_PATH ? (
+                <p className="text-xs text-muted-foreground">
+                  Use the entitlement identifier from RevenueCat (Product catalog → Entitlements). Any one of these values is enough.
+                </p>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      <div className="-ml-2.5 flex flex-wrap gap-1">
+        <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => onChange([...rows, newClaimRow()])}>
+          <Plus className="size-3.5" />
+          Add claim
+        </Button>
+        {/* A helper, not a mode: it adds an entitlement in the shape RevenueCat's Firebase function kit writes. */}
+        <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={addRevenueCat}>
+          <Plus className="size-3.5" />
+          RevenueCat preset
+        </Button>
+      </div>
       {helperNote ? (
         <p role="status" className="text-xs text-amber-700 dark:text-amber-400">
           {helperNote}
         </p>
       ) : null}
-      <div className="flex items-start justify-between gap-4">
-        <p className="text-xs text-muted-foreground">
-          Claims the sign-in token must carry, by dot path, every one of them. Contains matches lists and space-separated scopes; equals
-          compares exactly.
-        </p>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2">
-          <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => onChange([...rows, newClaimRow()])}>
-            <Plus className="size-3.5" />
-            Add claim
-          </Button>
-          {/* A helper, not a mode: it adds an entitlement in the shape RevenueCat's Firebase function kit writes. */}
-          <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={addRevenueCat}>
-            <Plus className="size-3.5" />
-            Add RevenueCat entitlement
-          </Button>
-        </div>
-      </div>
-      {rows.map((row, index) => (
-        <div key={index} className="space-y-1">
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="min-w-44 flex-1 space-y-1.5">
-              <Label htmlFor={`claim-path-${index}`} className="text-xs text-muted-foreground">
-                Path
-              </Label>
-              <Input
-                id={`claim-path-${index}`}
-                value={row.path}
-                placeholder="entitlements"
-                className="font-mono text-xs"
-                autoComplete="off"
-                disabled={disabled}
-                onChange={(event) => replace(index, { ...row, path: event.target.value })}
-              />
-            </div>
-            <div className="w-44 space-y-1.5">
-              <Label htmlFor={`claim-mode-${index}`} className="text-xs text-muted-foreground">
-                Match
-              </Label>
-              <Select value={row.mode} disabled={disabled} onValueChange={(mode) => replace(index, rowIn(row, mode as ClaimMode))}>
-                <SelectTrigger id={`claim-mode-${index}`} className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(Object.keys(CLAIM_MODE_LABELS) as ClaimMode[]).map((item) => (
-                    <SelectItem key={item} value={item}>
-                      {CLAIM_MODE_LABELS[item]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="min-w-44 flex-1 space-y-1.5">
-              <Label htmlFor={`claim-value-${index}`} className="text-xs text-muted-foreground">
-                Value
-              </Label>
-              {row.mode === "boolean" ? (
-                <Select value={row.text} disabled={disabled} onValueChange={(text) => replace(index, { ...row, text })}>
-                  <SelectTrigger id={`claim-value-${index}`} className="w-full">
-                    <SelectValue placeholder="Choose" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="true">true</SelectItem>
-                    <SelectItem value="false">false</SelectItem>
-                  </SelectContent>
-                </Select>
-              ) : row.mode === "contains" ? (
-                // Each value its own input, so a comma inside one stays part of it.
-                <ValuesEditor
-                  id={`claim-value-${index}`}
-                  label="Value"
-                  values={row.values}
-                  issuePath={`end_user.issuer.required_claims.${index}.contains`}
-                  issues={issues}
-                  disabled={disabled}
-                  onChange={(values) => replace(index, { ...row, values })}
-                />
-              ) : (
-                <Input
-                  id={`claim-value-${index}`}
-                  value={row.text}
-                  inputMode={row.mode === "number" ? "decimal" : undefined}
-                  placeholder={row.mode === "number" ? "3" : "pro"}
-                  className="font-mono text-xs"
-                  autoComplete="off"
-                  disabled={disabled}
-                  onChange={(event) => replace(index, { ...row, text: event.target.value })}
-                />
-              )}
-            </div>
-            {/* The last claim stays: the paid check is turned off only by choosing Any signed-in user. */}
-            {rows.length > 1 ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={`Remove claim ${index + 1}`}
-                disabled={disabled}
-                onClick={() => onChange(rows.filter((_, position) => position !== index))}
-              >
-                <Trash2 className="size-4" />
-              </Button>
-            ) : null}
-          </div>
-          {row.path.trim() === REVENUECAT_CLAIM_PATH ? (
-            <p className="text-xs text-muted-foreground">
-              RevenueCat entitlements: in RevenueCat under Product catalog, Entitlements, the identifier, not the display name. The values in
-              this row are alternatives, so a user with any one of them is admitted; every row, though, must match. The claim is where
-              RevenueCat's Firebase function kit puts it.
-            </p>
-          ) : null}
-          <Problem>{row.mode === "contains" ? issues.get(`end_user.issuer.required_claims.${index}`) ?? issueAt(issues, `end_user.issuer.required_claims.${index}.path`) : issueAt(issues, `end_user.issuer.required_claims.${index}`)}</Problem>
-        </div>
-      ))}
     </div>
   );
 }

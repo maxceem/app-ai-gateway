@@ -29,17 +29,33 @@ function appWith(authentication: unknown) {
   return testApp({ config: { ...testApp().config, authentication } });
 }
 
-function renderSignIn() {
+/** Opens Auth policy at one of its levels, or at its own address when none is named. */
+function renderSignIn(level?: string) {
   return renderAuthenticated(
     <Routes>
       <Route path="/apps/:appId/:tab" element={<AppDetailPage />} />
+      <Route path="/apps/:appId/:tab/:section" element={<AppDetailPage />} />
     </Routes>,
-    { route: "/apps/my-app/sign-in" },
+    { route: `/apps/my-app/sign-in${level ? `/${level}` : ""}` },
   );
+}
+
+/** The list of levels on the left. */
+const levelList = () => screen.getByRole("navigation", { name: "Auth policy levels" });
+
+/** Opens a level from the list, as a person would. */
+async function openLevel(name: string) {
+  await userEvent.click(within(levelList()).getByRole("link", { name: new RegExp(`^${name.replace(/[()]/gu, "\\$&")}`) }));
 }
 
 /** The field a label names: its label, input and any problem said under it. */
 const fieldOf = (label: string) => screen.getByLabelText(label).closest("div.space-y-2") as HTMLElement;
+
+/** The values of a claim's contains rule, as tags, in order. */
+const tagsOf = (claim: number) =>
+  within(screen.getByRole("list", { name: `Values of claim ${claim}` }))
+    .getAllByRole("listitem")
+    .map((tag) => tag.querySelector("span")!.textContent);
 
 /** v1's save bar: shown only while there is something to save. */
 const saveButton = () => screen.getByRole("button", { name: "Save changes" });
@@ -111,17 +127,31 @@ describe("Sign-in tab", () => {
     expect(saveDisabled()).toBe(true);
   });
 
+  it("says nothing about an empty claim until the person leaves it", async () => {
+    appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: FIREBASE_ISSUER } }));
+    renderSignIn("subscription");
+
+    await userEvent.click(await screen.findByRole("radio", { name: /Require a subscription/ }));
+    expect(saveDisabled()).toBe(true);
+    expect(screen.queryByText("Enter a claim name and at least one value.")).toBeNull();
+    await userEvent.click(screen.getByLabelText("Claim 1"));
+    await userEvent.tab();
+    // One plain message under the claim, not one per field.
+    expect(screen.getAllByText("Enter a claim name and at least one value.")).toHaveLength(1);
+  });
+
   it("signs a server app's users in through Auth0, paid users only, with a RevenueCat entitlement", async () => {
     const server = appServer(testApp());
-    renderSignIn();
+    renderSignIn("users");
 
     await userEvent.click(await screen.findByRole("radio", { name: /Require sign-in/ }));
     await chooseOption("Identity provider", "Auth0");
     await userEvent.type(screen.getByLabelText("Tenant domain"), "my-tenant.us.auth0.com");
     await userEvent.type(screen.getByLabelText("API identifier"), "https://api.my-app.com");
-    await userEvent.click(screen.getByRole("radio", { name: /Paid users only/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Add RevenueCat entitlement" }));
-    await userEvent.type(screen.getByLabelText("Value"), "pro");
+    await openLevel("Subscription check");
+    await userEvent.click(screen.getByRole("radio", { name: /Require a subscription/ }));
+    await userEvent.click(screen.getByRole("button", { name: "RevenueCat preset" }));
+    await userEvent.type(screen.getByLabelText("Value 1"), "pro{Enter}");
     await saveAndSettle();
 
     expect(server.state.app.config).toEqual({
@@ -146,14 +176,14 @@ describe("Sign-in tab", () => {
 
   it("reopens a Firebase issuer on its project, and saves only the paid check, leaving the stored lists and fields alone", async () => {
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: { ...FIREBASE_ISSUER, token_header: "x-user-token" } } }));
-    renderSignIn();
+    renderSignIn("users");
 
     expect(((await screen.findByLabelText("Firebase project id")) as HTMLInputElement).value).toBe("my-project");
-    await userEvent.click(screen.getByRole("radio", { name: /Paid users only/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Add RevenueCat entitlement" }));
-    await userEvent.type(screen.getByLabelText("Value"), "pro");
-    await userEvent.click(screen.getByRole("button", { name: "Add value" }));
-    await userEvent.type(screen.getByLabelText("Value 2"), "pro_test");
+    await openLevel("Subscription check");
+    await userEvent.click(screen.getByRole("radio", { name: /Require a subscription/ }));
+    await userEvent.click(screen.getByRole("button", { name: "RevenueCat preset" }));
+    await userEvent.type(screen.getByLabelText("Value 1"), "pro{Enter}");
+    await userEvent.type(screen.getByLabelText("Value 1"), "pro_test{Enter}");
     await saveAndSettle();
 
     expect(server.patches[0]!.operations).toEqual([
@@ -165,7 +195,7 @@ describe("Sign-in tab", () => {
     const server = appServer(
       appWith({ type: "api_key", end_user: { source: "issuer", issuer: { ...FIREBASE_ISSUER, audience: ["my-project", "my-other-project"] } } }),
     );
-    renderSignIn();
+    renderSignIn("users");
 
     expect((await screen.findByRole("combobox", { name: "Identity provider" })).textContent).toContain("Custom issuer");
     expect((screen.getByLabelText("Audience (aud)") as HTMLInputElement).value).toBe("my-project");
@@ -181,7 +211,7 @@ describe("Sign-in tab", () => {
 
   it("brings a source's settings back when it is chosen again", async () => {
     appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: FIREBASE_ISSUER } }));
-    renderSignIn();
+    renderSignIn("users");
 
     await userEvent.click(await screen.findByRole("radio", { name: /Your server sends the user id/ }));
     expect(screen.queryByLabelText("Firebase project id")).toBeNull();
@@ -193,7 +223,7 @@ describe("Sign-in tab", () => {
 
   it("asks for a provider's own inputs, such as a Supabase project ref", async () => {
     appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: FIREBASE_ISSUER } }));
-    renderSignIn();
+    renderSignIn("users");
 
     await screen.findByLabelText("Firebase project id");
     await chooseOption("Identity provider", "Supabase Auth");
@@ -208,43 +238,43 @@ describe("Sign-in tab", () => {
 
   it("stores an equals claim as the type chosen, starting from the empty claim paid users only adds", async () => {
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: FIREBASE_ISSUER } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
     // Choosing paid users only adds an empty claim, which cannot be saved as it is.
-    await userEvent.click(await screen.findByRole("radio", { name: /Paid users only/ }));
-    expect(screen.getAllByLabelText("Path")).toHaveLength(1);
+    await userEvent.click(await screen.findByRole("radio", { name: /Require a subscription/ }));
+    expect(screen.getAllByLabelText(/^Claim \d+$/u)).toHaveLength(1);
     expect(saveDisabled()).toBe(true);
 
-    await userEvent.type(screen.getByLabelText("Path"), "tier");
-    await chooseOption("Match", "equals number");
-    await userEvent.type(screen.getByLabelText("Value"), "x");
+    await userEvent.type(screen.getByLabelText("Claim 1"), "tier");
+    await chooseOption("Match 1", "equals number");
+    await userEvent.type(screen.getByLabelText("Value 1"), "x");
     expect(screen.getByText("Enter a number, such as 3 or 1.05.")).toBeTruthy();
-    await userEvent.clear(screen.getByLabelText("Value"));
-    await userEvent.type(screen.getByLabelText("Value"), "1.05");
-    expect((screen.getByLabelText("Value") as HTMLInputElement).value).toBe("1.05");
+    await userEvent.clear(screen.getByLabelText("Value 1"));
+    await userEvent.type(screen.getByLabelText("Value 1"), "1.05");
+    expect((screen.getByLabelText("Value 1") as HTMLInputElement).value).toBe("1.05");
     await saveAndSettle();
 
     const issuer = (server.state.app.config as { authentication: { end_user: { issuer: { required_claims: unknown } } } }).authentication.end_user.issuer;
     expect(issuer.required_claims).toEqual([{ path: "tier", equals: 1.05 }]);
   });
 
-  it("keeps a paid check made outside the console, its last claim staying until Any signed-in user is chosen", async () => {
+  it("keeps a paid check made outside the console, its last claim staying until Don't require a subscription is chosen", async () => {
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: { ...FIREBASE_ISSUER, required_claims: [{ path: "paid", equals: true }] } } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    expect((await screen.findByRole("radio", { name: /Paid users only/ })).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByRole("combobox", { name: "Value" }).textContent).toContain("true");
-    // The last claim stays: the check is turned off only by choosing Any signed-in user.
+    expect((await screen.findByRole("radio", { name: /Require a subscription/ })).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("combobox", { name: "Value 1" }).textContent).toContain("true");
+    // The last claim stays: the check is turned off only by choosing Don't require a subscription.
     expect(screen.queryByRole("button", { name: "Remove claim 1" })).toBeNull();
 
-    await userEvent.click(screen.getByRole("radio", { name: /Any signed-in user/ }));
+    await userEvent.click(screen.getByRole("radio", { name: /Don't require a subscription/ }));
     await saveAndSettle();
     expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/authentication/end_user/issuer/required_claims", value: [] }]);
   });
 
   it("forgets what another caller choice held once a new draft starts", async () => {
     const server = appServer(appWith({ type: "api_key", end_user: { source: "header", header: "x-user" } }));
-    renderSignIn();
+    renderSignIn("users");
 
     await userEvent.click(await screen.findByRole("radio", { name: /Don't identify users/ }));
     await saveAndSettle();
@@ -259,7 +289,7 @@ describe("Sign-in tab", () => {
     const server = appServer(
       appWith({ type: "api_key", end_user: { source: "issuer", issuer: { ...FIREBASE_ISSUER, audience: ["staff\ninternal", "main"] } } }),
     );
-    renderSignIn();
+    renderSignIn("users");
 
     // The value with a line break is shown as it is, not in an input that would change it.
     const first = await screen.findByLabelText("Audience 1");
@@ -278,7 +308,7 @@ describe("Sign-in tab", () => {
     const server = appServer(
       appWith({ type: "api_key", end_user: { source: "issuer", issuer: { ...FIREBASE_ISSUER, audience: ["staff\ninternal", "main"] } } }),
     );
-    renderSignIn();
+    renderSignIn("users");
 
     await userEvent.click(await screen.findByRole("button", { name: "Remove audience 1" }));
     await saveAndSettle();
@@ -288,11 +318,11 @@ describe("Sign-in tab", () => {
 
   it("saves a paid claim for an issuer whose stored values a preset would not accept", async () => {
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: { ...FIREBASE_ISSUER, issuer: [" ", "main"] } } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await userEvent.click(await screen.findByRole("radio", { name: /Paid users only/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Add RevenueCat entitlement" }));
-    await userEvent.type(screen.getByLabelText("Value"), "pro");
+    await userEvent.click(await screen.findByRole("radio", { name: /Require a subscription/ }));
+    await userEvent.click(screen.getByRole("button", { name: "RevenueCat preset" }));
+    await userEvent.type(screen.getByLabelText("Value 1"), "pro{Enter}");
     await saveAndSettle();
 
     expect(server.patches[0]!.operations.map((operation) => operation.path)).toEqual(["/config/authentication/end_user/issuer/required_claims"]);
@@ -301,10 +331,9 @@ describe("Sign-in tab", () => {
   it("edits a stored entitlement row with its own path", async () => {
     const issuer = { ...FIREBASE_ISSUER, entitlement: "revenuecat", required_claims: [{ path: "entitlements", contains: "pro" }] };
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await userEvent.click(await screen.findByRole("button", { name: "Add value" }));
-    await userEvent.type(screen.getByLabelText("Value 2"), "max");
+    await userEvent.type(await screen.findByLabelText("Value 1"), "max{Enter}");
     await saveAndSettle();
 
     expect(server.patches[0]!.operations).toEqual([
@@ -315,34 +344,145 @@ describe("Sign-in tab", () => {
   it("keeps a comma inside a stored entitlement literal when another is edited", async () => {
     const issuer = { ...FIREBASE_ISSUER, entitlement: "revenuecat", required_claims: [{ path: "revenueCatEntitlements", contains: ["paid,trial", "pro"] }] };
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    expect(((await screen.findByLabelText("Value")) as HTMLInputElement).value).toBe("paid,trial");
-    await userEvent.type(screen.getByLabelText("Value 2"), "-plus");
+    await screen.findByLabelText("Value 1");
+    expect(tagsOf(1)).toEqual(["paid,trial", "pro"]);
+    // A comma does not split what is typed either: Enter alone adds it, as one value.
+    await userEvent.type(screen.getByLabelText("Value 1"), "max,plus{Enter}");
+    expect(tagsOf(1)).toEqual(["paid,trial", "pro", "max,plus"]);
     await saveAndSettle();
 
     expect(server.patches[0]!.operations).toEqual([
-      { op: "replace", path: "/config/authentication/end_user/issuer/required_claims", value: [{ path: "revenueCatEntitlements", contains: ["paid,trial", "pro-plus"] }] },
+      {
+        op: "replace",
+        path: "/config/authentication/end_user/issuer/required_claims",
+        value: [{ path: "revenueCatEntitlements", contains: ["paid,trial", "pro", "max,plus"] }],
+      },
     ]);
+  });
+
+  it("adds a typed value as a tag on Enter, and another on leaving the field, saving one value as text and two as a list", async () => {
+    const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: FIREBASE_ISSUER } }));
+    renderSignIn("subscription");
+
+    await userEvent.click(await screen.findByRole("radio", { name: /Require a subscription/ }));
+    await userEvent.type(screen.getByLabelText("Claim 1"), "tier");
+    // Enter on nothing, or on spaces, adds no tag.
+    await userEvent.type(screen.getByLabelText("Value 1"), "{Enter}   {Enter}");
+    expect(screen.queryByRole("list", { name: "Values of claim 1" })).toBeNull();
+    await userEvent.type(screen.getByLabelText("Value 1"), "gold{Enter}");
+    expect(tagsOf(1)).toEqual(["gold"]);
+    expect((screen.getByLabelText("Value 1") as HTMLInputElement).value).toBe("");
+    await saveAndSettle();
+    expect(server.patches[0]!.operations).toEqual([
+      { op: "replace", path: "/config/authentication/end_user/issuer/required_claims", value: [{ path: "tier", contains: "gold" }] },
+    ]);
+
+    // Leaving the field adds what was typed, too.
+    await userEvent.type(screen.getByLabelText("Value 1"), "platinum");
+    await userEvent.tab();
+    expect(tagsOf(1)).toEqual(["gold", "platinum"]);
+    await saveAndSettle();
+    expect(server.patches[1]!.operations).toEqual([
+      { op: "replace", path: "/config/authentication/end_user/issuer/required_claims", value: [{ path: "tier", contains: ["gold", "platinum"] }] },
+    ]);
+  });
+
+  it("removes a tag with its ×, and the last tag with Backspace in the empty input", async () => {
+    const issuer = { ...FIREBASE_ISSUER, required_claims: [{ path: "plan", contains: ["pro", "max", "team"] }] };
+    const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
+    renderSignIn("subscription");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Remove pro" }));
+    expect(tagsOf(1)).toEqual(["max", "team"]);
+    // Backspace first deletes what is typed; only in the empty input does it remove a tag.
+    await userEvent.type(screen.getByLabelText("Value 1"), "x{Backspace}");
+    expect(tagsOf(1)).toEqual(["max", "team"]);
+    await userEvent.keyboard("{Backspace}");
+    expect(tagsOf(1)).toEqual(["max"]);
+    await saveAndSettle();
+
+    expect(server.patches[0]!.operations).toEqual([
+      { op: "replace", path: "/config/authentication/end_user/issuer/required_claims", value: [{ path: "plan", contains: ["max"] }] },
+    ]);
+  });
+
+  it("keeps a value with a line break as a tag that can only be removed, saving it exactly as stored", async () => {
+    const issuer = { ...FIREBASE_ISSUER, required_claims: [{ path: "plan", contains: ["staff\ninternal", "pro"] }] };
+    const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
+    renderSignIn("subscription");
+
+    await screen.findByLabelText("Value 1");
+    expect(tagsOf(1)).toEqual(["staff\ninternal", "pro"]);
+    // No input holds it, so nothing can change it here.
+    expect(screen.getAllByRole("textbox").some((input) => (input as HTMLInputElement).value.includes("internal"))).toBe(false);
+    expect(screen.getByText(/A value with a line break can only be removed here/)).toBeTruthy();
+    await userEvent.type(screen.getByLabelText("Value 1"), "max{Enter}");
+    await saveAndSettle();
+    expect(server.patches[0]!.operations).toEqual([
+      { op: "replace", path: "/config/authentication/end_user/issuer/required_claims", value: [{ path: "plan", contains: ["staff\ninternal", "pro", "max"] }] },
+    ]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove staff internal" }));
+    expect(tagsOf(1)).toEqual(["pro", "max"]);
+    expect(screen.queryByText(/A value with a line break/)).toBeNull();
+  });
+
+  it("says a claim's one problem under it once the person leaves the claim, and keeps the number rule's own words", async () => {
+    appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: FIREBASE_ISSUER } }));
+    renderSignIn("subscription");
+
+    await userEvent.click(await screen.findByRole("radio", { name: /Require a subscription/ }));
+    await userEvent.type(screen.getByLabelText("Claim 1"), "tier");
+    expect(screen.queryByRole("alert")).toBeNull();
+    // Into the value field and out of the claim, with no value given.
+    await userEvent.click(screen.getByLabelText("Value 1"));
+    await userEvent.click(document.body);
+    expect(screen.getByRole("alert").textContent).toBe("Enter a claim name and at least one value.");
+    expect(screen.getByLabelText("Value 1").getAttribute("aria-invalid")).toBe("true");
+    await userEvent.type(screen.getByLabelText("Value 1"), "gold{Enter}");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await chooseOption("Match 1", "equals number");
+    await userEvent.clear(screen.getByLabelText("Value 1"));
+    await userEvent.type(screen.getByLabelText("Value 1"), "x");
+    expect(screen.getByRole("alert").textContent).toBe("Enter a number, such as 3 or 1.05.");
+  });
+
+  it("names each claim's fields by its number, with the column titles shown once", async () => {
+    const issuer = { ...FIREBASE_ISSUER, required_claims: [{ path: "roles", contains: "member" }, { path: "plan", equals: "team" }] };
+    appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
+    renderSignIn("subscription");
+
+    expect(((await screen.findByLabelText("Claim 2")) as HTMLInputElement).value).toBe("plan");
+    expect(screen.getByRole("combobox", { name: "Match 2" }).textContent).toContain("equals text");
+    expect((screen.getByLabelText("Value 2") as HTMLInputElement).value).toBe("team");
+    expect(screen.getAllByText("Claim", { exact: true })).toHaveLength(1);
+    expect(screen.getAllByText("Value", { exact: true })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Add value" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Remove claim 1" }));
+    expect(((await screen.findByLabelText("Claim 1")) as HTMLInputElement).value).toBe("plan");
+    expect(screen.queryByRole("button", { name: /^Remove claim/u })).toBeNull();
   });
 
   it("shows a stored billing.entitlements row as it is, with nothing to save", async () => {
     const issuer = { ...FIREBASE_ISSUER, entitlement: "revenuecat", required_claims: [{ path: "billing.entitlements", contains: "pro" }] };
     appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    expect(((await screen.findByLabelText("Path")) as HTMLInputElement).value).toBe("billing.entitlements");
-    expect((screen.getByLabelText("Value") as HTMLInputElement).value).toBe("pro");
+    expect(((await screen.findByLabelText("Claim 1")) as HTMLInputElement).value).toBe("billing.entitlements");
+    expect(tagsOf(1)).toEqual(["pro"]);
     expect(saveDisabled()).toBe(true);
   });
 
   it("adds a RevenueCat entitlement as one more row, keeping the claims already there", async () => {
     const issuer = { ...FIREBASE_ISSUER, required_claims: [{ path: "roles", contains: "member" }, { path: "plan", equals: "team" }] };
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await userEvent.click(await screen.findByRole("button", { name: "Add RevenueCat entitlement" }));
-    await userEvent.type(screen.getAllByLabelText("Value")[2]!, "pro");
+    await userEvent.click(await screen.findByRole("button", { name: "RevenueCat preset" }));
+    await userEvent.type(screen.getByLabelText("Value 3"), "pro{Enter}");
     await saveAndSettle();
 
     expect(server.patches[0]!.operations).toEqual([
@@ -357,13 +497,13 @@ describe("Sign-in tab", () => {
   it("keeps false when a claim moves from true or false to text and back", async () => {
     const issuer = { ...FIREBASE_ISSUER, required_claims: [{ path: "suspended", equals: false }] };
     appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await screen.findByLabelText("Path");
-    await chooseOption("Match", "equals text");
-    expect((screen.getByLabelText("Value") as HTMLInputElement).value).toBe("false");
-    await chooseOption("Match", "equals true or false");
-    expect(screen.getByRole("combobox", { name: "Value" }).textContent).toContain("false");
+    await screen.findByLabelText("Claim 1");
+    await chooseOption("Match 1", "equals text");
+    expect((screen.getByLabelText("Value 1") as HTMLInputElement).value).toBe("false");
+    await chooseOption("Match 1", "equals true or false");
+    expect(screen.getByRole("combobox", { name: "Value 1" }).textContent).toContain("false");
     // The same claim as stored: nothing to save.
     expect(saveDisabled()).toBe(true);
   });
@@ -371,10 +511,10 @@ describe("Sign-in tab", () => {
   it("asks for true or false when a value cannot become one", async () => {
     const issuer = { ...FIREBASE_ISSUER, required_claims: [{ path: "tier", equals: "gold" }] };
     appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await screen.findByLabelText("Path");
-    await chooseOption("Match", "equals true or false");
+    await screen.findByLabelText("Claim 1");
+    await chooseOption("Match 1", "equals true or false");
     expect(screen.getByText("Choose true or false.")).toBeTruthy();
     expect(saveDisabled()).toBe(true);
   });
@@ -382,11 +522,11 @@ describe("Sign-in tab", () => {
   it("saves a change of a claim's match type alone, text 3 becoming the number 3", async () => {
     const issuer = { ...FIREBASE_ISSUER, entitlement: "custom", required_claims: [{ path: "tier", equals: "3" }] };
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await screen.findByLabelText("Path");
+    await screen.findByLabelText("Claim 1");
     expect(saveDisabled()).toBe(true);
-    await chooseOption("Match", "equals number");
+    await chooseOption("Match 1", "equals number");
     expect(saveDisabled()).toBe(false);
     await saveAndSettle();
 
@@ -408,53 +548,54 @@ describe("Sign-in tab", () => {
 
   it("keeps a paid-users choice through a refresh, as an edit made before the app changed", async () => {
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: FIREBASE_ISSUER } }));
-    const { client } = renderSignIn();
+    const { client } = renderSignIn("subscription");
 
-    await userEvent.click(await screen.findByRole("radio", { name: /Paid users only/ }));
+    await userEvent.click(await screen.findByRole("radio", { name: /Require a subscription/ }));
     server.changeElsewhere((app) => ({ ...app, name: "Renamed elsewhere" }));
     await act(() => client.invalidateQueries());
 
     expect(await screen.findByText("This app changed since you started editing")).toBeTruthy();
-    expect(screen.getByRole("radio", { name: /Paid users only/ }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: /Require a subscription/ }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("brings a claim's earlier values back when its match type returns", async () => {
     const issuer = { ...FIREBASE_ISSUER, required_claims: [{ path: "plan", contains: ["pro", "max"] }] };
     appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await screen.findByLabelText("Path");
-    await chooseOption("Match", "equals text");
-    expect((screen.getByLabelText("Value") as HTMLInputElement).value).toBe("pro");
-    await chooseOption("Match", "contains");
-    expect((screen.getByLabelText("Value") as HTMLInputElement).value).toBe("pro");
-    expect((screen.getByLabelText("Value 2") as HTMLInputElement).value).toBe("max");
+    await screen.findByLabelText("Claim 1");
+    await chooseOption("Match 1", "equals text");
+    expect((screen.getByLabelText("Value 1") as HTMLInputElement).value).toBe("pro");
+    await chooseOption("Match 1", "contains");
+    expect(tagsOf(1)).toEqual(["pro", "max"]);
     expect(saveDisabled()).toBe(true);
   });
 
   it("counts a number back at its stored value as no edit", async () => {
     const issuer = { ...FIREBASE_ISSUER, required_claims: [{ path: "tier", equals: 1.05 }] };
     appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await screen.findByLabelText("Path");
-    await chooseOption("Match", "equals text");
+    await screen.findByLabelText("Claim 1");
+    await chooseOption("Match 1", "equals text");
     expect(saveDisabled()).toBe(false);
-    await chooseOption("Match", "equals number");
-    expect((screen.getByLabelText("Value") as HTMLInputElement).value).toBe("1.05");
+    await chooseOption("Match 1", "equals number");
+    expect((screen.getByLabelText("Value 1") as HTMLInputElement).value).toBe("1.05");
     expect(saveDisabled()).toBe(true);
   });
 
   it("adds a second RevenueCat entitlement to the same row, as an alternative", async () => {
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: FIREBASE_ISSUER } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await userEvent.click(await screen.findByRole("radio", { name: /Paid users only/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Add RevenueCat entitlement" }));
-    await userEvent.type(screen.getByLabelText("Value"), "pro");
-    await userEvent.click(screen.getByRole("button", { name: "Add RevenueCat entitlement" }));
-    await userEvent.type(screen.getByLabelText("Value 2"), "max");
-    expect(screen.getAllByLabelText("Path")).toHaveLength(1);
+    await userEvent.click(await screen.findByRole("radio", { name: /Require a subscription/ }));
+    await userEvent.click(screen.getByRole("button", { name: "RevenueCat preset" }));
+    await userEvent.type(screen.getByLabelText("Value 1"), "pro{Enter}");
+    await userEvent.click(screen.getByRole("button", { name: "RevenueCat preset" }));
+    // The second one goes into the same claim's value field, which has the focus.
+    expect(document.activeElement).toBe(screen.getByLabelText("Value 1"));
+    await userEvent.type(screen.getByLabelText("Value 1"), "max{Enter}");
+    expect(screen.getAllByLabelText(/^Claim \d+$/u)).toHaveLength(1);
     await saveAndSettle();
 
     expect(server.patches[0]!.operations).toEqual([
@@ -465,11 +606,11 @@ describe("Sign-in tab", () => {
   it("adds an entitlement to a RevenueCat row whose stored path has a trailing space", async () => {
     const issuer = { ...FIREBASE_ISSUER, required_claims: [{ path: "revenueCatEntitlements ", contains: "pro" }] };
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await userEvent.click(await screen.findByRole("button", { name: "Add RevenueCat entitlement" }));
-    await userEvent.type(screen.getByLabelText("Value 2"), "max");
-    expect(screen.getAllByLabelText("Path")).toHaveLength(1);
+    await userEvent.click(await screen.findByRole("button", { name: "RevenueCat preset" }));
+    await userEvent.type(screen.getByLabelText("Value 1"), "max{Enter}");
+    expect(screen.getAllByLabelText(/^Claim \d+$/u)).toHaveLength(1);
     await saveAndSettle();
 
     expect(server.patches[0]!.operations).toEqual([
@@ -480,9 +621,10 @@ describe("Sign-in tab", () => {
   it("reads any signed-in user from a label with no claims, and leaves the label alone when another field is edited", async () => {
     const issuer = { ...FIREBASE_ISSUER, provider: "custom", entitlement: "revenuecat", required_claims: [] };
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    expect((await screen.findByRole("radio", { name: /Any signed-in user/ })).getAttribute("aria-checked")).toBe("true");
+    expect((await screen.findByRole("radio", { name: /Don't require a subscription/ })).getAttribute("aria-checked")).toBe("true");
+    await openLevel("User sign-in (optional)");
     await userEvent.type(screen.getByLabelText("JWKS URL"), "?v=2");
     await saveAndSettle();
 
@@ -493,30 +635,30 @@ describe("Sign-in tab", () => {
 
   it("refuses a number JSON cannot keep exactly, asking for a large id as text", async () => {
     appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: { ...FIREBASE_ISSUER, required_claims: [{ path: "uid", equals: "1" }] } } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await screen.findByLabelText("Path");
-    await chooseOption("Match", "equals number");
-    await userEvent.clear(screen.getByLabelText("Value"));
-    await userEvent.type(screen.getByLabelText("Value"), "9007199254740993");
+    await screen.findByLabelText("Claim 1");
+    await chooseOption("Match 1", "equals number");
+    await userEvent.clear(screen.getByLabelText("Value 1"));
+    await userEvent.type(screen.getByLabelText("Value 1"), "9007199254740993");
 
     expect(screen.getByText(/This number cannot be kept exactly. A large id must be text/)).toBeTruthy();
     expect(saveDisabled()).toBe(true);
 
     // The same limit, however the whole number is written.
     for (const spelling of ["9007199254740992.0", "9.007199254740992e15"]) {
-      await userEvent.clear(screen.getByLabelText("Value"));
-      await userEvent.type(screen.getByLabelText("Value"), spelling);
+      await userEvent.clear(screen.getByLabelText("Value 1"));
+      await userEvent.type(screen.getByLabelText("Value 1"), spelling);
       expect(screen.getByText(/This number cannot be kept exactly. A large id must be text/)).toBeTruthy();
       expect(saveDisabled()).toBe(true);
     }
 
     // A safe whole number written with a fraction or an exponent is fine.
-    await userEvent.clear(screen.getByLabelText("Value"));
-    await userEvent.type(screen.getByLabelText("Value"), "3.0");
+    await userEvent.clear(screen.getByLabelText("Value 1"));
+    await userEvent.type(screen.getByLabelText("Value 1"), "3.0");
     expect(screen.queryByText(/cannot be kept exactly|Enter a number/)).toBeNull();
-    await userEvent.clear(screen.getByLabelText("Value"));
-    await userEvent.type(screen.getByLabelText("Value"), "3e2");
+    await userEvent.clear(screen.getByLabelText("Value 1"));
+    await userEvent.type(screen.getByLabelText("Value 1"), "3e2");
     expect(screen.queryByText(/cannot be kept exactly|Enter a number/)).toBeNull();
     expect(saveDisabled()).toBe(false);
   });
@@ -524,12 +666,12 @@ describe("Sign-in tab", () => {
   it("asks for an equals rule on RevenueCat's claim to be changed by hand, adding no row", async () => {
     const issuer = { ...FIREBASE_ISSUER, required_claims: [{ path: "revenueCatEntitlements", equals: "pro" }] };
     appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await userEvent.click(await screen.findByRole("button", { name: "Add RevenueCat entitlement" }));
+    await userEvent.click(await screen.findByRole("button", { name: "RevenueCat preset" }));
 
     expect(screen.getByRole("status").textContent).toMatch(/already compares it with equals/);
-    expect(screen.getAllByLabelText("Path")).toHaveLength(1);
+    expect(screen.getAllByLabelText(/^Claim \d+$/u)).toHaveLength(1);
     expect(saveDisabled()).toBe(true);
   });
 
@@ -537,7 +679,7 @@ describe("Sign-in tab", () => {
     const server = appServer(
       appWith({ type: "api_key", end_user: { source: "issuer", issuer: { ...FIREBASE_ISSUER, provider: "custom", audience: ["one", "two", "three"] } } }),
     );
-    renderSignIn();
+    renderSignIn("users");
 
     await screen.findByLabelText("Audience (aud)");
     await chooseOption("Identity provider", "Auth0");
@@ -554,7 +696,7 @@ describe("Sign-in tab", () => {
   it("opens an issuer without a provider label in the custom editor, guessing nothing", async () => {
     const { provider: _label, ...unlabelled } = FIREBASE_ISSUER;
     appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: unlabelled } }));
-    renderSignIn();
+    renderSignIn("users");
 
     expect((await screen.findByRole("combobox", { name: "Identity provider" })).textContent).toContain("Custom issuer");
     expect((screen.getByLabelText("JWKS URL") as HTMLInputElement).value).toBe(FIREBASE_ISSUER.jwks_url);
@@ -563,13 +705,13 @@ describe("Sign-in tab", () => {
 
   it("refuses a number whose typed digits a whole reading would lose", async () => {
     appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: { ...FIREBASE_ISSUER, required_claims: [{ path: "uid", equals: "1" }] } } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await screen.findByLabelText("Path");
-    await chooseOption("Match", "equals number");
+    await screen.findByLabelText("Claim 1");
+    await chooseOption("Match 1", "equals number");
     for (const typed of ["9007199254740991.1", "1.00000000000000001", "1e-400", "1.00000000000000001e15"]) {
-      await userEvent.clear(screen.getByLabelText("Value"));
-      await userEvent.type(screen.getByLabelText("Value"), typed);
+      await userEvent.clear(screen.getByLabelText("Value 1"));
+      await userEvent.type(screen.getByLabelText("Value 1"), typed);
       expect(screen.getByText(/This number cannot be kept exactly/)).toBeTruthy();
       expect(saveDisabled()).toBe(true);
     }
@@ -578,11 +720,11 @@ describe("Sign-in tab", () => {
   it("says a refusal about a field the cards do not show above the save button, leaving Save usable", async () => {
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: FIREBASE_ISSUER } }));
     server.state.refuse = { status: 400, code: "invalid_request", message: "config.authentication.end_user.issuer.token_header: cannot be xi-api-key: the gateway already uses that header" };
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await userEvent.click(await screen.findByRole("radio", { name: /Paid users only/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Add RevenueCat entitlement" }));
-    await userEvent.type(screen.getByLabelText("Value"), "pro");
+    await userEvent.click(await screen.findByRole("radio", { name: /Require a subscription/ }));
+    await userEvent.click(screen.getByRole("button", { name: "RevenueCat preset" }));
+    await userEvent.type(screen.getByLabelText("Value 1"), "pro{Enter}");
     await userEvent.click(saveButton());
 
     const notice = (await screen.findByText("Not saved")).closest("[role=alert]") as HTMLElement;
@@ -592,7 +734,7 @@ describe("Sign-in tab", () => {
 
   it("says what is wrong when the only value with a line break is removed", async () => {
     appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: { ...FIREBASE_ISSUER, provider: "custom", audience: ["staff\ninternal"] } } }));
-    renderSignIn();
+    renderSignIn("users");
 
     await userEvent.click(await screen.findByRole("button", { name: "Remove audience 1" }));
 
@@ -601,12 +743,12 @@ describe("Sign-in tab", () => {
     expect(saveDisabled()).toBe(true);
   });
 
-  it("drops the console's label for a paid check when Any signed-in user ends it", async () => {
+  it("drops the console's label for a paid check when Don't require a subscription ends it", async () => {
     const issuer = { ...FIREBASE_ISSUER, entitlement: "revenuecat", required_claims: [{ path: "revenueCatEntitlements", contains: "pro" }] };
     const server = appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
-    renderSignIn();
+    renderSignIn("subscription");
 
-    await userEvent.click(await screen.findByRole("radio", { name: /Any signed-in user/ }));
+    await userEvent.click(await screen.findByRole("radio", { name: /Don't require a subscription/ }));
     await saveAndSettle();
 
     expect(server.patches[0]!.operations).toEqual([
@@ -618,7 +760,7 @@ describe("Sign-in tab", () => {
   it("shows a refusal about the sign-in inside the field it names", async () => {
     const server = appServer(testApp());
     server.state.refuse = { status: 400, code: "invalid_request", message: "config.authentication.end_user.header: cannot be xi-api-key: the gateway already uses that header" };
-    renderSignIn();
+    renderSignIn("users");
 
     const header = await screen.findByLabelText("Header name");
     await userEvent.clear(header);
@@ -632,7 +774,7 @@ describe("Sign-in tab", () => {
   it("explains a refusal about another part of the app, such as per-user limits", async () => {
     const server = appServer(testApp());
     server.state.refuse = { status: 400, code: "invalid_request", message: "config.limits.per_user: needs an authentication.end_user source other than none" };
-    renderSignIn();
+    renderSignIn("users");
 
     await userEvent.click(await screen.findByRole("radio", { name: /Don't identify users/ }));
     await userEvent.click(saveButton());
@@ -680,5 +822,115 @@ describe("Sign-in tab", () => {
     renderSignIn();
     await screen.findByLabelText("Apple Team ID");
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+  });
+});
+
+describe("Auth policy levels (v1's layout)", () => {
+  /** A level's row in the list: its link, or the plain row of a level that does not apply yet. */
+  const levelRow = (name: string) => within(levelList()).getByText(name).closest("a, [aria-disabled]") as HTMLElement;
+
+  it("lists the three levels, each with how it stands, and opens the first", async () => {
+    appServer(appWith(IOS_AUTH));
+    renderSignIn();
+
+    await screen.findByLabelText("Apple Team ID");
+    expect(levelRow("Application identity").textContent).toContain("Verified with App Attest");
+    expect(levelRow("Application identity").getAttribute("aria-current")).toBe("page");
+    expect(levelRow("User sign-in (optional)").textContent).toContain("Sign-in not required");
+    // Paid users need sign-in: without it the check is shown but cannot be opened.
+    expect(levelRow("Subscription check (optional)").textContent).toContain("Needs sign-in");
+    expect(levelRow("Subscription check (optional)").tagName).not.toBe("A");
+    expect(within(levelList()).queryByRole("link", { name: /Subscription check/ })).toBeNull();
+
+    // The status follows the draft.
+    await userEvent.clear(screen.getByLabelText("Apple Team ID"));
+    expect(levelRow("Application identity").textContent).toContain("Team or bundle id missing");
+  });
+
+  it("says how a server app's levels stand when only paid, signed-in users may call", async () => {
+    const issuer = { ...FIREBASE_ISSUER, required_claims: [{ path: "revenueCatEntitlements", contains: "pro" }] };
+    appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer } }));
+    renderSignIn();
+
+    expect(await screen.findByRole("heading", { name: "Application identity" })).toBeTruthy();
+    expect(levelRow("Application identity").textContent).toContain("Verified with API keys");
+    expect(levelRow("User sign-in (optional)").textContent).toContain("Signed-in users only");
+    expect(levelRow("Subscription check (optional)").textContent).toContain("Subscription required");
+    expect(levelRow("Subscription check (optional)").tagName).toBe("A");
+  });
+
+  it("says a server app's user id comes from its server", async () => {
+    appServer(testApp());
+    renderSignIn("users");
+
+    expect(await screen.findByLabelText("Header name")).toBeTruthy();
+    expect(levelRow("User sign-in (optional)").textContent).toContain("Your server sends the user id");
+    await userEvent.click(screen.getByRole("radio", { name: /Don't identify users/ }));
+    expect(levelRow("User sign-in (optional)").textContent).toContain("Users not identified");
+  });
+
+  it("gives each level its own address, showing only that level's card", async () => {
+    appServer(appWith({ type: "api_key", end_user: { source: "issuer", issuer: FIREBASE_ISSUER } }));
+    const { router } = renderSignIn();
+
+    expect(await screen.findByRole("heading", { name: "Application identity" })).toBeTruthy();
+    expect(levelRow("User sign-in (optional)").getAttribute("href")).toBe("/apps/my-app/sign-in/users");
+
+    await openLevel("User sign-in (optional)");
+    expect(router.location.pathname).toBe("/apps/my-app/sign-in/users");
+    expect(screen.getByRole("heading", { name: "User sign-in (optional)" })).toBeTruthy();
+    // The identity provider sits inside this level's card when sign-in is required.
+    expect(screen.getByRole("heading", { name: "Identity provider" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Application identity" })).toBeNull();
+    expect(levelRow("User sign-in (optional)").getAttribute("aria-current")).toBe("page");
+
+    await openLevel("Subscription check");
+    expect(router.location.pathname).toBe("/apps/my-app/sign-in/subscription");
+    expect(screen.getByRole("radio", { name: /Don't require a subscription/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "User sign-in (optional)" })).toBeNull();
+  });
+
+  it("sends an unknown level to the first one", async () => {
+    appServer(appWith(IOS_AUTH));
+    const { router } = renderSignIn("nope");
+
+    expect(await screen.findByLabelText("Apple Team ID")).toBeTruthy();
+    await waitFor(() => expect(router.location.pathname).toBe("/apps/my-app/sign-in/identity"));
+  });
+
+  it("sends the subscription check to the first level while sign-in is not required", async () => {
+    appServer(appWith(IOS_AUTH));
+    const { router } = renderSignIn("subscription");
+
+    expect(await screen.findByLabelText("Apple Team ID")).toBeTruthy();
+    await waitFor(() => expect(router.location.pathname).toBe("/apps/my-app/sign-in/identity"));
+  });
+
+  it("keeps unsaved edits on every level when switching between them, and saves them together", async () => {
+    const server = appServer(appWith(IOS_AUTH));
+    renderSignIn();
+
+    const team = await screen.findByLabelText("Apple Team ID");
+    await userEvent.clear(team);
+    await userEvent.type(team, "ZYXWV98765");
+
+    await openLevel("User sign-in (optional)");
+    // Another level of the same form: nothing asks about leaving.
+    expect(screen.queryByText("Leave without saving?")).toBeNull();
+    await userEvent.click(screen.getByRole("radio", { name: /Require sign-in/ }));
+    // Sign-in is now required, so the subscription check can be opened.
+    expect(levelRow("Subscription check (optional)").tagName).toBe("A");
+
+    await openLevel("Application identity");
+    expect((screen.getByLabelText("Apple Team ID") as HTMLInputElement).value).toBe("ZYXWV98765");
+    await openLevel("User sign-in (optional)");
+    expect(screen.getByRole("radio", { name: /Require sign-in/ }).getAttribute("aria-checked")).toBe("true");
+
+    // Back to not requiring sign-in leaves only the team id to save.
+    await userEvent.click(screen.getByRole("radio", { name: /Don't require sign-in/ }));
+    await saveAndSettle();
+    expect(server.patches).toEqual([
+      { revision: 2, operations: [{ op: "replace", path: "/config/authentication/app_attest/team_id", value: "ZYXWV98765" }] },
+    ]);
   });
 });

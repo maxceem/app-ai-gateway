@@ -339,8 +339,7 @@ const STEPS: Record<StepId, { label: string; subtitle?: string; text?: string }>
   },
   paid: {
     label: "Subscription check",
-    subtitle: "Subscription check",
-    text: "Check that the user has paid for the app before they can call AI providers through this gateway.",
+    subtitle: "Subscription check (optional)",
   },
 };
 

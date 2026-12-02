@@ -63,6 +63,13 @@ describe("the sidebar", () => {
     expect(within(nav).getByRole("link", { name: "Auth policy" }).getAttribute("aria-current")).toBe("page");
   });
 
+  it("keeps Auth policy marked on any of its levels", () => {
+    stub({ "/v2/admin/apps/my-app": { body: { app: testApp() } } });
+    renderAuthenticated(<SidebarContent />, { route: "/apps/my-app/sign-in/subscription" });
+    const nav = screen.getByRole("navigation", { name: "my-app sections" });
+    expect(within(nav).getByRole("link", { name: "Auth policy" }).getAttribute("aria-current")).toBe("page");
+  });
+
   it("marks a turned-off app, and lists iOS shares after Auth policy once split keys are on", async () => {
     stub({
       "/v2/admin/apps/my-app": { body: { app: IOS_APP } },

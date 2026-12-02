@@ -372,7 +372,8 @@ function AppRail({ appId, onNavigate }: { appId: string; onNavigate?: () => void
   // The page asks the same, for the same reason: iOS shares exist only with split keys.
   const split = useSplitKeys(data !== undefined && isAppAttest(data));
   const unsaved = useUnsavedDraft();
-  const tabMatch = useMatch("/apps/:appId/:tab");
+  // Any address under a section, such as one of Auth policy's levels, keeps that section marked.
+  const tabMatch = useMatch("/apps/:appId/:tab/*");
   const open = tabMatch?.params.tab === undefined ? undefined : appTabFor(tabMatch.params.tab);
 
   return (

@@ -198,7 +198,7 @@ function LinkedAccount({ accountId }: { accountId: string }) {
  * content is headed by the section it shows, in the sidebar's own words.
  */
 export function AppDetailPage() {
-  const { appId = "", tab: requested = DEFAULT_APP_TAB } = useParams();
+  const { appId = "", tab: requested = DEFAULT_APP_TAB, section } = useParams();
   const tab = appTabFor(requested);
   const app = useApp(appId);
   // Only an iOS app's page asks: its iOS shares tab exists only with split keys on or moving.
@@ -232,6 +232,8 @@ export function AppDetailPage() {
   const tabs = visibleAppTabs(data, split.data);
   const active = requested === "keys" && isAppAttest(data) ? undefined : tabs.find((entry) => entry.slug === tab);
   if (!active) return <Navigate to={`/apps/${encodeURIComponent(appId)}/${DEFAULT_APP_TAB}`} replace />;
+  // Only Auth policy has parts with their own address (its levels); any other section goes to its own address.
+  if (section !== undefined && active.slug !== "sign-in") return <Navigate to={`/apps/${encodeURIComponent(appId)}/${active.slug}`} replace />;
   // Under app_install every user is an install, so the list is named for what its rows are.
   const installsOnly = isAppAttest(data) && data.config.authentication.end_user.source === "app_install";
   const title = active.slug === "users" && installsOnly ? "Installs" : active.label;
@@ -254,7 +256,7 @@ export function AppDetailPage() {
             </Suspense>
           ) : null}
           {active.slug === "errors" ? <ErrorsTab appId={data.id} /> : null}
-          {active.slug === "sign-in" ? <SignInTab app={data} /> : null}
+          {active.slug === "sign-in" ? <SignInTab app={data} level={section} /> : null}
           {active.slug === "providers" ? <ProvidersTab app={data} /> : null}
           {active.slug === "rewrites" ? <RewritesTab app={data} /> : null}
           {active.slug === "endpoints" ? <EndpointsTab app={data} /> : null}
@@ -819,7 +821,7 @@ function LimitsTab({ app }: { app: App }) {
                 <AlertDescription>
                   <p>
                     Per-user limits cannot be set.{" "}
-                    <Link to={`/apps/${encodeURIComponent(app.id)}/sign-in`} className="underline underline-offset-4">
+                    <Link to={`/apps/${encodeURIComponent(app.id)}/sign-in/users`} className="underline underline-offset-4">
                       Turn on user authentication
                     </Link>{" "}
                     to use them.

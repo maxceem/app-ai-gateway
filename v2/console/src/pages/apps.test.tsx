@@ -212,11 +212,11 @@ describe("AppsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     expect((screen.getByLabelText("Firebase project id") as HTMLInputElement).value).toBe("my-project");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByRole("heading", { name: "Subscription check" })).toBeTruthy();
-    await userEvent.click(screen.getByRole("radio", { name: /Paid users only/ }));
+    expect(screen.getByRole("heading", { name: "Subscription check (optional)" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("radio", { name: /Require a subscription/ }));
     expect(screen.getByRole("button", { name: /create app/i }).hasAttribute("disabled")).toBe(true);
-    await userEvent.click(screen.getByRole("button", { name: "Add RevenueCat entitlement" }));
-    await userEvent.type(screen.getByLabelText("Value"), "pro");
+    await userEvent.click(screen.getByRole("button", { name: "RevenueCat preset" }));
+    await userEvent.type(screen.getByLabelText("Value 1"), "pro{Enter}");
     await userEvent.click(screen.getByRole("button", { name: /create app/i }));
 
     await waitFor(() => {
@@ -281,7 +281,7 @@ describe("AppsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     await userEvent.type(screen.getByLabelText("Firebase project id"), "my-project");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    await userEvent.click(screen.getByRole("radio", { name: /Paid users only/ }));
+    await userEvent.click(screen.getByRole("radio", { name: /Require a subscription/ }));
 
     for (let step = 0; step < 3; step += 1) await userEvent.click(screen.getByRole("button", { name: "Back" }));
     await userEvent.click(screen.getByRole("radio", { name: /iOS application/ }));
@@ -294,7 +294,7 @@ describe("AppsPage", () => {
     await userEvent.type(screen.getByLabelText("Firebase project id"), "my-project");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
 
-    expect(screen.getByRole("radio", { name: /Any signed-in user/ }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: /Don't require a subscription/ }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("button", { name: /create app/i }).hasAttribute("disabled")).toBe(false);
   });
 });
