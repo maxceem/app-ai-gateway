@@ -24,7 +24,6 @@ const CONSOLE_PAGES = [
   // v1's sidebar addresses: the console sends them on to `/providers` and `/access`.
   "/providers/:section",
   "/keys",
-  "/prices",
   "/billing",
   "/checkout",
   "/pay",

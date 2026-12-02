@@ -41,7 +41,7 @@ test("the console loads at the root of its host", { skip: noConsole }, async () 
 });
 
 test("the console's pages get its document", { skip: noConsole }, async () => {
-  for (const path of ["/login", "/oauth/consent?id=x", "/device", "/apps", "/apps/some-app/limits", "/providers", "/prices", "/billing", "/checkout"]) {
+  for (const path of ["/login", "/oauth/consent?id=x", "/device", "/apps", "/apps/some-app/limits", "/providers", "/billing", "/checkout"]) {
     await assertConsoleDocument(await page(path));
   }
 });

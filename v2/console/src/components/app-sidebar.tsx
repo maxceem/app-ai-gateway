@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Bug, ChevronsUpDown, CreditCard, Eye, Headset, KeyRound, LayoutGrid, LifeBuoy, LogOut, MessageSquareHeart, Plug, Settings, Tag } from "lucide-react";
+import { Bug, ChevronsUpDown, CreditCard, Eye, Headset, KeyRound, LayoutGrid, LifeBuoy, LogOut, MessageSquareHeart, Plug, Settings } from "lucide-react";
 import type { SupportMessageKind } from "@contracts/support";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -43,7 +43,6 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { to: "/apps", label: "Apps", icon: LayoutGrid },
   { to: "/providers", label: "Providers", icon: Plug },
-  { to: "/prices", label: "Prices", icon: Tag },
 ];
 
 /** Read-only members see why the console looks restricted, once, above their account. */
