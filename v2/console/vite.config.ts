@@ -47,8 +47,13 @@ export default defineConfig({
   server: {
     port: 5174,
     strictPort: true,
-    // Run the v2 Worker with `wrangler dev` (port 8787) beside this server.
-    proxy: Object.fromEntries(WORKER_PATHS.map((prefix) => [prefix, "http://localhost:8787"])),
+    // Run the v2 Worker with `wrangler dev` beside this server, on 8787 or on
+    // the port `V2_WORKER_PORT` names. The browser's own host is passed on, so
+    // the Worker builds its addresses (Google's return through
+    // OAUTH_RELAY_URL, for one) for the console's origin, not for the Worker's.
+    proxy: Object.fromEntries(
+      WORKER_PATHS.map((prefix) => [prefix, { target: `http://localhost:${process.env.V2_WORKER_PORT || "8787"}`, changeOrigin: false }]),
+    ),
   },
   test: {
     environment: "happy-dom",
