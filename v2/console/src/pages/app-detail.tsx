@@ -13,10 +13,8 @@ import {
   Gauge,
   Hourglass,
   KeySquare,
-  LayoutDashboard,
   Loader2,
   Plug,
-  RefreshCw,
   Route,
   Search,
   Settings,
@@ -30,7 +28,7 @@ import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -58,8 +56,6 @@ import { dollarsToNano, nanoToDollarText, nanoToDollars } from "@/lib/money";
 import { operationsOf } from "@/lib/providers";
 import {
   useApp,
-  useFirstCall,
-  useAppCheck,
   useAppSnippet,
   useAppJobs,
   JOBS_REFRESH_MS,
@@ -103,8 +99,7 @@ interface Tab {
  * An app's sections, in v1's names, marks and order: the configuration
  * first, then what it produced, then the record itself. The sidebar lists
  * them while an app is open, as v1's did. Sections v1 did not have sit beside
- * the closest one: iOS shares after Auth policy, Jobs after Usage, Overview
- * before Settings.
+ * the closest one: iOS shares after Auth policy, and Jobs after Usage.
  */
 export const APP_TABS: Tab[] = [
   { slug: "sign-in", label: "Auth policy", icon: ShieldCheck },
@@ -123,7 +118,6 @@ export const APP_TABS: Tab[] = [
   { slug: "usage", label: "Usage", icon: ChartNoAxesColumn },
   { slug: "jobs", label: "Jobs", icon: Hourglass },
   { slug: "errors", label: "Errors", icon: ShieldAlert },
-  { slug: "overview", label: "Overview", icon: LayoutDashboard },
   { slug: "settings", label: "Settings", icon: Settings },
 ];
 
@@ -254,7 +248,6 @@ export function AppDetailPage() {
           tab afresh: no page cursor, filter or draft carries over to the wrong app. */}
       <PageActionProvider value={actionSlot}>
         <Fragment key={data.id}>
-          {active.slug === "overview" ? <OverviewTab app={data} /> : null}
           {active.slug === "usage" ? (
             <Suspense fallback={<Skeleton className="h-40 w-full" />}>
               <UsageTab app={data} />
@@ -277,132 +270,11 @@ export function AppDetailPage() {
 }
 
 // ---------------------------------------------------------------------------
-// Overview
+// Example requests
 
 /**
- * Whether the app has made a call, v1's first-request check (`useFirstCall`),
- * read once when the page loads. No live check: "Check again" reads it once more.
- */
-export function FirstCall({ app }: { app: App }) {
-  const first = useFirstCall(app.id);
-  const checkAgain = (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      aria-label="Check again"
-      title="Check again"
-      disabled={first.isFetching}
-      onClick={first.refresh}
-    >
-      <RefreshCw className={cn(first.isFetching && "animate-spin")} />
-    </Button>
-  );
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm">First call</CardTitle>
-        <CardDescription>Whether this app has called a provider through the gateway.</CardDescription>
-      </CardHeader>
-      <CardContent className="text-sm">
-        {first.isPending ? (
-          <Skeleton className="h-5 w-48" />
-        ) : first.isError ? (
-          <p className="flex items-center gap-2 text-destructive">
-            Could not check for calls.
-            {checkAgain}
-          </p>
-        ) : first.firstDay ? (
-          <p className="flex items-center gap-2">
-            <CheckCircle2 className="size-4 text-primary" />
-            <span>
-              {/* A first day from month totals alone is a month, `YYYY-MM`: "in" it, not "on" it. */}
-              This app has made calls, {first.isFirst ? "the first" : "one"} {first.firstDay.length === 7 ? "in" : "on"} {first.firstDay}.{" "}
-              <Link className="underline" to={`/apps/${encodeURIComponent(app.id)}/usage`}>See usage</Link>.
-            </span>
-          </p>
-        ) : (
-          <p className="flex items-center gap-2 text-muted-foreground">
-            No calls yet.
-            {checkAgain}
-          </p>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function OverviewTab({ app }: { app: App }) {
-  const check = useAppCheck(app.id);
-  const base = `${window.location.origin}/v2/apps/${encodeURIComponent(app.id)}/proxy/`;
-  return (
-    <div className="space-y-4">
-      <FirstCall app={app} />
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm">Ready to serve</CardTitle>
-          <CardDescription>Whether the provider connections this app names are in place.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
-          {check.isPending ? (
-            <Skeleton className="h-5 w-48" />
-          ) : check.isError || !check.data ? (
-            <p className="text-destructive">Could not check the app.</p>
-          ) : (
-            <>
-              <p className="flex items-center gap-2 font-medium">
-                {check.data.ready ? <CheckCircle2 className="size-4 text-primary" /> : <CircleSlash className="size-4 text-muted-foreground" />}
-                {check.data.ready ? "Ready" : "Not ready yet"}
-              </p>
-              {check.data.providers.length === 0 ? (
-                <p className="text-muted-foreground">
-                  It names no provider yet. <Link className="underline" to={`/apps/${encodeURIComponent(app.id)}/providers`}>Allow one</Link>.
-                </p>
-              ) : (
-                <ul className="space-y-1">
-                  {check.data.providers.map((provider) => (
-                    <li key={provider.slug}>
-                      <span className="font-mono">{provider.slug}</span>:{" "}
-                      {provider.status === "active" ? "on" : provider.status === "disabled" ? "turned off" : "removed"}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {check.data.limitations.map((line) => (
-                <p key={line} className="text-xs text-muted-foreground">{line}</p>
-              ))}
-            </>
-          )}
-        </CardContent>
-      </Card>
-      <FirstRequests app={app} base={base} />
-    </div>
-  );
-}
-
-/**
- * The app's first requests, as the gateway builds them (`getAppSnippet`), so
- * the console and `agw app snippet` always show the same ones.
- */
-export function FirstRequests({ app, base }: { app: App; base: string }) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm">First requests</CardTitle>
-        <CardDescription>
-          Your app sends a provider's own request to <span className="font-mono break-all">{base}&lt;provider slug&gt;/…</span>. These are
-          requests it can send today.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4 text-sm">
-        <SnippetExamples appId={app.id} />
-      </CardContent>
-    </Card>
-  );
-}
-
-/**
- * The example requests and their notes, as the gateway wrote them. Shared by
- * the Overview and the Getting started panel's code example.
+ * The example requests and their notes, as the gateway wrote them, for the
+ * Getting started panel's code example.
  */
 export function SnippetExamples({ appId }: { appId: string }) {
   const snippet = useAppSnippet(appId);

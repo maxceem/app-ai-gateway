@@ -113,12 +113,12 @@ test("an iOS app needs its team and bundle ids, and is created with no key file"
   assert.equal(created.json().result.key, null);
 });
 
-test("app add writes only the settings its flags name: environments, verification, status, and providers", async () => {
+test("app add writes only the settings its flags name: environments, status, and providers", async () => {
   const sent: unknown[] = [];
   const created = await run(
     [
       "app", "add", "--name", "My App", "--team-id", "ABCDE12345", "--bundle-id", "com.example.app",
-      "--attest-environments", "production,development", "--verify-on", "token_exchange", "--status", "disabled",
+      "--attest-environments", "production,development", "--status", "disabled",
       "--providers", "openai", "--providers", "mine=custom.openai-chat+passthrough", "--json",
     ],
     (path, options) => {
@@ -137,7 +137,7 @@ test("app add writes only the settings its flags name: environments, verificatio
         authentication: {
           type: "apple_app_attest",
           end_user: { source: "app_install" },
-          app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.app", environments: ["production", "development"], verify_on: "token_exchange" },
+          app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.app", environments: ["production", "development"] },
         },
         // A bare slug allows the connection's first operation, as the console does; named ones go as written.
         routing: { providers: { openai: { operations: ["openai.chat"] }, mine: { operations: ["custom.openai-chat", "passthrough"] } } },
@@ -194,9 +194,9 @@ test("app add writes only the settings its flags name: environments, verificatio
   } finally {
     await rm(keys, { recursive: true, force: true });
   }
-  const server = await run(["app", "add", "--type", "server", "--name", "Backend", "--verify-on", "every_request", "--json"], () => assert.fail("nothing is sent"));
+  const server = await run(["app", "add", "--type", "server", "--name", "Backend", "--attest-environments", "production", "--json"], () => assert.fail("nothing is sent"));
   assert.equal(server.json().error.code, "invalid_input");
-  assert.match(server.json().error.message, /--verify-on/);
+  assert.match(server.json().error.message, /--attest-environments/);
   const unknown = await run(["app", "add", "--name", "My App", "--team-id", "ABCDE12345", "--bundle-id", "com.example.app", "--providers", "gone", "--json"], (path) => {
     assert.equal(path, "/v2/admin/providers");
     return { providers: [PROVIDER] };

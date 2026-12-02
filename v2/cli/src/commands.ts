@@ -271,7 +271,6 @@ async function appDocument(ctx: Context, flags: Flags): Promise<AppDocument> {
     if (!flags["team-id"] || !flags["bundle-id"])
       fail("invalid_input", "An iOS app needs --team-id and --bundle-id.", "Find them in your Apple developer account and in Xcode.");
     const environments = listOf(flags["attest-environments"]);
-    const verifyOn = flags["verify-on"]?.trim();
     return {
       name,
       config: {
@@ -282,7 +281,6 @@ async function appDocument(ctx: Context, flags: Flags): Promise<AppDocument> {
             team_id: flags["team-id"].trim(),
             bundle_id: flags["bundle-id"].trim(),
             ...(environments.length === 0 ? {} : { environments }),
-            ...(verifyOn ? { verify_on: verifyOn } : {}),
           },
         },
         ...routing,
@@ -292,7 +290,7 @@ async function appDocument(ctx: Context, flags: Flags): Promise<AppDocument> {
   }
   if (type !== "server") fail("invalid_input", "--type must be ios or server.");
   // As before: a server app ignores --team-id and --bundle-id; only this release's iOS flags are refused.
-  const foreign = (["attest-environments", "verify-on"] as const).filter((flag) => flags[flag] !== undefined);
+  const foreign = (["attest-environments"] as const).filter((flag) => flags[flag] !== undefined);
   if (foreign.length > 0) fail("invalid_input", `A server app takes no ${foreign.map((flag) => `--${flag}`).join(", ")}: ${foreign.length === 1 ? "it is" : "they are"} for iOS apps.`);
   const header = flags["user-header"]?.trim();
   return {

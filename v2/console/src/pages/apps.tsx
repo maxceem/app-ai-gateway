@@ -551,7 +551,7 @@ function NewAppSteps({ onCancel, onCreated }: { onCancel: () => void; onCreated:
         ) : null}
 
         {step === "identity" && draft.appAttest !== null ? (
-          <AppAttestFields value={draft.appAttest} issues={issues} withVerifyOn={false} onChange={(appAttest) => setDraft({ ...draft, appAttest })} />
+          <AppAttestFields value={draft.appAttest} issues={issues} detailed={false} onChange={(appAttest) => setDraft({ ...draft, appAttest })} />
         ) : null}
 
         {step === "users" ? <UserSourceFields draft={draft} issues={issues} onChange={setDraft} /> : null}

@@ -131,14 +131,13 @@ test("agw 2 lists provider types, adds an iOS app with the settings its flags na
 
     const added = await agw(
       home, "app", "add", "--type", "ios", "--name", "agw smoke flags", "--team-id", "ABCDE12345", "--bundle-id", "com.example.agwsmokeflags",
-      "--attest-environments", "production,development", "--verify-on", "token_exchange", "--status", "disabled",
+      "--attest-environments", "production,development", "--status", "disabled",
     );
     expectCli(added, "agw added with flags");
     created = checkId(added.json.result?.app?.id, "the app agw added with flags");
     same(added.json.result.app.status, "disabled", "the app agw added is not disabled");
     const attest = added.json.result.app.config.authentication.app_attest;
     same(attest.environments, ["production", "development"], "the app's environments are not the ones named");
-    same(attest.verify_on, "token_exchange", "the app's verify_on is not token_exchange");
 
     const snippet = await agw(home, "app", "snippet", created);
     expectCli(snippet, "agw app snippet");

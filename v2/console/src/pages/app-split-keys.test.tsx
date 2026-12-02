@@ -214,7 +214,7 @@ describe("app keys", () => {
 describe("iOS shares", () => {
   it("have no tab with split keys off, and are never asked for", async () => {
     const api = stub({ "GET /v2/admin/split-keys": { body: SPLIT_OFF } }, ATTEST_APP);
-    renderWithRail("overview");
+    renderWithRail("settings");
     expect(await screen.findByRole("link", { name: "Provider access" })).toBeTruthy();
     await waitFor(() => expect(api.calls().some((call) => call.route === "GET /v2/admin/split-keys")).toBe(true));
     expect(screen.queryByRole("link", { name: "iOS shares" })).toBeNull();
@@ -223,7 +223,7 @@ describe("iOS shares", () => {
 
   it("are not asked about for an app-key app", async () => {
     const api = stub({});
-    renderWithRail("overview");
+    renderWithRail("settings");
     expect(await screen.findByRole("link", { name: "Auth policy" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "iOS shares" })).toBeNull();
     expect(api.calls().some((call) => call.route.includes("split-keys") || call.route.includes("key-shares"))).toBe(false);
@@ -377,10 +377,10 @@ describe("a Keys page link for another account (Sol, #284 rounds 2 and 3)", () =
   });
 
   it("is ignored on every other page of the app", async () => {
-    at("/apps/my-app/overview?account_id=acct-9");
+    at("/apps/my-app/settings?account_id=acct-9");
     stub({ "GET /v2/admin/session": sessionWith([]) });
-    renderWithRail("overview");
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
+    renderWithRail("settings");
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: testApp().name })).toBeTruthy();
     expect(screen.queryByText(/This link is for/u)).toBeNull();
   });

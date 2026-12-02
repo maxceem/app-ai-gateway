@@ -72,7 +72,6 @@ describe("Sign-in tab", () => {
     await userEvent.clear(team);
     await userEvent.type(team, "zyxwv98765");
     await userEvent.click(screen.getByRole("checkbox", { name: /Development/ }));
-    await userEvent.click(screen.getByRole("radio", { name: /Token exchange/ }));
     await saveAndSettle();
 
     expect(server.patches).toEqual([
@@ -81,11 +80,23 @@ describe("Sign-in tab", () => {
         operations: [
           { op: "replace", path: "/config/authentication/app_attest/team_id", value: "ZYXWV98765" },
           { op: "replace", path: "/config/authentication/app_attest/environments", value: ["production", "development"] },
-          { op: "replace", path: "/config/authentication/app_attest/verify_on", value: "token_exchange" },
         ],
       },
     ]);
     expect(server.state.app.revision).toBe(3);
+  });
+
+  it("does not show when App Attest is checked, and keeps an app's once-per-token setting through a save", async () => {
+    const server = appServer(appWith({ ...IOS_AUTH, app_attest: { ...IOS_AUTH.app_attest, verify_on: "token_exchange" } }));
+    renderSignIn();
+
+    const team = await screen.findByLabelText("Apple Team ID");
+    expect(screen.queryByRole("radio", { name: /token exchange|every request/i })).toBeNull();
+    await userEvent.clear(team);
+    await userEvent.type(team, "ZYXWV98765");
+    await saveAndSettle();
+
+    expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/authentication/app_attest/team_id", value: "ZYXWV98765" }]);
   });
 
   it("says what is wrong with a team id inside its field, and will not save it", async () => {
@@ -386,11 +397,13 @@ describe("Sign-in tab", () => {
     const server = appServer(appWith({ ...IOS_AUTH, app_attest: { ...IOS_AUTH.app_attest, future_setting: "kept" } }));
     renderSignIn();
 
-    await userEvent.click(await screen.findByRole("radio", { name: /Token exchange/ }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Development/ }));
     expect(saveDisabled()).toBe(false);
     await saveAndSettle();
 
-    expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/authentication/app_attest/verify_on", value: "token_exchange" }]);
+    expect(server.patches[0]!.operations).toEqual([
+      { op: "replace", path: "/config/authentication/app_attest/environments", value: ["production", "development"] },
+    ]);
   });
 
   it("keeps a paid-users choice through a refresh, as an edit made before the app changed", async () => {
@@ -657,7 +670,7 @@ describe("Sign-in tab", () => {
     await act(() => client.invalidateQueries());
 
     await waitFor(() => expect((screen.getByLabelText("Apple Team ID") as HTMLInputElement).value).toBe("NEWTEAM123"));
-    await userEvent.click(screen.getByRole("radio", { name: /Token exchange/ }));
+    await userEvent.click(screen.getByRole("checkbox", { name: /Development/ }));
     await saveAndSettle();
     expect(server.patches[0]!.revision).toBe(3);
   });

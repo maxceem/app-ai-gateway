@@ -23,7 +23,6 @@ export const keys = {
   credentials: ["credentials"] as const,
   apps: ["apps"] as const,
   app: (appId: string) => ["app", appId] as const,
-  appCheck: (appId: string) => ["app-check", appId] as const,
   appSnippet: (appId: string) => ["app-snippet", appId] as const,
   appKeys: (appId: string) => ["app-keys", appId] as const,
   /** Every page of one app's users, for an invalidation that is about all of them. */
@@ -243,11 +242,6 @@ export function useApp(appId: string) {
   return useQuery({ queryKey: keys.app(appId), queryFn: () => call("getApp", { params: { app: appId } }) });
 }
 
-/** Whether the connections an app names are in place. */
-export function useAppCheck(appId: string) {
-  return useQuery({ queryKey: keys.appCheck(appId), queryFn: () => call("checkApp", { params: { app: appId } }) });
-}
-
 /** The app's first requests, as the gateway builds them from its routes and Custom Endpoints. */
 export function useAppSnippet(appId: string) {
   return useQuery({ queryKey: keys.appSnippet(appId), queryFn: () => call("getAppSnippet", { params: { app: appId } }) });
@@ -257,7 +251,6 @@ export function useAppSnippet(appId: string) {
 function invalidateApp(client: ReturnType<typeof useQueryClient>, appId: string) {
   void client.invalidateQueries({ queryKey: keys.apps });
   void client.invalidateQueries({ queryKey: keys.app(appId) });
-  void client.invalidateQueries({ queryKey: keys.appCheck(appId) });
   void client.invalidateQueries({ queryKey: keys.appSnippet(appId) });
 }
 
@@ -633,44 +626,6 @@ export function useAccountUsage(month: string) {
     queryKey: keys.accountUsage(month),
     queryFn: () => call("getAccountUsage", { query: { month } }),
   });
-}
-
-/**
- * Whether an app has ever made a call, v1's first-request check, read once
- * when the page loads, and again only when the person asks (`refresh`): no
- * live check (owner, 2026-11-22). Read from the app's usage
- * totals (`first_usage_day`), which outlive its charges: an app whose last
- * charge aged out still has made calls. A gateway from before that field
- * answers without it, and then the newest charge stands in.
- */
-export function useFirstCall(appId: string) {
-  const usage = useQuery({
-    queryKey: keys.appUsage(appId),
-    queryFn: () => call("getAppUsage", { params: { app: appId }, query: {} }),
-    // One read per load or click: a failed read shows its error, never retried behind the person's back.
-    retry: false,
-  });
-  const legacy = usage.isSuccess && usage.data.first_usage_day === undefined;
-  const charges = useQuery({
-    queryKey: keys.charges(appId, { limit: 1 }),
-    queryFn: () => call("listAppCharges", { params: { app: appId }, query: { limit: 1 } }),
-    enabled: legacy,
-    retry: false,
-  });
-  const source = legacy ? charges : usage;
-  return {
-    isPending: usage.isPending || (legacy && charges.isPending),
-    isError: source.isError,
-    /** A read is running: the first one, or one the person asked for. */
-    isFetching: source.isFetching,
-    /** Reads it once more, from the same place the card's answer came from. */
-    // A second click while a read runs joins it rather than starting another.
-    refresh: () => void source.refetch({ cancelRefetch: false }),
-    /** The day of the app's first call kept; from an older gateway, of its newest charge. */
-    firstDay: legacy ? (charges.data?.charges[0]?.usage_day ?? null) : (usage.data?.first_usage_day ?? null),
-    /** Whether `firstDay` is the first call's, rather than the newest charge's. */
-    isFirst: !legacy,
-  };
 }
 
 export function useUsageTimeseries(appId: string, query: OperationQuery<"getAppUsageTimeseries">) {

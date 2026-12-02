@@ -14,7 +14,7 @@
 import { z } from "zod";
 import type { AppPatchOperation } from "../contracts/admin.ts";
 import { APP_STATUSES, AppNameSchema } from "../contracts/admin.ts";
-import { APP_ATTEST_VERIFY_ON, AppAttestEnvironmentsSchema, AppleBundleIdSchema, AppleTeamIdSchema } from "../contracts/app-config.ts";
+import { AppAttestEnvironmentsSchema, AppleBundleIdSchema, AppleTeamIdSchema } from "../contracts/app-config.ts";
 import { GatewayError } from "../core/errors.ts";
 
 /** The app document as `get_app` answers it: only what the shortcuts read. */
@@ -62,12 +62,6 @@ export const APP_SHORTCUTS: Readonly<Record<string, Shortcut>> = {
       description: "The App Attest environments an iOS app accepts. A release build should accept production only.",
     }),
     operations: appAttest("attest_environments", "environments"),
-  },
-  verify_on: {
-    schema: z.enum(APP_ATTEST_VERIFY_ON).meta({
-      description: "When an iOS app's App Attest assertion is checked: every_request, or once per hourly token at token_exchange.",
-    }),
-    operations: appAttest("verify_on", "verify_on"),
   },
 };
 

@@ -415,96 +415,15 @@ describe("AppDetailPage", () => {
     expect(screen.queryByRole("button", { name: /new key/i })).toBeNull();
   });
 
-  const CHECK = { [`GET ${APP_URL}/check`]: { body: { app_id: "my-app", ready: true, providers: [], limitations: [] } } };
-
-  it("says on the overview when the app has made no call yet", async () => {
-    stub(CHECK);
-    renderTab("overview");
-    expect(await screen.findByText(/No calls yet/u)).toBeTruthy();
-  });
-
-  it("says on the overview when the app has made calls, from its usage totals, linking to its usage", async () => {
-    stub({
-      ...CHECK,
-      [`GET ${APP_URL}/usage`]: { body: { app_id: "my-app", month: "2026-11", ...NO_USAGE, first_usage_day: "2026-08-02" } },
-    });
-    renderTab("overview");
-    expect(await screen.findByText(/This app has made calls, the first on 2026-08-02/u)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "See usage" }).getAttribute("href")).toBe("/apps/my-app/usage");
-  });
-
-  it("asks an older gateway, whose usage has no first day, for its newest charge instead", async () => {
-    stub({
-      ...CHECK,
-      [`GET ${APP_URL}/usage`]: { body: { app_id: "my-app", month: "2026-11", ...NO_USAGE } },
-      [`GET ${APP_URL}/charges?limit=1`]: {
-        body: { app_id: "my-app", limit: 1, next_before: null, charges: [{ id: "c1", used_at: "2026-11-02T10:00:00.000Z", usage_day: "2026-11-02" }] },
-      },
-    });
-    renderTab("overview");
-    expect(await screen.findByText(/This app has made calls, one on 2026-11-02/u)).toBeTruthy();
-  });
-
-  it("shows the first requests the gateway builds for the app, each ready to copy, with its notes", async () => {
-    const curl = "curl 'https://gateway.test/v2/apps/my-app/proxy/openai/v1/chat/completions' \\\n  -H \"Authorization: Bearer $APP_AI_GATEWAY_KEY\"";
-    const described = 'POST https://gateway.test/v2/apps/my-app/endpoints/support\nContent-Type: application/json\n(The Swift SDK adds the gateway token and the App Attest proof.)\n\n{\n  "messages": []\n}';
-    stub({
-      ...CHECK,
-      [`GET ${APP_URL}/snippet`]: {
-        body: {
-          app_id: "my-app",
-          base_url: "https://gateway.test",
-          examples: [
-            {
-              provider: "openai",
-              operation: "openai.chat",
-              style: "openai-chat",
-              method: "POST",
-              url: "https://gateway.test/v2/apps/my-app/proxy/openai/v1/chat/completions",
-              model: "gpt-4o-mini",
-              caveat: "Uses this app's configured model gpt-4o-mini: it works if gpt-4o-mini supports this provider endpoint.",
-              headers: {},
-              text: curl,
-            },
-            {
-              endpoint: "support",
-              operation: "openai.chat",
-              style: "openai-chat",
-              method: "POST",
-              url: "https://gateway.test/v2/apps/my-app/endpoints/support",
-              model: null,
-              headers: { "Content-Type": "application/json" },
-              body: { messages: [] },
-              text: described,
-            },
-          ],
-          notes: ["Set APP_AI_GATEWAY_KEY to one of this app's keys."],
-        },
-      },
-    });
-    const writeText = vi.fn(async () => undefined);
-    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
-    renderTab("overview");
-    const chat = await screen.findByRole("region", { name: "openai openai-chat" });
-    expect(within(chat).getByText("gpt-4o-mini")).toBeTruthy();
-    expect(chat.querySelector("pre")!.textContent).toBe(curl);
-    // The caveat is text beside the command, never in what is copied.
-    expect(within(chat).getByText(/it works if gpt-4o-mini supports this provider endpoint/u).tagName).toBe("P");
-    // Without curl, the whole request as the gateway described it.
-    const endpoint = screen.getByRole("region", { name: "Custom Endpoint support openai-chat" });
-    expect(endpoint.querySelector("pre")!.textContent).toBe(described);
-    expect(screen.getByText("Set APP_AI_GATEWAY_KEY to one of this app's keys.")).toBeTruthy();
-    await userEvent.click(within(chat).getByRole("button", { name: "Copy: openai openai-chat" }));
-    expect(writeText).toHaveBeenCalledWith(curl);
-  });
 
   it("lists its sections in the sidebar, not in a row of its own (v1)", async () => {
-    stub(CHECK);
-    renderWithRail("overview");
+    stub({});
+    renderWithRail("settings");
     const sections = await screen.findByRole("navigation", { name: "My app sections" });
     expect(within(sections).getByRole("link", { name: "Usage" }).getAttribute("href")).toBe("/apps/my-app/usage");
     expect(within(sections).getByRole("link", { name: "Errors" }).getAttribute("href")).toBe("/apps/my-app/errors");
-    expect(within(sections).getByRole("link", { name: "Overview" }).getAttribute("aria-current")).toBe("page");
+    expect(within(sections).getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
+    expect(within(sections).queryByRole("link", { name: "Overview" })).toBeNull();
     // Once: the page itself lists none.
     expect(screen.getAllByRole("navigation")).toHaveLength(1);
     expect(screen.getAllByRole("link", { name: "Usage" })).toHaveLength(1);

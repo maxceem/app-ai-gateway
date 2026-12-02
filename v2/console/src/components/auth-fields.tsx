@@ -341,31 +341,31 @@ function exactNumber(text: string): boolean {
 // ---------------------------------------------------------------------------
 // App Attest
 
-const VERIFY_ON_CHOICES: Choice<"every_request" | "token_exchange">[] = [
-  { value: "every_request", label: "Every request", description: "Each request carries a fresh App Attest assertion." },
-  { value: "token_exchange", label: "Token exchange", description: "The assertion is checked once per hourly token. Requests carry only the token." },
-];
-
 const ENVIRONMENTS: Record<AppAttestEnvironment, { label: string; hint: string }> = {
   production: { label: "Production", hint: "Builds signed for TestFlight and the App Store." },
   development: { label: "Development", hint: "Builds run from Xcode, which attest in Apple's development environment." },
 };
 
 /**
- * The team and bundle Apple attests, which environments are accepted, and how
- * often. `withVerifyOn` is off in the wizard: a new app verifies every request.
+ * The team and bundle Apple attests, and which environments are accepted.
+ * `detailed` adds the two notes about environments; the wizard leaves them out.
+ *
+ * When the assertion is checked (`verify_on`) is not shown: every request, the
+ * default, is right for every app. An app set to check once per token keeps
+ * that setting, since a save sends only what changed; the API, the CLI and MCP
+ * still set it.
  */
 export function AppAttestFields({
   value,
   issues,
   disabled,
-  withVerifyOn = true,
+  detailed = true,
   onChange,
 }: {
   value: AppAttestSettings;
   issues: AuthIssues;
   disabled?: boolean;
-  withVerifyOn?: boolean;
+  detailed?: boolean;
   onChange: (next: AppAttestSettings) => void;
 }) {
   const environments = value.environments ?? ["production"];
@@ -450,7 +450,7 @@ export function AppAttestFields({
             </div>
           </div>
         ))}
-        {environments.includes("development") && withVerifyOn ? (
+        {environments.includes("development") && detailed ? (
           <p className="flex items-start gap-2 rounded-md bg-amber-500/[0.08] p-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-400">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
             <span>
@@ -459,24 +459,13 @@ export function AppAttestFields({
             </span>
           </p>
         ) : null}
-        {withVerifyOn ? (
+        {detailed ? (
           <p className="text-xs leading-relaxed text-muted-foreground">
             Which of Apple's two environments this app accepts attestations from. Removing one also stops the keys it already registered.
           </p>
         ) : null}
         <Problem>{issueAt(issues, "app_attest.environments")}</Problem>
       </fieldset>
-      {withVerifyOn ? (
-        <Field label="Verify App Attest on">
-          <ChoiceList
-            label="Verify App Attest on"
-            choices={VERIFY_ON_CHOICES}
-            value={value.verify_on ?? "every_request"}
-            disabled={disabled}
-            onChange={(verify_on) => onChange({ ...value, verify_on })}
-          />
-        </Field>
-      ) : null}
     </div>
   );
 }
