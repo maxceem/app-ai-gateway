@@ -166,6 +166,8 @@
       "output": 100.0,
       "long_input": 40.0,
       "long_cached_input": 4.0,
+      "long_cache_write": 50.0,
+      "long_cache_write_12h": 100.0,
       "long_output": 150.0,
       "long_context_threshold": 272000,
       "author": "OpenAI",
@@ -393,17 +395,17 @@
     },
     "gpt-5.6-sol": {
       "kind": "text",
-      "input": 4.0,
-      "cached_input": 0.4,
-      "cache_write": 5.0,
-      "cache_write_12h": 10.0,
-      "output": 20.0,
+      "input": 5.0,
+      "cached_input": 0.5,
+      "cache_write": 6.25,
+      "cache_write_12h": 12.5,
+      "output": 30.0,
       "long_context_threshold": 272000,
-      "long_input": 8.0,
-      "long_cached_input": 0.8,
-      "long_cache_write": 10.0,
-      "long_cache_write_12h": 20.0,
-      "long_output": 30.0,
+      "long_input": 10.0,
+      "long_cached_input": 1.0,
+      "long_cache_write": 12.5,
+      "long_cache_write_12h": 25.0,
+      "long_output": 45.0,
       "author": "OpenAI",
       "modes": {
         "fast": { "factor": 2.0 },
@@ -1197,12 +1199,14 @@
       "input": 4.0,
       "cached_input": 0.2,
       "output": 20.0,
+      "routes_to": { "model": "gemini-4-carbon", "from": "2026-12-15" },
       "author": "Google",
       "modes": {
         "flex": { "factor": 0.5 },
         "priority": { "factor": 1.8 }
       },
-      "release_date": "2026-10-13"
+      "release_date": "2026-10-13",
+      "retirement_date": "2026-12-15"
     },
     "gemini-embedding-2": {
       "kind": "embedding",
@@ -1410,6 +1414,7 @@
       "input": 0.75,
       "cached_input": 0.075,
       "output": 3.75,
+      "routes_to": { "model": "gemini-3.8-flash", "from": "2026-12-01" },
       "author": "Google",
       "modes": {
         "flex": { "factor": 0.5 },
@@ -1427,6 +1432,7 @@
       "cached_input": 0.03,
       "output": 2.5,
       "audio_input": 0.3,
+      "routes_to": { "model": "gemini-3.5-flash-lite", "from": "2026-12-01" },
       "author": "Google",
       "modes": {
         "flex": { "factor": 0.5, "cached_input": 0.02 },
@@ -1450,6 +1456,22 @@
     }
   },
   "perplexity": {
+    "google/gemini-4-carbon": {
+      "kind": "text",
+      "input": 4.0,
+      "cached_input": 0.2,
+      "output": 20.0,
+      "author": "Google",
+      "release_date": "2026-12-03"
+    },
+    "google/gemini-4-argon": {
+      "kind": "text",
+      "input": 4.0,
+      "cached_input": 0.2,
+      "output": 20.0,
+      "author": "Google",
+      "release_date": "2026-12-03"
+    },
     "google/gemini-4-neon": {
       "kind": "text",
       "input": 3.0,
@@ -1664,14 +1686,14 @@
     },
     "openai/gpt-5.6-sol": {
       "kind": "text",
-      "input": 4.0,
-      "cached_input": 0.4,
-      "cache_write": 5.0,
-      "output": 20.0,
-      "long_input": 8.0,
-      "long_cached_input": 0.8,
-      "long_cache_write": 10.0,
-      "long_output": 30.0,
+      "input": 5.0,
+      "cached_input": 0.5,
+      "cache_write": 6.25,
+      "output": 30.0,
+      "long_input": 10.0,
+      "long_cached_input": 1.0,
+      "long_cache_write": 12.5,
+      "long_output": 45.0,
       "long_context_threshold": 272000,
       "author": "OpenAI",
       "modes": {
@@ -1952,6 +1974,14 @@
     }
   },
   "mistral": {
+    "zai-glm-5-4": {
+      "kind": "text",
+      "input": 1.4,
+      "cached_input": 0.14,
+      "output": 4.4,
+      "author": "Z.ai",
+      "release_date": "2026-12-02"
+    },
     "zai-glm-latest": {
       "kind": "text",
       "input": 1.4,
@@ -2430,7 +2460,7 @@
       "output": 1.2,
       "author": "Minimax",
       "release_date": "2026-06-01",
-      "retirement_date": "2026-11-06"
+      "retirement_date": "2026-11-07"
     },
     "moonshotai/Kimi-K3": {
       "kind": "text",
@@ -2544,6 +2574,14 @@
     }
   },
   "baseten": {
+    "zai-org/GLM-5.4": {
+      "kind": "text",
+      "input": 1.4,
+      "cached_input": 0.14,
+      "output": 4.4,
+      "author": "Z.ai",
+      "release_date": "2026-12-03"
+    },
     "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B": {
       "kind": "text",
       "input": 0.6,
@@ -2689,6 +2727,14 @@
     }
   },
   "bytedance": {
+    "glm-5-4-261123": {
+      "kind": "text",
+      "input": 1.4,
+      "cached_input": 0.26,
+      "output": 4.4,
+      "author": "Z.ai",
+      "release_date": "2026-11-23"
+    },
     "seededit-3-0-i2i-250628": {
       "kind": "image",
       "per_image": 0.03,
