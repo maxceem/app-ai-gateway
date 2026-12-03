@@ -8,7 +8,7 @@ import tailwindcss from "@tailwindcss/vite";
 /**
  * The v2 Worker's price list, published beside the console as
  * `/models.json`, as v1 publishes its own: a static file anyone can read.
- * The same merged file the gateway prices with: v1's, plus v2's own prices.
+ * The same file the gateway prices with.
  */
 function modelPrices(): Plugin {
   return {

@@ -84,7 +84,7 @@ describe("money (plan D20)", () => {
 });
 
 describe("the price list", () => {
-  it("loads v1's price file into integer rates", () => {
+  it("loads the price file into integer rates", () => {
     expect(PRICE_LIST.size).toBeGreaterThan(5);
     for (const byModel of PRICE_LIST.values()) {
       for (const price of byModel.values()) {

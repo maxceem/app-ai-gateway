@@ -18,15 +18,8 @@ type Price = Record<string, unknown> & { kind?: string; retirement_date?: string
 type PriceFile = Record<string, Record<string, Price>>;
 
 const here = dirname(fileURLToPath(import.meta.url));
-const pricing = join(here, "../../../v2/src/pricing");
-const read = (name: string) => JSON.parse(readFileSync(join(pricing, name), "utf8")) as PriceFile;
-// v2 prices with v1's file plus its own overlay, where v1's entry wins
-// (`v2/src/pricing/price-file.ts`).
-const prices: PriceFile = read("models.json");
-for (const [provider, entries] of Object.entries(read("models.v2.json"))) {
-  const target = (prices[provider] ??= {});
-  for (const [model, entry] of Object.entries(entries)) if (!Object.hasOwn(target, model)) target[model] = entry;
-}
+// v2's one price file (`v2/src/pricing/price-file.ts`).
+const prices = JSON.parse(readFileSync(join(here, "../../../v2/src/pricing/models.json"), "utf8")) as PriceFile;
 const today = new Date().toISOString().slice(0, 10);
 
 /** What the demo does with a model, from the kind the catalog gives it. */

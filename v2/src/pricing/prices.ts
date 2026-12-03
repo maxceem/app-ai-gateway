@@ -2,10 +2,9 @@
  * The price file and the rates the gateway prices with (plan section 4.2,
  * "Prices"; D12, D20).
  *
- * The price file is v1's `models.json`, copied as it is, plus v2's own
- * prices (`./price-file.ts`): price updates on v1's
- * main branch are copied here, never merged (D16). It writes dollars per
- * million units, and per minute, per hour or per image for the models priced
+ * The price file is `models.json` (`./price-file.ts`), one file for every
+ * model. It writes dollars per million units, and per the unit a unit rate
+ * names (a minute, an image, a million characters) for the models priced
  * that way. Each number is converted once, when this module loads, to an
  * integer: nano-dollars per million tokens, or nano-dollars per minute, hour
  * or image. Fields not priced with are kept as they are.

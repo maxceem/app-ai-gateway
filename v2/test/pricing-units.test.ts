@@ -16,8 +16,8 @@ import { customerPrice, keyCandidates, type ModelPrice } from "../src/pricing/pr
 import { priceInServedMode, priceUsage, reportedUnits } from "../src/pricing/tokens.ts";
 import { callCharge, type CallAttempt } from "../src/proxy/call-charge.ts";
 import { requestBody } from "../src/proxy/serve.ts";
-import { PRICE_LIST, listPrice } from "../src/pricing/prices.ts";
-import { V1_PRICE_FILE, V2_PRICE_OVERLAY } from "../src/pricing/price-file.ts";
+import { PRICE_LIST } from "../src/pricing/prices.ts";
+import { PRICE_FILE } from "../src/pricing/price-file.ts";
 import type { Meter, ProviderDescription, Unit } from "../src/providers/operation.ts";
 import { meterCases, scaledCount } from "../src/pricing/units.ts";
 import { defineOperation } from "../src/providers/operation.ts";
@@ -549,13 +549,10 @@ describe("through the proxy", () => {
 describe("review fixes", () => {
   const fields = (body: Record<string, unknown>) => ({ body, query: new URLSearchParams() });
 
-  it("keeps v2's own prices in an overlay that a copy of v1's file never drops", () => {
-    for (const [provider, entries] of Object.entries(V2_PRICE_OVERLAY)) {
+  it("prices every model in the one price file, units v1 never billed included", () => {
+    for (const [provider, entries] of Object.entries(PRICE_FILE)) {
       for (const model of Object.keys(entries)) {
-        // Merged into the price list…
-        expect(listPrice(provider, model), `${provider}/${model}`).not.toBeNull();
-        // …and only v2's: once v1's file lists it, the overlay's copy is removed.
-        expect(Object.hasOwn(V1_PRICE_FILE[provider] ?? {}, model), `${provider}/${model} is in v1's file`).toBe(false);
+        expect(PRICE_LIST.get(provider)?.has(model), `${provider}/${model}`).toBe(true);
       }
     }
     expect(PRICE_LIST.get("openai")?.get("tts-1")?.rates.per_million_characters).toBe(15_000_000_000);
@@ -609,12 +606,6 @@ describe("review fixes", () => {
     expect(parsed.kind === "form" && parsed.fields.get("size")).toEqual(["large"]);
   });
 
-});
-
-it("publishes the console's price list from the same merge the gateway prices with", async () => {
-  const { PRICE_FILE, mergePriceFiles, V1_PRICE_FILE: v1, V2_PRICE_OVERLAY: overlay } = await import("../src/pricing/price-file.ts");
-  expect(PRICE_FILE).toEqual(mergePriceFiles(v1, overlay));
-  expect(Object.keys(PRICE_FILE.openai ?? {})).toEqual(expect.arrayContaining(["tts-1", "tts-1-hd"]));
 });
 
 describe("Astra's review", () => {
