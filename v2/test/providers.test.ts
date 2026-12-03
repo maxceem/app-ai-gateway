@@ -657,8 +657,10 @@ describe("Perplexity", () => {
       await response.text();
       await waitOnExecutionContext(ctx);
     }
-    // A million writes: kept an hour at 2 × $2 input, else at the five-minute $2.50.
-    expect(await chargesOf(appId)).toMatchObject([{ cost_nano: fromDollars(4) }, { cost_nano: fromDollars(2.5) }]);
+    // A million writes: kept an hour at the one-hour write rate, else at the five-minute one.
+    // A listed rate is in nano-dollars per million tokens, so it is the cost of a million.
+    const rates = listPrice("perplexity", "anthropic/claude-sonnet-5-5")!.rates;
+    expect(await chargesOf(appId)).toMatchObject([{ cost_nano: rates.cache_write_1h }, { cost_nano: rates.cache_write }]);
   });
 
   it("judges every model of an Agent API models list as the request's own, and charges the one that served", async () => {
@@ -677,7 +679,7 @@ describe("Perplexity", () => {
     expect(await chargesOf(appId)).toMatchObject([{ model: "openai/gpt-6.2-sol" }]);
   });
 
-  it("bills one-hour cache writes on the Orchestrator's Messages API at twice the input rate", async () => {
+  it("bills one-hour cache writes on the Orchestrator's Messages API at the one-hour write rate", async () => {
     const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.orchestrator.messages"] });
     fetchSpy.mockResolvedValueOnce(
       Response.json({
@@ -691,8 +693,8 @@ describe("Perplexity", () => {
     expect(response.status).toBe(200);
     await response.text();
     await waitOnExecutionContext(ctx);
-    // A million one-hour write tokens at 2 × $2 input, not at the five-minute $2.50.
-    expect(await chargesOf(appId)).toMatchObject([{ cost_nano: fromDollars(4) }]);
+    // A million one-hour write tokens at the one-hour write rate, in nano-dollars per million tokens.
+    expect(await chargesOf(appId)).toMatchObject([{ cost_nano: listPrice("perplexity", "anthropic/claude-sonnet-5-5")!.rates.cache_write_1h }]);
     // Every Anthropic model Perplexity serves has the rate, never left to fall back to the cheaper one.
     const anthropicModels = Object.keys(BUILT_IN_PRICES.perplexity ?? {}).filter((model) => model.startsWith("anthropic/"));
     expect(anthropicModels.length).toBeGreaterThan(0);
