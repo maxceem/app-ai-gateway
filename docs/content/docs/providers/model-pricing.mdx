@@ -55,12 +55,19 @@ read:
 | `modes` | Prices in other [service modes](#service-modes). |
 | `retirement_date` | The day the provider stops serving the model. |
 | `unlisted_since` | The day the provider's price page stopped listing the model. |
+| `routes_to` | The model the provider now serves this one as (`model`), and the day that starts (`from`). |
 | `price_changes` | Price changes the provider has announced, each with the day it starts. |
 
 A price is never removed. A model the provider stops listing keeps its last
 price, marked `unlisted_since`, so an app that still uses it keeps being charged
 correctly. When an app uses a model that is retiring or no longer listed, its
 pages show a notice titled **A model this app uses is leaving our price list**.
+
+Some providers keep a model's name working after they stop serving the model
+itself, and send its requests to a newer model instead. The price list then
+names that model in `routes_to`. From its day, requests for the old name are
+charged at the newer model's price. A service mode that only the old model had
+is still served, charged as an estimate, never below the standard price.
 
 Some providers have no price list here:
 
