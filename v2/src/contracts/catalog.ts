@@ -839,7 +839,7 @@ export const CATALOG = {
     tags: ["Admin models"],
     summary: "List model prices",
     description:
-      "Our price list, in dollars per million units, by provider type and model. A model the provider no longer lists keeps its price, marked `unlisted_since`.",
+      "Our price list, in dollars per million units, by provider type and model. A model the provider no longer lists keeps its price, marked `unlisted_since`. A model the provider now serves as another names it in `routes_to` (`model`, and `from`, the day that starts), and from 00:00 UTC that day bills at that model's price.",
     security: "management",
     response: PriceListResponseSchema,
     responseDescription: "The price list this deployment bills with.",

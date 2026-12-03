@@ -60,11 +60,28 @@ export interface ModelPrice {
   readonly unlistedSince?: string;
   /** Its price in each service mode other than standard, as the price file writes it (dollars). */
   readonly modes?: Readonly<Record<string, ModePrice>>;
+  /** Where its provider sends its requests, from a day on (`routes_to`): `listPrice` bills it as that model from then. */
+  readonly routesTo?: RouteTarget;
   /** Everything else in the entry, for later steps. */
   readonly raw: Readonly<Record<string, unknown>>;
 }
 
+/** Another model of the same provider that serves a model's requests from `from` (`YYYY-MM-DD`, 00:00 UTC). */
+export interface RouteTarget {
+  readonly model: string;
+  readonly from: string;
+}
+
 type PriceFile = Record<string, Record<string, Record<string, unknown>>>;
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** An entry's `routes_to`, or undefined when it has none or one that is not a model and a day. */
+function readRoute(value: unknown): RouteTarget | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { model, from } = value as Record<string, unknown>;
+  return typeof model === "string" && model !== "" && typeof from === "string" && DAY.test(from) ? { model, from } : undefined;
+}
 
 /** The rates an object states, converted from dollars once. `where` names it in an error. */
 function dollarRates(entry: Readonly<Record<string, unknown>>, where: string): Partial<Record<RateField, RateNanoPerMillion>> {
@@ -119,6 +136,7 @@ function loadEntry(provider: string, model: string, entry: Record<string, unknow
   const keyedAdditions = readAdditions(entry.by, rates, `${provider}/${model}`);
   const threshold = entry.long_context_threshold;
   const modes = entry.modes;
+  const route = readRoute(entry.routes_to);
   return {
     rates,
     ...(keyed !== undefined ? { keyed } : {}),
@@ -127,11 +145,15 @@ function loadEntry(provider: string, model: string, entry: Record<string, unknow
     ...(typeof entry.kind === "string" ? { kind: entry.kind } : {}),
     ...(typeof entry.unlisted_since === "string" ? { unlistedSince: entry.unlisted_since } : {}),
     ...(typeof modes === "object" && modes !== null ? { modes: modes as Record<string, ModePrice> } : {}),
+    ...(route !== undefined ? { routesTo: route } : {}),
     raw: entry,
   };
 }
 
-function loadPriceFile(file: PriceFile): ReadonlyMap<string, ReadonlyMap<string, ModelPrice>> {
+/** A price file's entries, converted once, by provider type and model. */
+export type PriceList = ReadonlyMap<string, ReadonlyMap<string, ModelPrice>>;
+
+export function loadPriceFile(file: PriceFile): PriceList {
   const byProvider = new Map<string, Map<string, ModelPrice>>();
   for (const [provider, entries] of Object.entries(file)) {
     const byModel = new Map<string, ModelPrice>();
@@ -219,9 +241,28 @@ export function listedModels(providerType: string): readonly string[] {
   return [...(PRICE_LIST.get(providerType)?.keys() ?? [])];
 }
 
-/** Our price for a model of a provider type, or null. */
-export function listPrice(providerType: string, model: string): ModelPrice | null {
-  return PRICE_LIST.get(providerType)?.get(model) ?? null;
+/**
+ * Our price for a model of a provider type, or null. A model whose provider
+ * now sends its requests to another (`routes_to`) is priced as that model
+ * from the route's day: its rates, threshold, modes and key prices. A mode
+ * only the old model had is then no price, so serving bills it as an
+ * estimate, never under the standard price, and never refuses it
+ * (`priceInServedMode`); only saving checks it.
+ */
+export function listPrice(providerType: string, model: string, now: number = Date.now()): ModelPrice | null {
+  return priceAt(PRICE_LIST, providerType, model, now);
+}
+
+/** `listPrice` on any converted price list. */
+export function priceAt(list: PriceList, providerType: string, model: string, now: number): ModelPrice | null {
+  const prices = list.get(providerType);
+  const own = prices?.get(model) ?? null;
+  const route = own?.routesTo;
+  if (own === null || route === undefined || new Date(now).toISOString().slice(0, 10) < route.from) return own;
+  const target = prices!.get(route.model);
+  // A target the list lacks, or one sent on again, is never followed: the
+  // model's own rates bill, as before the route (a test keeps the list free of both).
+  return target === undefined || target.routesTo !== undefined ? own : target;
 }
 
 /**
