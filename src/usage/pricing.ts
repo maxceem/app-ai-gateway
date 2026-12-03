@@ -92,6 +92,14 @@ interface Price extends Partial<Record<TokenRateField, number>> {
    */
   unlisted_since?: string;
   /**
+   * The model the provider serves and bills this one as, from a day on: its
+   * official page says requests for this model go to `model` (of the same
+   * provider) from `from` (`YYYY-MM-DD`, 00:00 UTC). Kept current by
+   * price-list updates. Informational: billing reads the entry's own rates,
+   * which price-list updates keep equal to the target's once the day comes.
+   */
+  routes_to?: RouteTarget;
+  /**
    * Price changes a provider has announced, earliest first, kept current by
    * price-list updates. Each names the day it takes effect (`from`,
    * `YYYY-MM-DD`, from 00:00 UTC) and only the rates that change then, under
@@ -107,6 +115,12 @@ interface Price extends Partial<Record<TokenRateField, number>> {
    * {@link priceInMode} for how an entry and a combination are read.
    */
   modes?: Record<string, ModePrice>;
+}
+
+/** Where a provider now sends a model's requests; see `Price.routes_to`. */
+export interface RouteTarget {
+  model: string;
+  from: string;
 }
 
 /** One announced change to a catalog entry's rates; see `Price.price_changes`. */
