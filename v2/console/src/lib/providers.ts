@@ -2,7 +2,7 @@ import { CUSTOM_PATH_STYLES, CUSTOM_PROVIDER_TYPE } from "@contracts/admin";
 import { destinationText, keyDestinations, type RouteSetting } from "@providers/destinations";
 import { BUILT_IN_PROVIDERS } from "@providers/index";
 import { providerTypes } from "@providers/provider-types";
-import { connectionOperations } from "@contracts/connection-operations";
+import { connectionOperations, PASSTHROUGH_OPERATION } from "@contracts/connection-operations";
 import type { SuggestedPath } from "@providers/operation";
 
 /** What people call each built-in provider, and a custom one. A type this build does not know shows as itself. */
@@ -41,10 +41,60 @@ export function suggestedPath(type: string, method: string, path: string): Sugge
 /** The API styles a custom provider's path may speak. */
 export const CUSTOM_STYLES: readonly string[] = CUSTOM_PATH_STYLES;
 
+/**
+ * What an app may use a provider for, in words people choose by: each groups
+ * the operations that do it, in every API shape and path the provider takes.
+ * In the order the console lists them.
+ */
+export const CAPABILITIES = {
+  text: "Chat and text",
+  images: "Images",
+  embeddings: "Embeddings",
+  speech: "Text to speech",
+  transcription: "Speech to text",
+  live: "Live voice",
+  agents: "Voice agents",
+  media: "Image, video and audio models",
+  paths: "Paths you listed",
+} as const;
+
+export type Capability = keyof typeof CAPABILITIES;
+
+const STYLE_CAPABILITIES: Record<string, Capability> = {
+  "openai-chat": "text",
+  "openai-responses": "text",
+  "openai-completions": "text",
+  "anthropic-messages": "text",
+  "gemini-generate": "text",
+  "openai-images": "images",
+  "openai-embeddings": "embeddings",
+  "gemini-embed": "embeddings",
+  "openai-speech": "speech",
+  "openai-transcription": "transcription",
+};
+
+/** What an operation is for, from its API style, or else from the kind of model it serves. */
+function capabilityOf(operation: { style?: string | undefined; modelKinds?: readonly string[] | undefined; session?: unknown }): Capability {
+  if (operation.style !== undefined && Object.hasOwn(STYLE_CAPABILITIES, operation.style)) return STYLE_CAPABILITIES[operation.style]!;
+  const kinds = operation.modelKinds ?? [];
+  if (kinds.includes("speech")) return "speech";
+  if (kinds.includes("transcription")) return "transcription";
+  if (kinds.includes("agent")) return "agents";
+  if (operation.session !== undefined) return "live";
+  return "media";
+}
+
 export interface OperationChoice {
   name: string;
   /** A live session, which the relay serves in a later release. */
   session: boolean;
+  /** What it is for. */
+  capability: Capability;
+  /**
+   * Another path to the same thing, which v1 served by its shape alone. It
+   * comes with its capability and never stands on its own.
+   */
+  alias: boolean;
 }
 
 /** What an app may enable on a connection: its type's operations, and what its listed paths add. */
@@ -60,6 +110,32 @@ interface ConnectionShape {
  */
 export function operationsOf(connection: ConnectionShape): OperationChoice[] {
   const description = Object.hasOwn(BUILT_IN_PROVIDERS, connection.type) ? BUILT_IN_PROVIDERS[connection.type] : undefined;
-  const sessions = new Set((description?.operations ?? []).filter((operation) => operation.session !== undefined).map((operation) => operation.name));
-  return connectionOperations(connection, (description?.operations ?? []).map((operation) => operation.name)).map((name) => ({ name, session: sessions.has(name) }));
+  const declared = new Map((description?.operations ?? []).map((operation) => [operation.name, operation]));
+  return connectionOperations(connection, [...declared.keys()]).map((name) => {
+    const operation = declared.get(name);
+    const custom = name.startsWith(`${CUSTOM_PROVIDER_TYPE}.`) ? name.slice(CUSTOM_PROVIDER_TYPE.length + 1) : undefined;
+    return {
+      name,
+      session: operation?.session !== undefined,
+      capability: name === PASSTHROUGH_OPERATION ? "paths" : capabilityOf(operation ?? { style: custom }),
+      alias: operation?.v1Layout === true,
+    };
+  });
+}
+
+/** The capabilities a connection offers, in the console's order: only those it has an operation of its own for. */
+export function capabilitiesOf(operations: readonly OperationChoice[]): Capability[] {
+  const offered = new Set(operations.filter((operation) => !operation.alias).map((operation) => operation.capability));
+  return (Object.keys(CAPABILITIES) as Capability[]).filter((capability) => offered.has(capability));
+}
+
+/**
+ * ElevenLabs agents: an app that may start them must list which, by id. With
+ * any model allowed, "everything" leaves them out rather than fail to save.
+ */
+export const AGENT_OPERATION = "elevenlabs.agent";
+
+/** Every operation "everything" allows on a connection: all of them, but agents only once models are listed. */
+export function everythingOf(operations: readonly OperationChoice[], modelsListed: boolean): string[] {
+  return operations.filter((operation) => modelsListed || operation.name !== AGENT_OPERATION).map((operation) => operation.name);
 }

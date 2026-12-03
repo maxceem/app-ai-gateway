@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { AppDetailPage, JOB_CHECK_OVERDUE_MS, jobCheckOverdue, routingOf, scopeOf } from "./app-detail";
 import { SidebarContent } from "@/components/app-sidebar";
 import { testApp } from "@/test/fixtures";
+import { operationsOf } from "@/lib/providers";
 import { renderAuthenticated, settled } from "@/test/render";
 
 const APP_URL = "/v2/admin/apps/my-app";
@@ -86,12 +87,21 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("routingOf and scopeOf", () => {
   it("saves a connection's draft as its routing entry, or nothing when it is not allowed", () => {
-    expect(routingOf({ allowed: false, operations: ["openai.chat"], models: "", maxOutputTokens: "" })).toBeNull();
-    expect(routingOf({ allowed: true, operations: ["openai.chat"], models: " gpt-a, gpt-b, gpt-a ", maxOutputTokens: "500" })).toEqual({
+    const openai = operationsOf({ type: "openai" });
+    expect(routingOf({ allowed: false, everything: false, operations: ["openai.chat"], models: "", maxOutputTokens: "" }, openai)).toBeNull();
+    expect(routingOf({ allowed: true, everything: false, operations: ["openai.chat"], models: " gpt-a, gpt-b, gpt-a ", maxOutputTokens: "500" }, openai)).toEqual({
       operations: ["openai.chat"],
       models: ["gpt-a", "gpt-b"],
       max_output_tokens: 500,
     });
+  });
+
+  it("saves everything a provider offers as every one of its operations, agents only once models are listed", () => {
+    const elevenlabs = operationsOf({ type: "elevenlabs" });
+    const everything = routingOf({ allowed: true, everything: true, operations: [], models: "", maxOutputTokens: "" }, elevenlabs)!;
+    expect(everything.operations).toEqual(elevenlabs.map((operation) => operation.name).filter((name) => name !== "elevenlabs.agent"));
+    const listed = routingOf({ allowed: true, everything: true, operations: [], models: "agent_1", maxOutputTokens: "" }, elevenlabs)!;
+    expect(listed.operations).toContain("elevenlabs.agent");
   });
 
   it("turns typed limits into numbers and nano-dollars, refusing what is not a number", () => {
@@ -117,7 +127,7 @@ describe("AppDetailPage", () => {
     await waitFor(() => expect(router.location.pathname).toBe("/apps/my-app/limits"));
   });
 
-  it("allows another connection with its first operation, saving at the read revision", async () => {
+  it("allows another connection for everything it offers, saving at the read revision", async () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("providers");
 
@@ -129,8 +139,23 @@ describe("AppDetailPage", () => {
     expect(body.revision).toBe(2);
     expect(body.config.routing.providers).toEqual({
       openai: { operations: ["openai.chat"] },
-      "openai-eu": { operations: ["openai.chat"] },
+      "openai-eu": { operations: operationsOf({ type: "openai" }).map((operation) => operation.name) },
     });
+  });
+
+  it("allows every provider for everything with All providers, and narrows one to the uses ticked", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("switch", { name: "Enable openai-eu" }));
+    await userEvent.click(screen.getByRole("button", { name: "Restrictions for openai" }));
+    expect(screen.getByRole("checkbox", { name: "Chat and text" })).toBeTruthy();
+    expect(screen.queryByText("openai.chat.bare")).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Images" }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers.openai.operations).toEqual(["openai.chat", "openai.images", "openai.images.edits"]);
   });
 
   it("keeps the app's model rewrites when the providers are saved", async () => {
