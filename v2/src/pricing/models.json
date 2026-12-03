@@ -1,5 +1,35 @@
 {
   "openai": {
+    "gpt-6.1-sol-healthcare": {
+      "kind": "text",
+      "input": 2.0,
+      "cached_input": 0.1,
+      "output": 10.0,
+      "long_input": 4.0,
+      "long_cached_input": 0.2,
+      "long_output": 15.0,
+      "long_context_threshold": 272000,
+      "author": "OpenAI",
+      "modes": {
+        "fast": { "factor": 2.0 }
+      },
+      "release_date": "2026-11-26"
+    },
+    "gpt-6-astra-healthcare": {
+      "kind": "text",
+      "input": 10.0,
+      "cached_input": 1.0,
+      "output": 50.0,
+      "long_input": 20.0,
+      "long_cached_input": 2.0,
+      "long_output": 75.0,
+      "long_context_threshold": 272000,
+      "author": "OpenAI",
+      "modes": {
+        "fast": { "factor": 2.0 }
+      },
+      "release_date": "2026-11-26"
+    },
     "gpt-6.2-astra-law": {
       "kind": "text",
       "input": 8.0,
@@ -136,6 +166,8 @@
       "output": 100.0,
       "long_input": 40.0,
       "long_cached_input": 4.0,
+      "long_cache_write": 50.0,
+      "long_cache_write_12h": 100.0,
       "long_output": 150.0,
       "long_context_threshold": 272000,
       "author": "OpenAI",
@@ -363,17 +395,17 @@
     },
     "gpt-5.6-sol": {
       "kind": "text",
-      "input": 4.0,
-      "cached_input": 0.4,
-      "cache_write": 5.0,
-      "cache_write_12h": 10.0,
-      "output": 20.0,
+      "input": 5.0,
+      "cached_input": 0.5,
+      "cache_write": 6.25,
+      "cache_write_12h": 12.5,
+      "output": 30.0,
       "long_context_threshold": 272000,
-      "long_input": 8.0,
-      "long_cached_input": 0.8,
-      "long_cache_write": 10.0,
-      "long_cache_write_12h": 20.0,
-      "long_output": 30.0,
+      "long_input": 10.0,
+      "long_cached_input": 1.0,
+      "long_cache_write": 12.5,
+      "long_cache_write_12h": 25.0,
+      "long_output": 45.0,
       "author": "OpenAI",
       "modes": {
         "fast": { "factor": 2.0 },
@@ -963,7 +995,7 @@
       "output": 25.0,
       "author": "Anthropic",
       "modes": {
-        "fast": { "factor": 2.0 },
+        "fast": { "factor": 2.0, "input": 10.0, "cached_input": 1.0, "cache_write": 12.5, "cache_write_1h": 20.0, "output": 50.0, "unlisted_since": "2026-12-01" },
         "us": { "factor": 1.1 }
       },
       "release_date": "2026-05-28"
@@ -1002,7 +1034,8 @@
       "cache_write_1h": 10.0,
       "output": 25.0,
       "author": "Anthropic",
-      "release_date": "2025-11-24"
+      "release_date": "2025-11-24",
+      "retirement_date": "2027-01-22"
     },
     "claude-sonnet-5": {
       "kind": "text",
@@ -1146,7 +1179,8 @@
       "long_cached_input": 0.4,
       "long_output": 4.0,
       "author": "xAI",
-      "release_date": "2026-04-16"
+      "release_date": "2026-04-16",
+      "unlisted_since": "2026-11-24"
     },
     "grok-4.3": {
       "kind": "text",
@@ -1268,33 +1302,29 @@
     },
     "gemini-4-carbon": {
       "kind": "text",
-      "input": 2.0,
-      "cached_input": 0.1,
-      "output": 10.0,
+      "input": 4.0,
+      "cached_input": 0.2,
+      "output": 20.0,
       "author": "Google",
       "modes": {
         "flex": { "factor": 0.5 },
         "priority": { "factor": 1.8 }
       },
-      "release_date": "2026-11-10",
-      "price_changes": [
-        { "from": "2026-12-01", "input": 4.0, "cached_input": 0.2, "output": 20.0 }
-      ]
+      "release_date": "2026-11-10"
     },
     "gemini-4-argon": {
       "kind": "text",
-      "input": 2.0,
-      "cached_input": 0.1,
-      "output": 10.0,
+      "input": 4.0,
+      "cached_input": 0.2,
+      "output": 20.0,
+      "routes_to": { "model": "gemini-4-carbon", "from": "2026-12-15" },
       "author": "Google",
       "modes": {
         "flex": { "factor": 0.5 },
         "priority": { "factor": 1.8 }
       },
       "release_date": "2026-10-13",
-      "price_changes": [
-        { "from": "2026-12-01", "input": 4.0, "cached_input": 0.2, "output": 20.0 }
-      ]
+      "retirement_date": "2026-12-15"
     },
     "gemini-embedding-2": {
       "kind": "embedding",
@@ -1499,43 +1529,35 @@
     },
     "gemini-2.5-pro": {
       "kind": "text",
+      "input": 0.75,
+      "cached_input": 0.075,
+      "output": 3.75,
       "routes_to": { "model": "gemini-3.8-flash", "from": "2026-12-01" },
-      "input": 1.25,
-      "cached_input": 0.125,
-      "output": 10.0,
-      "long_context_threshold": 200000,
-      "long_input": 2.5,
-      "long_cached_input": 0.25,
-      "long_output": 15.0,
       "author": "Google",
       "modes": {
-        "flex": { "factor": 0.5, "cached_input": 0.125, "long_cached_input": 0.25 },
+        "flex": { "factor": 0.5 },
         "priority": { "factor": 1.8 }
       },
       "release_date": "2025-06-17",
       "retirement_date": "2026-12-01",
       "price_changes": [
-        { "from": "2026-12-01", "input": 0.75, "cached_input": 0.075, "output": 3.75, "long_input": 0.75, "long_cached_input": 0.075, "long_output": 3.75 },
-        { "from": "2027-01-01", "input": 1.5, "cached_input": 0.15, "output": 7.5, "long_input": 1.5, "long_cached_input": 0.15, "long_output": 7.5 }
+        { "from": "2027-01-01", "input": 1.5, "cached_input": 0.15, "output": 7.5 }
       ]
     },
     "gemini-2.5-flash": {
       "kind": "text",
-      "routes_to": { "model": "gemini-3.5-flash-lite", "from": "2026-12-01" },
       "input": 0.3,
       "cached_input": 0.03,
       "output": 2.5,
-      "audio_input": 1.0,
+      "audio_input": 0.3,
+      "routes_to": { "model": "gemini-3.5-flash-lite", "from": "2026-12-01" },
       "author": "Google",
       "modes": {
-        "flex": { "factor": 0.5, "cached_input": 0.03 },
-        "priority": { "factor": 1.8 }
+        "flex": { "factor": 0.5, "cached_input": 0.02 },
+        "priority": { "factor": 1.8, "cached_input": 0.05 }
       },
       "release_date": "2025-06-17",
-      "retirement_date": "2026-12-01",
-      "price_changes": [
-        { "from": "2026-12-01", "audio_input": 0.3 }
-      ]
+      "retirement_date": "2026-12-01"
     },
     "gemini-2.5-flash-lite": {
       "kind": "text",
@@ -1602,6 +1624,30 @@
     }
   },
   "perplexity": {
+    "google/gemini-4-carbon": {
+      "kind": "text",
+      "input": 4.0,
+      "cached_input": 0.2,
+      "output": 20.0,
+      "author": "Google",
+      "release_date": "2026-12-03"
+    },
+    "google/gemini-4-argon": {
+      "kind": "text",
+      "input": 4.0,
+      "cached_input": 0.2,
+      "output": 20.0,
+      "author": "Google",
+      "release_date": "2026-12-03"
+    },
+    "google/gemini-4-neon": {
+      "kind": "text",
+      "input": 3.0,
+      "cached_input": 0.15,
+      "output": 15.0,
+      "author": "Google",
+      "release_date": "2026-11-24"
+    },
     "google/gemini-3.6-flash": {
       "kind": "text",
       "input": 1.5,
@@ -1808,14 +1854,14 @@
     },
     "openai/gpt-5.6-sol": {
       "kind": "text",
-      "input": 4.0,
-      "cached_input": 0.4,
-      "cache_write": 5.0,
-      "output": 20.0,
-      "long_input": 8.0,
-      "long_cached_input": 0.8,
-      "long_cache_write": 10.0,
-      "long_output": 30.0,
+      "input": 5.0,
+      "cached_input": 0.5,
+      "cache_write": 6.25,
+      "output": 30.0,
+      "long_input": 10.0,
+      "long_cached_input": 1.0,
+      "long_cache_write": 12.5,
+      "long_output": 45.0,
       "long_context_threshold": 272000,
       "author": "OpenAI",
       "modes": {
@@ -2012,9 +2058,9 @@
   "groq": {
     "openai/gpt-oss-safeguard-20b": {
       "kind": "text",
-      "input": 0.075,
-      "cached_input": 0.037,
-      "output": 0.3,
+      "input": 0.17,
+      "cached_input": 0.09,
+      "output": 0.36,
       "author": "OpenAI",
       "modes": {
         "flex": { "factor": 1.0 }
@@ -2061,9 +2107,9 @@
     },
     "openai/gpt-oss-120b": {
       "kind": "text",
-      "input": 0.15,
-      "cached_input": 0.075,
-      "output": 0.6,
+      "input": 0.33,
+      "cached_input": 0.17,
+      "output": 0.71,
       "author": "OpenAI",
       "modes": {
         "flex": { "factor": 1.0 }
@@ -2072,9 +2118,9 @@
     },
     "openai/gpt-oss-20b": {
       "kind": "text",
-      "input": 0.075,
-      "cached_input": 0.037,
-      "output": 0.3,
+      "input": 0.17,
+      "cached_input": 0.09,
+      "output": 0.36,
       "author": "OpenAI",
       "modes": {
         "flex": { "factor": 1.0 }
@@ -2101,6 +2147,14 @@
     }
   },
   "mistral": {
+    "zai-glm-5-4": {
+      "kind": "text",
+      "input": 1.4,
+      "cached_input": 0.14,
+      "output": 4.4,
+      "author": "Z.ai",
+      "release_date": "2026-12-02"
+    },
     "zai-glm-latest": {
       "kind": "text",
       "input": 1.4,
@@ -2183,7 +2237,8 @@
       "cached_input": 0.03,
       "output": 0.9,
       "author": "Mistral",
-      "release_date": "2025-07-30"
+      "release_date": "2025-07-30",
+      "retirement_date": "2026-12-31"
     },
     "codestral-embed": {
       "kind": "embedding",
@@ -2243,7 +2298,8 @@
       "cached_input": 0.03,
       "output": 0.9,
       "author": "Mistral",
-      "release_date": "2025-07-30"
+      "release_date": "2025-07-30",
+      "retirement_date": "2026-12-31"
     },
     "voxtral-small-transcribe-3-0": {
       "kind": "transcription",
@@ -2338,6 +2394,14 @@
     }
   },
   "together": {
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": {
+      "kind": "text",
+      "input": 0.6,
+      "cached_input": 0.012,
+      "output": 2.4,
+      "author": "DeepSeek",
+      "release_date": "2026-11-24"
+    },
     "tencent/Hy4": {
       "kind": "text",
       "input": 0.834,
@@ -2348,9 +2412,9 @@
     },
     "Qwen/Qwen4-Max": {
       "kind": "text",
-      "input": 1.425,
-      "cached_input": 0.07125,
-      "output": 4.275,
+      "input": 1.5,
+      "cached_input": 0.075,
+      "output": 4.5,
       "author": "Alibaba",
       "release_date": "2026-11-19"
     },
@@ -2490,7 +2554,7 @@
       "output": 4.05,
       "author": "Thinking Machines",
       "release_date": "2026-07-15",
-      "retirement_date": "2026-11-06"
+      "retirement_date": "2026-12-09"
     },
     "Qwen/Qwen3.8-Flash": {
       "kind": "text",
@@ -2569,7 +2633,7 @@
       "output": 1.2,
       "author": "Minimax",
       "release_date": "2026-06-01",
-      "retirement_date": "2026-11-06"
+      "retirement_date": "2026-11-07"
     },
     "moonshotai/Kimi-K3": {
       "kind": "text",
@@ -2591,14 +2655,16 @@
       "modes": {
         "us": { "factor": 1.25 }
       },
-      "release_date": "2026-08-13"
+      "release_date": "2026-08-13",
+      "retirement_date": "2026-12-09"
     },
     "openai/gpt-oss-120b": {
       "kind": "text",
       "input": 0.15,
       "output": 0.6,
       "author": "OpenAI",
-      "release_date": "2025-08-05"
+      "release_date": "2025-08-05",
+      "retirement_date": "2026-12-09"
     },
     "meta-llama/Llama-3.3-70B-Instruct-Turbo": {
       "kind": "text",
@@ -2681,6 +2747,14 @@
     }
   },
   "baseten": {
+    "zai-org/GLM-5.4": {
+      "kind": "text",
+      "input": 1.4,
+      "cached_input": 0.14,
+      "output": 4.4,
+      "author": "Z.ai",
+      "release_date": "2026-12-03"
+    },
     "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B": {
       "kind": "text",
       "input": 0.6,
@@ -2826,6 +2900,14 @@
     }
   },
   "bytedance": {
+    "glm-5-4-261123": {
+      "kind": "text",
+      "input": 1.4,
+      "cached_input": 0.26,
+      "output": 4.4,
+      "author": "Z.ai",
+      "release_date": "2026-11-23"
+    },
     "seededit-3-0-i2i-250628": {
       "kind": "image",
       "per_image": 0.03,
