@@ -211,8 +211,9 @@ function entryProblems(entry: Entry, models: Record<string, Entry>, section?: st
   };
 
   // Every price the entry bills at, as the gateway works it out from the
-  // loaded entry: each combination of price key values, surcharges added
-  // (`keyCandidates`), in each mode it lists (`priceInMode`).
+  // loaded entry: its own rates, which bill when no key value is known and
+  // floor an estimate, and each combination of price key values, surcharges
+  // added (`keyCandidates`), each in every mode it lists (`priceInMode`).
   const billed = (priced: Entry, where: string) => {
     if (kind === undefined) return;
     let price: ModelPrice | undefined;
@@ -225,7 +226,7 @@ function entryProblems(entry: Entry, models: Record<string, Entry>, section?: st
     }
     if (price === undefined) return;
     const modes = ["standard", ...Object.keys(isObject(priced.modes) ? priced.modes : {})];
-    for (const { values, price: candidate } of keyCandidates(price).candidates) {
+    for (const { values, price: candidate } of [{ values: {}, price }, ...keyCandidates(price).candidates]) {
       for (const name of modes) {
         const mode = parseServiceModeName(name);
         const inMode = mode === null ? undefined : priceInMode(candidate, mode);
@@ -394,6 +395,9 @@ describe("the shipped price file", () => {
     // Across keys too: one key's per-hour value with another's per-minute surcharge.
     expect(entryProblems({ kind: "transcription", per_minute: 0.004, by: { language: { multi: { per_hour: 0.3 } }, redact: { true: { add: { per_minute: 0.002 } } } } }, {}, "deepgram"))
       .toContain("by.language.multi: by.redact.true: two time rates");
+    // The entry's own rates bill when no key value is known, so they must stand on their own.
+    expect(entryProblems({ kind: "transcription", by: { language: { en: { per_minute: 0.004 }, "*": { per_minute: 0.005 } } } }, {}, "deepgram"))
+      .toEqual(["no input and output rates, and no unit rate"]);
     // Rates are compared as billed: $0.10 at 0.7 bills what $0.07 does.
     expect(entryProblems({ ...text, input: 0.1, modes: { flex: { factor: 0.7, cached_input: 0.07 } } }, {})).toEqual([]);
     // A key value priced in another unit replaces the base's unit.
