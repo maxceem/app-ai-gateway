@@ -51,6 +51,11 @@ stays priced: its entry keeps the last rates that page gave and gains
 `unlisted_since`, the day the page dropped it. An app that still names it
 keeps working, and the provider decides whether it still serves the model.
 
+Some providers keep a model's name working after they stop serving the model
+itself, and send its requests to a newer model instead. The entry then says
+so in `routes_to`: the model that serves it, and the day that starts. The
+entry keeps its own rates, which are the newer model's from that day.
+
 Two provider types ship with no price list at all, because no static list could
 be right for them: **Fireworks AI** names models per account, and
 **Hugging Face** re-prices the same model ID on every upstream its router might
@@ -92,6 +97,7 @@ per million tokens unless the field says otherwise:
 | `release_date` | The day (`YYYY-MM-DD`) the provider released the model. Where no source gives that day, it is the day the model was added to the price list; a new model is added within about a day of appearing on the provider's official page. Once set, the daily check never changes it. Nothing is billed from it. |
 | `retirement_date` | The day (`YYYY-MM-DD`) the provider stops, or stopped, serving the model. |
 | `unlisted_since` | The day (`YYYY-MM-DD`) the provider's price page stopped listing or pricing the model. Its rates are the last ones that page gave. |
+| `routes_to` | The model the provider sends this model's requests to (`model`), and the day that starts (`from`, `YYYY-MM-DD`). The entry's own rates are billed; from that day they are the other model's. |
 | `price_changes` | Announced price changes, earliest first. Each has `from`, the day it takes effect (from 00:00 UTC), and only the rates that change then; the others keep their value. |
 
 For example, a model whose price doubles on 1 January:

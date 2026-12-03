@@ -1095,6 +1095,13 @@ export const ModelPriceSchema = z.object({
     description:
       "The day (YYYY-MM-DD) the provider's official price page stopped listing or pricing this model. Its rates are the last ones that page gave; the model stays priced.",
   }),
+  routes_to: z.object({
+    model: z.string().meta({ description: "The model of the same provider that serves this model's requests." }),
+    from: z.string().meta({ description: "The day (YYYY-MM-DD) the provider starts sending requests to it, from 00:00 UTC." }),
+  }).optional().meta({
+    description:
+      "The model the provider serves and bills this one as, from a day on. Informational: this model's own rates are the ones billed, and they equal that model's once the day comes.",
+  }),
   price_changes: z.array(z.object({
     from: z.string().meta({ description: "The day (YYYY-MM-DD) the change takes effect, from 00:00 UTC." }),
     ...CATALOG_TOKEN_RATES,

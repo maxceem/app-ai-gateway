@@ -30,6 +30,24 @@ describe("the shipped price catalog", () => {
   ]);
 
   /**
+   * An entry's `routes_to`: exactly a model and a real day, the model another
+   * entry of the same provider that is not itself routed elsewhere, of the
+   * same kind. The entry keeps its own rates, which v1 bills.
+   */
+  function checkRoute(where: string, route: unknown, entry: Record<string, unknown>, models: Record<string, Record<string, unknown>>): void {
+    expect([where, "routes_to", typeof route === "object" && route !== null && !Array.isArray(route)])
+      .toEqual([where, "routes_to", true]);
+    const { model, from, ...rest } = route as Record<string, unknown>;
+    expect([where, Object.keys(rest), typeof model, typeof from]).toEqual([where, [], "string", "string"]);
+    const day = String(from);
+    expect([where, /^\d{4}-\d{2}-\d{2}$/.test(day), new Date(`${day}T00:00:00Z`).toISOString().startsWith(day)])
+      .toEqual([where, true, true]);
+    const target = Object.hasOwn(models, model as string) ? models[model as string]! : undefined;
+    expect([where, model, target !== undefined && target !== entry]).toEqual([where, model, true]);
+    expect([where, model, target?.routes_to, target?.kind]).toEqual([where, model, undefined, entry.kind]);
+  }
+
+  /**
    * An entry's `modes`: each named for a mode the gateway knows, a factor a
    * provider could plausibly charge (a tenth to ten times standard), and rates
    * in the entry's own unit, held to its band.
@@ -84,6 +102,10 @@ describe("the shipped price catalog", () => {
           }
           if (field === "modes") {
             checkModes(where, value, entry);
+            continue;
+          }
+          if (field === "routes_to") {
+            checkRoute(where, value, entry, models);
             continue;
           }
           if (field === "price_changes") {

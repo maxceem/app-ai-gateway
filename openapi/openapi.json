@@ -12650,6 +12650,24 @@
                               "type": "string",
                               "description": "The day (YYYY-MM-DD) the provider's official price page stopped listing or pricing this model. Its rates are the last ones that page gave; the model stays priced."
                             },
+                            "routes_to": {
+                              "type": "object",
+                              "properties": {
+                                "model": {
+                                  "type": "string",
+                                  "description": "The model of the same provider that serves this model's requests."
+                                },
+                                "from": {
+                                  "type": "string",
+                                  "description": "The day (YYYY-MM-DD) the provider starts sending requests to it, from 00:00 UTC."
+                                }
+                              },
+                              "required": [
+                                "model",
+                                "from"
+                              ],
+                              "description": "The model the provider serves and bills this one as, from a day on. Informational: this model's own rates are the ones billed, and they equal that model's once the day comes."
+                            },
                             "price_changes": {
                               "type": "array",
                               "items": {
