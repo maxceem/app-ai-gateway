@@ -2221,6 +2221,14 @@
     }
   },
   "together": {
+    "stepfun-ai/Step-5": {
+      "kind": "text",
+      "input": 1.0,
+      "cached_input": 0.1,
+      "output": 2.7,
+      "author": "StepFun",
+      "release_date": "2026-12-03"
+    },
     "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": {
       "kind": "text",
       "input": 0.6,
