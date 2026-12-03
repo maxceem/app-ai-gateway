@@ -315,7 +315,11 @@ describe("creating a server app", () => {
     await createServerApp();
     await waitFor(() => expect(router.location.pathname).toBe("/apps/new-app/keys"));
     expect(api.sent("POST /v2/admin/apps")).toEqual([
-      { name: "Backend", config: { authentication: { type: "api_key", end_user: { source: "none" } } }, without_first_key: true },
+      {
+        name: "Backend",
+        config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { all_providers: true, providers: {} } },
+        without_first_key: true,
+      },
     ]);
     expect(passkeys.get).not.toHaveBeenCalled();
   });

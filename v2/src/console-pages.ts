@@ -20,6 +20,7 @@ const CONSOLE_PAGES = [
   "/apps",
   "/apps/:app",
   "/apps/:app/:tab",
+  "/apps/:app/:tab/:section",
   "/providers",
   // v1's sidebar addresses: the console sends them on to `/providers` and `/access`.
   "/providers/:section",

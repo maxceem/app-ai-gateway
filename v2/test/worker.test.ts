@@ -89,7 +89,7 @@ describe("the v2 Worker", () => {
     "/settings/account/extra",
     "/settings/v1.2",
     "/login//",
-    "/apps/my-app/limits/extra",
+    "/apps/my-app/settings/auth/extra",
   ])(
     "answers a browser's %s with the API's JSON 404",
     async (path) => {
