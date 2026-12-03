@@ -6,8 +6,8 @@ import { toast } from "sonner";
 import { AppDetailPage, JOB_CHECK_OVERDUE_MS, jobCheckOverdue, routingOf, scopeOf } from "./app-detail";
 import { SidebarContent } from "@/components/app-sidebar";
 import { testApp } from "@/test/fixtures";
-import { operationsOf } from "@/lib/providers";
 import { renderAuthenticated, settled } from "@/test/render";
+import { chooseOption } from "@/test/select";
 
 const APP_URL = "/v2/admin/apps/my-app";
 
@@ -86,22 +86,13 @@ function renderWithRail(tab: string, capabilities: { conversationStorage?: boole
 afterEach(() => vi.unstubAllGlobals());
 
 describe("routingOf and scopeOf", () => {
-  it("saves a connection's draft as its routing entry, or nothing when it is not allowed", () => {
-    const openai = operationsOf({ type: "openai" });
-    expect(routingOf({ allowed: false, everything: false, operations: ["openai.chat"], models: "", maxOutputTokens: "" }, openai)).toBeNull();
-    expect(routingOf({ allowed: true, everything: false, operations: ["openai.chat"], models: " gpt-a, gpt-b, gpt-a ", maxOutputTokens: "500" }, openai)).toEqual({
+  it("saves a connection's draft as its routing entry, naming no operations for everything it offers", () => {
+    expect(routingOf({ allowed: true, everything: false, operations: ["openai.chat"], models: [" gpt-a", "gpt-b", "gpt-a "], maxOutputTokens: "500" })).toEqual({
       operations: ["openai.chat"],
       models: ["gpt-a", "gpt-b"],
       max_output_tokens: 500,
     });
-  });
-
-  it("saves everything a provider offers as every one of its operations, agents only once models are listed", () => {
-    const elevenlabs = operationsOf({ type: "elevenlabs" });
-    const everything = routingOf({ allowed: true, everything: true, operations: [], models: "", maxOutputTokens: "" }, elevenlabs)!;
-    expect(everything.operations).toEqual(elevenlabs.map((operation) => operation.name).filter((name) => name !== "elevenlabs.agent"));
-    const listed = routingOf({ allowed: true, everything: true, operations: [], models: "agent_1", maxOutputTokens: "" }, elevenlabs)!;
-    expect(listed.operations).toContain("elevenlabs.agent");
+    expect(routingOf({ allowed: true, everything: true, operations: ["openai.chat"], models: [], maxOutputTokens: "" })).toEqual({});
   });
 
   it("turns typed limits into numbers and nano-dollars, refusing what is not a number", () => {
@@ -137,18 +128,166 @@ describe("AppDetailPage", () => {
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
     const body = putBody(fetchMock);
     expect(body.revision).toBe(2);
-    expect(body.config.routing.providers).toEqual({
-      openai: { operations: ["openai.chat"] },
-      "openai-eu": { operations: operationsOf({ type: "openai" }).map((operation) => operation.name) },
+    expect(body.config.routing.all_providers).toBeUndefined();
+    expect(body.config.routing.providers).toEqual({ openai: { operations: ["openai.chat"] }, "openai-eu": {} });
+  });
+
+  it("opens and closes a provider's settings from anywhere on its row", async () => {
+    stub();
+    renderTab("providers");
+
+    const chevron = await screen.findByRole("button", { name: "Limits for openai" });
+    await userEvent.click(screen.getByText("/proxy/openai/*"));
+    expect(chevron.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("checkbox", { name: "Chat and text" })).toBeTruthy();
+    await userEvent.click(screen.getByText("/proxy/openai/*"));
+    expect(chevron.getAttribute("aria-expanded")).toBe("false");
+    // The chevron toggles once, not twice through the row as well.
+    await userEvent.click(chevron);
+    expect(chevron.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("lists a provider's passthrough paths from its settings, saved on the provider", async () => {
+    const fetchMock = stub({ "PUT /v2/admin/providers/p1": { body: { provider: PROVIDERS.providers[0] } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    expect(screen.getByText(/need a path the gateway does not know/i)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Add a passthrough path" }));
+    const row = within(await screen.findByRole("group", { name: "New path" }));
+    await chooseOption(row.getByRole("combobox", { name: "Method" }), "POST");
+    await userEvent.click(row.getByRole("textbox", { name: "Path" }));
+    await userEvent.paste("v1/moderations");
+    await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
+    await waitFor(() => {
+      const put = fetchMock.mock.calls.find(([input, init]) => String(input) === "/v2/admin/providers/p1" && init?.method === "PUT");
+      expect(put && JSON.parse(String(put[1]!.body))).toEqual({ revision: 1, passthrough: [{ method: "POST", path: "v1/moderations" }] });
     });
   });
 
-  it("allows every provider for everything with All providers, and narrows one to the uses ticked", async () => {
+  it("names the real endpoints behind each use, on hover", async () => {
+    stub();
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    // openai allows chat only, so its uses are listed one by one.
+    const chat = screen.getByText("Chat and text").closest("label")!;
+    expect(chat.getAttribute("aria-description")).toContain("POST v1/chat/completions");
+    expect(chat.getAttribute("aria-description")).toContain("POST v1/responses");
+    // Older path forms kept for v1 apps are not listed.
+    expect(chat.getAttribute("aria-description")).not.toContain("openai/v1/chat/completions");
+    await userEvent.hover(chat);
+    expect((await screen.findByRole("tooltip")).textContent).toContain("POST v1/chat/completions");
+  });
+
+  it("opens a provider that is off, with its settings read-only until it is switched on", async () => {
+    stub();
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByText("/proxy/openai-eu/*"));
+    expect(screen.getByRole("button", { name: "Limits for openai-eu" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Switch openai-eu on to change these settings.")).toBeTruthy();
+    const endpoints = () => document.getElementById("uses-mode-openai-eu") as HTMLButtonElement;
+    expect(endpoints().disabled).toBe(true);
+    await userEvent.click(screen.getByRole("switch", { name: "Enable openai-eu" }));
+    expect(endpoints().disabled).toBe(false);
+    expect(screen.queryByText("Switch openai-eu on to change these settings.")).toBeNull();
+  });
+
+  it("takes a provider's models as tags, ended by Enter, a space or a comma", async () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("providers");
 
-    await userEvent.click(await screen.findByRole("switch", { name: "Enable openai-eu" }));
-    await userEvent.click(screen.getByRole("button", { name: "Restrictions for openai" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await userEvent.click(screen.getByRole("switch", { name: "Models this provider serves" }));
+    const models = screen.getByRole("textbox", { name: "Models" }) as HTMLInputElement;
+    // The field clears itself through the input's native value setter, which userEvent's typing does not track, so
+    // each step sets the text as the browser has it after a key: a word, then the key that ends it.
+    const typed = (text: string) => fireEvent.input(models, { target: { value: text } });
+    const tags = () => [...document.querySelectorAll("[data-part=item-text]")].map((tag) => tag.textContent);
+    await userEvent.click(models);
+    typed("gpt-a");
+    typed("gpt-a ");
+    await waitFor(() => expect(tags()).toEqual(["gpt-a"]));
+    expect(models.value).toBe("");
+    typed("gpt-b");
+    typed("gpt-b,");
+    await waitFor(() => expect(tags()).toEqual(["gpt-a", "gpt-b"]));
+    typed("gpt-c");
+    fireEvent.keyDown(models, { key: "Enter" });
+    await waitFor(() => expect(tags()).toEqual(["gpt-a", "gpt-b", "gpt-c"]));
+    // A model already there is not added twice.
+    typed("gpt-a");
+    fireEvent.keyDown(models, { key: "Enter" });
+    expect(screen.getByRole("button", { name: "Delete tag gpt-c" })).toBeTruthy();
+    // Text that arrives whole, as a paste or an autofill does, adds each model in it.
+    fireEvent.input(models, { target: { value: "gpt-d, gpt-e" }, inputType: "insertFromPaste" });
+    fireEvent.keyDown(models, { key: "Enter" });
+    await waitFor(() => expect(tags()).toEqual(["gpt-a", "gpt-b", "gpt-c", "gpt-d", "gpt-e"]));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers.openai.models).toEqual(["gpt-a", "gpt-b", "gpt-c", "gpt-d", "gpt-e"]);
+  });
+
+  it("flags a model with no price, suggests the priced ones, and opens the provider's pricing to add one", async () => {
+    stub({
+      "GET /v2/admin/prices": {
+        body: { prices: { openai: { "gpt-a": { input: 1, output: 2 }, "gpt-old": { input: 1, output: 2, unlisted_since: "2026-01-01" } } } },
+      },
+    });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await userEvent.click(screen.getByRole("switch", { name: "Models this provider serves" }));
+    // With suggestions, the field is a combobox: it offers a list, and still takes any name typed.
+    const models = (await screen.findByRole("combobox", { name: "Models" })) as HTMLInputElement;
+    // Only the models still offered are suggested, in a list under the field.
+    await userEvent.click(models);
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["gpt-a"]);
+
+    const tags = () => [...document.querySelectorAll("[data-part=item-text]")].map((tag) => tag.textContent);
+    await userEvent.click(models);
+    for (const model of ["gpt-a", "gpt-x"]) {
+      fireEvent.input(models, { target: { value: model } });
+      await waitFor(() => expect(models.value).toBe(model));
+      fireEvent.keyDown(models, { key: "Enter" });
+      await waitFor(() => expect(tags()).toContain(model));
+    }
+
+    const warning = await screen.findByText(/gpt-x has no price yet/);
+    expect(warning.textContent).not.toContain("gpt-a");
+    expect(screen.getByText("gpt-x").closest("[data-flagged]")).toBeTruthy();
+    expect(screen.getByText("gpt-a").closest("[data-flagged]")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add a price" }));
+    const dialog = await screen.findByRole("dialog", { name: "Custom model pricing" });
+    expect(within(dialog).getByRole("group", { name: "gpt-x" })).toBeTruthy();
+  });
+
+  it("adds a suggested model picked from the list, without the text typed to find it", async () => {
+    stub({ "GET /v2/admin/prices": { body: { prices: { openai: { "gpt-a": { input: 1, output: 2 }, "gpt-b": { input: 1, output: 2 } } } } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await userEvent.click(screen.getByRole("switch", { name: "Models this provider serves" }));
+    const models = (await screen.findByRole("combobox", { name: "Models" })) as HTMLInputElement;
+    const tags = () => [...document.querySelectorAll("[data-part=item-text]")].map((tag) => tag.textContent);
+    await userEvent.click(models);
+    fireEvent.input(models, { target: { value: "b" } });
+    // The list narrows to what is typed.
+    await waitFor(() => expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["gpt-b"]));
+    await userEvent.click(screen.getByRole("option", { name: "gpt-b" }));
+
+    await waitFor(() => expect(tags()).toEqual(["gpt-b"]));
+    expect(models.value).toBe("");
+  });
+
+  it("narrows a provider to the uses ticked, in plain words, without v1's other paths", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
     expect(screen.getByRole("checkbox", { name: "Chat and text" })).toBeTruthy();
     expect(screen.queryByText("openai.chat.bare")).toBeNull();
     await userEvent.click(screen.getByRole("checkbox", { name: "Images" }));
@@ -156,6 +295,37 @@ describe("AppDetailPage", () => {
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
     expect(putBody(fetchMock).config.routing.providers.openai.operations).toEqual(["openai.chat", "openai.images", "openai.images.edits"]);
+  });
+
+  it("reaches every provider with All providers, keeping only the entries that limit one, and marks those", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    fireEvent.click(await screen.findByRole("switch", { name: "Providers this app can call" }));
+    // Every provider shows on, and cannot be switched off from here.
+    const locked = screen.getByRole("switch", { name: "Enable openai-eu" }) as HTMLButtonElement;
+    expect(locked.getAttribute("aria-checked")).toBe("true");
+    expect(locked.disabled).toBe(true);
+    // openai allows chat only: a limit of its own, marked on its row.
+    expect(screen.getAllByText("Customized")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing).toEqual({ all_providers: true, providers: { openai: { operations: ["openai.chat"] } } });
+  });
+
+  it("drops a provider's entry under All providers once its limits are removed", async () => {
+    const all = testApp({ config: { ...testApp().config, routing: { all_providers: true, providers: { openai: { operations: ["openai.chat"], max_output_tokens: 100 } } } } });
+    const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: all } }, [`PUT ${APP_URL}`]: { body: { app: all } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await userEvent.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    expect(screen.queryByText("Customized")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing).toEqual({ all_providers: true, providers: {} });
   });
 
   it("keeps the app's model rewrites when the providers are saved", async () => {

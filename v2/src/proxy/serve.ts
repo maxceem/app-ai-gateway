@@ -36,7 +36,7 @@ import { enrollApiKey } from "../client-auth/key-enroll.ts";
 import { PROOF_HEADER } from "../client-auth/request-proof.ts";
 import { useAssertionCounter } from "../client-auth/replay.ts";
 import { cachedAppUserBlocked } from "../client-auth/user-status.ts";
-import { DEFAULT_END_USER_HEADER, PROVIDER_SLUG_PATTERN } from "../contracts/app-config.ts";
+import { DEFAULT_END_USER_HEADER, PROVIDER_SLUG_PATTERN, routeAllows } from "../contracts/app-config.ts";
 import { CAPTURE_MAX_BYTES, captureConversation, captureHints, type SentBody } from "../conversations/capture.ts";
 import { conversationsBucket } from "../conversations/storage.ts";
 import { errorFacts } from "../core/error-facts.ts";
@@ -57,6 +57,7 @@ import {
   loadConnection,
   type ConnectionRecord,
   type SealedCredentials,
+  reachedRoute,
 } from "../providers/connections.ts";
 import { ProviderMatcher, upstreamRoute, type PassthroughPath, type UpstreamTarget } from "../providers/matcher.ts";
 import { applyFieldSettings, compiledPassthrough, isPassthrough, PASSTHROUGH } from "../providers/passthrough.ts";
@@ -291,10 +292,11 @@ export async function proxyHandler(c: ProxyContext): Promise<Response> {
   const target = proxyTarget(url);
   const app = await loadRequestApp(c, appId);
   assertAppServes(c.env, app);
-  // Only a slug the app lists is looked up: the caller is not verified yet, so
-  // an unlisted one costs no D1 read and leaves nothing in the cache. It is
-  // refused below, once the caller is known.
-  const routing = Object.hasOwn(app.routing.providers, target.slug) ? app.routing.providers[target.slug] : undefined;
+  // Only a slug the app reaches is looked up: the caller is not verified yet,
+  // so an unlisted one costs no D1 read and leaves nothing in the cache. With
+  // `all_providers`, one read of the account's slugs answers for any slug. It
+  // is refused below, once the caller is known.
+  const routing = await reachedRoute(c.env, app, target.slug);
   const connection = routing === undefined ? null : await loadConnection(c.env, app.accountId, target.slug);
   const description = connection === null ? null : connectionDescription(connection);
 
@@ -323,7 +325,7 @@ export async function proxyHandler(c: ProxyContext): Promise<Response> {
       const matcher = matcherFor(description);
       // A connection's listed paths are reached only by an app that enables
       // passthrough on this route (plan section 4.5).
-      const passthrough = routing.operations.includes(PASSTHROUGH) ? compiledPassthrough(connection.passthrough ?? []) : [];
+      const passthrough = routeAllows(routing, PASSTHROUGH) ? compiledPassthrough(connection.passthrough ?? []) : [];
       const match = matcher.match(c.req.method, target.path, { passthrough, route: upstreamRoute(description, connection) });
       if (match.kind === "passthrough") {
         return await servePassthrough(c, caller, { app, connection, description, listed: match.listed, liveToken: match.liveTokenMint, upstream: match.upstream, url, startedAt });
@@ -333,7 +335,7 @@ export async function proxyHandler(c: ProxyContext): Promise<Response> {
       }
       const { operation } = match;
       caller.facts.operation = operation.name;
-      if (!routing.operations.includes(operation.name)) {
+      if (!routeAllows(routing, operation.name)) {
         throw new GatewayError(403, "path_not_allowed", `This app does not allow ${operation.name}`);
       }
       // `resolveCall` refuses an operation not served yet; refused here too, with its answer, before the body is read.
@@ -504,8 +506,8 @@ export async function proxyHandler(c: ProxyContext): Promise<Response> {
  * 4.5): the body as the client sent it, with its own content type, the
  * provider's key in its header, to the provider's host only. Auth, the app's
  * limits and the plan allowance apply as for any call. It is charged as one
- * `passthrough` call, at the path's flat price or `not_priced`
- * (`resolvePassthrough`).
+ * `passthrough` call, at a custom provider's flat price for the path, or
+ * `not_priced` (`resolvePassthrough`).
  */
 async function servePassthrough(
   c: ProxyContext,

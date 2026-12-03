@@ -15,11 +15,13 @@ import {
   KeySquare,
   Loader2,
   Plug,
+  RotateCcw,
   Route,
   Search,
   Settings,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   TriangleAlert,
   Users,
   Waypoints,
@@ -47,6 +49,10 @@ import { PageActionProvider } from "@/components/page-action";
 import { MonthPicker } from "@/components/pickers";
 import { RelativeTime } from "@/components/relative-time";
 import { SaveBar } from "@/components/save-bar";
+import { ScopeSwitch } from "@/components/scope-switch";
+import { TagsInput } from "@/components/tags-input";
+import { PathsDialog, PricesDialog } from "@/pages/providers";
+import { modelHasPrice, suggestedModels } from "@/lib/model-prices";
 import { useConsoleSession } from "@/lib/console-session";
 import { linkedAccount } from "@/lib/auth-redirect";
 import { currentSearch } from "@/lib/tab-account";
@@ -62,6 +68,7 @@ import {
   useAppSeenUsers,
   useAppUsers,
   useDeleteApp,
+  usePrices,
   useProviders,
   useSplitKeys,
   useUserAction,
@@ -346,12 +353,13 @@ function CommandBlock({ label, text, heading, caveat }: { label: string; text: s
 // Providers: which connections the app may use, what for, and which models
 
 interface RoutingDraft {
+  /** Switched on, under "Selected providers". "All providers" reaches every one. */
   allowed: boolean;
-  /** Everything the provider offers, now and as its list grows here. */
+  /** Everything the provider offers, now and as it grows: no operations named. */
   everything: boolean;
   /** The operations it allows when not everything: whole capabilities, as the boxes tick them. */
   operations: string[];
-  models: string;
+  models: string[];
   maxOutputTokens: string;
   /** "Selected models" was chosen, though none is typed yet: empty still allows every model. */
   choosingModels?: boolean;
@@ -359,37 +367,37 @@ interface RoutingDraft {
 
 type ProviderRouting = AppConfig["routing"]["providers"][string];
 
-/** Whether a stored entry allows everything a connection offers, with every model and no cap: what "All providers" saves. */
-function allowsEverything(routing: ProviderRouting | undefined, operations: readonly OperationChoice[]): boolean {
-  if (routing === undefined) return false;
-  const stored = new Set(routing.operations);
-  return everythingOf(operations, routing.models !== undefined).every((name) => stored.has(name));
-}
+const NO_LIMITS: Partial<RoutingDraft> = { everything: true, operations: [], models: [], maxOutputTokens: "", choosingModels: false };
 
 function draftOf(routing: ProviderRouting | undefined, operations: readonly OperationChoice[]): RoutingDraft {
+  const stored = new Set(routing?.operations ?? []);
   return {
     allowed: routing !== undefined,
-    // A connection switched on starts with everything it offers.
-    everything: routing === undefined || allowsEverything(routing, operations),
+    // A list naming every operation there is now reads as everything, as it saves.
+    everything: routing?.operations === undefined || everythingOf(operations, routing.models !== undefined).every((name) => stored.has(name)),
     operations: routing?.operations ?? [],
-    models: routing?.models?.join(", ") ?? "",
+    models: routing?.models ?? [],
     maxOutputTokens: routing?.max_output_tokens === undefined ? "" : String(routing.max_output_tokens),
   };
 }
 
-/** The routing entry a draft saves as, or null for a connection the app does not use. */
-export function routingOf(draft: RoutingDraft, operations: readonly OperationChoice[]): ProviderRouting | null {
-  if (!draft.allowed) return null;
-  const models = draft.models.split(",").map((model) => model.trim()).filter(Boolean);
+const modelsOf = (draft: RoutingDraft) => [...new Set(draft.models.map((model) => model.trim()).filter(Boolean))];
+
+/** Whether a draft limits its provider at all: what it is for, its models, or its output. */
+function limits(draft: RoutingDraft): boolean {
+  return !draft.everything || modelsOf(draft).length > 0 || draft.maxOutputTokens.trim() !== "";
+}
+
+/** The routing entry a draft saves as. Everything names no operations, so what the provider gains later comes with it. */
+export function routingOf(draft: RoutingDraft): ProviderRouting {
+  const models = modelsOf(draft);
   const max = draft.maxOutputTokens.trim();
   return {
-    operations: draft.everything ? everythingOf(operations, models.length > 0) : draft.operations,
-    ...(models.length > 0 ? { models: [...new Set(models)] } : {}),
+    ...(draft.everything ? {} : { operations: draft.operations }),
+    ...(models.length > 0 ? { models } : {}),
     ...(max ? { max_output_tokens: Number(max) } : {}),
   };
 }
-
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 /** The capabilities a set of operations covers, in the console's order. */
 function chosenCapabilities(names: readonly string[], operations: readonly OperationChoice[]): Capability[] {
@@ -397,20 +405,6 @@ function chosenCapabilities(names: readonly string[], operations: readonly Opera
   return capabilitiesOf(operations).filter((capability) =>
     operations.some((operation) => operation.capability === capability && chosen.has(operation.name)),
   );
-}
-
-/** What a collapsed row says it allows, as v1's one line: what for, models, output cap. */
-function routingSummary(draft: RoutingDraft, operations: readonly OperationChoice[]): string {
-  const models = draft.models.split(",").map((model) => model.trim()).filter(Boolean).length;
-  const max = draft.maxOutputTokens.trim();
-  const uses = draft.everything
-    ? "Everything"
-    : chosenCapabilities(draft.operations, operations).map((capability) => CAPABILITIES[capability]).join(", ") || "Nothing chosen";
-  return [
-    uses,
-    models === 0 ? "all models" : count(models, "model"),
-    /^[1-9]\d*$/u.test(max) ? `up to ${Number(max).toLocaleString("en-US")} output tokens` : "no output cap",
-  ].join(" · ");
 }
 
 /** The small muted marker on a row whose provider is turned off or gone. */
@@ -422,61 +416,233 @@ function RowStateBadge({ state }: { state: "disabled" | "deleted" }) {
   );
 }
 
-const PROVIDER_MODES = { all: "All providers", selected: "Selected providers" } as const;
-type ProviderMode = keyof typeof PROVIDER_MODES;
+/** The marker on a row with settings of its own: what sets it apart from the others at a glance. */
+function CustomizedBadge() {
+  return (
+    <Badge variant="secondary" className="gap-1 text-[11px] font-normal">
+      <SlidersHorizontal className="size-3" />
+      Customized
+    </Badge>
+  );
+}
 
-const USE_MODES = { all: "Everything it offers", selected: "Only what I choose" } as const;
+type ProviderMode = "all" | "selected";
 
-const MODEL_MODES = { all: "All models", selected: "Selected models" } as const;
-
-/** A labelled select over a fixed set of choices, as v1's. */
-function ChoiceSelect<T extends string>({
+/** One provider's limits, opened under its row. */
+function RoutingPanel({
   id,
-  label,
-  value,
-  options,
-  disabled,
+  slug,
+  draft,
+  operations,
+  suggestions,
+  hasPrice,
+  pending,
+  off,
+  paths,
+  custom,
   onChange,
+  onAddPrices,
+  onEditPaths,
 }: {
   id: string;
-  label: string;
-  value: T;
-  options: Record<T, string>;
-  disabled?: boolean;
-  onChange: (next: T) => void;
+  slug: string;
+  draft: RoutingDraft;
+  operations: readonly OperationChoice[];
+  /** Models to offer as they are typed: the priced ones. */
+  suggestions: readonly string[];
+  /** Whether a model has a price; every model does until the price list loads. */
+  hasPrice: (model: string) => boolean;
+  pending: boolean;
+  /** The provider is switched off: its settings show, but cannot change until it is on. */
+  off: boolean;
+  /** How many paths the provider lists to pass through. */
+  paths: number;
+  /** A custom provider: every path it serves is one it lists. */
+  custom: boolean;
+  onChange: (next: Partial<RoutingDraft>) => void;
+  /** Opens this provider's custom pricing with these models added. */
+  onAddPrices: (models: string[]) => void;
+  /** Opens this provider's passthrough paths. */
+  onEditPaths: () => void;
 }) {
+  // Every field is locked while a save runs, so its answer never wipes a later edit.
+  const disabled = pending || off;
+  const modelMode = draft.models.length > 0 || draft.choosingModels ? "selected" : "all";
+  const unpriced = draft.models.filter((model) => !hasPrice(model));
+  const capabilities = capabilitiesOf(operations);
+  const ticked = new Set(chosenCapabilities(draft.operations, operations));
+  const namesOf = (capability: Capability) => operations.filter((operation) => operation.capability === capability).map((operation) => operation.name);
+  // Indented past the row's switch, so the settings line up with the provider's icon.
   return (
-    <div className="space-y-2 sm:max-w-xs">
-      <Label htmlFor={id}>{label}</Label>
-      <Select value={value} disabled={disabled} onValueChange={(next) => onChange(next as T)}>
-        <SelectTrigger id={id} className="w-full bg-background">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {(Object.keys(options) as T[]).map((option) => (
-            <SelectItem key={option} value={option}>
-              {options[option]}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+    <div id={id} className="space-y-5 border-t bg-muted/30 py-4 pr-6 pl-17">
+      {off ? <p className="text-xs text-muted-foreground">Switch {slug} on to change these settings.</p> : null}
+      <div className="space-y-3">
+        <div className="space-y-2">
+          <Label htmlFor={`uses-mode-${slug}`} className="w-fit">Endpoints this app can call</Label>
+          <ScopeSwitch
+            id={`uses-mode-${slug}`}
+            allLabel="All endpoints"
+            someLabel="Selected endpoints"
+            all={draft.everything}
+            disabled={disabled}
+            onChange={(all) =>
+              onChange(
+                all
+                  ? { everything: true }
+                  // Choosing starts from what it allowed: everything, unless it had a choice already.
+                  : { everything: false, operations: draft.everything || draft.operations.length === 0 ? everythingOf(operations, true) : draft.operations },
+              )
+            }
+          />
+        </div>
+        {draft.everything ? (
+          capabilities.includes("agents") && modelMode === "all" ? (
+            <p className="text-xs text-muted-foreground">Voice agents are left out until you list their agent ids under Models.</p>
+          ) : null
+        ) : (
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              {capabilities.map((capability) => {
+                // The real requests each choice allows, shown on hover: older path forms kept for v1 apps are left out.
+                const endpoints = [
+                  ...new Set(operations.filter((operation) => operation.capability === capability && !operation.alias).flatMap((operation) => operation.endpoints)),
+                ];
+                return (
+                  <Hint
+                    key={capability}
+                    description={endpoints.join(", ")}
+                    content={
+                      <ul className="space-y-0.5 font-mono text-[11px]">
+                        {endpoints.map((endpoint) => (
+                          <li key={endpoint}>{endpoint}</li>
+                        ))}
+                      </ul>
+                    }
+                  >
+                    <label className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={ticked.has(capability)}
+                        disabled={disabled}
+                        onCheckedChange={(checked) => {
+                          const names = new Set(namesOf(capability));
+                          onChange({
+                            operations: checked === true ? [...new Set([...draft.operations, ...names])] : draft.operations.filter((name) => !names.has(name)),
+                          });
+                        }}
+                      />
+                      {CAPABILITIES[capability]}
+                    </label>
+                  </Hint>
+                );
+              })}
+            </div>
+            {ticked.size === 0 ? <p className="text-xs text-destructive">Choose at least one.</p> : null}
+            {ticked.has("agents") && modelMode === "all" ? (
+              <p className="text-xs text-muted-foreground">Voice agents need their agent ids listed under Models.</p>
+            ) : null}
+          </div>
+        )}
+        {/* The paths are the provider's, as its prices are: listed here, they are listed for every app. */}
+        <p className="text-xs text-muted-foreground">
+          {custom
+            ? `${slug} serves ${paths === 1 ? "1 path" : `${paths} paths`}. `
+            : paths === 0
+              ? "Need a path the gateway does not know? "
+              : `${slug} passes ${paths === 1 ? "1 path" : `${paths} paths`} through as they are. `}
+          <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" disabled={disabled} onClick={onEditPaths}>
+            {custom ? "Edit paths" : paths === 0 ? "Add a passthrough path" : "Edit passthrough paths"}
+          </Button>
+        </p>
+      </div>
+      <div className="space-y-3">
+        <div className="space-y-2">
+          <Label htmlFor={`models-mode-${slug}`} className="w-fit">Models this provider serves</Label>
+          <ScopeSwitch
+            id={`models-mode-${slug}`}
+            allLabel="All models"
+            someLabel="Selected models"
+            all={modelMode === "all"}
+            disabled={disabled}
+            onChange={(all) => onChange(all ? { models: [], choosingModels: false } : { choosingModels: true })}
+          />
+        </div>
+        {modelMode === "selected" ? (
+          // The switch above already says these are the models, so the field needs no label of its own.
+          <div className="space-y-2">
+            <TagsInput
+              id={`models-${slug}`}
+              aria-label="Models"
+              aria-describedby={unpriced.length > 0 ? `models-unpriced-${slug}` : undefined}
+              values={draft.models}
+              // A model name never has a space or a comma, so either one ends it.
+              delimiter={/[\s,]+/u}
+              placeholder="Type a model and press Enter"
+              suggestions={suggestions}
+              flagged={(model) => !hasPrice(model)}
+              flaggedTitle="No price for this model yet"
+              disabled={disabled}
+              onChange={(models) => onChange({ models })}
+            />
+            {unpriced.length > 0 ? (
+              <div id={`models-unpriced-${slug}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-amber-800 dark:text-amber-300">
+                <span className="flex items-center gap-1.5">
+                  <TriangleAlert className="size-3.5 shrink-0" />
+                  {unpriced.length === 1 ? `${unpriced[0]} has no price yet.` : `${unpriced.join(", ")} have no price yet.`} The app can be saved once{" "}
+                  {unpriced.length === 1 ? "it has one" : "they have one"}.
+                </span>
+                <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" disabled={disabled} onClick={() => onAddPrices(unpriced)}>
+                  Add a price
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+      <Field label="Max output tokens" htmlFor={`max-${slug}`}>
+        <Input
+          id={`max-${slug}`}
+          inputMode="numeric"
+          className="max-w-[200px] bg-background"
+          value={draft.maxOutputTokens}
+          placeholder="No cap"
+          disabled={disabled}
+          autoComplete="off"
+          onChange={(event) => onChange({ maxOutputTokens: event.target.value })}
+        />
+      </Field>
+      {/* Back to all endpoints, all models and no output cap: what a provider has before it is customized. */}
+      {limits(draft) ? (
+        <div className="flex justify-end">
+          <Button type="button" variant="ghost" size="sm" className="-mr-2 text-muted-foreground" disabled={disabled} onClick={() => onChange(NO_LIMITS)}>
+            <RotateCcw />
+            Reset to defaults
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
 
 /**
- * Which providers the app may call, as v1's Provider access: all of them, or
- * the ones switched on here, each opened to restrict it. Each provider is
- * allowed for everything it offers, or for the uses ticked: plain capabilities,
- * each standing for every operation that does it.
- *
- * The app's routing names each provider and its operations, so "All providers"
- * saves every provider there is now, for everything it offers.
+ * Which providers the app may call, as v1's Provider access: all of them, now
+ * and later, or the ones switched on here. Any provider can be opened to limit
+ * it: what the app may use it for, in plain capabilities that each stand for
+ * every operation doing it, which models, and how much output. A row with
+ * limits of its own is marked, so under "All providers" the exceptions stand
+ * out.
  */
 function ProvidersTab({ app }: { app: App }) {
   const providers = useProviders();
+  const prices = usePrices();
+  // Until the price list loads, or if it cannot, nothing is flagged: the save check still judges every model.
+  const priceList = prices.data?.prices;
+  // The provider whose custom pricing is open, with the models to add to it.
+  const [pricing, setPricing] = useState<{ id: string; models: string[] } | null>(null);
+  // The provider whose passthrough paths are open.
+  const [pathsId, setPathsId] = useState<string | null>(null);
   const { save, pending } = useSaveApp(app);
   const routing = app.config.routing.providers;
+  const storedMode: ProviderMode = app.config.routing.all_providers === true ? "all" : "selected";
   const [drafts, setDrafts] = useState<Record<string, RoutingDraft>>({});
   const [modeDraft, setModeDraft] = useState<ProviderMode | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -489,43 +655,48 @@ function ProvidersTab({ app }: { app: App }) {
   const known = new Set(connections.map((connection) => connection.slug));
   const removed = Object.keys(routing).filter((slug) => !known.has(slug));
   const choices = Object.fromEntries(connections.map((connection) => [connection.slug, operationsOf(connection)]));
-  const storedMode: ProviderMode =
-    connections.length === 0
-      ? Object.keys(routing).length === 0 ? "all" : "selected"
-      : connections.every((connection) => {
-          const entry = routing[connection.slug];
-          // A custom provider with nothing listed yet has nothing to allow.
-          if (choices[connection.slug]!.length === 0) return entry === undefined;
-          return allowsEverything(entry, choices[connection.slug]!) && entry!.models === undefined && entry!.max_output_tokens === undefined;
-        })
-        ? "all"
-        : "selected";
   const mode = modeDraft ?? storedMode;
   const draftFor = (slug: string) => drafts[slug] ?? draftOf(routing[slug], choices[slug] ?? []);
   const change = (slug: string, next: Partial<RoutingDraft>) =>
     setDrafts((current) => ({ ...current, [slug]: { ...draftFor(slug), ...next } }));
-  const dirty = mode !== storedMode || (mode === "selected" && Object.keys(drafts).length > 0);
+  const reaches = (draft: RoutingDraft) => mode === "all" || draft.allowed;
+  const dirty = mode !== storedMode || Object.keys(drafts).length > 0;
 
-  const invalid =
-    mode === "selected"
-      ? connections.find((connection) => {
-          const draft = draftFor(connection.slug);
-          const max = draft.maxOutputTokens.trim();
-          return draft.allowed && ((!draft.everything && draft.operations.length === 0) || (max !== "" && !/^[1-9]\d*$/u.test(max)));
-        })
-      : undefined;
+  const setMode = (next: ProviderMode) => {
+    setModeDraft(next === storedMode ? null : next);
+    // Selecting starts from what "all" allowed: every provider switched on, with its limits.
+    if (next === "selected" && storedMode === "all") {
+      setDrafts(Object.fromEntries(connections.map((connection) => [connection.slug, { ...draftFor(connection.slug), allowed: true }])));
+    }
+  };
+
+  const invalid = connections.find((connection) => {
+    const draft = draftFor(connection.slug);
+    const max = draft.maxOutputTokens.trim();
+    return reaches(draft) && ((!draft.everything && draft.operations.length === 0) || (max !== "" && !/^[1-9]\d*$/u.test(max)));
+  });
 
   const submit = async () => {
     const next: Record<string, ProviderRouting> = {};
     // A removed connection's entry stays as it was: the gateway keeps it only unchanged.
     for (const slug of removed) next[slug] = routing[slug]!;
     for (const connection of connections) {
-      const operations = choices[connection.slug]!;
-      const entry = mode === "all" ? { operations: everythingOf(operations, false) } : routingOf(draftFor(connection.slug), operations);
-      if (entry && entry.operations.length > 0) next[connection.slug] = entry;
+      const draft = drafts[connection.slug];
+      // Untouched, an entry stays exactly as stored.
+      if (draft === undefined) {
+        if (routing[connection.slug] !== undefined && (mode === "selected" || limits(draftFor(connection.slug)))) next[connection.slug] = routing[connection.slug]!;
+        continue;
+      }
+      // Under "All providers", only a provider with limits needs an entry.
+      if (mode === "all" ? limits(draft) : draft.allowed) next[connection.slug] = routingOf(draft);
     }
+    const { all_providers: _, ...rest } = app.config.routing;
     // Only the providers change: the rest of routing, such as model rewrites, is kept.
-    if (await save({ config: { ...app.config, routing: { ...app.config.routing, providers: next } } }, "Providers saved")) {
+    const saved = await save(
+      { config: { ...app.config, routing: { ...rest, ...(mode === "all" ? { all_providers: true } : {}), providers: next } } },
+      "Providers saved",
+    );
+    if (saved) {
       setDrafts({});
       setModeDraft(null);
     }
@@ -543,182 +714,114 @@ function ProvidersTab({ app }: { app: App }) {
     );
   }
 
+
   return (
     <div className="space-y-4">
       <LeaveGuard dirty={dirty} />
       <div className="space-y-2">
-        <ChoiceSelect id="provider-access-mode" label="Providers this app can call" value={mode} options={PROVIDER_MODES} disabled={pending} onChange={setModeDraft} />
-        {mode === "all" ? (
-          <p className="text-xs text-muted-foreground">
-            Every provider below, for everything it offers, with any model. A provider you add later stays off until you allow it here.
-          </p>
-        ) : null}
+        <Label htmlFor="provider-access-mode" className="w-fit">Providers this app can call</Label>
+        <ScopeSwitch id="provider-access-mode" size="lg" allLabel="All providers" someLabel="Selected providers" all={mode === "all"} disabled={pending} onChange={(all) => setMode(all ? "all" : "selected")} />
       </div>
       <Card className="gap-0 py-0">
         <CardContent className="px-0">
           {connections.length === 0 && removed.length === 0 ? (
             <div className="px-6 py-5">
-              <EmptyState>No providers to choose from. Add one on the Providers page, then come back to allow this app to call it.</EmptyState>
+              <EmptyState>
+                {mode === "all"
+                  ? "No providers yet. Add one on the Providers page and this app can use it right away."
+                  : "No providers to choose from. Add one on the Providers page, then come back to allow this app to call it."}
+              </EmptyState>
             </div>
           ) : (
             <ul className="divide-y">
               {connections.map((connection) => {
                 const operations = choices[connection.slug]!;
-                const draft = mode === "all" ? draftOf(undefined, operations) : draftFor(connection.slug);
-                const allowed = mode === "all" || draft.allowed;
-                const open = mode === "selected" && draft.allowed && (expanded[connection.slug] ?? false);
+                const draft = draftFor(connection.slug);
+                const on = reaches(draft);
+                const customized = on && limits(draft);
+                // A provider that is off still opens, to show its settings read-only.
+                const open = expanded[connection.slug] ?? false;
                 const panelId = `routing-${connection.slug}`;
-                const modelMode = draft.models.trim() !== "" || draft.choosingModels ? "selected" : "all";
-                const capabilities = capabilitiesOf(operations);
-                const ticked = new Set(chosenCapabilities(draft.operations, operations));
-                const namesOf = (capability: Capability) =>
-                  operations.filter((operation) => operation.capability === capability).map((operation) => operation.name);
+                const toggle = () => setExpanded((current) => ({ ...current, [connection.slug]: !open }));
                 return (
                   <li key={connection.id}>
-                    <div className="flex items-center gap-3 px-6 py-3">
+                    {/* The whole header opens the settings for a mouse; the chevron button stays the way in for a keyboard or screen reader.
+                        A click on the switch or the chevron is theirs alone. */}
+                    <div
+                      className="flex cursor-pointer items-center gap-3 px-6 py-3 transition-colors hover:bg-muted/50"
+                      onClick={(event) => {
+                        if (!(event.target as HTMLElement).closest("button")) toggle();
+                      }}
+                    >
+                      {/* Under "All providers" every provider is on: the switch shows it, locked. */}
+                      <Switch
+                        aria-label={`Enable ${connection.slug}`}
+                        title={mode === "all" ? "On for all providers. Choose Selected providers to switch one off." : undefined}
+                        checked={mode === "all" || draft.allowed}
+                        // Every field is locked while a save runs, so its answer never wipes a later edit.
+                        disabled={mode === "all" || pending}
+                        onCheckedChange={(checked) => change(connection.slug, { allowed: checked })}
+                      />
                       <span
                         className={cn(
                           "flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground",
-                          !allowed && "opacity-60",
+                          !on && "opacity-60",
                         )}
                       >
                         {/* A provider type v1 had no mark for gets the Providers page's own glyph. */}
                         {hasProviderMark(connection.type) ? <ProviderIcon type={connection.type} className="size-4" /> : <Plug className="size-4" />}
                       </span>
-                      <div className={cn("min-w-0 flex-1", !allowed && "opacity-60")}>
+                      <div className={cn("min-w-0 flex-1", !on && "opacity-60")}>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span className="text-sm font-medium">{connection.name}</span>
-                          <span className="font-mono text-xs text-muted-foreground">/proxy/{connection.slug}/…</span>
+                          <span className="font-mono text-xs text-muted-foreground">/proxy/{connection.slug}/*</span>
                           {connection.status === "disabled" ? <RowStateBadge state="disabled" /> : null}
+                          {customized ? <CustomizedBadge /> : null}
                         </div>
-                        {allowed ? <p className="mt-0.5 truncate text-xs text-muted-foreground">{routingSummary(draft, operations)}</p> : null}
                       </div>
-                      {mode === "all" ? (
-                        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                          <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-                          Allowed
-                        </span>
-                      ) : (
-                        <>
-                          <Switch
-                            aria-label={`Enable ${connection.slug}`}
-                            checked={draft.allowed}
-                            // Every field is locked while a save runs, so its answer never wipes a later edit.
-                            disabled={pending}
-                            onCheckedChange={(checked) => change(connection.slug, { allowed: checked })}
-                          />
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className={cn("size-8", !draft.allowed && "invisible")}
-                            aria-label={`Restrictions for ${connection.slug}`}
-                            aria-expanded={open}
-                            aria-controls={panelId}
-                            onClick={() => setExpanded((current) => ({ ...current, [connection.slug]: !open }))}
-                          >
-                            <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} />
-                          </Button>
-                        </>
-                      )}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8"
+                        aria-label={`Limits for ${connection.slug}`}
+                        aria-expanded={open}
+                        aria-controls={panelId}
+                        onClick={toggle}
+                      >
+                        <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} />
+                      </Button>
                     </div>
                     {open ? (
-                      <div id={panelId} className="space-y-5 border-t bg-muted/30 px-6 py-4">
-                        <div className="space-y-3">
-                          <ChoiceSelect
-                            id={`uses-mode-${connection.slug}`}
-                            label="What this app can use it for"
-                            value={draft.everything ? "all" : "selected"}
-                            options={USE_MODES}
-                            disabled={pending}
-                            onChange={(next) =>
-                              change(
-                                connection.slug,
-                                next === "all"
-                                  ? { everything: true }
-                                  // Choosing starts from what it allowed: everything, unless it had a choice already.
-                                  : { everything: false, operations: draft.everything ? everythingOf(operations, true) : draft.operations },
-                              )
-                            }
-                          />
-                          {draft.everything ? null : (
-                            <div className="space-y-2">
-                              <div className="flex flex-wrap gap-x-5 gap-y-2">
-                                {capabilities.map((capability) => (
-                                  <label key={capability} className="flex items-center gap-2 text-sm">
-                                    <Checkbox
-                                      checked={ticked.has(capability)}
-                                      disabled={pending}
-                                      onCheckedChange={(checked) => {
-                                        const names = new Set(namesOf(capability));
-                                        change(connection.slug, {
-                                          operations:
-                                            checked === true
-                                              ? [...new Set([...draft.operations, ...names])]
-                                              : draft.operations.filter((name) => !names.has(name)),
-                                        });
-                                      }}
-                                    />
-                                    {CAPABILITIES[capability]}
-                                  </label>
-                                ))}
-                              </div>
-                              {ticked.size === 0 ? <p className="text-xs text-destructive">Choose at least one.</p> : null}
-                              {ticked.has("agents") && modelMode === "all" ? (
-                                <p className="text-xs text-muted-foreground">Voice agents need their agent ids listed under Models.</p>
-                              ) : null}
-                            </div>
-                          )}
-                        </div>
-                        <div className="space-y-3">
-                          <ChoiceSelect
-                            id={`models-mode-${connection.slug}`}
-                            label="Models this provider serves"
-                            value={modelMode}
-                            options={MODEL_MODES}
-                            disabled={pending}
-                            onChange={(next) => change(connection.slug, next === "all" ? { models: "", choosingModels: false } : { choosingModels: true })}
-                          />
-                          {modelMode === "selected" ? (
-                            <Field label="Models" htmlFor={`models-${connection.slug}`} hint="Separated by commas. Only models with a price are served.">
-                              <Input
-                                id={`models-${connection.slug}`}
-                                value={draft.models}
-                                placeholder="gpt-5.5-mini"
-                                className="bg-background font-mono text-xs"
-                                disabled={pending}
-                                autoComplete="off"
-                                onChange={(event) => change(connection.slug, { models: event.target.value })}
-                              />
-                            </Field>
-                          ) : null}
-                        </div>
-                        <Field label="Max output tokens" htmlFor={`max-${connection.slug}`}>
-                          <Input
-                            id={`max-${connection.slug}`}
-                            inputMode="numeric"
-                            className="max-w-[200px] bg-background"
-                            value={draft.maxOutputTokens}
-                            placeholder="No cap"
-                            disabled={pending}
-                            autoComplete="off"
-                            onChange={(event) => change(connection.slug, { maxOutputTokens: event.target.value })}
-                          />
-                        </Field>
-                      </div>
+                      <RoutingPanel
+                        id={panelId}
+                        slug={connection.slug}
+                        draft={draft}
+                        operations={operations}
+                        suggestions={priceList ? suggestedModels(connection, priceList) : []}
+                        hasPrice={(model) => priceList === undefined || modelHasPrice(connection, model, priceList)}
+                        pending={pending}
+                        off={!on}
+                        paths={connection.passthrough?.length ?? 0}
+                        custom={connection.type === "custom"}
+                        onChange={(next) => change(connection.slug, next)}
+                        onAddPrices={(models) => setPricing({ id: connection.id, models })}
+                        onEditPaths={() => setPathsId(connection.id)}
+                      />
                     ) : null}
                   </li>
                 );
               })}
               {removed.map((slug) => (
                 <li key={slug}>
-                  <div className="flex items-center gap-3 px-6 py-3">
+                  {/* In line with the provider rows: nothing to switch, so their icon's place, past the switch. */}
+                  <div className="flex items-center gap-3 py-3 pr-6 pl-17">
                     <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
                       <CircleSlash className="size-4" />
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="text-sm font-medium">{slug}</span>
-                        <span className="font-mono text-xs text-muted-foreground">/proxy/{slug}/…</span>
+                        <span className="font-mono text-xs text-muted-foreground">/proxy/{slug}/*</span>
                         <RowStateBadge state="deleted" />
                       </div>
                       <p className="mt-0.5 text-xs text-muted-foreground">
@@ -742,6 +845,18 @@ function ProvidersTab({ app }: { app: App }) {
           setDrafts({});
           setModeDraft(null);
         }}
+      />
+      {/* A price is the provider's, not the app's: it saves on its own, and every app calling the provider uses it. */}
+      <PricesDialog
+        key={pricing ? `prices-${pricing.id}-${pricing.models.join(",")}` : "prices-none"}
+        provider={pricing ? (connections.find((connection) => connection.id === pricing.id) ?? null) : null}
+        addModels={pricing?.models}
+        onClose={() => setPricing(null)}
+      />
+      <PathsDialog
+        key={`paths-${pathsId ?? "none"}`}
+        provider={pathsId === null ? null : (connections.find((connection) => connection.id === pathsId) ?? null)}
+        onClose={() => setPathsId(null)}
       />
     </div>
   );

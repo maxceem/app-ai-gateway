@@ -13,6 +13,7 @@
  * checkpoint or `close` writes it (crash table row 3).
  */
 import { assertAppServes, loadRequestApp } from "../apps/app-records.ts";
+import { routeAllows } from "../contracts/app-config.ts";
 import { StartSessionRequestSchema, type ClientOperationResponse } from "../contracts/client-catalog.ts";
 import { errorFacts } from "../core/error-facts.ts";
 import { GatewayError } from "../core/errors.ts";
@@ -22,7 +23,7 @@ import { attachLookupKeyCopies, openSession, PROVIDER_LOOKUP_WINDOW_MS } from ".
 import { admitSession, releaseSessionLeases } from "../limits/session-admission.ts";
 import { backendModels, knownModel, listOf, priceSources, resolveCall } from "../pricing/billability.ts";
 import { compiledWebsocket, PASSTHROUGH, WEBSOCKET_OPERATION } from "../providers/passthrough.ts";
-import { connectionDescription, loadConnection, sealedCredentials } from "../providers/connections.ts";
+import { connectionDescription, loadConnection, reachedRoute, sealedCredentials } from "../providers/connections.ts";
 import { priceKeyValues, removeOutbound } from "../proxy/request-fields.ts";
 import { storeKeyCopies } from "../vault/key-copies.ts";
 import { upstreamRoute } from "../providers/matcher.ts";
@@ -110,7 +111,7 @@ export async function startSessionHandler(c: ProxyContext): Promise<Response> {
   if (!appId || !slug) throw new GatewayError(400, "invalid_request", "App id and provider are required");
   const app = await loadRequestApp(c, appId);
   assertAppServes(c.env, app);
-  const routing = Object.hasOwn(app.routing.providers, slug) ? app.routing.providers[slug] : undefined;
+  const routing = await reachedRoute(c.env, app, slug);
   const connection = routing === undefined ? null : await loadConnection(c.env, app.accountId, slug);
   const description = connection === null ? null : connectionDescription(connection);
 
@@ -144,7 +145,7 @@ export async function startSessionHandler(c: ProxyContext): Promise<Response> {
       // A custom provider's listed WebSocket path is reached as its other listed paths are, by an app
       // that allows passthrough, and served by the generic adapter (plan D4, D10).
       const [path = "", search] = splitQuery(request.data.path);
-      const websocket = routing.operations.includes(PASSTHROUGH) ? compiledWebsocket(connection.passthrough ?? []) : [];
+      const websocket = routeAllows(routing, PASSTHROUGH) ? compiledWebsocket(connection.passthrough ?? []) : [];
       const matcher = matcherFor(description);
       const route = upstreamRoute(description, connection);
       let match = matcher.match("GET", path, { route, passthrough: websocket });
@@ -162,7 +163,7 @@ export async function startSessionHandler(c: ProxyContext): Promise<Response> {
       // Only a provider that takes the session's options in its query gets the app's; any other session
       // refuses a query, as the path with it never matched before (Sol, #273 round 1).
       if (search !== undefined && operation.session.queryOptions !== true) throw new GatewayError(403, "path_not_allowed", "Provider path is not a live session");
-      if (match.kind === "operation" && !routing.operations.includes(operation.name)) {
+      if (match.kind === "operation" && !routeAllows(routing, operation.name)) {
         throw new GatewayError(403, "path_not_allowed", `This app does not allow ${operation.name}`);
       }
       // The relay dials the provider's own address; a session through Cloudflare AI Gateway is not served yet.

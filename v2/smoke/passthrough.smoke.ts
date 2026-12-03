@@ -1,9 +1,10 @@
 /**
  * Passthrough paths through a live v2 deployment (plan step 5, section 4.5):
  * paths a connection lists are forwarded as they are to an app that enables
- * `passthrough`, charged at a flat price per request or not priced. Since
+ * `passthrough`, charged not priced: a built-in provider's path has no
+ * price. A custom provider's priced path is in `custom-providers.smoke.ts`. Since
  * step 5d there are no refused paths: an admin path works once listed. A
- * `{name}` part stands only where an id is, and a built-in endpoint is never
+ * part in braces stands only where an id is, and a built-in endpoint is never
  * a listing. Everything is made through the management API and removed
  * afterwards.
  *
@@ -44,7 +45,6 @@ let appId = "";
 const LISTED = [
   { method: "GET", path: "v1/echo/{id}" },
   { method: "DELETE", path: "v1/echo/{id}" },
-  { method: "POST", path: "v1/echo/priced", per_request: 0.002 },
   { method: "POST", path: "v1/audio/translations" },
 ];
 
@@ -97,7 +97,7 @@ async function usageOf(user: string, count = 1): Promise<{ charges: number; cost
   assert.fail(`no charge for ${user}`);
 }
 
-test("a connection lists its passthrough paths, shown back with their prices", { skip }, async () => {
+test("a connection lists its passthrough paths, shown back as saved", { skip }, async () => {
   const read = await admin("GET", `/v2/admin/providers/${providerIds[0]}`);
   assert.equal(read.status, 200);
   assert.deepEqual(read.body.provider.passthrough, LISTED);
@@ -127,18 +127,13 @@ test("a listed DELETE is forwarded with its method", { skip }, async () => {
   assert.equal((JSON.parse(text) as { method: string }).method, "DELETE");
 });
 
-test("a listed path with a flat price is charged that price per request", { skip }, async () => {
-  const user = `smoke-pass-priced-${run}`;
-  for (let index = 0; index < 2; index += 1) {
-    const response = await call("POST", "v1/echo/priced", user, { body: JSON.stringify({ n: index }), headers: { "content-type": "application/json" } });
-    const text = await response.text();
-    assert.equal(response.status, 200, text);
-    assert.equal((JSON.parse(text) as { contentType: string }).contentType, "application/json");
-  }
-  const usage = await usageOf(user, 2);
-  assert.equal(usage.charges, 2);
-  // $0.002 a request, twice.
-  assert.equal(usage.cost_nano, 4_000_000);
+test("saving refuses a price on a built-in provider's path", { skip }, async () => {
+  const refused = await admin("PUT", `/v2/admin/providers/${providerIds[0]}`, {
+    revision: (await admin("GET", `/v2/admin/providers/${providerIds[0]}`)).body.provider.revision,
+    passthrough: [...LISTED, { method: "POST", path: "v1/echo/priced", per_request: 0.002 }],
+  });
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.match(JSON.stringify(refused.body), /has no price/u);
 });
 
 test("OpenAI translations work once listed, the upload sent as it is", { skip }, async () => {
@@ -194,7 +189,7 @@ test("an admin path is forwarded once listed: there are no refused paths", { ski
   assert.ok(!text.includes("path_not_allowed"), text);
 });
 
-test("a {name} part stands only where an id is", { skip }, async () => {
+test("a part in braces stands only where an id is", { skip }, async () => {
   for (const path of ["v1/{endpoint}", "v1/echo/{a}/{b}"]) {
     const refused = await admin("PUT", `/v2/admin/providers/${providerIds[0]}`, { revision: 1, passthrough: [...LISTED, { method: "GET", path }] });
     assert.equal(refused.status, 400, path);

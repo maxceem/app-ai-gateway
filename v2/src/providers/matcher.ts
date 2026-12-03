@@ -40,7 +40,7 @@ export interface PassthroughPath {
   readonly method: HttpMethod;
   /** A template with `{name}` parts only. A part never spans a `/`. */
   readonly path: string;
-  /** A flat price per request, in nano-dollars. Without it, the charge is `not_priced`. */
+  /** A custom provider's flat price per request, in nano-dollars. Without it, the charge is `not_priced`. */
   readonly priceNano?: number;
   /**
    * On a custom provider only: the built-in API style the path speaks
@@ -130,9 +130,11 @@ export function compilePassthrough(paths: readonly PassthroughPath[]): readonly 
     // Only characters a path segment may hold as they are: a literal is
     // compared with the decoded request, so an encoded one could never match.
     if (!LISTED_PATH.test(listed.path)) {
-      throw new TemplateError(listed.path, "may hold only letters, digits, {name} parts and - . _ ~ : @ ! $ & ' ( ) + , ; = /");
+      throw new TemplateError(listed.path, "may hold only letters, digits, parts in braces and - . _ ~ : @ ! $ & ' ( ) + , ; = /");
     }
-    return { listed, template: parseTemplate(listed.path) };
+    // A plain path is forwarded as the client sent it, so its part names are only labels. A custom provider's
+    // API-style path becomes an operation (`../providers/custom.ts`), whose parts are read by name: each is named once.
+    return { listed, template: parseTemplate(listed.path, { labels: listed.style === undefined }) };
   });
 }
 
@@ -562,11 +564,11 @@ export function namedPartProblem(template: Template, prefixes: readonly (readonl
   if (first < prefixLength + 1) {
     const prefix = segments.slice(0, prefixLength).map((segment) => (segment as Extract<TemplateSegment, { kind: "literal" }>).value);
     const example = [...prefix, "files", "{file_id}"].join("/");
-    return `a {name} part may stand only where an id is, after the API version and a provider endpoint's fixed name; list the exact provider endpoint, such as ${example}`;
+    return `a part in braces can only stand for an id, after the API version and an endpoint's name, such as ${example}`;
   }
   for (let index = first; index < segments.length - 1; index++) {
     if (segments[index]!.kind !== "literal" && segments[index + 1]!.kind !== "literal") {
-      return "two {name} parts may not stand next to each other; list the exact provider endpoint, such as v1/threads/{thread_id}/messages/{message_id}";
+      return "two parts in braces need an endpoint's name between them, such as v1/threads/{thread_id}/messages/{message_id}";
     }
   }
   return null;

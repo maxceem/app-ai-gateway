@@ -387,7 +387,7 @@ interface CheckedListing {
 /**
  * A connection's passthrough list as stored, checked (plan section 4.5):
  *
- * - each path is a template whose `{name}` parts match one segment, listed
+ * - each path is a template whose parts in braces match one segment, listed
  *   once per method;
  * - its price, if any, is whole nano-dollars that the one charge function
  *   bills (`resolvePassthrough`, `callGap`);
@@ -403,6 +403,11 @@ interface CheckedListing {
  * - a path first listed (not in `stored`) that the provider suggests safe
  *   defaults for (`suggestedPaths`) gets them, unless the request names its
  *   own `set_fields`, even an empty list. Removed later, they stay removed.
+ * - a built-in provider's path has no price. The gateway never reads its
+ *   answer, and what such a path costs is rarely a flat amount per request:
+ *   many are free (files, token mints), others are billed per token or over
+ *   time. Its requests are charged `not_priced`. A custom provider's plain
+ *   path may have a flat price per request, as search or scraping APIs charge.
  * - a custom provider's path may name an API style (`../providers/custom.ts`):
  *   a POST, with no flat price (its models' rates price it), one per style.
  *   It is then one of the provider's operations, so no plain listing may
@@ -450,7 +455,14 @@ export function passthroughJson(
       if (websocketAt !== null) throw new GatewayError(400, "invalid_request", `${where}.websocket: list one WebSocket path per provider; ${websocketAt} is one already`);
       websocketAt = key;
     } else if (entry.per_minute !== undefined) {
-      throw new GatewayError(400, "invalid_request", `${where}.per_minute: only a WebSocket path has a price per minute; a path is priced per request`);
+      throw new GatewayError(400, "invalid_request", `${where}.per_minute: only a WebSocket path has a price per minute`);
+    }
+    if (entry.per_request !== undefined && subject.kind !== "custom") {
+      throw new GatewayError(
+        400,
+        "invalid_request",
+        `${where}.per_request: a built-in provider's passthrough path has no price. Its requests count at no cost, and spending limits do not apply to them`,
+      );
     }
     if (entry.style !== undefined) {
       if (subject.kind !== "custom") throw new GatewayError(400, "invalid_request", `${where}.style: only a custom provider's path names an API style`);

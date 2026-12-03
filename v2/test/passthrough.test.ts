@@ -1,7 +1,9 @@
 /**
  * Passthrough paths (plan section 4.5, step 5): paths a connection lists,
- * forwarded as they are to apps that enable `passthrough`, at a flat price per
- * request or `not_priced`. The provider is mocked at `fetch`.
+ * forwarded as they are to apps that enable `passthrough`. A built-in
+ * provider's are charged `not_priced`; a custom provider's flat price per
+ * request is tested in `custom-providers.test.ts`. The provider is mocked at
+ * `fetch`.
  */
 import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
@@ -377,7 +379,7 @@ describe("billing a listed path", () => {
 
 /** A connection with `paths` listed, written as a save would, and an app routed to it. */
 async function setup(
-  paths: readonly { method: string; path: string; priceNano?: number }[],
+  paths: readonly { method: string; path: string }[],
   operations: readonly string[] = ["passthrough"],
   connection: { type?: string; baseUrl?: string; limits?: Record<string, unknown> } = {},
 ) {
@@ -462,8 +464,8 @@ describe("serving a listed path", () => {
     ]);
   });
 
-  it("charges a listed path's flat price per accepted answer, and passes a provider error on as it is", async () => {
-    const { appId, slug, key } = await setup([{ method: "POST", path: "v1/moderations", priceNano: 3_000_000 }]);
+  it("passes a provider error on as it is, with the client's own bytes sent", async () => {
+    const { appId, slug, key } = await setup([{ method: "POST", path: "v1/moderations" }]);
     fetchSpy.mockResolvedValueOnce(Response.json({ results: [] }));
     const body = JSON.stringify({ input: "hello", model: "omni-moderation-latest" });
     expect((await send("POST", `/v2/apps/${appId}/proxy/${slug}/v1/moderations`, key, { body, headers: { "content-type": "application/json" } })).response.status).toBe(200);
@@ -475,7 +477,7 @@ describe("serving a listed path", () => {
     expect(JSON.parse(failed.text)).toEqual({ error: { code: "server_error" } });
     const charges = await chargesOf(appId);
     expect(charges).toEqual([
-      expect.objectContaining({ operation: "passthrough", status: "ok", cost_nano: 3_000_000, price_source: "customer_rate", unit: "requests", units: 1 }),
+      expect.objectContaining({ operation: "passthrough", status: "ok", cost_nano: null, price_source: "not_priced" }),
       expect.objectContaining({ operation: "passthrough", status: "provider_error", cost_nano: null, http_status: 500 }),
     ]);
   });
@@ -496,6 +498,14 @@ describe("serving a listed path", () => {
     expect(new Headers(init!.headers).get("content-type")).toBe(contentType);
     expect(new Uint8Array(init!.body as Uint8Array)).toEqual(bytes);
     expect(await chargesOf(appId)).toEqual([expect.objectContaining({ operation: "passthrough", price_source: "not_priced" })]);
+  });
+
+  it("forwards a path that repeats {id} as the client sent it", async () => {
+    const { appId, slug, key } = await setup([{ method: "GET", path: "v1/threads/{id}/messages/{id}" }]);
+    fetchSpy.mockResolvedValueOnce(Response.json({ id: "m1" }));
+    const { response } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/v1/threads/t1/messages/m1`, key);
+    expect(response.status).toBe(200);
+    expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://api.openai.com/v1/threads/t1/messages/m1");
   });
 
   it("refuses a listed path to an app that does not enable passthrough, and sends nothing", async () => {
@@ -530,19 +540,11 @@ describe("serving a listed path", () => {
     expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://proxy.example/user/42/chat/completions");
   });
 
-  it("lets an unpriced path past the spending limits, but not past the request limits", async () => {
+  it("lets a path past the spending limits, but not past the request limits", async () => {
     const atBudget = { per_app: { spending: { monthly_nano: 0 } }, per_user: { spending: { monthly_nano: 0 } } };
-    const { appId, slug, key } = await setup(
-      [{ method: "GET", path: "v1/files/{file_id}" }, { method: "POST", path: "v1/moderations", priceNano: 1_000 }],
-      ["passthrough"],
-      { limits: atBudget },
-    );
+    const { appId, slug, key } = await setup([{ method: "GET", path: "v1/files/{file_id}" }], ["passthrough"], { limits: atBudget });
     fetchSpy.mockImplementation(async () => Response.json({ ok: true }));
     expect((await send("GET", `/v2/apps/${appId}/proxy/${slug}/v1/files/file-abc`, key)).response.status).toBe(200);
-    // A priced one spends, so the budget refuses it.
-    const priced = await send("POST", `/v2/apps/${appId}/proxy/${slug}/v1/moderations`, key, { body: "{}", headers: { "content-type": "application/json" } });
-    expect(priced.response.status).toBe(429);
-    expect(JSON.parse(priced.text)).toMatchObject({ error: { code: "app_budget_exhausted" } });
 
     const limited = await setup([{ method: "GET", path: "v1/files/{file_id}" }], ["passthrough"], { limits: { per_app: { requests: { per_minute: 1 } } } });
     expect((await send("GET", `/v2/apps/${limited.appId}/proxy/${limited.slug}/v1/files/a`, limited.key)).response.status).toBe(200);
@@ -622,19 +624,19 @@ describe("saving a listed path", () => {
       ...route,
     });
 
-  it("stores a list with its prices, and shows it back in dollars", async () => {
+  it("stores a list, and shows it back", async () => {
     const key = await seedManagementKey();
     const created = await create(key, [
       { method: "GET", path: "v1/files/{file_id}" },
-      { method: "POST", path: "v1/moderations", per_request: 0.002 },
+      { method: "POST", path: "v1/moderations" },
     ]);
     expect(created.status).toBe(201);
     expect(created.body.provider.passthrough).toEqual([
       { method: "GET", path: "v1/files/{file_id}" },
-      { method: "POST", path: "v1/moderations", per_request: 0.002 },
+      { method: "POST", path: "v1/moderations" },
     ]);
     const row = await env.DB.prepare("SELECT passthrough_json FROM provider_connection WHERE id = ?").bind(created.body.provider.id).first<{ passthrough_json: string }>();
-    expect(JSON.parse(row!.passthrough_json)).toEqual({ paths: [{ method: "GET", path: "v1/files/{file_id}" }, { method: "POST", path: "v1/moderations", price_nano: 2_000_000 }] });
+    expect(JSON.parse(row!.passthrough_json)).toEqual({ paths: [{ method: "GET", path: "v1/files/{file_id}" }, { method: "POST", path: "v1/moderations" }] });
 
     // Left out, it is kept; null lists none.
     const renamed = await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, name: "Renamed" });
@@ -648,18 +650,27 @@ describe("saving a listed path", () => {
     [[{ method: "GET", path: "v1/files", live_token: true }], "live_token"],
     [[{ method: "POST", path: "v1/chat/completions" }], "is built in as the openai.chat operation; turn it on for the app instead"],
     [[{ method: "POST", path: "v1/chat/{what}" }], "is built in as the openai.chat operation"],
-    [[{ method: "POST", path: "v1/{endpoint}" }], "only where an id is"],
+    [[{ method: "POST", path: "v1/{endpoint}" }], "can only stand for an id"],
     [[{ method: "GET", path: "v1/{rest...}" }], "path"],
     [[{ method: "GET", path: "v1/files/%2e%2e" }], "path"],
     [[{ method: "GET", path: "v1/files" }, { method: "GET", path: "v1/files" }], "matches the same requests"],
     [[{ method: "GET", path: "v1/files/{id}" }, { method: "GET", path: "/v1/files/{file_id}" }], "matches the same requests"],
     [[{ method: "GET", path: "v1/files", per_request: -1 }], "per_request"],
+    // A built-in provider's path has no price: the gateway never reads its answer, and what it costs is rarely a flat amount.
+    [[{ method: "POST", path: "v1/moderations", per_request: 0.002 }], "a built-in provider's passthrough path has no price"],
     [[{ method: "HEAD", path: "v1/files" }], "method"],
   ])("refuses %j", async (passthrough, message) => {
     const key = await seedManagementKey();
     const refused = await create(key, passthrough);
     expect(refused.status).toBe(400);
     expect(JSON.stringify(refused.body)).toContain(message);
+  });
+
+  it("saves a path that repeats {id}: a plain path's part names are only labels", async () => {
+    const key = await seedManagementKey();
+    const created = await create(key, [{ method: "GET", path: "v1/threads/{id}/messages/{id}" }]);
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.provider.passthrough).toEqual([{ method: "GET", path: "v1/threads/{id}/messages/{id}" }]);
   });
 
   it("does not judge again a path listed before, so a later declared operation or a stricter rule never stops a save", async () => {

@@ -7,9 +7,8 @@
  * Shortcuts are sent alone, never beside operations: `patch_app` reads the
  * app, turns the shortcuts into operations against it, and saves them at the
  * caller's revision, or the one it read. v1's `providers` and
- * `all_providers` are not here: a v2 route names its operations and models,
- * so a list of provider slugs alone cannot say what each one may do. Those go
- * through operations.
+ * `all_providers` are not here: `config.routing.all_providers` and the
+ * entries of `config.routing.providers` are set through operations.
  */
 import { z } from "zod";
 import type { AppPatchOperation } from "../contracts/admin.ts";

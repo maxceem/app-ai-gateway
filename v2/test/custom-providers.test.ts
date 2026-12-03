@@ -349,7 +349,9 @@ describe("saving a custom provider", () => {
       "can match the requests of the custom.",
     ],
     // The base URL holds `v1`, so `organization/{thing}` is an id path; a part where the endpoint name stands is not.
-    [{ passthrough: [{ method: "GET", path: "{thing}/details" }] }, "only where an id is"],
+    [{ passthrough: [{ method: "GET", path: "{thing}/details" }] }, "can only stand for an id"],
+    // An API-style path is read like that API, by its parts' names, so each is named once.
+    [{ passthrough: [{ method: "POST", path: "models/{id}/runs/{id}", style: "openai-chat" }] }, "uses {id} twice"],
     // It could take openai.transcription, and openai.speech, whose answers the transcription reader would misread.
     [{ baseUrl: "https://api.openai.com/", passthrough: [{ method: "POST", path: "v1/audio/{operation}", style: "openai-transcription" }], pricing: PRICING }, "openai.speech operation"],
     [{ baseUrl: "https://api.x.ai/", passthrough: [{ method: "POST", path: "v1/images/generations", style: "openai-images" }] }, "can report only their cost"],
@@ -815,6 +817,35 @@ describe("serving a custom provider", () => {
     const styled = await send("POST", `/v2/apps/${appId}/proxy/${slug}/chat/completions`, key, { body: "{}", headers: { "content-type": "application/json" } });
     expect(styled.response.status).toBe(403);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("charges a plain path's flat price per accepted answer, and nothing for a failed one", async () => {
+    const { appId, slug, key } = await setup([{ method: "GET", path: "search", priceNano: 3_000_000 }], ["passthrough"]);
+    fetchSpy.mockResolvedValueOnce(Response.json({ results: [] }));
+    expect((await send("GET", `/v2/apps/${appId}/proxy/${slug}/search?q=hi`, key)).response.status).toBe(200);
+    fetchSpy.mockResolvedValueOnce(Response.json({ error: { code: "server_error" } }, { status: 500 }));
+    const failed = await send("GET", `/v2/apps/${appId}/proxy/${slug}/search?q=hi`, key);
+    expect(failed.response.status).toBe(500);
+    expect(JSON.parse(failed.text)).toEqual({ error: { code: "server_error" } });
+    expect(await chargesOf(appId)).toEqual([
+      expect.objectContaining({ operation: "passthrough", status: "ok", cost_nano: 3_000_000, price_source: "customer_rate", unit: "requests", units: 1 }),
+      expect.objectContaining({ operation: "passthrough", status: "provider_error", cost_nano: null, http_status: 500 }),
+    ]);
+  });
+
+  it("holds a priced plain path to the spending limits, and lets an unpriced one past them", async () => {
+    const { appId, slug, key } = await setup(
+      [{ method: "GET", path: "search", priceNano: 1_000 }, { method: "GET", path: "models/{model}" }],
+      ["passthrough"],
+    );
+    const { config_json } = (await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(appId).first<{ config_json: string }>())!;
+    const limits = { per_app: { spending: { monthly_nano: 0 } }, per_user: { spending: { monthly_nano: 0 } } };
+    await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify({ ...JSON.parse(config_json), limits }), appId).run();
+    fetchSpy.mockImplementation(async () => Response.json({ ok: true }));
+    expect((await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/local-llm`, key)).response.status).toBe(200);
+    const priced = await send("GET", `/v2/apps/${appId}/proxy/${slug}/search?q=hi`, key);
+    expect(priced.response.status).toBe(429);
+    expect(JSON.parse(priced.text)).toMatchObject({ error: { code: "app_budget_exhausted" } });
   });
 
   it("refuses a path it does not list", async () => {

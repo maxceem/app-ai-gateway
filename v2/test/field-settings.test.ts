@@ -318,8 +318,8 @@ describe("saving a listing", () => {
   });
 
   it.each([
-    ["v1/{a}/{b}", "only where an id is"],
-    ["v1/threads/{id}/{x}", "next to each other"],
+    ["v1/{a}/{b}", "can only stand for an id"],
+    ["v1/threads/{id}/{x}", "need an endpoint's name between them"],
   ])("refuses %s by the named-part rule", async (path, says) => {
     const { status, body } = await create({ type: "openai", passthrough: [{ method: "GET", path }] });
     expect(status).toBe(400);

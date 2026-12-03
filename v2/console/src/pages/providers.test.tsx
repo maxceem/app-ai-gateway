@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
-import { parsePathLines, parsePricesText, pathKey, pathLine, pathsToSave, pricesText, ProvidersPage, testResultText } from "./providers";
+import { parsePricesText, pathKey, pathsToSave, pricesText, ProvidersPage, testResultText } from "./providers";
 import { renderAuthenticated, settled } from "@/test/render";
 import { chooseOption } from "@/test/select";
 import { cloudflareCapable, PROVIDER_TYPES } from "@/lib/providers";
@@ -41,6 +41,24 @@ const bodyOf = (fetchMock: ReturnType<typeof stub>, url: string, method: string)
 };
 
 afterEach(() => vi.unstubAllGlobals());
+
+/** The text field of a listed path's row, found by the path it shows. */
+const pathField = (path: string) => within(screen.getByRole("group", { name: path })).getByRole("textbox", { name: "Path" }) as HTMLInputElement;
+
+/** Lists one more path in the open paths dialog: in its empty row, or in a new one. */
+async function addPath(method: string, path: string, price?: string) {
+  if (screen.queryByRole("group", { name: "New path" }) === null) await userEvent.click(screen.getByRole("button", { name: "Add path" }));
+  const row = within(screen.getByRole("group", { name: "New path" }));
+  const [methodSelect, pathInput, priceInput] = [row.getByRole("combobox", { name: "Method" }), row.getByRole("textbox", { name: "Path" }), row.queryByRole("textbox", { name: /price/i })];
+  if (method !== "GET") await chooseOption(methodSelect, method);
+  if (price !== undefined) {
+    await userEvent.click(priceInput!);
+    await userEvent.paste(price);
+  }
+  // Last: once it has a path, the row is named by it.
+  await userEvent.click(pathInput);
+  await userEvent.paste(path);
+}
 
 /** In the open add form, routes the new connection through Cloudflare AI Gateway to the provider named. */
 async function chooseCloudflare(behind: string) {
@@ -386,7 +404,8 @@ describe("testResultText", () => {
     // What the gateway does for its paths is in view; no confirmation is asked.
     expect(screen.getByText("Custom providers support:")).toBeTruthy();
     expect(screen.getByText("Custom providers don't support:")).toBeTruthy();
-    expect(screen.getByText(/spending limits don't apply/i)).toBeTruthy();
+    expect(screen.getByText(/a path of an api style is counted from each answer/i)).toBeTruthy();
+    expect(screen.getByText(/a passthrough path without a price counts at no cost/i)).toBeTruthy();
     expect(screen.queryByRole("checkbox")).toBeNull();
     const add = screen.getByRole("button", { name: /^add provider$/i, hidden: false }) as HTMLButtonElement;
     expect(add.disabled).toBe(false);
@@ -402,15 +421,20 @@ describe("testResultText", () => {
     );
   });
 
-  it("lists a built-in provider's first passthrough paths, saying what the gateway does for them", async () => {
+  it("lists a built-in provider's first passthrough paths, with no price, saying what the gateway does for them", async () => {
     const fetchMock = stub();
     renderAuthenticated(<ProvidersPage />);
     await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
-    await userEvent.click(await screen.findByLabelText(/one path per line/i));
-    await userEvent.paste("get v1/files/{file_id} $0.001\nPOST v1/moderations");
-    expect(screen.getByText("Listed paths support:")).toBeTruthy();
+    await screen.findByRole("group", { name: "New path" });
+    // A built-in provider's path has no price: the gateway never reads its answer.
+    expect(screen.queryByRole("textbox", { name: /price/i })).toBeNull();
+    await addPath("GET", "v1/files/{file_id}");
+    await addPath("POST", "v1/moderations");
+    expect(screen.getByText("Passthrough paths support:")).toBeTruthy();
     expect(screen.getByText(/request limits apply/i)).toBeTruthy();
+    expect(screen.getByText(/requests are not counted in usage cost/i)).toBeTruthy();
+    expect(screen.queryByText(/counts that price/i)).toBeNull();
     const save = screen.getByRole("button", { name: /save paths/i }) as HTMLButtonElement;
     expect(save.disabled).toBe(false);
     await userEvent.click(save);
@@ -418,7 +442,7 @@ describe("testResultText", () => {
       expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({
         revision: 3,
         passthrough: [
-          { method: "GET", path: "v1/files/{file_id}", per_request: 0.001 },
+          { method: "GET", path: "v1/files/{file_id}" },
           { method: "POST", path: "v1/moderations" },
         ],
       }),
@@ -438,18 +462,49 @@ describe("testResultText", () => {
     renderAuthenticated(<ProvidersPage />);
     await userEvent.click(await screen.findByRole("button", { name: "Actions for My LLM" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /^paths$/i }));
-    const box = (await screen.findByLabelText(/one path per line/i)) as HTMLTextAreaElement;
-    expect(box.value).toBe("POST chat/completions openai-chat");
+    const chat = within(await screen.findByRole("group", { name: "chat/completions" }));
+    expect(chat.getByRole("combobox", { name: "Type" }).textContent).toBe("OpenAI chat completions");
+    // A path of an API style is a POST, priced by model.
+    expect((chat.getByRole("combobox", { name: "Method" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(chat.getByText("Priced by model")).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: /i understand/i })).toBeNull();
-    await userEvent.click(box);
-    await userEvent.paste("\nGET models");
+    await addPath("GET", "models");
+    // A custom provider's passthrough path may have a flat price per request, as a search API charges.
+    await addPath("GET", "v1/search", "0.005");
+    expect(screen.getByText(/counts that price for each request/i)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
     await waitFor(() =>
       expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({
         revision: 3,
-        passthrough: [{ method: "POST", path: "chat/completions", style: "openai-chat" }, { method: "GET", path: "models" }],
+        passthrough: [
+          { method: "POST", path: "chat/completions", style: "openai-chat" },
+          { method: "GET", path: "models" },
+          { method: "GET", path: "v1/search", per_request: 0.005 },
+        ],
       }),
     );
+  });
+});
+
+describe("PathsDialog saving", () => {
+  it("offers Save only when the paths would change: an empty row lists nothing", async () => {
+    stub([{ ...PROVIDER, passthrough: [{ method: "GET", path: "v1/files" }] }]);
+    renderAuthenticated(<ProvidersPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
+    await screen.findByRole("group", { name: "v1/files" });
+    const save = () => (screen.getByRole("button", { name: /save paths/i }) as HTMLButtonElement).disabled;
+    expect(save()).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Add path" }));
+    expect(save()).toBe(true);
+    await userEvent.click(within(screen.getByRole("group", { name: "New path" })).getByRole("textbox", { name: "Path" }));
+    await userEvent.paste("v1/batches");
+    expect(save()).toBe(false);
+    // Removing the saved path is a change too: it lists none.
+    await userEvent.click(screen.getByRole("button", { name: "Remove v1/batches" }));
+    expect(save()).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Remove v1/files" }));
+    expect(save()).toBe(false);
   });
 });
 
@@ -473,9 +528,8 @@ describe("PathsDialog after a conflict", () => {
     renderAuthenticated(<ProvidersPage />);
     await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
-    const box = (await screen.findByLabelText(/one path per line/i)) as HTMLTextAreaElement;
-    await userEvent.click(box);
-    await userEvent.paste("\nPOST v1/moderations");
+    await screen.findByRole("group", { name: "v1/files" });
+    await addPath("POST", "v1/moderations");
     await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
     expect(await screen.findByText(/these paths changed since you opened them/i)).toBeTruthy();
     expect(puts_()[0]).toMatchObject({ revision: 3 });
@@ -483,9 +537,18 @@ describe("PathsDialog after a conflict", () => {
     await waitFor(() => expect(lists).toBeGreaterThan(1));
     expect((screen.getByRole("button", { name: /save paths/i }) as HTMLButtonElement).disabled).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: /reload paths/i }));
-    expect(((await screen.findByLabelText(/one path per line/i)) as HTMLTextAreaElement).value).toBe("GET v1/files\nGET v1/batches");
+    await screen.findByRole("group", { name: "v1/batches" });
+    expect(screen.getAllByRole("textbox", { name: "Path" }).map((field) => (field as HTMLInputElement).value)).toEqual(["v1/files", "v1/batches"]);
+    // The reload shows their paths: nothing to save until the change is made again.
+    expect((screen.getByRole("button", { name: /save paths/i }) as HTMLButtonElement).disabled).toBe(true);
+    await addPath("POST", "v1/moderations");
     await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
-    await waitFor(() => expect(puts_()[1]).toMatchObject({ revision: 4, passthrough: [{ method: "GET", path: "v1/files" }, { method: "GET", path: "v1/batches" }] }));
+    await waitFor(() =>
+      expect(puts_()[1]).toMatchObject({
+        revision: 4,
+        passthrough: [{ method: "GET", path: "v1/files" }, { method: "GET", path: "v1/batches" }, { method: "POST", path: "v1/moderations" }],
+      }),
+    );
   });
 });
 
@@ -676,10 +739,9 @@ describe("safe defaults on listed paths", () => {
     renderAuthenticated(<ProvidersPage />);
     await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
-    const box = (await screen.findByLabelText(/one path per line/i)) as HTMLTextAreaElement;
+    await screen.findByRole("group", { name: "v1/files" });
     expect(screen.queryByText(/not metered, not capped/i)).toBeNull();
-    await userEvent.click(box);
-    await userEvent.paste("\nPOST v1/realtime/client_secrets");
+    await addPath("POST", "v1/realtime/client_secrets");
     expect(await screen.findByText(/^live-session tokens are not metered, not capped$/i)).toBeTruthy();
     expect(screen.getByText(/elevenlabs' token carries a link that can start more calls within about 15 minutes/i)).toBeTruthy();
     expect(screen.getByText(/one openai client secret can start several calls before it expires/i)).toBeTruthy();
@@ -702,9 +764,8 @@ describe("safe defaults on listed paths", () => {
     renderAuthenticated(<ProvidersPage />);
     await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
-    const box = (await screen.findByLabelText(/one path per line/i)) as HTMLTextAreaElement;
-    await userEvent.click(box);
-    await userEvent.paste("\nPOST v1/realtime/client_secrets");
+    await screen.findByRole("group", { name: "v1/files" });
+    await addPath("POST", "v1/realtime/client_secrets");
     await userEvent.click(await screen.findByRole("button", { name: /^remove$/i }));
     await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
     await waitFor(() =>
@@ -720,16 +781,14 @@ describe("safe defaults on listed paths", () => {
     renderAuthenticated(<ProvidersPage />);
     await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
-    const box = (await screen.findByLabelText(/one path per line/i)) as HTMLTextAreaElement;
-    expect(box.value).toBe("POST v1/realtime/client_secrets");
+    expect((await screen.findByRole("group", { name: "v1/realtime/client_secrets" })).textContent).toContain("POST");
     expect(screen.getByText("A short expiry limits new calls.")).toBeTruthy();
     expect(screen.getByText(/suggested:/i)).toBeTruthy();
     const value = screen.getByRole("textbox", { name: /value of token expiry/i }) as HTMLInputElement;
     await userEvent.clear(value);
     await userEvent.click(value);
     await userEvent.paste('{"anchor":"created_at","seconds":30}');
-    await userEvent.click(box);
-    await userEvent.paste("\nGET v1/files");
+    await addPath("GET", "v1/files");
     await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
     await waitFor(() =>
       expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({
@@ -790,9 +849,11 @@ describe("field settings while paths are edited", () => {
     const fetchMock = stub([{ ...PROVIDER, passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [LIMIT] }] }]);
     renderAuthenticated(<ProvidersPage />);
     await open();
-    const lines = await screen.findByRole("textbox", { name: /one path per line/i });
-    await userEvent.clear(lines);
-    await userEvent.type(lines, "GET v1/files/{{id}");
+    await screen.findByRole("group", { name: "v1/files/{file_id}" });
+    const path = pathField("v1/files/{file_id}");
+    await userEvent.clear(path);
+    await userEvent.click(path);
+    await userEvent.paste("v1/files/{id}");
     await userEvent.click(screen.getByRole("button", { name: "Save paths" }));
     await waitFor(() =>
       expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({
@@ -809,10 +870,11 @@ describe("field settings while paths are edited", () => {
     const value = await screen.findByRole("textbox", { name: /value of limit/i });
     await userEvent.clear(value);
     await userEvent.type(value, "[[1,");
-    const lines = screen.getByRole("textbox", { name: /one path per line/i });
-    await userEvent.type(lines, "\nXX");
+    const path = pathField("v1/files/{file_id}");
+    await userEvent.clear(path);
     expect(screen.queryByRole("textbox", { name: /value of limit/i })).toBeNull();
-    await userEvent.type(lines, "{Backspace}{Backspace}{Backspace}");
+    await userEvent.click(path);
+    await userEvent.paste("v1/files/{file_id}");
     expect(((await screen.findByRole("textbox", { name: /value of limit/i })) as HTMLInputElement).value).toBe("[1,");
     const error = vi.spyOn(toast, "error");
     await userEvent.click(screen.getByRole("button", { name: "Save paths" }));
@@ -837,50 +899,13 @@ describe("field settings while paths are edited", () => {
   });
 });
 
-describe("listed path lines", () => {
-  it("read a method, a path, a price and, on a custom provider, an API style", () => {
-    expect(parsePathLines("get v1/files/{id} $0.5\n\n  POST  chat/completions  openai-chat ", true)).toEqual({
-      paths: [
-        { method: "GET", path: "v1/files/{id}", per_request: 0.5 },
-        { method: "POST", path: "chat/completions", style: "openai-chat" },
-      ],
-    });
-    expect(parsePathLines("", false)).toEqual({ paths: [] });
-  });
-
-  it.each([
-    ["HEAD v1/files", false, "Line 1: start with GET"],
-    ["GET", false, "add the path"],
-    ["GET v1/files $", false, "a price is $"],
-    ["GET v1/files $-1", false, "a price is $"],
-    ["POST chat openai-chat", false, "is not a price"],
-    ["POST chat speakers", true, "not a price or an API style"],
-    ["POST v1/realtime/client_secrets live-token", false, "is not a price"],
-    // A WebSocket path is a custom provider's only, and its price a minute needs a number.
-    ["GET v1/live websocket", false, "is not a price"],
-    ["GET v1/live $0.06/min", false, "a price is $"],
-    ["GET v1/live websocket $/min", true, "a price is $"],
-  ])("say what is wrong with %j", (text, custom, problem) => {
-    const parsed = parsePathLines(text, custom);
-    expect("problem" in parsed && parsed.problem).toContain(problem);
-  });
-
+describe("listed path settings", () => {
   it("keep a plain GET's settings with it, not with a WebSocket path at the same address (Sol, #274 round 3)", () => {
     const http = { method: "GET" as const, path: "v1/live" };
     const live = { method: "GET" as const, path: "v1/live", websocket: true as const, per_minute: 0.06 };
     expect(pathKey(http)).not.toBe(pathKey(live));
     const setting = { in: "query" as const, name: "format", value: "json", label: "Format" };
     expect(pathsToSave([http, live], { [pathKey(http)]: [setting] })).toEqual([{ ...http, set_fields: [{ in: "query", name: "format", value: "json" }] }, live]);
-  });
-
-  it("write a listed path back as the line it reads from", () => {
-    for (const path of [
-      { method: "GET" as const, path: "v1/files/{id}", per_request: 0.001 },
-      { method: "POST" as const, path: "chat/completions", style: "openai-chat" as const },
-      { method: "GET" as const, path: "v1/live", websocket: true as const, per_minute: 0.06 },
-    ]) {
-      expect(parsePathLines(pathLine(path), true)).toEqual({ paths: [path] });
-    }
   });
 });
 

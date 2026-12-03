@@ -1,3 +1,4 @@
+import { routeAllows, type ProviderRouting } from "@contracts/app-config";
 import { BUILT_IN_PROVIDERS } from "@providers/index";
 import { listedAs } from "@providers/listing";
 import { rewrittenModel } from "@providers/operation";
@@ -25,10 +26,10 @@ const textOrNull = (value: unknown): string | null => (typeof value === "string"
  * connection of this type: only a call that carries its model, through an
  * operation the app enables there, is rewritten (`rewrittenModel`).
  */
-function rewriteApplies(type: string, operations: readonly string[], from: string, to: string): boolean {
+function rewriteApplies(type: string, route: ProviderRouting, from: string, to: string): boolean {
   const description = Object.hasOwn(BUILT_IN_PROVIDERS, type) ? BUILT_IN_PROVIDERS[type]! : null;
   if (description === null) return false;
-  return description.operations.some((operation) => operations.includes(operation.name) && rewrittenModel(operation, from, { [from]: to }) === to && from !== to);
+  return description.operations.some((operation) => routeAllows(route, operation.name) && rewrittenModel(operation, from, { [from]: to }) === to && from !== to);
 }
 
 /**
@@ -47,14 +48,19 @@ function namedModels(app: App, providers: readonly ProviderConnection[]): { type
     named.push({ type: listed.type, model: listed.model, where });
   };
   const routing = app.config.routing.providers;
-  for (const [slug, entry] of Object.entries(routing)) {
+  // With all_providers, every connection the routing leaves out is reached for everything.
+  const routes: [string, ProviderRouting][] = [
+    ...Object.entries(routing),
+    ...(app.config.routing.all_providers === true ? providers.filter((one) => !Object.hasOwn(routing, one.slug)).map((one): [string, ProviderRouting] => [one.slug, {}]) : []),
+  ];
+  for (const [slug, entry] of routes) {
     const type = typeOf.get(slug);
     if (type === undefined) continue;
     for (const model of entry.models ?? []) add(type, model, `allowed on ${slug}`);
     for (const [from, to] of Object.entries(app.config.routing.model_rewrites ?? {})) {
       // A request naming a model the connection does not allow is refused before any rewrite (the gateway's rule).
       if (entry.models !== undefined && !entry.models.includes(from)) continue;
-      if (rewriteApplies(type, entry.operations, from, to)) add(type, to, `rewrite from ${from}`);
+      if (rewriteApplies(type, entry, from, to)) add(type, to, `rewrite from ${from}`);
     }
   }
   for (const [slug, endpoint] of Object.entries(app.config.endpoints ?? {})) {

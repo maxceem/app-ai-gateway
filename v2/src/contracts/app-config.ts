@@ -265,12 +265,14 @@ export const ProviderRoutingSchema = z
     /**
      * Declared operation names, such as `openai.chat`. At least one.
      * `passthrough` lets the app reach the paths the connection lists for
-     * passthrough, forwarded as they are.
+     * passthrough, forwarded as they are. Left out: everything the connection
+     * offers, now and as it grows (`routeAllows`).
      */
     operations: z
       .array(z.string().trim().min(1).max(100))
-      .min(1, { error: "must name at least one operation" })
-      .refine((values) => new Set(values).size === values.length, { error: "cannot repeat a value" }),
+      .min(1, { error: "must name at least one operation, or be left out" })
+      .refine((values) => new Set(values).size === values.length, { error: "cannot repeat a value" })
+      .optional(),
     /** Allowed models. Without it, any model with a price. */
     models: z
       .array(ModelNameSchema)
@@ -287,6 +289,14 @@ const ModelKeySchema = ModelNameSchema.refine((value) => value !== "__proto__", 
 
 export const RoutingConfigSchema = z
   .object({
+    /**
+     * Every provider connection of the account, now and later: one with no
+     * entry in `providers` is allowed for everything it offers, with any model
+     * that has a price. An entry there narrows that one. Written only when true
+     * (`AGENTS.md`); left out, the app reaches only the connections `providers`
+     * names.
+     */
+    all_providers: z.boolean().optional(),
     providers: z
       .record(z.string().regex(PROVIDER_SLUG_PATTERN, { error: "must be a provider connection slug" }), ProviderRoutingSchema)
       .default({}),
@@ -303,6 +313,19 @@ export const RoutingConfigSchema = z
   .strict();
 
 export type ProviderRouting = z.output<typeof ProviderRoutingSchema>;
+
+/**
+ * ElevenLabs agents: a route that allows them must list which, by id. A route
+ * that names no operations allows them only once it lists models, so "every
+ * operation" never lets any agent of the key through unchecked.
+ */
+export const AGENT_OPERATION = "elevenlabs.agent";
+
+/** Whether a route allows an operation: one it names, or, naming none, every one but agents without a model list. */
+export function routeAllows(route: { readonly operations?: readonly string[] | undefined; readonly models?: readonly string[] | undefined }, operation: string): boolean {
+  if (route.operations !== undefined) return route.operations.includes(operation);
+  return operation !== AGENT_OPERATION || route.models !== undefined;
+}
 export type RoutingConfig = z.output<typeof RoutingConfigSchema>;
 
 /** An endpoint's slug, as in `/v2/apps/{app}/endpoints/{slug}`. */

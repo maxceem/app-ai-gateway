@@ -206,6 +206,7 @@ function everyOption(slug: string, mock: string, storage: Storage): Record<strin
     entitlement: "custom",
   };
   const routing = {
+    all_providers: true,
     providers: { [slug]: { operations: ["openai.chat", "openai.responses"], models: ["gpt-4o-mini"], max_output_tokens: 512 } },
     model_rewrites: { "smoke-alias": "gpt-4o-mini" },
   };

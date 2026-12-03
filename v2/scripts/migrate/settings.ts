@@ -52,7 +52,7 @@
  * every row left out, every widened access, and every change that makes an
  * installed app fail.
  */
-import { AppConfigSchema, ConversationsConfigSchema, conversationsAreDefault, type AppConfig } from "../../src/contracts/app-config.ts";
+import { AppConfigSchema, ConversationsConfigSchema, conversationsAreDefault, routeAllows, type AppConfig } from "../../src/contracts/app-config.ts";
 import { ModelPricingSchema } from "../../src/contracts/admin.ts";
 import { checkCloudflareIds, checkDestination, checkedBaseUrl, passthroughJson, ratesFromPricing, type ListingSubject } from "../../src/admin/providers.ts";
 import { keyOrigin, type ConnectionRecord } from "../../src/providers/connections.ts";
@@ -1112,6 +1112,8 @@ interface AppPlan {
   readonly app: V1App;
   readonly v1: Record<string, unknown>;
   readonly routes: Map<string, Route>;
+  /** v1's "all" kept as `all_providers`: every connection, now and later, with no route of its own. */
+  readonly allProviders: boolean;
   /** The app's rewrites that move as they are: spelled exactly as v1 held them. */
   readonly rewrites: Record<string, string>;
 }
@@ -1134,11 +1136,30 @@ function planApp(app: V1App, connections: ReadonlyMap<string, MovedConnection>, 
     else rewrites[source] = target;
   }
   const routes = new Map<string, Route>();
+  let allProviders = false;
   if (routing.providers?.mode === "all") {
+    // Each connection as v1's defaults reached it, reported aside: kept only when the app cannot keep v1's "all".
+    const named: ReportLine[] = [];
     for (const [slug, connection] of connections) {
-      const route = defaultRoute(app, slug, {}, connection, usage, report);
+      const route = defaultRoute(app, slug, {}, connection, usage, named);
       if (route !== null) routes.set(slug, route);
     }
+    // v2 keeps "all" unless a connection would send something elsewhere or lose a limit v1 held, or a rewrite would read differently.
+    allProviders = respelled.length === 0 && !named.some((line) => KEEPS_ALL_NAMED.has(line.code));
+    if (allProviders) {
+      routes.clear();
+      report.push(...named.filter((line) => line.code === "default_path_lost"));
+      report.push({
+        kind: "changed", code: "all_mode",
+        subject,
+        what: "v1 let it reach every connection of its account. v2 keeps that: it reaches every connection, now and later, each for everything it offers, with any model that has a price. That includes live sessions and the paths a connection lists, which v1's defaults did not reach.",
+      });
+      if (leftOut.size > 0) {
+        report.push({ kind: "left_out", code: "all_mode_lost", subject, what: `It reached ${list(leftOut)} in v1, which ${leftOut.size === 1 ? "was" : "were"} not moved: see each connection's line. A connection added back with the same slug is reached again.` });
+      }
+      return { app, v1, routes, allProviders, rewrites };
+    }
+    report.push(...named);
     if (leftOut.size > 0) {
       report.push({ kind: "left_out", code: "all_mode_lost", subject, what: `It reached ${list(leftOut)} in v1, which ${leftOut.size === 1 ? "was" : "were"} not moved: see each connection's line. Adding a connection back does not allow it for the app: allow it again.` });
     }
@@ -1176,8 +1197,11 @@ function planApp(app: V1App, connections: ReadonlyMap<string, MovedConnection>, 
       what: `v1 let it reach every connection of its account. v2 names each one: it now allows ${routes.size === 0 ? "no connection" : list(routes.keys())}, each as v1's defaults reached it. A connection added later is not allowed until you allow it.`,
     });
   }
-  return { app, v1, routes, rewrites };
+  return { app, v1, routes, allProviders, rewrites };
 }
+
+/** What makes an app v1 let reach every connection name each one instead: a connection v2 cannot reach as v1 did. */
+const KEEPS_ALL_NAMED = new Set(["default_url_moved", "style_lost", "route_empty", "vercel_without_models", "model_spelling"]);
 
 function finishApp(plan: AppPlan, connections: ReadonlyMap<string, MovedConnection>, report: ReportLine[]): AppConfig | null {
   const { app, v1, routes } = plan;
@@ -1188,7 +1212,11 @@ function finishApp(plan: AppPlan, connections: ReadonlyMap<string, MovedConnecti
   const limits = (v1.limits ?? {}) as { per_user?: V1Scope; per_app?: V1Scope };
   const config = {
     authentication: v1.authentication,
-    routing: { providers: names.providers, ...(Object.keys(names.rewrites).length > 0 ? { model_rewrites: names.rewrites } : {}) },
+    routing: {
+      ...(plan.allProviders ? { all_providers: true } : {}),
+      providers: names.providers,
+      ...(Object.keys(names.rewrites).length > 0 ? { model_rewrites: names.rewrites } : {}),
+    },
     limits: {
       per_user: limitScope(limits.per_user, authentication?.type === "apple_app_attest" ? "apple_account" : "user"),
       per_app: limitScope(limits.per_app, null),
@@ -1510,7 +1538,11 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
       if (connection.listed.length > 0) {
         connection.row.passthrough_json = passthroughJson(connection.subject, connection.listed.map((one) => one.asked), []).stored;
         const allowing = [...apps]
-          .filter(([, app]) => app.accountId === connection.accountId && (app.config.routing.providers[connection.slug]?.operations ?? []).includes(PASSTHROUGH))
+          .filter(([, app]) => {
+            if (app.accountId !== connection.accountId) return false;
+            const route = app.config.routing.providers[connection.slug] ?? (app.config.routing.all_providers === true ? {} : undefined);
+            return route !== undefined && routeAllows(route, PASSTHROUGH);
+          })
           .map(([id]) => id);
         for (const { asked, apps: listedBy } of connection.listed) {
           const widened = allowing.filter((id) => !listedBy.has(id));

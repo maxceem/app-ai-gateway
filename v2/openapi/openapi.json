@@ -1016,6 +1016,9 @@
               "routing": {
                 "type": "object",
                 "properties": {
+                  "all_providers": {
+                    "type": "boolean"
+                  },
                   "providers": {
                     "type": "object",
                     "additionalProperties": {
@@ -1044,9 +1047,6 @@
                           "exclusiveMinimum": 0
                         }
                       },
-                      "required": [
-                        "operations"
-                      ],
                       "additionalProperties": false
                     },
                     "default": {}

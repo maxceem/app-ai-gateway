@@ -476,7 +476,8 @@ function NewAppSteps({ onCancel, onCreated }: { onCancel: () => void; onCreated:
       }
       const result = await create.mutateAsync({
         name: name.trim(),
-        config: { authentication: signInConfig(draft) },
+        // A new app reaches every provider, as in v1: Provider access, which opens next, narrows it.
+        config: { authentication: signInConfig(draft), routing: { all_providers: true, providers: {} } },
         ...(browserKeys ? { without_first_key: true } : {}),
       });
       onCreated({ result, browserKeys });

@@ -55,7 +55,7 @@ export const REPORT_CODES = {
   app_save_refused: "The app moved as it was, but the console would refuse to save it unchanged. Fix it before its next edit.",
   spelling_check: "v2 spells a model name or rewrite of this app differently from v1. Check its model lists and rewrites.",
   conversations_unreadable: "The app's conversation storage settings could not be read, so v2 does not store its conversations.",
-  all_mode: "The app reached every connection of its account. v2 names each connection it allows, as v1's defaults reached them.",
+  all_mode: "The app reached every connection of its account. v2 keeps that (all_providers) when it can reach each one as v1 did; otherwise it names each connection it allows, as v1's defaults reached them.",
   all_mode_lost: "The app reached connections that were not moved.",
   connection_dropped: "The app's access to a connection that was not moved is dropped.",
   provider_unknown: "The app allowed a connection its account does not have. That entry is dropped.",

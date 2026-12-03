@@ -11,6 +11,9 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.101.4",
+    "@zag-js/combobox": "^1.49.0",
+    "@zag-js/react": "^1.49.0",
+    "@zag-js/tags-input": "^1.49.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.26.0",

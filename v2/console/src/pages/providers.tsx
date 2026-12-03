@@ -43,7 +43,7 @@ import { useApps, useCreateProvider, useDeleteProvider, useFreshProvider, usePro
 import { emptyRow, formCanShow, hiddenFields, jsonPriceProblem, pricingOf, rowProblems, rowsOf, severalUnits, TOKEN_FIELDS, UNIT_FIELDS, type PriceRow } from "@/lib/pricing-form";
 import type { App, ProviderConnection, ProviderTestResult } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { parsePathLines, pathLine } from "@contracts/path-lines";
+import { emptyPathRow, KIND_LABELS, listedOf, METHODS, pathRowProblems, pathsOfRows, rowsChanged, rowsOfPaths, type Method, type PathKind, type PathProblem, type PathRow } from "@/lib/path-rows";
 
 
 const errorMessage = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
@@ -781,7 +781,7 @@ function AddProviderDialog({
         </Select>
       </Field>
       {/* Right under the choice, before any setting: what a custom provider gets. */}
-      {isCustom ? <TrustNotice subject="Custom providers" /> : null}
+      {isCustom ? <TrustNotice kind="custom" /> : null}
       {viaCloudflare ? (
         <>
           <Field label="Provider behind the gateway" htmlFor="provider-behind">
@@ -835,7 +835,7 @@ function AddProviderDialog({
           hint={
             <>
               Another instance already uses <code className="font-mono">{type}</code>, so this one needs its own{" "}
-              <code className="font-mono">/proxy/&lt;slug&gt;/…</code> segment.
+              <code className="font-mono">/proxy/&lt;slug&gt;/*</code> segment.
             </>
           }
         >
@@ -917,11 +917,29 @@ function customReady(draft: CustomDraft): boolean {
 }
 
 /**
- * What the gateway does, and does not, for paths it passes through as they
- * are (plan section 4.5), said where a person lists them: on a custom provider,
- * or a provider's passthrough paths.
+ * What the gateway does, and does not, for the paths a person lists (plan
+ * section 4.5), said where they are listed. A built-in provider's passthrough
+ * paths have no price. A custom provider's API-style paths are priced by
+ * model, and its passthrough paths may have a flat price per request.
  */
-export function TrustNotice({ subject }: { subject: string }) {
+export function TrustNotice({ kind }: { kind: "builtIn" | "custom" }) {
+  const subject = kind === "custom" ? "Custom providers" : "Passthrough paths";
+  const supported =
+    kind === "custom"
+      ? [
+          "Your API key stays protected in the gateway, never in your app.",
+          "Request limits apply.",
+          "A path of an API style is counted from each answer and priced at your model prices, so spending limits apply.",
+          "A passthrough path with a price counts that price for each request, so spending limits apply.",
+        ]
+      : ["Your API key stays protected in the gateway, never in your app.", "Request limits apply."]
+  const unsupported =
+    kind === "custom"
+      ? [
+          "Counting what a passthrough path really costs: it counts your price, not the provider's.",
+          "A passthrough path without a price counts at no cost, and goes through even when a spending limit is reached.",
+        ]
+      : ["Requests are not counted in usage cost.", "Budget limit is not applied, even if reached."];
   return (
     <Alert>
       <AlertDescription className="space-y-3">
@@ -931,8 +949,12 @@ export function TrustNotice({ subject }: { subject: string }) {
             {subject} support:
           </p>
           <ul className="pl-[1.375rem]">
-            <li className="flex gap-1.5"><span aria-hidden>•</span>Your API key stays protected in the gateway, never in your app.</li>
-            <li className="flex gap-1.5"><span aria-hidden>•</span>Request limits apply.</li>
+            {supported.map((line) => (
+              <li key={line} className="flex gap-1.5">
+                <span aria-hidden>•</span>
+                {line}
+              </li>
+            ))}
           </ul>
         </div>
         <div>
@@ -941,8 +963,12 @@ export function TrustNotice({ subject }: { subject: string }) {
             {subject} don't support:
           </p>
           <ul className="pl-[1.375rem]">
-            <li className="flex gap-1.5"><span aria-hidden>•</span>Spending is not counted.</li>
-            <li className="flex gap-1.5"><span aria-hidden>•</span>Spending limits don't apply.</li>
+            {unsupported.map((line) => (
+              <li key={line} className="flex gap-1.5">
+                <span aria-hidden>•</span>
+                {line}
+              </li>
+            ))}
           </ul>
         </div>
       </AlertDescription>
@@ -976,12 +1002,9 @@ type ListedPath = NonNullable<ProviderConnection["passthrough"]>[number];
 
 type FieldSetting = NonNullable<ListedPath["set_fields"]>[number];
 
-// Shared with `agw provider add --path`, so a path line reads the same wherever it is typed.
-export { parsePathLines, pathLine };
-
 /**
- * The key a listed path's field settings are kept under while its line is
- * edited: the method and the path, with each named part's name left out, so
+ * The key a listed path's field settings are kept under while its row is
+ * edited: the method and the path, with each part's name left out, so
  * renaming `{file_id}` to `{id}` keeps the same settings, and whether it is a
  * WebSocket path, so a plain GET at the same address keeps its own.
  */
@@ -1139,12 +1162,12 @@ function fieldsOf(listed: readonly ListedPath[]): Record<string, FieldSetting[]>
  * is a trust choice, made here with what it gives up in view. A custom
  * provider's was made when it was added.
  */
-function PathsDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
+export function PathsDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
   const update = useUpdateProvider();
   const custom = provider?.type === "custom";
   // The paths the draft was made from, saved at the revision it was opened at (`useOpenedRevision`).
   const [listed, setListed] = useState(provider?.passthrough ?? []);
-  const [text, setText] = useState(listed.map(pathLine).join("\n"));
+  const [rows, setRows] = useState<PathRow[]>(() => rowsOfPaths(listed));
   const [fields, setFields] = useState<Record<string, FieldSetting[]>>(() => fieldsOf(listed));
   // Field values as typed so far, by path and field (`textKey`): saving checks the ones still shown.
   const [texts, setTexts] = useState<Record<string, string>>({});
@@ -1153,17 +1176,23 @@ function PathsDialog({ provider, onClose }: { provider: ProviderConnection | nul
     (latest) => {
       const now = latest.passthrough ?? [];
       setListed(now);
-      setText(now.map(pathLine).join("\n"));
+      setRows(rowsOfPaths(now));
       setFields(fieldsOf(now));
       setTexts({});
     },
     onClose,
   );
-  const parsed = parsePathLines(text, custom);
-  const paths = "paths" in parsed ? parsed.paths : null;
+  const problems = pathRowProblems(rows, custom, pathKey);
+  const paths = pathsOfRows(rows, custom, pathKey);
   const type = provider?.type ?? "";
   const saved = new Set(listed.map(pathKey));
-  const anyTokens = paths !== null && paths.some((path) => suggestedPath(type, path.method, path.path)?.liveToken === true);
+  // Saving is offered only when it would change something: a blank row lists nothing, so adding one changes nothing.
+  const changed = rowsChanged(rows, listed, custom) || JSON.stringify(fields) !== JSON.stringify(fieldsOf(listed)) || Object.keys(texts).length > 0;
+  const anyTokens = rows.some((row) => {
+    const path = listedOf(row, custom);
+    return path !== null && suggestedPath(type, path.method, path.path)?.liveToken === true;
+  });
+  const setRow = (index: number, change: Partial<PathRow>) => setRows(rows.map((row, at) => (at === index ? { ...row, ...change } : row)));
 
   const save = async () => {
     if (!provider || paths === null) return;
@@ -1204,12 +1233,13 @@ function PathsDialog({ provider, onClose }: { provider: ProviderConnection | nul
       title={custom ? "Paths" : "Passthrough paths"}
       description={
         custom
-          ? "Every path this provider serves. A path with an API style is metered by it, at your prices for its models."
-          : "Paths of this provider the gateway does not serve as an operation. Apps reach them once they allow passthrough."
+          ? "Every path this provider serves."
+          : "Add paths the gateway doesn't support. The gateway sends each request to the provider as it is."
       }
       submitLabel="Save paths"
+      className="sm:max-w-3xl"
       pending={update.isPending}
-      disabled={opened.conflict || opened.reloading || paths === null}
+      disabled={opened.conflict || opened.reloading || paths === null || !changed}
       onSubmit={() => void save()}
     >
       {opened.conflict ? (
@@ -1221,44 +1251,153 @@ function PathsDialog({ provider, onClose }: { provider: ProviderConnection | nul
           label="Reload paths"
         />
       ) : null}
-      <Field
-        label="One path per line"
-        htmlFor="listed-paths"
-        hint={
-          custom
-            ? "Method and path, then a price such as $0.002, or an API style such as openai-chat. For a live WebSocket path, GET, the path, websocket and a price a minute, such as GET v1/live websocket $0.06/min. {name} stands for an id, after any API prefix and at least one fixed part, such as predictions/{id}."
-            : "Method and path, then a price such as $0.002 if you want one. {name} stands for an id, after the API version and a provider endpoint's name, such as v1/files/{file_id}."
-        }
-      >
-        <Textarea
-          id="listed-paths"
-          rows={6}
-          className="font-mono text-xs"
-          value={text}
-          placeholder={custom ? "POST chat/completions openai-chat\nGET models" : "GET v1/files/{file_id} $0.001"}
-          onChange={(event) => setText(event.target.value)}
-        />
-      </Field>
-      {"problem" in parsed ? (
-        <p role="alert" className="text-sm text-destructive">
-          {parsed.problem}
-        </p>
-      ) : null}
-      <TrustNotice subject="Listed paths" />
-      {paths?.map((path) => (
-        <SafeDefaults
-          key={pathKey(path)}
-          type={type}
-          path={path}
-          isNew={!saved.has(pathKey(path))}
-          fields={fields[pathKey(path)]}
-          onChange={(next) => setFields((current) => ({ ...current, [pathKey(path)]: next }))}
-          textOf={(key) => texts[key]}
-          onText={(key, typed) => setTexts((current) => ({ ...current, [key]: typed }))}
-        />
-      ))}
+      <fieldset className="space-y-3" disabled={opened.reloading} aria-busy={opened.reloading}>
+        {rows.length === 0 ? <EmptyState>No paths listed.</EmptyState> : null}
+        {rows.map((row, index) => {
+          const path = listedOf(row, custom);
+          return (
+            <PathRowFields
+              key={row.key}
+              row={row}
+              custom={custom}
+              problem={problems[index] ?? null}
+              onChange={(change) => setRow(index, change)}
+              onRemove={() => setRows(rows.filter((_, at) => at !== index))}
+            >
+              {path !== null ? (
+                <SafeDefaults
+                  type={type}
+                  path={path}
+                  isNew={!saved.has(pathKey(path))}
+                  fields={fields[pathKey(path)]}
+                  onChange={(next) => setFields((current) => ({ ...current, [pathKey(path)]: next }))}
+                  textOf={(key) => texts[key]}
+                  onText={(key, typed) => setTexts((current) => ({ ...current, [key]: typed }))}
+                />
+              ) : null}
+            </PathRowFields>
+          );
+        })}
+        <Button type="button" variant="outline" size="sm" onClick={() => setRows([...rows, emptyPathRow()])}>
+          <Plus className="size-4" />
+          Add path
+        </Button>
+      </fieldset>
+      <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+        <li>
+          <span className="font-medium text-foreground">Path</span>: you can add placeholders in braces, for example:{" "}
+          <code>{custom ? "models/{model_id}/versions/{version_id}" : "v1/threads/{thread_id}/messages/{message_id}"}</code>.
+        </li>
+        {custom ? (
+          <li>
+            <span className="font-medium text-foreground">Price</span>: what one request to a passthrough path costs you, in dollars, the same every time,
+            as search and scraping APIs charge. Leave it empty to count its requests at no cost.
+          </li>
+        ) : null}
+        {custom ? (
+          <li>
+            <span className="font-medium text-foreground">Type</span>: a path of an API style, such as OpenAI chat completions, is read like that API and
+            priced by model, at this provider's prices. A passthrough path is sent as it is. A live WebSocket path is priced by the minute.
+          </li>
+        ) : null}
+      </ul>
+      <TrustNotice kind={custom ? "custom" : "builtIn"} />
       {anyTokens ? <LiveTokenNotice /> : null}
     </FormDialog>
+  );
+}
+
+/**
+ * One listed path: its method and path on one line, and on a custom provider
+ * its price and type. A path of an API style is a POST priced by model; a live
+ * WebSocket path is a GET priced by the minute. A built-in provider's path has
+ * no price.
+ */
+function PathRowFields({
+  row,
+  custom,
+  problem,
+  onChange,
+  onRemove,
+  children,
+}: {
+  row: PathRow;
+  custom: boolean;
+  problem: PathProblem | null;
+  onChange: (change: Partial<PathRow>) => void;
+  onRemove: () => void;
+  /** What the path sets on each request, shown under it. */
+  children?: React.ReactNode;
+}) {
+  const styled = row.kind !== "passthrough" && row.kind !== "websocket";
+  const method = row.kind === "websocket" ? "GET" : styled ? "POST" : row.method;
+  const name = row.path.trim() === "" ? "New path" : row.path.trim();
+  return (
+    <div className="space-y-2" role="group" aria-label={name}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={method} disabled={row.kind !== "passthrough"} onValueChange={(value) => onChange({ method: value as Method })}>
+          <SelectTrigger aria-label="Method" className="w-28 font-mono text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {METHODS.map((entry) => (
+              <SelectItem key={entry} value={entry} className="font-mono text-xs">
+                {entry}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Input
+          aria-label="Path"
+          className="min-w-48 flex-1 font-mono text-xs"
+          placeholder={custom ? "predictions/{prediction_id}" : "v1/files/{file_id}"}
+          value={row.path}
+          autoComplete="off"
+          spellCheck={false}
+          aria-invalid={problem?.on === "path" ? true : undefined}
+          onChange={(event) => onChange({ path: event.target.value })}
+        />
+        {!custom ? null : styled ? (
+          <span className="w-44 text-xs text-muted-foreground">Priced by model</span>
+        ) : (
+          <div className="flex w-44 items-center gap-1.5">
+            <div className="relative flex-1">
+              <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-xs text-muted-foreground">$</span>
+              <Input
+                aria-label={row.kind === "websocket" ? "Price per minute" : "Price per request"}
+                className="pl-5 text-xs"
+                inputMode="decimal"
+                placeholder={row.kind === "websocket" ? "0.06" : "Not priced"}
+                value={row.price}
+                autoComplete="off"
+                aria-invalid={problem?.on === "price" ? true : undefined}
+                onChange={(event) => onChange({ price: event.target.value })}
+              />
+            </div>
+            <span className="shrink-0 text-xs text-muted-foreground">{row.kind === "websocket" ? "/ min" : "/ request"}</span>
+          </div>
+        )}
+        {custom ? (
+          <Select value={row.kind} onValueChange={(value) => onChange({ kind: value as PathKind })}>
+            <SelectTrigger aria-label="Type" className="w-52 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(Object.keys(KIND_LABELS) as PathKind[]).map((kind) => (
+                <SelectItem key={kind} value={kind} className="text-xs">
+                  {KIND_LABELS[kind]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : null}
+        <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name}`} onClick={onRemove}>
+          <Trash2 className="size-4" />
+        </Button>
+      </div>
+      {problem !== null ? <p className="text-sm text-destructive">{problem.text}</p> : null}
+      {children}
+    </div>
   );
 }
 
@@ -1837,12 +1976,23 @@ export function parsePricesText(
  *
  * The form shows the common rates per model. Anything else a price carries
  * stays exactly as stored; "Edit as JSON" shows and edits all of it.
+ *
+ * `addModels` opens it with a new row for each of those models it has no
+ * price for yet, as an app's provider settings do for a model they name.
  */
-function PricesDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
+export function PricesDialog({
+  provider,
+  addModels = [],
+  onClose,
+}: {
+  provider: ProviderConnection | null;
+  addModels?: readonly string[];
+  onClose: () => void;
+}) {
   const update = useUpdateProvider();
   // Prices the form cannot show without losing something open as JSON.
   const [mode, setMode] = useState<"form" | "json">(() => (formCanShow(provider?.pricing ?? null) ? "form" : "json"));
-  const [rows, setRows] = useState<PriceRow[]>(() => (formCanShow(provider?.pricing ?? null) ? rowsOf(provider?.pricing ?? null) : []));
+  const [rows, setRows] = useState<PriceRow[]>(() => (formCanShow(provider?.pricing ?? null) ? withModels(rowsOf(provider?.pricing ?? null), addModels) : []));
   const [saved, setSaved] = useState<ProviderConnection["pricing"]>(provider?.pricing ?? null);
   const [modeProblem, setModeProblem] = useState<string | null>(null);
   const [text, setText] = useState(() => pricesText(provider?.pricing ?? null));
@@ -1978,6 +2128,12 @@ function PricesDialog({ provider, onClose }: { provider: ProviderConnection | nu
       </Button>
     </FormDialog>
   );
+}
+
+/** The rows with a new one for each model none of them prices yet. */
+function withModels(rows: PriceRow[], models: readonly string[]): PriceRow[] {
+  const priced = new Set(rows.map((row) => row.model));
+  return [...rows, ...models.filter((model) => !priced.has(model)).map((model) => ({ ...emptyRow(), model }))];
 }
 
 /** One model's row in the prices form. */

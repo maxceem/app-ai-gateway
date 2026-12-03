@@ -286,8 +286,9 @@ export const FieldSettingSchema = z
 /**
  * A path a provider connection lists for passthrough (plan section 4.5): a
  * path of the provider the gateway does not declare, forwarded as it is to
- * apps that enable `passthrough`. `{name}` parts match exactly one segment,
- * and stand only where an id is: after the provider's API prefix (such as
+ * apps that enable `passthrough`. Parts in braces, such as `{file_id}`, are
+ * filled in by the app's request: each matches exactly one segment, and
+ * stands only where an id is: after the provider's API prefix (such as
  * `v1`) one fixed segment comes before the first, and no two stand next to
  * each other.
  */
@@ -295,7 +296,12 @@ export const PassthroughPathSchema = z
   .object({
     method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
     path: z.string().trim().min(1).max(500),
-    /** A flat price per request, in dollars, charged for each answer the provider accepts. Without it, its calls are not priced and budgets are not enforced on them. */
+    /**
+     * A custom provider's plain path only: a flat price per request, in
+     * dollars, charged for each answer the provider accepts. Without it, its
+     * calls are not priced and spending limits do not apply to them. A
+     * built-in provider's path has none: its calls are never priced.
+     */
     per_request: z.number().finite().nonnegative().optional(),
     /**
      * A custom provider's path only: the built-in API style it speaks. It is

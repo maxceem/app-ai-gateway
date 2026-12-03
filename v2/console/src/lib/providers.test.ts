@@ -12,18 +12,45 @@ describe("provider types", () => {
 
   it("reads each type's operations from its description, marking live sessions", () => {
     const openai = operationsOf({ type: "openai" });
-    expect(openai.find((operation) => operation.name === "openai.chat")).toEqual({ name: "openai.chat", session: false, capability: "text", alias: false });
+    expect(openai.find((operation) => operation.name === "openai.chat")).toEqual({
+      name: "openai.chat",
+      session: false,
+      capability: "text",
+      alias: false,
+      endpoints: ["POST v1/chat/completions"],
+    });
     expect(openai.find((operation) => operation.name === "openai.chat.bare")).toMatchObject({ capability: "text", alias: true });
     expect(openai.find((operation) => operation.name === "openai.realtime")?.session).toBe(true);
     expect(operationsOf({ type: "nothing" })).toEqual([]);
   });
 
+  it("names the endpoints a custom provider's paths add: each API style's path, and the plain ones under passthrough", () => {
+    const custom = operationsOf({
+      type: "custom",
+      passthrough: [
+        { method: "POST", path: "chat/completions", style: "openai-chat" },
+        { method: "GET", path: "models/{model_id}" },
+        { method: "GET", path: "live", websocket: true },
+      ],
+    });
+    expect(custom.map(({ name, endpoints }) => ({ name, endpoints }))).toEqual([
+      { name: "custom.openai-chat", endpoints: ["POST chat/completions"] },
+      { name: "passthrough", endpoints: ["GET models/{model_id}", "GET live (WebSocket)"] },
+    ]);
+  });
+
   it("adds passthrough for listed paths, and a custom provider's operation for each API style it lists", () => {
-    expect(operationsOf({ type: "openai", passthrough: [{}] }).at(-1)).toEqual({ name: "passthrough", session: false, capability: "paths", alias: false });
+    expect(operationsOf({ type: "openai", passthrough: [{ method: "GET", path: "v1/files" }] }).at(-1)).toEqual({
+      name: "passthrough",
+      session: false,
+      capability: "paths",
+      alias: false,
+      endpoints: ["GET v1/files"],
+    });
     expect(operationsOf({ type: "openai", passthrough: [] }).some((operation) => operation.name === "passthrough")).toBe(false);
-    expect(operationsOf({ type: "custom", passthrough: [{ style: "openai-chat" }, {}] })).toEqual([
-      { name: "custom.openai-chat", session: false, capability: "text", alias: false },
-      { name: "passthrough", session: false, capability: "paths", alias: false },
+    expect(operationsOf({ type: "custom", passthrough: [{ method: "POST", path: "chat", style: "openai-chat" }, { method: "GET", path: "models" }] })).toEqual([
+      { name: "custom.openai-chat", session: false, capability: "text", alias: false, endpoints: ["POST chat"] },
+      { name: "passthrough", session: false, capability: "paths", alias: false, endpoints: ["GET models"] },
     ]);
     expect(operationsOf({ type: "custom" })).toEqual([]);
   });

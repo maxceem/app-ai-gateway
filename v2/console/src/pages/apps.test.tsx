@@ -153,7 +153,7 @@ describe("AppsPage", () => {
       const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
       expect(post && JSON.parse(String(post[1]!.body))).toEqual({
         name: "Backend",
-        config: { authentication: { type: "api_key", end_user: { source: "none" } } },
+        config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { all_providers: true, providers: {} } },
       });
     });
     expect(await screen.findByRole("dialog", { name: "Your application is ready" })).toBeTruthy();
@@ -240,6 +240,7 @@ describe("AppsPage", () => {
               },
             },
           },
+          routing: { all_providers: true, providers: {} },
         },
       });
     });

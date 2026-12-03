@@ -83,6 +83,11 @@ export class TemplateError extends Error {
 export interface ParseOptions {
   /** Allow `{name...}`. Off for paths a customer lists: a part there never spans a `/`. */
   readonly multi?: boolean;
+  /**
+   * Part names are only labels, so one may repeat, as in `v1/threads/{id}/messages/{id}`.
+   * For a plain path a customer lists: it is forwarded as the client sent it, and nothing reads its parts.
+   */
+  readonly labels?: boolean;
 }
 
 const PART = /^([^{}]*)\{([A-Za-z_][A-Za-z0-9_]*)(\.\.\.)?\}([^{}]*)$/;
@@ -106,9 +111,9 @@ export function parseTemplate(source: string, options: ParseOptions = {}): Templ
       return;
     }
     const found = PART.exec(piece);
-    if (found === null) throw new TemplateError(source, `segment "${piece}" must have exactly one {name} part`);
+    if (found === null) throw new TemplateError(source, `segment "${piece}" must have exactly one part in braces`);
     const [, prefix = "", name = "", dots, suffix = ""] = found;
-    if (names.has(name)) throw new TemplateError(source, `uses {${name}} twice`);
+    if (names.has(name) && options.labels !== true) throw new TemplateError(source, `uses {${name}} twice`);
     names.add(name);
     if (dots !== undefined) {
       if (!options.multi) throw new TemplateError(source, `may not use {${name}...}`);

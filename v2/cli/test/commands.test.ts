@@ -121,9 +121,7 @@ test("app add writes only the settings its flags name: environments, status, and
       "--attest-environments", "production,development", "--status", "disabled",
       "--providers", "openai", "--providers", "mine=custom.openai-chat+passthrough", "--json",
     ],
-    (path, options) => {
-      if (path === "/v2/admin/providers") return { providers: [PROVIDER] };
-      if (path === "/v2/admin/provider-types") return { types: [{ type: "openai", label: "OpenAI", styles: [], operations: ["openai.chat", "openai.responses"], cloudflareGateway: true, custom: false }] };
+    (_path, options) => {
       sent.push(options.body);
       return { app: { ...APP, name: "My App" }, api_key: null };
     },
@@ -139,41 +137,11 @@ test("app add writes only the settings its flags name: environments, status, and
           end_user: { source: "app_install" },
           app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.app", environments: ["production", "development"] },
         },
-        // A bare slug allows the connection's first operation, as the console does; named ones go as written.
-        routing: { providers: { openai: { operations: ["openai.chat"] }, mine: { operations: ["custom.openai-chat", "passthrough"] } } },
+        // A bare slug allows everything the connection offers, as the console does; named ones go as written.
+        routing: { providers: { openai: {}, mine: { operations: ["custom.openai-chat", "passthrough"] } } },
       },
     },
   ]);
-
-  // A gateway from before the provider types: a bare slug says to name the operations.
-  const older = await run(["app", "add", "--name", "My App", "--team-id", "ABCDE12345", "--bundle-id", "com.example.app", "--providers", "openai", "--json"], (path) => {
-    if (path === "/v2/admin/providers") return { providers: [PROVIDER] };
-    if (path === "/v2/admin/provider-types") throw new CliError("not_found", "Nothing is served at this path.", "", 3, { status: 404 });
-    return assert.fail("nothing is created");
-  });
-  assert.equal(older.json().error.code, "invalid_input");
-  assert.match(older.json().error.message, /does not list its provider types' operations/u);
-  assert.match(older.json().error.nextAction, /--providers openai=<operation>\+<operation>/u);
-
-  // A built-in connection with listed paths still takes its type's first declared operation, never passthrough;
-  // on a gateway that lists no operations, it is refused the same way.
-  const listed = { ...PROVIDER, passthrough: [{ method: "GET", path: "v1/files" }] };
-  const noOperations = await run(["app", "add", "--name", "My App", "--team-id", "ABCDE12345", "--bundle-id", "com.example.app", "--providers", "openai", "--json"], (path) => {
-    if (path === "/v2/admin/providers") return { providers: [listed] };
-    if (path === "/v2/admin/provider-types") return { types: [{ type: "openai", label: "OpenAI", styles: [], cloudflareGateway: true, custom: false }] };
-    return assert.fail("nothing is created");
-  });
-  assert.equal(noOperations.json().error.code, "invalid_input");
-  assert.match(noOperations.json().error.nextAction, /--providers openai=<operation>\+<operation>/u);
-  const withOperations: unknown[] = [];
-  const declared = await run(["app", "add", "--name", "My App", "--team-id", "ABCDE12345", "--bundle-id", "com.example.app", "--providers", "openai", "--json"], (path, options) => {
-    if (path === "/v2/admin/providers") return { providers: [listed] };
-    if (path === "/v2/admin/provider-types") return { types: [{ type: "openai", label: "OpenAI", styles: [], operations: ["openai.chat"], cloudflareGateway: true, custom: false }] };
-    withOperations.push(options.body);
-    return { app: APP, api_key: null };
-  });
-  assert.equal(declared.code, 0, declared.err);
-  assert.deepEqual((withOperations[0] as { config: { routing: unknown } }).config.routing, { providers: { openai: { operations: ["openai.chat"] } } });
 
   // As before this release: a server app ignores --team-id and --bundle-id.
   const keys = await mkdtemp(join(tmpdir(), "agw-v2-"));
@@ -197,11 +165,6 @@ test("app add writes only the settings its flags name: environments, status, and
   const server = await run(["app", "add", "--type", "server", "--name", "Backend", "--attest-environments", "production", "--json"], () => assert.fail("nothing is sent"));
   assert.equal(server.json().error.code, "invalid_input");
   assert.match(server.json().error.message, /--attest-environments/);
-  const unknown = await run(["app", "add", "--name", "My App", "--team-id", "ABCDE12345", "--bundle-id", "com.example.app", "--providers", "gone", "--json"], (path) => {
-    assert.equal(path, "/v2/admin/providers");
-    return { providers: [PROVIDER] };
-  });
-  assert.equal(unknown.json().error.code, "provider_not_found");
   const filed = await run(["app", "add", "--file", "app.json", "--providers", "openai", "--json"], () => assert.fail("nothing is sent"));
   assert.equal(filed.json().error.code, "conflicting_flags");
   // As before this release: --file wins over --user-header, --team-id and --bundle-id, which are left out.

@@ -16,6 +16,7 @@ import {
   parseAuthentication,
   parseServedAppConfig,
   providerKeyHeaderProblem,
+  routeAllows,
 } from "../src/contracts/app-config.ts";
 
 const ISSUER = {
@@ -222,5 +223,24 @@ describe("rules across sections", () => {
     expect(() =>
       AppConfigSchema.parse({ ...attestApp({}, { source: "issuer", issuer: ISSUER }), limits: { per_user: { spending: { scope: "user" } } } }),
     ).not.toThrow();
+  });
+});
+
+describe("routeAllows", () => {
+  it("allows the operations a route names, or every one when it names none, agents only with a model list", () => {
+    expect(routeAllows({ operations: ["openai.chat"] }, "openai.chat")).toBe(true);
+    expect(routeAllows({ operations: ["openai.chat"] }, "openai.responses")).toBe(false);
+    expect(routeAllows({}, "openai.responses")).toBe(true);
+    expect(routeAllows({}, "passthrough")).toBe(true);
+    expect(routeAllows({}, "elevenlabs.agent")).toBe(false);
+    expect(routeAllows({ models: ["agent_1"] }, "elevenlabs.agent")).toBe(true);
+  });
+
+  it("reads all_providers, and refuses an empty operation list", () => {
+    expect(AppConfigSchema.parse({ authentication: { type: "api_key", end_user: { source: "none" } }, routing: { all_providers: true, providers: { a: {} } } }).routing).toEqual({
+      all_providers: true,
+      providers: { a: {} },
+    });
+    expect(() => AppConfigSchema.parse({ authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { a: { operations: [] } } } })).toThrow();
   });
 });

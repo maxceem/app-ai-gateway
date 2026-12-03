@@ -2,6 +2,7 @@ import { CUSTOM_PATH_STYLES, CUSTOM_PROVIDER_TYPE } from "@contracts/admin";
 import { destinationText, keyDestinations, type RouteSetting } from "@providers/destinations";
 import { BUILT_IN_PROVIDERS } from "@providers/index";
 import { providerTypes } from "@providers/provider-types";
+import { AGENT_OPERATION } from "@contracts/app-config";
 import { connectionOperations, PASSTHROUGH_OPERATION } from "@contracts/connection-operations";
 import type { SuggestedPath } from "@providers/operation";
 
@@ -55,7 +56,7 @@ export const CAPABILITIES = {
   live: "Live voice",
   agents: "Voice agents",
   media: "Image, video and audio models",
-  paths: "Paths you listed",
+  paths: "Passthrough paths",
 } as const;
 
 export type Capability = keyof typeof CAPABILITIES;
@@ -95,12 +96,16 @@ export interface OperationChoice {
    * comes with its capability and never stands on its own.
    */
   alias: boolean;
+  /** The requests it serves, each as its method and path, such as `POST v1/chat/completions`. */
+  endpoints: string[];
 }
 
 /** What an app may enable on a connection: its type's operations, and what its listed paths add. */
 interface ConnectionShape {
   readonly type: string;
-  readonly passthrough?: readonly { readonly style?: string | undefined }[] | undefined;
+  readonly passthrough?:
+    | readonly { readonly style?: string | undefined; readonly method?: string; readonly path?: string; readonly websocket?: boolean | undefined }[]
+    | undefined;
 }
 
 /**
@@ -114,11 +119,16 @@ export function operationsOf(connection: ConnectionShape): OperationChoice[] {
   return connectionOperations(connection, [...declared.keys()]).map((name) => {
     const operation = declared.get(name);
     const custom = name.startsWith(`${CUSTOM_PROVIDER_TYPE}.`) ? name.slice(CUSTOM_PROVIDER_TYPE.length + 1) : undefined;
+    const listed = (connection.passthrough ?? []).filter((path) => (name === PASSTHROUGH_OPERATION ? path.style === undefined : path.style === custom));
     return {
       name,
       session: operation?.session !== undefined,
       capability: name === PASSTHROUGH_OPERATION ? "paths" : capabilityOf(operation ?? { style: custom }),
       alias: operation?.v1Layout === true,
+      endpoints:
+        operation !== undefined
+          ? [`${operation.match.method} ${operation.match.path}`]
+          : listed.map((path) => `${path.method ?? "POST"} ${path.path ?? ""}${path.websocket === true ? " (WebSocket)" : ""}`),
     };
   });
 }
@@ -129,13 +139,7 @@ export function capabilitiesOf(operations: readonly OperationChoice[]): Capabili
   return (Object.keys(CAPABILITIES) as Capability[]).filter((capability) => offered.has(capability));
 }
 
-/**
- * ElevenLabs agents: an app that may start them must list which, by id. With
- * any model allowed, "everything" leaves them out rather than fail to save.
- */
-export const AGENT_OPERATION = "elevenlabs.agent";
-
-/** Every operation "everything" allows on a connection: all of them, but agents only once models are listed. */
+/** Every operation "everything" allows on a connection now: all of them, but agents only once models are listed (`routeAllows`). */
 export function everythingOf(operations: readonly OperationChoice[], modelsListed: boolean): string[] {
   return operations.filter((operation) => modelsListed || operation.name !== AGENT_OPERATION).map((operation) => operation.name);
 }

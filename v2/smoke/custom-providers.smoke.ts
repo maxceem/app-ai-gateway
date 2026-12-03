@@ -34,6 +34,8 @@ const AUTH = { header: "x-api-key", format: "{key}" };
 const PATHS = [
   { method: "POST", path: "v1/chat/completions", style: "openai-chat" },
   { method: "GET", path: "v1/echo/{id}" },
+  // A flat price per request, as a search API charges.
+  { method: "POST", path: "v1/echo/priced", per_request: 0.002 },
 ];
 
 before(async () => {
@@ -122,12 +124,24 @@ test("a plain path is passed through with the key in the named header, and charg
   same(charged.cost_nano, 0, "charged.cost_nano is not 0");
 });
 
+test("a plain path with a flat price is charged that price per request", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const user = `smoke-custom-priced-${run}`;
+  for (let index = 0; index < 2; index += 1) {
+    const response = await call("POST", "v1/echo/priced", user, { body: JSON.stringify({ n: index }), headers: { "content-type": "application/json" } });
+    await expectResponse(response, 200, "response");
+  }
+  const charged = await usageOf(user, 2);
+  same(charged.charges, 2, "charged.charges is not 2");
+  // $0.002 a request, twice.
+  same(charged.cost_nano, 4_000_000, "charged.cost_nano is not 4_000_000");
+});
+
 test("a path the custom provider does not list is refused, and nothing is sent", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const response = await call("POST", "v1/responses", `smoke-custom-closed-${run}`, { body: "{}", headers: { "content-type": "application/json" } });
   await expectResponse(response, 403, "response");
 });
 
-test("saving refuses a {name} part where a provider endpoint's name is, and addresses the origin guard does not allow", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+test("saving refuses a part in braces where a provider endpoint's name is, and addresses the origin guard does not allow", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const attempt = (fields: Record<string, unknown>) =>
     admin("POST", "/v2/admin/providers", { type: "custom", name: "Smoke refused", slug: uniqueSlug("smoke-custom-no"), secret: "sk-mock-smoke-custom-key", auth: AUTH, ...fields });
   for (const fields of [

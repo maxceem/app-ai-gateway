@@ -19,7 +19,7 @@
 import { errorFacts } from "../core/error-facts.ts";
 import { GatewayError } from "../core/errors.ts";
 import { log } from "../core/log.ts";
-import type { AppConfig } from "../contracts/app-config.ts";
+import { AGENT_OPERATION, routeAllows, type AppConfig } from "../contracts/app-config.ts";
 import { listedAs } from "../providers/listing.ts";
 import { connectionDescription, readConnection, sealedCredentials } from "../providers/connections.ts";
 import { sealedUpstreamRequest } from "../providers/route.ts";
@@ -27,7 +27,7 @@ import { vault } from "../vault/client.ts";
 import { splitKeyMode } from "../vault/split-keys.ts";
 
 /** The operation whose models are agents. */
-export const AGENT_OPERATION = "elevenlabs.agent";
+export { AGENT_OPERATION };
 /** How long reading one agent's settings may take. */
 const AGENT_READ_MS = 5_000;
 
@@ -56,14 +56,14 @@ function refused(slug: string, agent: string, message: string): GatewayError {
  */
 export async function checkAgents(env: Env, accountId: string, config: AppConfig, current: AppConfig | null): Promise<void> {
   for (const [slug, route] of Object.entries(config.routing.providers)) {
-    if (!route.operations.includes(AGENT_OPERATION)) continue;
+    if (!routeAllows(route, AGENT_OPERATION)) continue;
     const before = current?.routing.providers[slug];
     if (route.models === undefined) {
       throw new GatewayError(400, "invalid_request", `config.routing.providers.${slug}.models: list the agents ${AGENT_OPERATION} may start, by their ids`, undefined, {
         data: { slug },
       });
     }
-    const checked = new Set(before?.operations.includes(AGENT_OPERATION) === true ? (before.models ?? []) : []);
+    const checked = new Set(before !== undefined && routeAllows(before, AGENT_OPERATION) ? (before.models ?? []) : []);
     const agents = [...new Set(route.models)].filter((model) => !checked.has(model) && isAgent(model));
     if (agents.length === 0) continue;
     const connection = await readConnection(env, accountId, slug);

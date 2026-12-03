@@ -13,6 +13,7 @@ import { readOrKnown } from "../core/stale-read.ts";
 import { ttlCache } from "../core/ttl-cache.ts";
 import { database } from "../db/index.ts";
 import { providerConnection } from "../db/schema.ts";
+import type { ProviderRouting, RoutingConfig } from "../contracts/app-config.ts";
 import type { CustomerRates } from "../pricing/prices.ts";
 import type { SecretIdentity } from "../vault/secrets.ts";
 import type { KeyShare, VaultRequestCredential } from "../vault/key-share.ts";
@@ -81,6 +82,45 @@ const connectionCache = ttlCache<string, ConnectionRecord | null>({
   maxEntries: 10_000,
 });
 
+/** Each account's connection slugs, for an app that reaches all of them (`all_providers`). */
+const slugCache = ttlCache<string, ReadonlySet<string>>({
+  name: "provider_connection_slugs",
+  ttlMs: CONNECTION_CACHE_TTL_MS,
+  maxEntries: 10_000,
+});
+
+/**
+ * Whether an account has a connection with this slug. It reads every slug of
+ * the account at once, so a caller not verified yet, naming made-up slugs to an
+ * app with `all_providers`, costs one D1 read, not one per slug.
+ */
+export async function accountHasConnection(env: Env, accountId: string, slug: string): Promise<boolean> {
+  const cached = slugCache.get(accountId);
+  if (cached !== undefined) return cached.has(slug);
+  const slugs = await readOrKnown("provider_connection_slugs", slugCache.peek(accountId), async () => {
+    const startedAt = Date.now();
+    const { results } = await env.DB.prepare("SELECT slug FROM provider_connection WHERE account_id = ?").bind(accountId).all<{ slug: string }>();
+    const value: ReadonlySet<string> = new Set(results.map((row) => row.slug));
+    slugCache.set(accountId, value, { storedAt: startedAt });
+    return value;
+  });
+  return slugs.has(slug);
+}
+
+/**
+ * The route an app has to a slug: its own entry, or, with `all_providers`,
+ * everything on a connection the account has. Undefined when it has none.
+ */
+export async function reachedRoute(
+  env: Env,
+  app: { readonly accountId: string; readonly routing: RoutingConfig },
+  slug: string,
+): Promise<ProviderRouting | undefined> {
+  if (Object.hasOwn(app.routing.providers, slug)) return app.routing.providers[slug];
+  if (app.routing.all_providers !== true) return undefined;
+  return (await accountHasConnection(env, app.accountId, slug)) ? {} : undefined;
+}
+
 function cacheKey(accountId: string, slug: string): string {
   return `${accountId}\u0000${slug}`;
 }
@@ -127,6 +167,7 @@ export async function readConnection(env: Env, accountId: string, slug: string):
 /** Forgets a connection after a management write, in this isolate. Others catch up within the cache time. */
 export function invalidateConnection(accountId: string, slug: string): void {
   connectionCache.delete(cacheKey(accountId, slug));
+  slugCache.delete(accountId);
 }
 
 const CUSTOM_DESCRIPTIONS = new WeakMap<object, ProviderDescription>();

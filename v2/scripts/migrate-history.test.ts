@@ -507,14 +507,17 @@ test("each passthrough case of plan 9.1 has its outcome, with its code in the re
   const listed = JSON.parse(openai.passthrough_json as string) as { paths: { method: string; path: string }[] };
   assert.deepEqual(listed.paths.map((path) => `${path.method} ${path.path}`).sort(), ["GET v1/files", "POST v1/files", "POST v1/realtime/client_secrets", "POST v1/uploads"]);
   assert.ok(codes("app app3").includes("passthrough_set_other"));
-  assert.ok(config("app2").routing.providers.openai!.operations.includes("passthrough"));
+  assert.ok(config("app2").routing.providers.openai!.operations!.includes("passthrough"));
   assert.ok(!config("app3").routing.providers.openai, "app3 had passthrough paths only on openai, now listed for app2's set");
-  // app1 allows every connection: passthrough on it widens to app1 only if app1 allows passthrough, which its defaults never did.
-  assert.ok(!config("app1").routing.providers.openai!.operations.includes("passthrough"));
+  // app1 allows every connection, which v2 keeps (all_providers): it reaches everything each one offers, the paths it lists included.
+  assert.equal(config("app1").routing.all_providers, true);
+  assert.deepEqual(config("app1").routing.providers, {});
+  assert.ok(report.some((line) => line.subject.startsWith("app app1") && line.code === "all_mode" && /v2 keeps that/u.test(line.what)));
+  assert.ok(report.some((line) => line.code === "passthrough_widened" && (line as { apps?: string[] }).apps?.includes("app1")));
   // 2. A live-session token path gets the safe defaults a new listing gets.
   assert.ok(codes("connection openai (p1_openai)").includes("safe_defaults"));
   // 4. A listed path a declared operation serves becomes that operation, with its clamp and fixed model reported.
-  assert.ok(config("app2").routing.providers.openai!.operations.some((name) => name.startsWith("openai.chat")));
+  assert.ok(config("app2").routing.providers.openai!.operations!.some((name) => name.startsWith("openai.chat")));
   assert.ok(codes("app app2").includes("fixed_model"));
 
   // 3, 5 and 6 are shapes production does not have (production-shapes: all paths plain, no custom base URLs). They are left out and reported, never moved silently.

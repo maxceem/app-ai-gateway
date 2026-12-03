@@ -2,18 +2,22 @@
  * Passthrough paths (plan section 4.5): paths of a built-in provider that the
  * gateway does not declare, which a customer lists on a provider connection.
  *
- * - The connection lists each method and path, and optionally a flat price
- *   per request. Stored in `provider_connection.passthrough_json` as
+ * - The connection lists each method and path. Stored in
+ *   `provider_connection.passthrough_json` as
  *   `{ "paths": [{ "method", "path", "price_nano"?, "style"?, "set_fields"?, "websocket"?, "per_minute_nano"? }], "auth"? }`.
  *   A custom provider (`./custom.ts`) stores how its key is sent in `auth`
- *   (`{ "header", "format" }`), and may name an API style per path, or list
- *   one WebSocket path, a live session with its price per minute (`WEBSOCKET_OPERATION`).
+ *   (`{ "header", "format" }`). Its plain paths may have a flat price per
+ *   request; it may name an API style per path, or list one WebSocket path,
+ *   a live session with its price per minute (`WEBSOCKET_OPERATION`). A
+ *   built-in provider's paths have no price (`passthroughJson`).
  * - An app reaches them only when its route for that connection enables the
  *   `passthrough` operation. A path a connection lists later is never added
  *   to an app that did not ask for passthrough.
  * - A request is forwarded as it is, with the provider's key in its header,
- *   and charged as one call of the `passthrough` operation: the flat price
- *   for each answer the provider accepts, or `not_priced` without a price.
+ *   and charged as one call of the `passthrough` operation: a custom
+ *   provider's flat price for each answer the provider accepts, or
+ *   `not_priced` without one. A `not_priced` call counts toward request
+ *   limits and the plan allowance, never toward spending limits.
  * - A listing may set request fields over what the app sends
  *   (`set_fields`, plan section 4.5, "Safe defaults"). For a path the
  *   provider suggests values for (`suggestedPaths`), saving writes them in
