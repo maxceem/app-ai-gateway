@@ -79,17 +79,25 @@ const UNIT_BANDS: Record<string, readonly [number, number]> = {
 /**
  * The operations that read each section of the price file, as the gateway
  * looks a price up (`listedAs`, `priceList`): an operation reads its own
- * section when it names one, else its provider's, the one its agents are
- * listed in, and the ones its model namespaces point at (Vercel's `openai/`).
- * These are every section a price file may have.
+ * section when it names one; one serving only ids with a prefix (ElevenLabs'
+ * agents) reads the one entry they are all listed as; any other reads its
+ * provider's section and the ones its model namespaces point at (Vercel's
+ * `openai/`). These are every section a price file may have.
  */
 const READERS = new Map<string, OperationDescription[]>();
+/** A section whose every id is listed as one entry: the one model it may have. */
+const ONE_MODEL = new Map<string, string>();
 for (const provider of Object.values(BUILT_IN_PROVIDERS)) {
-  const shared = [provider.type, ...(provider.listedByPrefix ? [provider.listedByPrefix.type] : []), ...Object.values(provider.modelNamespaces ?? {})];
+  const byPrefix = provider.listedByPrefix;
+  if (byPrefix !== undefined) ONE_MODEL.set(byPrefix.type, byPrefix.model);
   for (const operation of provider.operations) {
-    for (const section of operation.priceList !== undefined ? [operation.priceList] : shared) {
-      READERS.set(section, [...(READERS.get(section) ?? []), operation]);
-    }
+    const sections =
+      operation.priceList !== undefined
+        ? [operation.priceList]
+        : operation.modelPrefix !== undefined && byPrefix !== undefined
+          ? [byPrefix.type]
+          : [provider.type, ...Object.values(provider.modelNamespaces ?? {})];
+    for (const section of sections) READERS.set(section, [...(READERS.get(section) ?? []), operation]);
   }
 }
 
@@ -188,7 +196,7 @@ function entryProblems(entry: Entry, models: Record<string, Entry>, section?: st
   const kind = typeof entry.kind === "string" && MODEL_KINDS.includes(entry.kind) ? entry.kind : undefined;
   const serving = readers?.filter((operation) => kind === undefined || operation.modelKinds === undefined || operation.modelKinds.includes(kind));
   if (kind === undefined) problems.push(`kind ${String(entry.kind)} is not a model kind`);
-  else if (serving !== undefined && serving.length === 0) problems.push(`no operation reading ${section} serves a ${kind} model`);
+  else if (serving !== undefined && serving.length === 0) problems.push(`no operation reading ${section} serves the kind ${kind}`);
 
   const base = ratesOf(entry);
   if (kind !== undefined) problems.push(...shapeProblems(base, kind, ""));
@@ -210,16 +218,22 @@ function entryProblems(entry: Entry, models: Record<string, Entry>, section?: st
   };
   longProblems(base, entry.long_context_threshold, "");
 
-  // A mode bills its own rates, and the base's for the rest (`withModePrice`).
-  const modeShapes = (modes: unknown, rates: Entry, where: string) => {
+  // A mode bills its own rates, and the base's times its factor for the rest
+  // (`withModePrice`), above the same long-context threshold.
+  const modeShapes = (modes: unknown, rates: Entry, threshold: unknown, where: string) => {
     if (!isObject(modes) || kind === undefined) return;
     for (const [name, mode] of Object.entries(modes)) {
-      if (isObject(mode)) problems.push(...shapeProblems({ ...rates, ...ratesOf(mode) }, kind, `${where}modes.${name}: `));
+      if (!isObject(mode)) continue;
+      const factor = typeof mode.factor === "number" ? mode.factor : 1;
+      const scaled = Object.fromEntries(Object.entries(rates).map(([field, value]) => [field, typeof value === "number" ? value * factor : value]));
+      const merged = { ...scaled, ...ratesOf(mode) };
+      problems.push(...shapeProblems(merged, kind, `${where}modes.${name}: `));
+      longProblems(merged, threshold, `${where}modes.${name}: `);
     }
   };
   if (entry.modes !== undefined) {
     problems.push(...modesProblems(entry.modes, ""));
-    modeShapes(entry.modes, base, "");
+    modeShapes(entry.modes, base, entry.long_context_threshold, "");
   }
 
   if (entry.price_changes !== undefined) {
@@ -228,6 +242,8 @@ function entryProblems(entry: Entry, models: Record<string, Entry>, section?: st
       let previous = "";
       let rates = base;
       let threshold = entry.long_context_threshold;
+      // A change replaces the mode entries it names, whole; the others keep theirs.
+      let modes: Entry = isObject(entry.modes) ? entry.modes : {};
       for (const change of entry.price_changes as unknown[]) {
         if (!isObject(change) || !isDay(change.from) || (change.from as string) <= previous) {
           problems.push("price_changes: each change needs a day, later than the one before");
@@ -248,8 +264,9 @@ function entryProblems(entry: Entry, models: Record<string, Entry>, section?: st
         longProblems(rates, threshold, where);
         if (change.modes !== undefined) {
           problems.push(...modesProblems(change.modes, where));
-          modeShapes(change.modes, rates, where);
+          if (isObject(change.modes)) modes = { ...modes, ...change.modes };
         }
+        modeShapes(modes, rates, threshold, where);
       }
     }
   }
@@ -300,6 +317,8 @@ function entryProblems(entry: Entry, models: Record<string, Entry>, section?: st
                 if (problem) problems.push(`${where}add.${problem}`);
                 // A surcharge adds to a rate the price states; the loader refuses any other.
                 else if (base[field] === undefined) problems.push(`${where}add.${field} adds to a rate the model does not state`);
+                // It adds last, to whatever the value left (`keyCandidates`).
+                else merged[field] = (typeof merged[field] === "number" ? merged[field] : 0) + (rate as number);
               }
             }
           }
@@ -318,6 +337,8 @@ describe("the shipped price file", () => {
 
   it("has only sections the gateway prices", () => {
     for (const section of Object.keys(FILE)) expect([section, READERS.has(section)]).toEqual([section, true]);
+    // A section every id is listed as one entry of has that entry only.
+    for (const [section, model] of ONE_MODEL) expect([section, Object.keys(FILE[section] ?? {})]).toEqual([section, [model]]);
   });
 
   it("prices every model with rates the gateway reads, in their unit and band, of a kind that fits", () => {
@@ -366,9 +387,21 @@ describe("the shipped price file", () => {
     expect(entryProblems({ ...text, price_changes: [{ from: "2027-01-01", modes: { flex: { factro: 0.5 } } }] }, {}))
       .toEqual(["price_changes 2027-01-01: modes.flex: factro is not a field the gateway reads"]);
     // A key or kind no operation reading the section has.
-    expect(entryProblems({ kind: "text", input: 1, output: 2 }, {}, "deepgram-streaming")).toContain("no operation reading deepgram-streaming serves a text model");
+    expect(entryProblems({ kind: "text", input: 1, output: 2 }, {}, "deepgram-streaming")).toContain("no operation reading deepgram-streaming serves the kind text");
     expect(entryProblems({ kind: "image", per_image: 0.04, by: { redact: { true: { add: { per_image: 0.01 } } } } }, {}, "openai"))
       .toEqual(["by.redact: no operation serving this model reads this price key"]);
+    // Only the agents' own section serves an agent.
+    expect(entryProblems({ kind: "agent", per_minute: 0.1 }, {}, "elevenlabs")).toContain("no operation reading elevenlabs serves the kind agent");
+    // A mode's factor scales the rates it does not state.
+    expect(entryProblems({ ...text, input: 4, cached_input: 0.4, modes: { flex: { factor: 0.5, cached_input: 3 } } }, {})).toEqual(["modes.flex: cached input costs more than input"]);
+    // A scheduled mode's long rate needs a threshold, and a scheduled base price must suit the modes it keeps.
+    expect(entryProblems({ ...text, price_changes: [{ from: "2027-01-01", modes: { flex: { factor: 0.5, long_input: 6 } } }] }, {}))
+      .toEqual(["price_changes 2027-01-01: modes.flex: long_input without a long_context_threshold"]);
+    expect(entryProblems({ ...text, cached_input: 0.3, modes: { flex: { factor: 0.5, cached_input: 1 } }, price_changes: [{ from: "2027-01-01", input: 1 }] }, {}))
+      .toEqual(["price_changes 2027-01-01: modes.flex: cached input costs more than input"]);
+    // A surcharge adds to what a value left: a per-hour value with a per-minute surcharge bills two time rates.
+    expect(entryProblems({ kind: "transcription", per_minute: 0.004, by: { redact: { true: { per_hour: 0.3, add: { per_minute: 0.002 } } } } }, {}, "deepgram"))
+      .toEqual(["by.redact.true: two time rates"]);
     // A key value priced in another unit replaces the base's unit.
     expect(entryProblems({ kind: "transcription", per_minute: 0.004, by: { language: { multi: { per_hour: 0.3 } } } }, {}, "deepgram")).toEqual([]);
   });
