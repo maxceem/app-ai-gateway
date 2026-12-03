@@ -16,6 +16,7 @@ import models from "../src/pricing/models.json";
 import { loadPriceFile } from "../src/pricing/prices.ts";
 import { UNIT_RATES } from "../src/pricing/units.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
+import type { OperationDescription } from "../src/providers/operation.ts";
 import { parseServiceModeName } from "../src/usage/service-modes.ts";
 import { RATE_FIELDS } from "../src/usage/token-rates.ts";
 
@@ -34,7 +35,7 @@ const TIME_FIELDS = ["per_second", "per_minute", "per_hour"];
 /** Every field an entry may have besides its rates. */
 const OTHER_FIELDS = ["kind", "author", "release_date", "retirement_date", "unlisted_since", "long_context_threshold", "modes", "price_changes", "routes_to", "by"];
 
-/** The kinds a model may be. Operations serve models by kind (`modelKinds`). */
+/** The kinds a model may be. An operation serves the kinds its `modelKinds` names, or every kind. */
 const MODEL_KINDS = ["text", "image", "speech", "transcription", "embedding", "realtime", "live", "agent", "video"];
 
 /** A unit rate fits only the kinds of model that bill by it. Token rates fit every kind. */
@@ -48,7 +49,8 @@ const UNIT_KINDS: Record<string, readonly string[]> = {
   per_video: ["video"],
   per_unit: ["image", "video"],
   per_million_characters: ["speech"],
-  per_credit: ["speech"],
+  // Text to speech, and transcription that reports credits (ElevenLabs' Scribe).
+  per_credit: ["speech", "transcription"],
   per_request: MODEL_KINDS,
   per_text_message: ["realtime", "live", "agent"],
 };
@@ -74,19 +76,22 @@ const UNIT_BANDS: Record<string, readonly [number, number]> = {
   per_text_message: [0, 1],
 };
 
-/** Every section a price file may have: a provider type, or a price list an operation or a provider names. */
-const SECTIONS = new Set<string>(
-  Object.values(BUILT_IN_PROVIDERS).flatMap((provider) => [
-    provider.type,
-    ...(provider.listedByPrefix ? [provider.listedByPrefix.type] : []),
-    ...provider.operations.flatMap((operation) => (operation.priceList ? [operation.priceList] : [])),
-  ]),
-);
-
-/** Every price key an operation reads, which `by` may price. */
-const PRICE_KEYS = new Set<string>(
-  Object.values(BUILT_IN_PROVIDERS).flatMap((provider) => provider.operations.flatMap((operation) => (operation.priceKeys ?? []).map((key) => key.name))),
-);
+/**
+ * The operations that read each section of the price file, as the gateway
+ * looks a price up (`listedAs`, `priceList`): an operation reads its own
+ * section when it names one, else its provider's, the one its agents are
+ * listed in, and the ones its model namespaces point at (Vercel's `openai/`).
+ * These are every section a price file may have.
+ */
+const READERS = new Map<string, OperationDescription[]>();
+for (const provider of Object.values(BUILT_IN_PROVIDERS)) {
+  const shared = [provider.type, ...(provider.listedByPrefix ? [provider.listedByPrefix.type] : []), ...Object.values(provider.modelNamespaces ?? {})];
+  for (const operation of provider.operations) {
+    for (const section of operation.priceList !== undefined ? [operation.priceList] : shared) {
+      READERS.set(section, [...(READERS.get(section) ?? []), operation]);
+    }
+  }
+}
 
 function isDay(value: unknown): boolean {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -107,25 +112,68 @@ function rateProblem(field: string, value: unknown): string | null {
   return value > min && value < max ? null : `${field} $${value} is outside $${min} to $${max}`;
 }
 
-/** The unit fields an entry bills by, or the token fields when it has none. */
-function billingFields(entry: Entry): readonly string[] {
-  const units = UNIT_FIELDS.filter((field) => entry[field] !== undefined);
-  return units.length > 0 ? units : TOKEN_FIELDS;
+/** The rates of `object`, by field. */
+function ratesOf(object: Entry): Entry {
+  return Object.fromEntries(Object.entries(object).filter(([field]) => RATE_FIELDS.includes(field)));
 }
 
-/** Every problem with one entry, as text. */
-function entryProblems(entry: Entry, models: Record<string, Entry>): string[] {
+/**
+ * Why a price, as billed, cannot be: tokens in and out, or one main unit
+ * (speech may state characters and credits both, and transcription credits
+ * beside time: the gateway bills the dearer one reported), each unit of a kind
+ * that bills by it.
+ */
+function shapeProblems(rates: Entry, kind: string, where: string): string[] {
   const problems: string[] = [];
-  const own = billingFields(entry);
-  const rates = (where: string, object: Entry, skip: readonly string[]) => {
-    for (const [field, value] of Object.entries(object)) {
-      if (skip.includes(field)) continue;
-      const problem = rateProblem(field, value);
-      if (problem) problems.push(`${where}${problem}`);
-      // A rate in another unit than the entry's would never bill.
-      else if (!own.includes(field) && !ADDITIVE_FIELDS.includes(field)) problems.push(`${where}${field} is not in the entry's unit`);
+  const units = UNIT_FIELDS.filter((field) => rates[field] !== undefined && !ADDITIVE_FIELDS.includes(field));
+  const tokens = TOKEN_FIELDS.filter((field) => rates[field] !== undefined);
+  if (units.length === 0 && (rates.input === undefined || rates.output === undefined)) problems.push(`${where}no input and output rates, and no unit rate`);
+  if (units.length > 0 && tokens.length > 0) problems.push(`${where}${tokens.join(", ")} beside ${units.join(", ")}`);
+  if (units.filter((field) => TIME_FIELDS.includes(field)).length > 1) problems.push(`${where}two time rates`);
+  for (const field of ADDITIVE_FIELDS) {
+    if (rates[field] !== undefined && !units.some((unit) => TIME_FIELDS.includes(unit))) problems.push(`${where}${field} without a time rate`);
+  }
+  if (typeof rates.cached_input === "number" && typeof rates.input === "number" && rates.cached_input > rates.input) {
+    problems.push(`${where}cached input costs more than input`);
+  }
+  for (const field of UNIT_FIELDS) {
+    if (rates[field] !== undefined && !UNIT_KINDS[field]!.includes(kind)) problems.push(`${where}${field} does not fit a ${kind} model`);
+  }
+  return problems;
+}
+
+/** Every problem with one service mode's entry, `modes.<name>`, now or scheduled. */
+function modesProblems(modes: unknown, where: string): string[] {
+  if (!isObject(modes)) return [`${where}modes is not an object`];
+  const problems: string[] = [];
+  for (const [name, mode] of Object.entries(modes)) {
+    const at = `${where}modes.${name}: `;
+    if (name === "standard" || parseServiceModeName(name) === null) problems.push(`${at}not a service mode`);
+    if (!isObject(mode)) {
+      problems.push(`${at}not an object`);
+      continue;
     }
-  };
+    for (const [field, value] of Object.entries(mode)) {
+      if (RATE_FIELDS.includes(field)) {
+        const problem = rateProblem(field, value);
+        if (problem) problems.push(`${at}${problem}`);
+      } else if (field !== "factor" && field !== "unlisted_since") problems.push(`${at}${field} is not a field the gateway reads`);
+    }
+    if (mode.factor !== undefined && !(typeof mode.factor === "number" && mode.factor >= 0.1 && mode.factor <= 10)) {
+      problems.push(`${at}factor is not between 0.1 and 10`);
+    }
+    if (mode.unlisted_since !== undefined && !isDay(mode.unlisted_since)) problems.push(`${at}unlisted_since is not a day`);
+  }
+  return problems;
+}
+
+/**
+ * Every problem with one entry, as text. `section` names its section of the
+ * price file, whose operations decide the kinds and price keys it may have.
+ */
+function entryProblems(entry: Entry, models: Record<string, Entry>, section?: string): string[] {
+  const problems: string[] = [];
+  const readers = section === undefined ? undefined : (READERS.get(section) ?? []);
 
   for (const [field, value] of Object.entries(entry)) {
     if (RATE_FIELDS.includes(field)) {
@@ -136,26 +184,14 @@ function entryProblems(entry: Entry, models: Record<string, Entry>): string[] {
     if (!OTHER_FIELDS.includes(field)) problems.push(`${field} is not a field the gateway reads`);
   }
 
-  // What it bills by: tokens in and out, or one main unit (speech may state
-  // characters and credits both: the gateway bills the dearer one reported).
-  const units = UNIT_FIELDS.filter((field) => entry[field] !== undefined && !ADDITIVE_FIELDS.includes(field));
-  const hasTokens = entry.input !== undefined || entry.output !== undefined;
-  if (units.length === 0 && (entry.input === undefined || entry.output === undefined)) problems.push("no input and output rates, and no unit rate");
-  if (units.length > 0 && hasTokens) problems.push(`token rates beside ${units.join(", ")}`);
-  if (units.filter((field) => TIME_FIELDS.includes(field)).length > 1) problems.push("two time rates");
-  for (const field of ADDITIVE_FIELDS) {
-    if (entry[field] !== undefined && !units.some((unit) => TIME_FIELDS.includes(unit))) problems.push(`${field} without a time rate`);
-  }
-  if (typeof entry.cached_input === "number" && typeof entry.input === "number" && entry.cached_input > entry.input) {
-    problems.push("cached input costs more than input");
-  }
+  // The operations that serve this model: those reading its section that admit its kind.
+  const kind = typeof entry.kind === "string" && MODEL_KINDS.includes(entry.kind) ? entry.kind : undefined;
+  const serving = readers?.filter((operation) => kind === undefined || operation.modelKinds === undefined || operation.modelKinds.includes(kind));
+  if (kind === undefined) problems.push(`kind ${String(entry.kind)} is not a model kind`);
+  else if (serving !== undefined && serving.length === 0) problems.push(`no operation reading ${section} serves a ${kind} model`);
 
-  if (typeof entry.kind !== "string" || !MODEL_KINDS.includes(entry.kind)) problems.push(`kind ${String(entry.kind)} is not a model kind`);
-  else {
-    for (const field of UNIT_FIELDS) {
-      if (entry[field] !== undefined && !UNIT_KINDS[field]!.includes(entry.kind)) problems.push(`${field} does not fit a ${entry.kind} model`);
-    }
-  }
+  const base = ratesOf(entry);
+  if (kind !== undefined) problems.push(...shapeProblems(base, kind, ""));
   if (entry.author !== undefined && typeof entry.author !== "string") problems.push("author is not text");
   for (const field of ["release_date", "retirement_date", "unlisted_since"]) {
     if (entry[field] !== undefined && !isDay(entry[field])) problems.push(`${field} is not a day`);
@@ -165,36 +201,33 @@ function entryProblems(entry: Entry, models: Record<string, Entry>): string[] {
   }
 
   // Long-context rates apply only above a threshold: one without the other bills wrong.
-  const longRates = LONG_FIELDS.filter((field) => entry[field] !== undefined);
-  const threshold = entry.long_context_threshold;
-  if (threshold === undefined && longRates.length > 0) problems.push(`${longRates.join(", ")} without a long_context_threshold`);
-  if (threshold !== undefined && !(Number.isInteger(threshold) && (threshold as number) > 0 && longRates.length > 0)) {
-    problems.push("long_context_threshold without long-context rates, or not a whole number");
-  }
-
-  if (entry.modes !== undefined) {
-    if (!isObject(entry.modes)) problems.push("modes is not an object");
-    else {
-      for (const [name, mode] of Object.entries(entry.modes)) {
-        const where = `modes.${name}: `;
-        if (name === "standard" || parseServiceModeName(name) === null) problems.push(`${where}not a service mode`);
-        if (!isObject(mode)) {
-          problems.push(`${where}not an object`);
-          continue;
-        }
-        if (mode.factor !== undefined && !(typeof mode.factor === "number" && mode.factor >= 0.1 && mode.factor <= 10)) {
-          problems.push(`${where}factor is not between 0.1 and 10`);
-        }
-        if (mode.unlisted_since !== undefined && !isDay(mode.unlisted_since)) problems.push(`${where}unlisted_since is not a day`);
-        rates(where, mode, ["factor", "unlisted_since"]);
-      }
+  const longProblems = (rates: Entry, threshold: unknown, where: string) => {
+    const longRates = LONG_FIELDS.filter((field) => rates[field] !== undefined);
+    if (threshold === undefined && longRates.length > 0) problems.push(`${where}${longRates.join(", ")} without a long_context_threshold`);
+    if (threshold !== undefined && !(Number.isInteger(threshold) && (threshold as number) > 0 && longRates.length > 0)) {
+      problems.push(`${where}long_context_threshold without long-context rates, or not a whole number`);
     }
+  };
+  longProblems(base, entry.long_context_threshold, "");
+
+  // A mode bills its own rates, and the base's for the rest (`withModePrice`).
+  const modeShapes = (modes: unknown, rates: Entry, where: string) => {
+    if (!isObject(modes) || kind === undefined) return;
+    for (const [name, mode] of Object.entries(modes)) {
+      if (isObject(mode)) problems.push(...shapeProblems({ ...rates, ...ratesOf(mode) }, kind, `${where}modes.${name}: `));
+    }
+  };
+  if (entry.modes !== undefined) {
+    problems.push(...modesProblems(entry.modes, ""));
+    modeShapes(entry.modes, base, "");
   }
 
   if (entry.price_changes !== undefined) {
     if (!Array.isArray(entry.price_changes) || entry.price_changes.length === 0) problems.push("price_changes is not a list of changes");
     else {
       let previous = "";
+      let rates = base;
+      let threshold = entry.long_context_threshold;
       for (const change of entry.price_changes as unknown[]) {
         if (!isObject(change) || !isDay(change.from) || (change.from as string) <= previous) {
           problems.push("price_changes: each change needs a day, later than the one before");
@@ -202,8 +235,21 @@ function entryProblems(entry: Entry, models: Record<string, Entry>): string[] {
         }
         previous = change.from as string;
         const where = `price_changes ${previous}: `;
-        rates(where, change, ["from", "modes", "long_context_threshold"]);
-        if (change.modes !== undefined && !isObject(change.modes)) problems.push(`${where}modes is not an object`);
+        // A change replaces the rates it names, from its day on.
+        for (const [field, value] of Object.entries(change)) {
+          if (RATE_FIELDS.includes(field)) {
+            const problem = rateProblem(field, value);
+            if (problem) problems.push(`${where}${problem}`);
+          } else if (!["from", "modes", "long_context_threshold"].includes(field)) problems.push(`${where}${field} is not a field the gateway reads`);
+        }
+        rates = { ...rates, ...ratesOf(change) };
+        threshold = change.long_context_threshold ?? threshold;
+        if (kind !== undefined) problems.push(...shapeProblems(rates, kind, where));
+        longProblems(rates, threshold, where);
+        if (change.modes !== undefined) {
+          problems.push(...modesProblems(change.modes, where));
+          modeShapes(change.modes, rates, where);
+        }
       }
     }
   }
@@ -223,8 +269,10 @@ function entryProblems(entry: Entry, models: Record<string, Entry>): string[] {
   if (entry.by !== undefined) {
     if (!isObject(entry.by)) problems.push("by is not an object");
     else {
+      // A key no operation serving the model reads is never known, so every value would bill as an estimate.
+      const keys = new Set((serving ?? Object.values(BUILT_IN_PROVIDERS).flatMap((provider) => provider.operations)).flatMap((operation) => (operation.priceKeys ?? []).map((key) => key.name)));
       for (const [key, values] of Object.entries(entry.by)) {
-        if (!PRICE_KEYS.has(key)) problems.push(`by.${key}: no operation reads this price key`);
+        if (!keys.has(key)) problems.push(`by.${key}: no operation serving this model reads this price key`);
         if (!isObject(values)) {
           problems.push(`by.${key} is not an object`);
           continue;
@@ -236,11 +284,26 @@ function entryProblems(entry: Entry, models: Record<string, Entry>): string[] {
             continue;
           }
           const { add, ...replaced } = priced;
-          rates(where, replaced, []);
+          for (const [field, rate] of Object.entries(replaced)) {
+            const problem = rateProblem(field, rate);
+            if (problem) problems.push(`${where}${problem}`);
+          }
+          // A value's own unit rate replaces every unit rate of the base; its other rates replace theirs (`withValue`).
+          const own = ratesOf(replaced);
+          const kept = UNIT_FIELDS.some((field) => own[field] !== undefined) ? Object.fromEntries(Object.entries(base).filter(([field]) => !UNIT_FIELDS.includes(field))) : base;
+          const merged: Entry = { ...kept, ...own };
           if (add !== undefined) {
             if (!isObject(add)) problems.push(`${where}add is not an object`);
-            else rates(`${where}add.`, add, []);
+            else {
+              for (const [field, rate] of Object.entries(add)) {
+                const problem = rateProblem(field, rate);
+                if (problem) problems.push(`${where}add.${problem}`);
+                // A surcharge adds to a rate the price states; the loader refuses any other.
+                else if (base[field] === undefined) problems.push(`${where}add.${field} adds to a rate the model does not state`);
+              }
+            }
           }
+          if (kind !== undefined) problems.push(...shapeProblems(merged, kind, where));
         }
       }
     }
@@ -254,13 +317,13 @@ describe("the shipped price file", () => {
   });
 
   it("has only sections the gateway prices", () => {
-    for (const section of Object.keys(FILE)) expect([section, SECTIONS.has(section)]).toEqual([section, true]);
+    for (const section of Object.keys(FILE)) expect([section, READERS.has(section)]).toEqual([section, true]);
   });
 
   it("prices every model with rates the gateway reads, in their unit and band, of a kind that fits", () => {
     for (const [section, entries] of Object.entries(FILE)) {
       for (const [model, entry] of Object.entries(entries)) {
-        expect([`${section}/${model}`, entryProblems(entry, entries)]).toEqual([`${section}/${model}`, []]);
+        expect([`${section}/${model}`, entryProblems(entry, entries, section)]).toEqual([`${section}/${model}`, []]);
       }
     }
   });
@@ -291,10 +354,22 @@ describe("the shipped price file", () => {
     expect(entryProblems({ ...text, input: 0.000003 }, {})).toEqual(["input $0.000003 is outside $0.001 to $1000"]);
     expect(entryProblems({ kind: "speech", per_million_characters: 15, per_credit: 0.0002 }, {})).toEqual([]);
     expect(entryProblems({ kind: "realtime", per_minute: 0.08, per_text_message: 0.004 }, {})).toEqual([]);
+    expect(entryProblems({ kind: "transcription", per_credit: 0.0001, per_hour: 0.2 }, {}, "elevenlabs")).toEqual([]);
     expect(entryProblems({ kind: "speech", per_million_characters: 15, per_text_message: 0.004 }, {})).toContain("per_text_message without a time rate");
     expect(entryProblems({ kind: "text", per_video: 0.5 }, {})).toContain("per_video does not fit a text model");
     expect(entryProblems({ kind: "transcription", per_minute: 0.004, by: { redact: { true: { add: { per_hour: 1 } } } } }, {}))
-      .toEqual(["by.redact.true: add.per_hour is not in the entry's unit"]);
+      .toEqual(["by.redact.true: add.per_hour adds to a rate the model does not state"]);
     expect(entryProblems({ ...text, modes: { turbo: { factor: 2 } } }, {})).toEqual(["modes.turbo: not a service mode"]);
+    // Only a token rate on a time price, a mode's rate in another unit, or a scheduled mode's typo.
+    expect(entryProblems({ kind: "transcription", per_minute: 0.004, cached_input: 1 }, {})).toEqual(["cached_input beside per_minute"]);
+    expect(entryProblems({ kind: "speech", per_million_characters: 15, modes: { flex: { per_credit: 0.0002 } } }, {})).toEqual([]);
+    expect(entryProblems({ ...text, price_changes: [{ from: "2027-01-01", modes: { flex: { factro: 0.5 } } }] }, {}))
+      .toEqual(["price_changes 2027-01-01: modes.flex: factro is not a field the gateway reads"]);
+    // A key or kind no operation reading the section has.
+    expect(entryProblems({ kind: "text", input: 1, output: 2 }, {}, "deepgram-streaming")).toContain("no operation reading deepgram-streaming serves a text model");
+    expect(entryProblems({ kind: "image", per_image: 0.04, by: { redact: { true: { add: { per_image: 0.01 } } } } }, {}, "openai"))
+      .toEqual(["by.redact: no operation serving this model reads this price key"]);
+    // A key value priced in another unit replaces the base's unit.
+    expect(entryProblems({ kind: "transcription", per_minute: 0.004, by: { language: { multi: { per_hour: 0.3 } } } }, {}, "deepgram")).toEqual([]);
   });
 });
