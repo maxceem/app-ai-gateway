@@ -19,7 +19,7 @@ what is built so far.
 | `console/` | The console, a React app ported from v1's (`console/` at the repository root). It is built into `console/dist/` and served as this Worker's static files, at the root of the console's host as v1's was (`/login`, `/access`, `/oauth/consent`, `/device`). |
 | `src/db/schema.ts` | The D1 schema. `migrations/` is generated from it; `0002_ledger.sql` also holds the hand-written rollup trigger. |
 | `src/money.ts` | Money as whole nano-dollars (D20): the branded type and its helpers. Rounding happens once, when a charge is priced. |
-| `src/pricing/` | The price file (`models.json`, v1's, copied as it is), its integer rates, customer rates, and pricing token usage. |
+| `src/pricing/` | The price file (`models.json`, one file for every model), its integer rates, customer rates, and pricing token usage. |
 | `src/ledger/` | The ledger's fixed value lists, and writing charges: one D1 batch, `ON CONFLICT(id) DO NOTHING`, then the app's failed-write store, then the logs. |
 | `src/ledger/corrections.ts` | Settling a charge or a job from the provider's final figure (units at the stored rates, or dollars as reported), and pricing an `unresolved` charge. One correction per owner. |
 | `src/ledger/sessions.ts` | The session row, checkpoints (one D1 batch that writes the slice and answers continue or stop), `close`, and settlement with its barrier. |
