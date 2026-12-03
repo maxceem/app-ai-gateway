@@ -17,7 +17,7 @@ import {
   CUSTOM_PROVIDER_TYPE,
 } from "../contracts/admin.ts";
 import type { OperationResponse } from "../contracts/catalog.ts";
-import { APP_SESSION_CAPS, AppConfigSchema, conversationsAreDefault, parseAppConfig as parseStoredConfig, providerKeyHeaderProblem, routeAllows, type AppConfig } from "../contracts/app-config.ts";
+import { APP_SESSION_CAPS, AppConfigSchema, conversationsAreDefault, emptyRouteProblem, parseAppConfig as parseStoredConfig, providerKeyHeaderProblem, routeAllows, type AppConfig } from "../contracts/app-config.ts";
 import { requirePlanFeature } from "../billing/access.ts";
 import { conversationsBucket } from "../conversations/storage.ts";
 import { GatewayError } from "../core/errors.ts";
@@ -39,7 +39,10 @@ import { BUILT_IN_PROVIDERS, builtInProvider } from "../providers/index.ts";
 import { describeConnection } from "../providers/connections.ts";
 import { CUSTOM_OPERATIONS } from "../providers/custom.ts";
 import type { ProviderDescription } from "../providers/operation.ts";
-import { PASSTHROUGH, readCustomAuth, readPassthrough } from "../providers/passthrough.ts";
+import { readCustomAuth, readPassthrough } from "../providers/passthrough.ts";
+import type { PassthroughPath } from "../providers/matcher.ts";
+import { connectionOperations } from "../contracts/connection-operations.ts";
+import { accountApps, checkAppPassthrough, checkAppsPassthrough, passthroughTarget, type AccountApps, type PassthroughTarget } from "./app-passthrough.ts";
 import type { CustomerRates } from "../pricing/prices.ts";
 import { attemptCopy, endpointShape } from "../providers/endpoints.ts";
 import { requestedServiceMode } from "../proxy/meter.ts";
@@ -124,6 +127,9 @@ export function parseAppConfig(raw: unknown): AppConfig {
     delete config.routing.model_rewrites;
   }
   if (config.endpoints !== undefined && Object.keys(config.endpoints).length === 0) delete config.endpoints;
+  for (const route of Object.values(config.routing.providers)) {
+    if (route.passthrough !== undefined && route.passthrough.length === 0) delete route.passthrough;
+  }
   if (config.conversations !== undefined && conversationsAreDefault(config.conversations)) delete config.conversations;
   const sessions = config.limits.per_app.sessions;
   if (sessions !== undefined) {
@@ -166,6 +172,7 @@ interface ConnectionRow {
   rates_json: string | null;
   base_url: string | null;
   passthrough_json: string | null;
+  cloudflare_gateway_json: string | null;
 }
 
 /** A connection row's description: its built-in type's, or a custom provider's own (`describeConnection`). */
@@ -238,7 +245,7 @@ export async function checkAppConfig(
       rows.set(
         slug,
         await db
-          .prepare("SELECT type, rates_json, base_url, passthrough_json FROM provider_connection WHERE account_id = ? AND slug = ?")
+          .prepare("SELECT type, rates_json, base_url, passthrough_json, cloudflare_gateway_json FROM provider_connection WHERE account_id = ? AND slug = ?")
           .bind(accountId, slug)
           .first<ConnectionRow>(),
       );
@@ -252,6 +259,8 @@ export async function checkAppConfig(
     Object.entries(rewrites).filter(([source]) => changed.rewrite(source)),
   );
   for (const [slug, routing] of Object.entries(config.routing.providers)) {
+    const empty = changed.routing(slug) ? emptyRouteProblem(routing) : null;
+    if (empty !== null) throw invalid(`config.routing.providers.${slug}.operations: ${empty}`, { slug });
     const connection = await connectionRow(slug);
     if (connection === null) {
       // Unchanged, an entry may keep a connection deleted since, as v1. Its
@@ -263,19 +272,36 @@ export async function checkAppConfig(
     if (description === null) {
       throw invalid(`config.routing.providers.${slug}: provider type ${connection.type} is not supported`, { slug });
     }
+    // A custom provider's plain and WebSocket endpoints are reached by `custom.paths`.
+    const offered = connectionOperations(
+      { type: connection.type, passthrough: readPassthrough(connection.passthrough_json) },
+      description.operations.map((declared) => declared.name),
+    );
     for (const operation of routing.operations ?? []) {
-      // `passthrough` reaches the paths the connection lists (plan section 4.5): each was checked when the connection was saved.
-      if (operation === PASSTHROUGH) continue;
       // Unchanged, a route may keep an operation its connection no longer has (a
       // custom provider's path removed since): its requests are refused, as for
       // a deleted connection, and another edit of the app still saves.
       if (!changed.routing(slug)) continue;
-      if (!description.operations.some((declared) => declared.name === operation)) {
+      if (!offered.includes(operation)) {
         throw invalid(`config.routing.providers.${slug}.operations: ${operation} is not an operation of ${connection.type}`, {
           slug,
           operation,
         });
       }
+    }
+    // The app's own passthrough endpoints, judged one by one: only what this save adds (`checkAppPassthrough`).
+    if (routing.passthrough !== undefined) {
+      const target = passthroughTarget(connection);
+      if (target === null) throw invalid(`config.routing.providers.${slug}.passthrough: provider type ${connection.type} is not supported`, { slug });
+      const checked = checkAppPassthrough(
+        target,
+        routing.passthrough,
+        storedPassthroughOf(stored, slug),
+        storedPassthroughOf(priced, slug),
+        `config.routing.providers.${slug}.passthrough`,
+      );
+      if (checked.length === 0) delete routing.passthrough;
+      else routing.passthrough = checked;
     }
   }
   for (const [slug, endpoint] of Object.entries(config.endpoints ?? {})) {
@@ -300,6 +326,13 @@ export async function checkAppConfig(
   }
   judgeApp(config, stored, priced, every, (slug) => views.get(slug) ?? null);
   return config;
+}
+
+/** An app's stored passthrough list on one slug, read loosely: it was valid when saved. */
+function storedPassthroughOf(stored: StoredEntries, slug: string): unknown {
+  if (!Object.hasOwn(stored.providers, slug)) return undefined;
+  const route = stored.providers[slug];
+  return typeof route === "object" && route !== null ? (route as { passthrough?: unknown }).passthrough : undefined;
 }
 
 /** Every connection slug of an account. */
@@ -478,6 +511,10 @@ export interface JudgedConnection {
   readonly type: string;
   readonly baseUrl: string | null;
   readonly description?: ProviderDescription;
+  /** A built-in connection's Cloudflare AI Gateway setting: where apps' passthrough endpoints are read. */
+  readonly cloudflareGateway?: object | null;
+  /** A custom provider's endpoints, which apps' passthrough endpoints may not overlap. */
+  readonly paths?: readonly PassthroughPath[];
 }
 
 /** What a connection is, as far as which calls it serves and at what price: before or after a save. */
@@ -512,6 +549,7 @@ export async function checkConnectionChange(
   connection: { readonly slug: string; readonly type: string },
   before: ConnectionState | null,
   after: ConnectionState,
+  apps: AccountApps = accountApps(db, accountId),
 ): Promise<void> {
   const was = before?.rates ?? {};
   const now = after.rates ?? {};
@@ -526,11 +564,7 @@ export async function checkConnectionChange(
   const only = (one: ConnectionView) => (slug: string) => (slug === connection.slug ? one : null);
   const next = view(after);
   const previous = before === null ? null : view(before);
-  const { results } = await db
-    .prepare("SELECT name, status, config_json FROM app WHERE account_id = ?")
-    .bind(accountId)
-    .all<{ name: string; status: string; config_json: string }>();
-  for (const app of results) {
+  for (const app of await apps()) {
     if (app.status !== "active") continue;
     let config: AppCallConfig | null;
     try {
@@ -554,7 +588,8 @@ export async function checkConnectionChange(
 /**
  * A connection is about to be created, by the API or a hand-off: apps may
  * already route to its slug (one deleted and made again). Every call they
- * reach on it is judged with its rates, as no call there was judged before.
+ * reach on it is judged with its rates, as no call there was judged before,
+ * and every passthrough endpoint they list on it against its own endpoints.
  */
 export async function checkNewConnection(
   db: D1Database,
@@ -564,7 +599,15 @@ export async function checkNewConnection(
 ): Promise<void> {
   const description = connection.description ?? builtInProvider(connection.type);
   if (description === null) return;
-  await checkConnectionChange(db, accountId, connection, null, { description, baseUrl: connection.baseUrl, rates });
+  const apps = accountApps(db, accountId);
+  await checkConnectionChange(db, accountId, connection, null, { description, baseUrl: connection.baseUrl, rates }, apps);
+  const target: PassthroughTarget | null =
+    connection.type !== CUSTOM_PROVIDER_TYPE
+      ? { kind: "builtIn", description, baseUrl: connection.baseUrl, cloudflareGateway: connection.cloudflareGateway ?? null }
+      : connection.baseUrl === null
+        ? null
+        : { kind: "custom", description, baseUrl: connection.baseUrl, paths: connection.paths ?? [] };
+  if (target !== null) await checkAppsPassthrough(db, accountId, connection.slug, target, apps);
 }
 
 function ratesRefused(call: AppCall, app: string, slug: string, gap: Gap): GatewayError {

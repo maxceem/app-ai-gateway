@@ -1,10 +1,12 @@
 /**
  * No refused paths, and safe defaults for request fields (plan section 4.5,
- * D4; step 5d). A customer may list any path of a built-in provider, admin
- * paths included. A path the provider knows, such as a live-session token
- * mint, gets suggested field settings written in when it is first listed,
- * which the customer may change or remove. The gateway applies whatever the
- * listing sets, over what the app sent. The provider is mocked at `fetch`.
+ * D4; step 5d). An app may list any endpoint of a built-in provider the
+ * gateway does not support as its own passthrough endpoint, admin paths
+ * included. An endpoint the provider knows, such as a live-session token
+ * mint, gets suggested field settings written into the app's settings when
+ * it is first listed, which the customer may change or remove. The gateway
+ * applies whatever the endpoint sets, over what the app sent. The provider
+ * is mocked at `fetch`.
  */
 import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
@@ -15,7 +17,8 @@ import { apiPrefixesOf, compilePassthrough, namedPartProblem, ProviderMatcher } 
 import { LIVE_TOKEN_WINDOW_SECONDS, type FieldSetting } from "../src/providers/operation.ts";
 import { applyFieldSettings, readPassthrough, storedPassthrough } from "../src/providers/passthrough.ts";
 import { parseTemplate } from "../src/providers/path.ts";
-import { clearCaches, loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS, seedAppKey, seedManagementKey, seedRoutedApp, ledger } from "./helpers.ts";
+import { clearCaches, loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS, seedAppKey, seedManagementKey, ledger } from "./helpers.ts";
+import { asConsoleCreate } from "./split-keys.ts";
 
 const ORIGIN = "https://gateway.test";
 const SECRET = "sk-test-provider-key-4321";
@@ -227,17 +230,38 @@ const create = (fields: Record<string, unknown>) =>
     admin(key, "POST", "/v2/admin/providers", { name: String(fields.type), slug: `${String(fields.type)}-${crypto.randomUUID().slice(0, 6)}`, secret: SECRET, ...fields }),
   );
 
-/** A connection made through the API, so its listing is saved as a customer would save it, and an app that enables passthrough on it. */
-async function connected(fields: Record<string, unknown>): Promise<{ appId: string; slug: string; key: string; management: string; providerId: string }> {
+const AUTHENTICATION = { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } };
+
+/**
+ * A connection made through the API, and an app saved through the API that
+ * lists `passthrough` on it as its own endpoints, as a customer would save
+ * them. `list` is the app's stored list.
+ */
+async function listed(fields: Record<string, unknown>) {
+  const { passthrough, ...connection } = fields;
   const management = await seedManagementKey();
-  const type = String(fields.type);
+  const type = String(connection.type);
   const slug = `${type}-${crypto.randomUUID().slice(0, 6)}`;
-  const created = await admin(management, "POST", "/v2/admin/providers", { name: type, slug, secret: SECRET, ...fields });
+  const created = await admin(management, "POST", "/v2/admin/providers", { name: type, slug, secret: SECRET, ...connection });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
-  const authentication = { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } };
-  const appId = await seedRoutedApp(authentication, { providers: { [slug]: { operations: ["passthrough"] } } });
-  const { key } = await seedAppKey(appId);
-  return { appId, slug, key, management, providerId: created.body.provider.id };
+  const app = await admin(
+    management,
+    "POST",
+    "/v2/admin/apps",
+    asConsoleCreate({ name: `App ${slug}`, config: { authentication: AUTHENTICATION, routing: { providers: { [slug]: { operations: [], passthrough } } } } }),
+  );
+  const list = app.status === 201 ? (app.body.app.config.routing.providers[slug].passthrough as Record<string, any>[] | undefined) : undefined;
+  return { ...app, slug, management, list };
+}
+
+/** `listed`, saved, with the app's key. */
+async function connected(fields: Record<string, unknown>): Promise<{ appId: string; slug: string; key: string }> {
+  const app = await listed(fields);
+  expect(app.status, JSON.stringify(app.body)).toBe(201);
+  const appId = app.body.app.id as string;
+  // With split keys on the server makes no first key; one made as the browser makes it stands in.
+  const key = (app.body.api_key?.key as string | undefined) ?? (await seedAppKey(appId)).key;
+  return { appId, slug: app.slug, key };
 }
 
 async function send(method: string, path: string, key: string, body?: string, headers: Record<string, string> = {}) {
@@ -265,55 +289,64 @@ async function chargesOf(appId: string): Promise<Record<string, unknown>[]> {
 
 const CLIENT_SECRET_EXPIRY = { in: "body", name: "expires_after", value: { anchor: "created_at", seconds: LIVE_TOKEN_WINDOW_SECONDS } };
 
-describe("saving a listing", () => {
-  it("writes the provider's safe defaults into a newly listed path, and answers with their label, reason and suggested value", async () => {
-    const { status, body } = await create({ type: "openai", passthrough: [{ method: "POST", path: "v1/realtime/client_secrets" }] });
+describe("saving an app's passthrough endpoint", () => {
+  it("writes the provider's safe defaults into a newly listed endpoint, stored in the app's settings", async () => {
+    const { status, body, slug, list } = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/realtime/client_secrets" }] });
     expect(status, JSON.stringify(body)).toBe(201);
-    expect(body.provider.passthrough).toEqual([
-      {
-        method: "POST",
-        path: "v1/realtime/client_secrets",
-        set_fields: [{ ...CLIENT_SECRET_EXPIRY, label: "Token expiry", reason: expect.stringContaining("60-second"), suggested_value: CLIENT_SECRET_EXPIRY.value }],
-      },
-    ]);
+    expect(list).toEqual([{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [CLIENT_SECRET_EXPIRY] }]);
+    const row = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(body.app.id).first<{ config_json: string }>();
+    expect(JSON.parse(row!.config_json).routing.providers[slug].passthrough).toEqual(list);
   });
 
-  it("keeps the customer's own values, shows the suggestion beside them, and sets none for an empty list", async () => {
+  it("keeps the customer's own values, and sets none for an empty list", async () => {
     const own = { ...CLIENT_SECRET_EXPIRY, value: { anchor: "created_at", seconds: 120 } };
-    const changed = await create({ type: "openai", passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [own] }] });
-    expect(changed.body.provider.passthrough[0].set_fields).toEqual([{ ...own, label: "Token expiry", reason: expect.any(String), suggested_value: CLIENT_SECRET_EXPIRY.value }]);
-    const none = await create({ type: "openai", passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [] }] });
-    expect(none.body.provider.passthrough).toEqual([{ method: "POST", path: "v1/realtime/client_secrets" }]);
+    const changed = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [own] }] });
+    expect(changed.list).toEqual([{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [own] }]);
+    const none = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [] }] });
+    expect(none.list).toEqual([{ method: "POST", path: "v1/realtime/client_secrets" }]);
   });
 
-  it("keeps removed defaults removed: they are written only when a path is first listed", async () => {
-    const management = await seedManagementKey();
-    const created = await admin(management, "POST", "/v2/admin/providers", {
-      type: "openai",
-      name: "o",
-      slug: `openai-${crypto.randomUUID().slice(0, 6)}`,
-      secret: SECRET,
-      passthrough: [{ method: "POST", path: "v1/realtime/client_secrets" }],
-    });
-    const { id, revision } = created.body.provider;
-    const updated = await admin(management, "PUT", `/v2/admin/providers/${id}`, {
-      revision,
-      passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [] }, { method: "GET", path: "v1/files/{file_id}" }],
-    });
+  it("keeps removed defaults removed: they are written only when an endpoint is first listed", async () => {
+    const created = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/realtime/client_secrets" }] });
+    expect(created.list![0]!.set_fields).toEqual([CLIENT_SECRET_EXPIRY]);
+    const save = (revision: number, passthrough: unknown) =>
+      admin(created.management, "PUT", `/v2/admin/apps/${created.body.app.id}`, {
+        revision,
+        name: created.body.app.name,
+        config: { authentication: AUTHENTICATION, routing: { providers: { [created.slug]: { operations: [], passthrough } } } },
+      });
+    const updated = await save(created.body.app.revision, [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [] }, { method: "GET", path: "v1/files/{file_id}" }]);
     expect(updated.status, JSON.stringify(updated.body)).toBe(200);
     // Saved again with the field left out, as an older client might: not written back in.
-    const again = await admin(management, "PUT", `/v2/admin/providers/${id}`, {
-      revision: updated.body.provider.revision,
-      passthrough: [{ method: "POST", path: "v1/realtime/client_secrets" }, { method: "GET", path: "v1/files/{file_id}" }],
-    });
-    expect(again.body.provider.passthrough).toEqual([
+    const again = await save(updated.body.app.revision, [{ method: "POST", path: "v1/realtime/client_secrets" }, { method: "GET", path: "v1/files/{file_id}" }]);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body.app.config.routing.providers[created.slug].passthrough).toEqual([
       { method: "POST", path: "v1/realtime/client_secrets" },
       { method: "GET", path: "v1/files/{file_id}" },
     ]);
   });
 
+  it("keeps a saved endpoint's settings when the list is sent again without them; an empty list clears them", async () => {
+    const created = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/realtime/client_secrets" }] });
+    const save = (revision: number, passthrough: unknown) =>
+      admin(created.management, "PUT", `/v2/admin/apps/${created.body.app.id}`, {
+        revision,
+        name: created.body.app.name,
+        config: { authentication: AUTHENTICATION, routing: { providers: { [created.slug]: { operations: [], passthrough } } } },
+      });
+    // An endpoint added beside it, with the saved one sent bare, as a hand-written file or an agent may send it.
+    const resent = await save(created.body.app.revision, [{ method: "POST", path: "v1/realtime/client_secrets" }, { method: "GET", path: "v1/files/{file_id}" }]);
+    expect(resent.status, JSON.stringify(resent.body)).toBe(200);
+    expect(resent.body.app.config.routing.providers[created.slug].passthrough).toEqual([
+      { method: "POST", path: "v1/realtime/client_secrets", set_fields: [CLIENT_SECRET_EXPIRY] },
+      { method: "GET", path: "v1/files/{file_id}" },
+    ]);
+    const cleared = await save(resent.body.app.revision, [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [] }]);
+    expect(cleared.body.app.config.routing.providers[created.slug].passthrough).toEqual([{ method: "POST", path: "v1/realtime/client_secrets" }]);
+  });
+
   it("saves an admin path: the customer decides", async () => {
-    const { status } = await create({ type: "openai", passthrough: [{ method: "POST", path: "v1/organization/admin_api_keys" }] });
+    const { status } = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/organization/admin_api_keys" }] });
     expect(status).toBe(201);
   });
 
@@ -321,20 +354,23 @@ describe("saving a listing", () => {
     ["v1/{a}/{b}", "can only stand for an id"],
     ["v1/threads/{id}/{x}", "need an endpoint's name between them"],
   ])("refuses %s by the named-part rule", async (path, says) => {
-    const { status, body } = await create({ type: "openai", passthrough: [{ method: "GET", path }] });
+    const { status, body, slug } = await listed({ type: "openai", passthrough: [{ method: "GET", path }] });
     expect(status).toBe(400);
+    expect(body.error.message).toContain(`config.routing.providers.${slug}.passthrough.0.path: `);
     expect(body.error.message).toContain(says);
   });
 
   it("allows two named parts where ids are", async () => {
-    const { status } = await create({ type: "openai", passthrough: [{ method: "GET", path: "v1/threads/{thread_id}/messages/{message_id}" }] });
+    const { status } = await listed({ type: "openai", passthrough: [{ method: "GET", path: "v1/threads/{thread_id}/messages/{message_id}" }] });
     expect(status).toBe(201);
   });
 
-  it("refuses a built-in endpoint as a listing: it is turned on for the app instead", async () => {
-    const { status, body } = await create({ type: "openai", passthrough: [{ method: "POST", path: "v1/chat/completions" }] });
+  it("refuses a supported endpoint: the app allows it under supported endpoints instead", async () => {
+    const { status, body, slug } = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/chat/completions" }] });
     expect(status).toBe(400);
-    expect(body.error.message).toBe("passthrough.0.path: POST v1/chat/completions is built in as the openai.chat operation; turn it on for the app instead");
+    expect(body.error.message).toBe(
+      `config.routing.providers.${slug}.passthrough.0.path: POST v1/chat/completions is the openai.chat endpoint, which the gateway supports; allow it under supported endpoints instead`,
+    );
   });
 
   it.each([
@@ -343,17 +379,18 @@ describe("saving a listing", () => {
     [{ in: "body", name: "a" }, "value"],
     [{ in: "body", name: "a..b", value: 1 }, "not a field name"],
   ])("refuses a field setting %j", async (field, says) => {
-    const { status, body } = await create({ type: "openai", passthrough: [{ method: "POST", path: "v1/echo", set_fields: [field] }] });
+    const { status, body } = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/echo", set_fields: [field] }] });
     expect(status).toBe(400);
     expect(body.error.message).toContain(says);
   });
 
   it("refuses a field set twice, under its name or an alias", async () => {
-    const { status } = await create({
+    const { status, body } = await listed({
       type: "openai",
       passthrough: [{ method: "POST", path: "v1/echo", set_fields: [{ in: "body", name: "a", value: 1 }, { in: "body", name: "b", value: 2, aliases: ["a"] }] }],
     });
     expect(status).toBe(400);
+    expect(body.error.message).toContain("is set twice");
   });
 
   it("reaches Cloudflare AI Gateway only through its setting, not a base URL", async () => {
@@ -389,11 +426,11 @@ describe("saving a listing", () => {
   it.each([
     [[{ method: "POST", path: "v1/realtime/client_{kind}" }, { method: "POST", path: "v1/realtime/client_secrets" }]],
     [[{ method: "POST", path: "v1/realtime/client_secrets" }, { method: "POST", path: "v1/realtime/client_{kind}" }]],
-  ])("keeps two listings that can match one request, in either order, and the exact one keeps its defaults: %j", async (passthrough) => {
-    const { status, body } = await create({ type: "openai", passthrough });
-    expect(status).toBe(201);
-    const exact = body.provider.passthrough.find((entry: { path: string }) => entry.path === "v1/realtime/client_secrets");
-    expect(exact.set_fields?.[0]).toMatchObject({ suggested_value: expect.anything() });
+  ])("keeps two endpoints that can match one request, in either order, and the exact one gets its defaults: %j", async (passthrough) => {
+    const { status, body, list } = await listed({ type: "openai", passthrough });
+    expect(status, JSON.stringify(body)).toBe(201);
+    const exact = list!.find((entry) => entry.path === "v1/realtime/client_secrets");
+    expect(exact!.set_fields).toEqual([CLIENT_SECRET_EXPIRY]);
   });
 
   it.each([
@@ -401,24 +438,24 @@ describe("saving a listing", () => {
     [[{ in: "body", name: "options", value: {} }, { in: "body", name: "other", value: 1, aliases: ["options.enabled"] }], "one holds the other"],
     [[{ in: "body", name: "options.enabled", value: true, aliases: ["options"] }], "one holds the other"],
   ])("refuses a field and a field inside it, aliases included: %j", async (set_fields, says) => {
-    const { status, body } = await create({ type: "openai", passthrough: [{ method: "POST", path: "v1/echo", set_fields }] });
+    const { status, body } = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/echo", set_fields }] });
     expect(status).toBe(400);
     expect(body.error.message).toContain(says);
   });
 
   it.each(["__proto__.enabled", "options.constructor", "prototype", "a.__proto__"])("refuses the reserved name %s, also as an alias", async (name) => {
     for (const set_fields of [[{ in: "body", name, value: false }], [{ in: "body", name: "plain", value: false, aliases: [name] }]]) {
-      const { status, body } = await create({ type: "openai", passthrough: [{ method: "POST", path: "v1/echo", set_fields }] });
+      const { status, body } = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/echo", set_fields }] });
       expect(status).toBe(400);
       expect(body.error.message).toContain("reserved name");
     }
   });
 
-  it("refuses a body field on a GET listing, which is sent with no body, and keeps a query parameter there", async () => {
-    const refused = await create({ type: "openai", passthrough: [{ method: "GET", path: "v1/echo", set_fields: [{ in: "body", name: "a", value: 1 }] }] });
+  it("refuses a body field on a GET endpoint, which is sent with no body, and keeps a query parameter there", async () => {
+    const refused = await listed({ type: "openai", passthrough: [{ method: "GET", path: "v1/echo", set_fields: [{ in: "body", name: "a", value: 1 }] }] });
     expect(refused.status).toBe(400);
     expect(refused.body.error.message).toContain("has no body");
-    expect((await create({ type: "openai", passthrough: [{ method: "GET", path: "v1/echo", set_fields: [{ in: "query", name: "a", value: "1" }] }] })).status).toBe(201);
+    expect((await listed({ type: "openai", passthrough: [{ method: "GET", path: "v1/echo", set_fields: [{ in: "query", name: "a", value: "1" }] }] })).status).toBe(201);
   });
 
   it("keeps Gemini's key test: it lists the models", () => {
@@ -430,9 +467,9 @@ describe("a mint reached through the Cloudflare AI Gateway setting", () => {
   const CLOUDFLARE = { cloudflareGateway: { accountId: "acct", gatewayId: "gw", token: "cf-token-test" } };
 
   it("is the same mint whichever way the path is spelled: the setting's prefix is read back", async () => {
-    const saved = await create({ type: "openai", ...CLOUDFLARE, passthrough: [{ method: "POST", path: "realtime/client_secrets" }] });
+    const saved = await listed({ type: "openai", ...CLOUDFLARE, passthrough: [{ method: "POST", path: "realtime/client_secrets" }] });
     expect(saved.status, JSON.stringify(saved.body)).toBe(201);
-    expect(saved.body.provider.passthrough[0].set_fields).toEqual([{ ...CLIENT_SECRET_EXPIRY, label: "Token expiry", reason: expect.any(String), suggested_value: CLIENT_SECRET_EXPIRY.value }]);
+    expect(saved.list![0]!.set_fields).toEqual([CLIENT_SECRET_EXPIRY]);
 
     const { appId, slug, key } = await connected({ type: "openai", ...CLOUDFLARE, passthrough: [{ method: "POST", path: "realtime/client_secrets" }] });
     fetchSpy.mockImplementation(async () => Response.json({ value: "ek" }, { headers: { "cache-control": "public, max-age=300" } }));

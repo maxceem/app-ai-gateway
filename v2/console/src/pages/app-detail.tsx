@@ -15,6 +15,7 @@ import {
   KeySquare,
   Loader2,
   Plug,
+  Plus,
   RotateCcw,
   Route,
   Search,
@@ -51,7 +52,19 @@ import { RelativeTime } from "@/components/relative-time";
 import { SaveBar } from "@/components/save-bar";
 import { ScopeSwitch } from "@/components/scope-switch";
 import { TagsInput } from "@/components/tags-input";
-import { PathsDialog, PricesDialog } from "@/pages/providers";
+import {
+  fieldsOf,
+  LiveTokenNotice,
+  PathRowFields,
+  pathKey,
+  pathsToSave,
+  PricesDialog,
+  SafeDefaults,
+  TrustNotice,
+  unreadableValues,
+  type FieldSetting,
+} from "@/pages/providers";
+import { blankRow, emptyPathRow, listedOf, pathRowProblems, pathsOfRows, rowsOfPaths, type PathRow } from "@/lib/path-rows";
 import { modelHasPrice, suggestedModels } from "@/lib/model-prices";
 import { useConsoleSession } from "@/lib/console-session";
 import { linkedAccount } from "@/lib/auth-redirect";
@@ -59,7 +72,7 @@ import { currentSearch } from "@/lib/tab-account";
 import { useSaveApp } from "@/lib/save-app";
 import { currentMonth, formatCompact, formatCost, formatNumber, formatRelative } from "@/lib/format";
 import { dollarsToNano, nanoToDollarText, nanoToDollars } from "@/lib/money";
-import { CAPABILITIES, capabilitiesOf, everythingOf, operationsOf, type Capability, type OperationChoice } from "@/lib/providers";
+import { CAPABILITIES, capabilitiesOf, everythingOf, operationsOf, suggestedPath, type Capability, type ConnectionRoute, type OperationChoice } from "@/lib/providers";
 import {
   useApp,
   useAppSnippet,
@@ -363,40 +376,112 @@ interface RoutingDraft {
   maxOutputTokens: string;
   /** "Selected models" was chosen, though none is typed yet: empty still allows every model. */
   choosingModels?: boolean;
+  /** The app's passthrough endpoints on this provider, as rows. Apart from the endpoints above: never part of "all". */
+  rows: PathRow[];
+  /** Their field settings, by endpoint (`pathKey`). An endpoint with none here is sent without any. */
+  fields: Record<string, FieldSetting[]>;
+  /** Field values as typed so far, by endpoint and field: saving checks the ones still shown. */
+  texts: Record<string, string>;
 }
 
 type ProviderRouting = AppConfig["routing"]["providers"][string];
+type PassthroughEndpoint = NonNullable<ProviderRouting["passthrough"]>[number];
 
-const NO_LIMITS: Partial<RoutingDraft> = { everything: true, operations: [], models: [], maxOutputTokens: "", choosingModels: false };
+const NO_LIMITS: Partial<RoutingDraft> = {
+  everything: true,
+  operations: [],
+  models: [],
+  maxOutputTokens: "",
+  choosingModels: false,
+  rows: [],
+  fields: {},
+  texts: {},
+};
 
-function draftOf(routing: ProviderRouting | undefined, operations: readonly OperationChoice[]): RoutingDraft {
+export function draftOf(routing: ProviderRouting | undefined, operations: readonly OperationChoice[]): RoutingDraft {
   const stored = new Set(routing?.operations ?? []);
+  const passthrough = routing?.passthrough ?? [];
   return {
     allowed: routing !== undefined,
-    // A list naming every operation there is now reads as everything, as it saves.
-    everything: routing?.operations === undefined || everythingOf(operations, routing.models !== undefined).every((name) => stored.has(name)),
+    // A list naming every operation there is now reads as everything, as it saves. An empty one (passthrough only) never does.
+    everything:
+      routing?.operations === undefined ||
+      (routing.operations.length > 0 && everythingOf(operations, routing.models !== undefined).every((name) => stored.has(name))),
     operations: routing?.operations ?? [],
     models: routing?.models ?? [],
     maxOutputTokens: routing?.max_output_tokens === undefined ? "" : String(routing.max_output_tokens),
+    // Keyed by place, so the rows keep their keys while the draft is rebuilt on each render, before the first change.
+    rows: rowsOfPaths(passthrough, false).map((row, index) => ({ ...row, key: `saved-${index}` })),
+    fields: fieldsOf(passthrough),
+    texts: {},
   };
 }
 
 const modelsOf = (draft: RoutingDraft) => [...new Set(draft.models.map((model) => model.trim()).filter(Boolean))];
 
-/** Whether a draft limits its provider at all: what it is for, its models, or its output. */
+/** Whether a draft lists any passthrough endpoint: blank rows list nothing. */
+const listsEndpoints = (draft: RoutingDraft) => draft.rows.some((row) => !blankRow(row));
+
+/** Whether a draft limits its provider at all, or adds to it: what it is for, its models, its output, or passthrough endpoints. */
 function limits(draft: RoutingDraft): boolean {
-  return !draft.everything || modelsOf(draft).length > 0 || draft.maxOutputTokens.trim() !== "";
+  return !draft.everything || modelsOf(draft).length > 0 || draft.maxOutputTokens.trim() !== "" || listsEndpoints(draft);
 }
 
-/** The routing entry a draft saves as. Everything names no operations, so what the provider gains later comes with it. */
+/**
+ * The passthrough endpoints a draft saves, with their field settings: null
+ * while a row has a problem. An endpoint with no settings in the draft is
+ * sent without any, so a new one gets the provider's safe defaults and a kept
+ * one keeps what it has.
+ */
+function endpointsOf(draft: RoutingDraft): PassthroughEndpoint[] | null {
+  const paths = pathsOfRows(draft.rows, false, pathKey);
+  return paths === null ? null : pathsToSave(paths.map(({ method, path }): PassthroughEndpoint => ({ method, path })), draft.fields);
+}
+
+/**
+ * The routing entry a draft saves as. Everything names no operations, so what
+ * the provider gains later comes with it. Selected with none ticked names
+ * none: the app then reaches only its passthrough endpoints.
+ */
 export function routingOf(draft: RoutingDraft): ProviderRouting {
   const models = modelsOf(draft);
   const max = draft.maxOutputTokens.trim();
+  const passthrough = endpointsOf(draft) ?? [];
   return {
     ...(draft.everything ? {} : { operations: draft.operations }),
     ...(models.length > 0 ? { models } : {}),
     ...(max ? { max_output_tokens: Number(max) } : {}),
+    ...(passthrough.length > 0 ? { passthrough } : {}),
   };
+}
+
+/** What stops a provider's draft from saving, in words that finish "Check the settings of <slug>: …", or null. */
+function draftProblem(draft: RoutingDraft, type: string, saved: ReadonlySet<string>, route: ConnectionRoute): string | null {
+  const endpoints = endpointsOf(draft);
+  const max = draft.maxOutputTokens.trim();
+  if (endpoints === null) return "fix the passthrough endpoints.";
+  if (!draft.everything && draft.operations.length === 0 && endpoints.length === 0) return "choose at least one use, or add a passthrough endpoint.";
+  if (max !== "" && !/^[1-9]\d*$/u.test(max)) return "use a whole number for max output tokens.";
+  if (unreadableValues(type, endpoints, saved, draft.fields, draft.texts, route)) return 'write each value as JSON, such as 60 or "true".';
+  return null;
+}
+
+/**
+ * A draft as it would save, to tell whether it changed anything: a blank
+ * row, or a switch flipped and back, changes nothing. A value typed for a
+ * field counts as a change, as it may not read yet.
+ */
+function draftShape(draft: RoutingDraft, switchable: boolean): string {
+  // Switched off, nothing else it holds is saved.
+  if (switchable && !draft.allowed) return JSON.stringify([false]);
+  const problems = pathRowProblems(draft.rows, false, pathKey).filter((problem) => problem !== null);
+  // Only text typed for an endpoint still listed counts: a removed row's leaves nothing to save.
+  const listed = draft.rows.flatMap((row) => {
+    const path = listedOf(row, false);
+    return path === null ? [] : [`${pathKey(path)}|`];
+  });
+  const typed = Object.keys(draft.texts).some((key) => listed.some((prefix) => key.startsWith(prefix)));
+  return JSON.stringify([switchable ? draft.allowed : null, routingOf(draft), problems, typed]);
 }
 
 /** The capabilities a set of operations covers, in the console's order. */
@@ -438,11 +523,11 @@ function RoutingPanel({
   hasPrice,
   pending,
   off,
-  paths,
-  custom,
+  type,
+  route,
+  saved,
   onChange,
   onAddPrices,
-  onEditPaths,
 }: {
   id: string;
   slug: string;
@@ -455,15 +540,15 @@ function RoutingPanel({
   pending: boolean;
   /** The provider is switched off: its settings show, but cannot change until it is on. */
   off: boolean;
-  /** How many paths the provider lists to pass through. */
-  paths: number;
-  /** A custom provider: every path it serves is one it lists. */
-  custom: boolean;
+  /** The provider's type, for its suggested passthrough endpoints. */
+  type: string;
+  /** Where the connection sends its requests, which decides which suggested endpoint a path is. */
+  route: ConnectionRoute;
+  /** The passthrough endpoints saved for this app, by `pathKey`: only a new one gets the suggested safe defaults. */
+  saved: ReadonlySet<string>;
   onChange: (next: Partial<RoutingDraft>) => void;
   /** Opens this provider's custom pricing with these models added. */
   onAddPrices: (models: string[]) => void;
-  /** Opens this provider's passthrough paths. */
-  onEditPaths: () => void;
 }) {
   // Every field is locked while a save runs, so its answer never wipes a later edit.
   const disabled = pending || off;
@@ -481,7 +566,7 @@ function RoutingPanel({
           <Label htmlFor={`uses-mode-${slug}`} className="w-fit">Endpoints this app can call</Label>
           <ScopeSwitch
             id={`uses-mode-${slug}`}
-            allLabel="All endpoints"
+            allLabel="All supported endpoints"
             someLabel="Selected endpoints"
             all={draft.everything}
             disabled={disabled}
@@ -536,24 +621,18 @@ function RoutingPanel({
                 );
               })}
             </div>
-            {ticked.size === 0 ? <p className="text-xs text-destructive">Choose at least one.</p> : null}
+            {ticked.size > 0 ? null : listsEndpoints(draft) ? (
+              <p className="text-xs text-muted-foreground">Only the passthrough endpoints below.</p>
+            ) : (
+              <p className="text-xs text-destructive">Choose at least one, or add a passthrough endpoint.</p>
+            )}
             {ticked.has("agents") && modelMode === "all" ? (
               <p className="text-xs text-muted-foreground">Voice agents need their agent ids listed under Models.</p>
             ) : null}
           </div>
         )}
-        {/* The paths are the provider's, as its prices are: listed here, they are listed for every app. */}
-        <p className="text-xs text-muted-foreground">
-          {custom
-            ? `${slug} serves ${paths === 1 ? "1 path" : `${paths} paths`}. `
-            : paths === 0
-              ? "Need a path the gateway does not know? "
-              : `${slug} passes ${paths === 1 ? "1 path" : `${paths} paths`} through as they are. `}
-          <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" disabled={disabled} onClick={onEditPaths}>
-            {custom ? "Edit paths" : paths === 0 ? "Add a passthrough path" : "Edit passthrough paths"}
-          </Button>
-        </p>
       </div>
+      <PassthroughEndpoints slug={slug} draft={draft} type={type} route={route} saved={saved} disabled={disabled} onChange={onChange} />
       <div className="space-y-3">
         <div className="space-y-2">
           <Label htmlFor={`models-mode-${slug}`} className="w-fit">Models this provider serves</Label>
@@ -624,6 +703,82 @@ function RoutingPanel({
 }
 
 /**
+ * The app's own passthrough endpoints on one provider: endpoints the gateway
+ * doesn't support, sent to the provider as they are. Apart from "All
+ * supported endpoints" and "Selected endpoints": the app reaches one only by
+ * listing it here. Saved with the app.
+ */
+function PassthroughEndpoints({
+  slug,
+  draft,
+  type,
+  route,
+  saved,
+  disabled,
+  onChange,
+}: {
+  slug: string;
+  draft: RoutingDraft;
+  type: string;
+  route: ConnectionRoute;
+  saved: ReadonlySet<string>;
+  disabled: boolean;
+  onChange: (next: Partial<RoutingDraft>) => void;
+}) {
+  const problems = pathRowProblems(draft.rows, false, pathKey);
+  const setRow = (index: number, change: Partial<PathRow>) =>
+    onChange({ rows: draft.rows.map((row, at) => (at === index ? { ...row, ...change } : row)) });
+  const anyTokens = draft.rows.some((row) => {
+    const path = listedOf(row, false);
+    return path !== null && suggestedPath(type, path.method, path.path, route)?.liveToken === true;
+  });
+  return (
+    <div className="space-y-3">
+      <div className="space-y-1">
+        <p id={`passthrough-${slug}`} className="text-sm leading-none font-medium">
+          Passthrough endpoints
+        </p>
+        <p className="text-xs text-muted-foreground">Endpoints the gateway doesn't support. Sent to the provider as they are.</p>
+      </div>
+      <fieldset className="space-y-3" disabled={disabled} aria-labelledby={`passthrough-${slug}`}>
+        {draft.rows.map((row, index) => {
+          const path = listedOf(row, false);
+          return (
+            <PathRowFields
+              key={row.key}
+              row={row}
+              custom={false}
+              problem={problems[index] ?? null}
+              onChange={(change) => setRow(index, change)}
+              onRemove={() => onChange({ rows: draft.rows.filter((_, at) => at !== index) })}
+            >
+              {path !== null ? (
+                <SafeDefaults
+                  type={type}
+                  route={route}
+                  path={path}
+                  isNew={!saved.has(pathKey(path))}
+                  fields={draft.fields[pathKey(path)]}
+                  onChange={(next) => onChange({ fields: { ...draft.fields, [pathKey(path)]: next } })}
+                  textOf={(key) => draft.texts[key]}
+                  onText={(key, typed) => onChange({ texts: { ...draft.texts, [key]: typed } })}
+                />
+              ) : null}
+            </PathRowFields>
+          );
+        })}
+        <Button type="button" variant="outline" size="sm" className="bg-background" onClick={() => onChange({ rows: [...draft.rows, emptyPathRow()] })}>
+          <Plus className="size-4" />
+          Add endpoint
+        </Button>
+      </fieldset>
+      {draft.rows.length > 0 ? <TrustNotice kind="passthrough" /> : null}
+      {anyTokens ? <LiveTokenNotice /> : null}
+    </div>
+  );
+}
+
+/**
  * Which providers the app may call, as v1's Provider access: all of them, now
  * and later, or the ones switched on here. Any provider can be opened to limit
  * it: what the app may use it for, in plain capabilities that each stand for
@@ -638,8 +793,6 @@ function ProvidersTab({ app }: { app: App }) {
   const priceList = prices.data?.prices;
   // The provider whose custom pricing is open, with the models to add to it.
   const [pricing, setPricing] = useState<{ id: string; models: string[] } | null>(null);
-  // The provider whose passthrough paths are open.
-  const [pathsId, setPathsId] = useState<string | null>(null);
   const { save, pending } = useSaveApp(app);
   const routing = app.config.routing.providers;
   const storedMode: ProviderMode = app.config.routing.all_providers === true ? "all" : "selected";
@@ -657,10 +810,15 @@ function ProvidersTab({ app }: { app: App }) {
   const choices = Object.fromEntries(connections.map((connection) => [connection.slug, operationsOf(connection)]));
   const mode = modeDraft ?? storedMode;
   const draftFor = (slug: string) => drafts[slug] ?? draftOf(routing[slug], choices[slug] ?? []);
+  // From the latest drafts, so two changes made in one event both stay.
   const change = (slug: string, next: Partial<RoutingDraft>) =>
-    setDrafts((current) => ({ ...current, [slug]: { ...draftFor(slug), ...next } }));
+    setDrafts((current) => ({ ...current, [slug]: { ...(current[slug] ?? draftOf(routing[slug], choices[slug] ?? [])), ...next } }));
   const reaches = (draft: RoutingDraft) => mode === "all" || draft.allowed;
-  const dirty = mode !== storedMode || Object.keys(drafts).length > 0;
+  const savedEndpoints = (slug: string) => new Set((routing[slug]?.passthrough ?? []).map(pathKey));
+  // Save is offered only when a draft would save something else than what is stored.
+  const dirty =
+    mode !== storedMode ||
+    Object.entries(drafts).some(([slug, draft]) => draftShape(draft, mode === "selected") !== draftShape(draftOf(routing[slug], choices[slug] ?? []), mode === "selected"));
 
   const setMode = (next: ProviderMode) => {
     setModeDraft(next === storedMode ? null : next);
@@ -670,11 +828,11 @@ function ProvidersTab({ app }: { app: App }) {
     }
   };
 
-  const invalid = connections.find((connection) => {
+  const invalid = connections.flatMap((connection) => {
     const draft = draftFor(connection.slug);
-    const max = draft.maxOutputTokens.trim();
-    return reaches(draft) && ((!draft.everything && draft.operations.length === 0) || (max !== "" && !/^[1-9]\d*$/u.test(max)));
-  });
+    const problem = reaches(draft) ? draftProblem(draft, connection.type, savedEndpoints(connection.slug), connection) : null;
+    return problem === null ? [] : [`Check the settings of ${connection.slug}: ${problem}`];
+  })[0];
 
   const submit = async () => {
     const next: Record<string, ProviderRouting> = {};
@@ -801,11 +959,11 @@ function ProvidersTab({ app }: { app: App }) {
                         hasPrice={(model) => priceList === undefined || modelHasPrice(connection, model, priceList)}
                         pending={pending}
                         off={!on}
-                        paths={connection.passthrough?.length ?? 0}
-                        custom={connection.type === "custom"}
+                        type={connection.type}
+                        route={connection}
+                        saved={savedEndpoints(connection.slug)}
                         onChange={(next) => change(connection.slug, next)}
                         onAddPrices={(models) => setPricing({ id: connection.id, models })}
-                        onEditPaths={() => setPathsId(connection.id)}
                       />
                     ) : null}
                   </li>
@@ -839,7 +997,7 @@ function ProvidersTab({ app }: { app: App }) {
         dirty={dirty}
         pending={pending}
         name={app.name}
-        reason={invalid ? `Check the settings of ${invalid.slug}: choose at least one use, and use a whole number for max output tokens.` : undefined}
+        reason={invalid}
         onSave={() => void submit()}
         onDiscard={() => {
           setDrafts({});
@@ -852,11 +1010,6 @@ function ProvidersTab({ app }: { app: App }) {
         provider={pricing ? (connections.find((connection) => connection.id === pricing.id) ?? null) : null}
         addModels={pricing?.models}
         onClose={() => setPricing(null)}
-      />
-      <PathsDialog
-        key={`paths-${pathsId ?? "none"}`}
-        provider={pathsId === null ? null : (connections.find((connection) => connection.id === pathsId) ?? null)}
-        onClose={() => setPathsId(null)}
       />
     </div>
   );

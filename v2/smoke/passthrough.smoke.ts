@@ -1,12 +1,13 @@
 /**
- * Passthrough paths through a live v2 deployment (plan step 5, section 4.5):
- * paths a connection lists are forwarded as they are to an app that enables
- * `passthrough`, charged not priced: a built-in provider's path has no
- * price. A custom provider's priced path is in `custom-providers.smoke.ts`. Since
- * step 5d there are no refused paths: an admin path works once listed. A
- * part in braces stands only where an id is, and a built-in endpoint is never
- * a listing. Everything is made through the management API and removed
- * afterwards.
+ * Passthrough endpoints through a live v2 deployment (plan step 5, section
+ * 4.5): endpoints an app lists for one provider are forwarded as they are,
+ * for that app only, charged not priced. Another app on the same provider,
+ * even one allowing all supported endpoints or all providers, cannot reach
+ * them. A built-in provider lists none of its own. A custom provider's priced
+ * endpoint is in `custom-providers.smoke.ts`. There are no refused paths: an
+ * admin path works once listed. A part in braces stands only where an id is,
+ * and a supported endpoint is never a passthrough endpoint. Everything is made
+ * through the management API and removed afterwards.
  *
  *   V2_BASE_URL=https://gateway.example.com \
  *   V2_MANAGEMENT_KEY=agw_mgmt_… \
@@ -41,6 +42,8 @@ let appKey = "";
 let closedAppId = "";
 let closedAppKey = "";
 let appId = "";
+/** Apps on the same provider that do not list the endpoints: closed, all supported endpoints, all providers. */
+const others: { name: string; id: string; key: string }[] = [];
 
 const LISTED = [
   { method: "GET", path: "v1/echo/{id}" },
@@ -48,11 +51,10 @@ const LISTED = [
   { method: "POST", path: "v1/audio/translations" },
 ];
 
-async function newApp(name: string, operations: string[]): Promise<{ id: string; key: string }> {
-  const app = await admin("POST", "/v2/admin/apps", {
-    name,
-    config: { authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, routing: { providers: { [slug]: { operations } } } },
-  });
+const AUTHENTICATION = { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } };
+
+async function newApp(name: string, routing: unknown): Promise<{ id: string; key: string }> {
+  const app = await admin("POST", "/v2/admin/apps", { name, config: { authentication: AUTHENTICATION, routing } });
   assert.equal(app.status, 201, JSON.stringify(app.body));
   appIds.push(app.body.app.id);
   return { id: app.body.app.id, key: app.body.api_key.key };
@@ -66,12 +68,15 @@ before(async () => {
     slug,
     secret: "sk-mock-smoke-key",
     baseUrl: mockUrl,
-    passthrough: LISTED,
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   providerIds.push(created.body.provider.id);
-  ({ id: appId, key: appKey } = await newApp("Smoke passthrough", ["passthrough"]));
-  ({ id: closedAppId, key: closedAppKey } = await newApp("Smoke passthrough closed", ["openai.chat"]));
+  // Passthrough only: no supported endpoints, only the ones it lists.
+  ({ id: appId, key: appKey } = await newApp("Smoke passthrough", { providers: { [slug]: { operations: [], passthrough: LISTED } } }));
+  ({ id: closedAppId, key: closedAppKey } = await newApp("Smoke passthrough closed", { providers: { [slug]: { operations: ["openai.chat"] } } }));
+  others.push({ name: "selected endpoints", id: closedAppId, key: closedAppKey });
+  others.push({ name: "all supported endpoints", ...(await newApp("Smoke passthrough all endpoints", { providers: { [slug]: {} } })) });
+  others.push({ name: "all providers", ...(await newApp("Smoke passthrough all providers", { all_providers: true })) });
 });
 
 after(async () => {
@@ -97,10 +102,17 @@ async function usageOf(user: string, count = 1): Promise<{ charges: number; cost
   assert.fail(`no charge for ${user}`);
 }
 
-test("a connection lists its passthrough paths, shown back as saved", { skip }, async () => {
-  const read = await admin("GET", `/v2/admin/providers/${providerIds[0]}`);
+test("an app lists its passthrough endpoints, shown back as saved", { skip }, async () => {
+  const read = await admin("GET", `/v2/admin/apps/${appId}`);
   assert.equal(read.status, 200);
-  assert.deepEqual(read.body.provider.passthrough, LISTED);
+  assert.deepEqual(read.body.app.config.routing.providers[slug], { operations: [], passthrough: LISTED });
+});
+
+test("a built-in provider lists no passthrough endpoints of its own", { skip }, async () => {
+  const read = await admin("GET", `/v2/admin/providers/${providerIds[0]}`);
+  const refused = await admin("PUT", `/v2/admin/providers/${providerIds[0]}`, { revision: read.body.provider.revision, passthrough: LISTED });
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.match(JSON.stringify(refused.body), /add them in each app's settings/u);
 });
 
 test("a listed GET is forwarded as it is, with the key in its header, and charged unpriced", { skip }, async () => {
@@ -127,15 +139,6 @@ test("a listed DELETE is forwarded with its method", { skip }, async () => {
   assert.equal((JSON.parse(text) as { method: string }).method, "DELETE");
 });
 
-test("saving refuses a price on a built-in provider's path", { skip }, async () => {
-  const refused = await admin("PUT", `/v2/admin/providers/${providerIds[0]}`, {
-    revision: (await admin("GET", `/v2/admin/providers/${providerIds[0]}`)).body.provider.revision,
-    passthrough: [...LISTED, { method: "POST", path: "v1/echo/priced", per_request: 0.002 }],
-  });
-  assert.equal(refused.status, 400, JSON.stringify(refused.body));
-  assert.match(JSON.stringify(refused.body), /has no price/u);
-});
-
 test("OpenAI translations work once listed, the upload sent as it is", { skip }, async () => {
   const data = new FormData();
   data.append("model", "whisper-1");
@@ -157,8 +160,19 @@ test("a path that is not listed, or not this method, is refused before the provi
   }
 });
 
-test("an app that does not enable passthrough cannot reach a listed path", { skip }, async () => {
-  const response = await call("GET", "v1/echo/abc", `smoke-pass-closed-${run}`, { app: closedAppId, key: closedAppKey });
+test("another app on the same provider cannot reach the endpoints: not with selected endpoints, all supported endpoints or all providers", { skip }, async () => {
+  for (const other of others) {
+    const response = await call("GET", "v1/echo/abc", `smoke-pass-other-${run}`, { app: other.id, key: other.key });
+    assert.equal(response.status, 403, other.name);
+    assert.equal(((await response.json()) as { error: { code: string } }).error.code, "path_not_allowed", other.name);
+  }
+});
+
+test("a passthrough-only app reaches no supported endpoint", { skip }, async () => {
+  const response = await call("POST", "v1/chat/completions", `smoke-pass-supported-${run}`, {
+    body: JSON.stringify({ model: "gpt-4o-mini", messages: [{ role: "user", content: "hi" }] }),
+    headers: { "content-type": "application/json" },
+  });
   assert.equal(response.status, 403);
   assert.equal(((await response.json()) as { error: { code: string } }).error.code, "path_not_allowed");
 });
@@ -171,13 +185,12 @@ test("an admin path is forwarded once listed: there are no refused paths", { ski
     slug: adminSlug,
     secret: "sk-mock-smoke-key",
     baseUrl: mockUrl,
-    passthrough: [{ method: "GET", path: "v1/organization/users" }],
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   providerIds.push(created.body.provider.id);
   const app = await admin("POST", "/v2/admin/apps", {
     name: "Smoke admin path",
-    config: { authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, routing: { providers: { [adminSlug]: { operations: ["passthrough"] } } } },
+    config: { authentication: AUTHENTICATION, routing: { providers: { [adminSlug]: { operations: [], passthrough: [{ method: "GET", path: "v1/organization/users" }] } } } },
   });
   assert.equal(app.status, 201, JSON.stringify(app.body));
   appIds.push(app.body.app.id);
@@ -189,9 +202,17 @@ test("an admin path is forwarded once listed: there are no refused paths", { ski
   assert.ok(!text.includes("path_not_allowed"), text);
 });
 
+/** Saving the passthrough app with `passthrough` as its endpoints on the provider. */
+async function saveEndpoints(passthrough: unknown[]): Promise<{ status: number; body: any }> {
+  const read = await admin("GET", `/v2/admin/apps/${appId}`);
+  const config = read.body.app.config;
+  config.routing.providers[slug] = { operations: [], passthrough };
+  return admin("PUT", `/v2/admin/apps/${appId}`, { name: read.body.app.name, config, revision: read.body.app.revision });
+}
+
 test("a part in braces stands only where an id is", { skip }, async () => {
   for (const path of ["v1/{endpoint}", "v1/echo/{a}/{b}"]) {
-    const refused = await admin("PUT", `/v2/admin/providers/${providerIds[0]}`, { revision: 1, passthrough: [...LISTED, { method: "GET", path }] });
+    const refused = await saveEndpoints([...LISTED, { method: "GET", path }]);
     assert.equal(refused.status, 400, path);
   }
 });
@@ -204,8 +225,8 @@ test("a base URL on the provider's own host is its plain address, and Cloudflare
   }
 });
 
-test("a declared operation's path is not taken as a passthrough path", { skip }, async () => {
-  const refused = await admin("PUT", `/v2/admin/providers/${providerIds[0]}`, { revision: 1, passthrough: [{ method: "POST", path: "v1/chat/completions" }] });
+test("a supported endpoint is not taken as a passthrough endpoint", { skip }, async () => {
+  const refused = await saveEndpoints([{ method: "POST", path: "v1/chat/completions" }]);
   assert.equal(refused.status, 400);
-  assert.match(JSON.stringify(refused.body), /built in as the openai\.chat operation/u);
+  assert.match(JSON.stringify(refused.body), /openai\.chat endpoint, which the gateway supports/u);
 });

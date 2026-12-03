@@ -9,9 +9,10 @@
  *    request's App Attest counter so it can never be sent again, and check
  *    whether the end user is blocked.
  * 3. Match the path to a declared operation, closed by default, and check the
- *    app allows that connection, operation and model. A path the connection
- *    lists for passthrough is sent as it is instead, when the app enables
- *    passthrough (`servePassthrough`).
+ *    app allows that connection, operation and model. A passthrough endpoint
+ *    the app lists for this provider, or a custom provider's own plain
+ *    endpoint when the app allows `custom.paths`, is sent as it is instead
+ *    (`servePassthrough`).
  * 4. Read the body once (20 MiB at most), apply the request policy (the
  *    output cap refuses here), then admit the request: the app's own limits
  *    and the plan allowance, in that order (`../limits/admission.ts`).
@@ -60,7 +61,9 @@ import {
   reachedRoute,
 } from "../providers/connections.ts";
 import { ProviderMatcher, upstreamRoute, type PassthroughPath, type UpstreamTarget } from "../providers/matcher.ts";
-import { applyFieldSettings, compiledPassthrough, isPassthrough, PASSTHROUGH } from "../providers/passthrough.ts";
+import { applyFieldSettings, compiledAppPassthrough, compiledPassthrough, isPassthrough } from "../providers/passthrough.ts";
+import { CUSTOM_PATHS_OPERATION } from "../contracts/connection-operations.ts";
+import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
 import { STANDARD_MODE } from "../usage/service-modes.ts";
 import { keyAuth, sealedUpstreamRequest } from "../providers/route.ts";
 import { vault, type SealedCallCredentials } from "../vault/client.ts";
@@ -323,9 +326,12 @@ export async function proxyHandler(c: ProxyContext): Promise<Response> {
       }
 
       const matcher = matcherFor(description);
-      // A connection's listed paths are reached only by an app that enables
-      // passthrough on this route (plan section 4.5).
-      const passthrough = routeAllows(routing, PASSTHROUGH) ? compiledPassthrough(connection.passthrough ?? []) : [];
+      // Passthrough endpoints (plan section 4.5): the ones this app lists for the provider, and a custom
+      // provider's own plain endpoints when the app allows `custom.paths`. A built-in connection has none of
+      // its own. Of those that match, the most specific serves.
+      const own = connection.type === CUSTOM_PROVIDER_TYPE && routeAllows(routing, CUSTOM_PATHS_OPERATION) ? compiledPassthrough(connection.passthrough ?? []) : [];
+      const listed = compiledAppPassthrough(routing.passthrough);
+      const passthrough = own.length === 0 ? listed : listed.length === 0 ? own : [...own, ...listed];
       const match = matcher.match(c.req.method, target.path, { passthrough, route: upstreamRoute(description, connection) });
       if (match.kind === "passthrough") {
         return await servePassthrough(c, caller, { app, connection, description, listed: match.listed, liveToken: match.liveTokenMint, upstream: match.upstream, url, startedAt });

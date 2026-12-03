@@ -393,6 +393,14 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
         requestFor(`${origin}/v2/apps/${row.id}/proxy/${slug}/${filledPath(operation, model)}`, operation, model, route.max_output_tokens),
       );
     }
+    // Passthrough endpoints are sent as they are: there is no request to show, only where it goes.
+    const passthrough = route.passthrough ?? [];
+    if (passthrough.length > 0) {
+      const listed = names(passthrough.map((entry) => `${entry.method} ${entry.path}`));
+      notes.push(
+        `${slug}: the passthrough ${passthrough.length === 1 ? "endpoint" : "endpoints"} ${listed} ${passthrough.length === 1 ? "has" : "have"} no example here. Send ${passthrough.length === 1 ? "it" : "them"} as the provider's own API reference describes, to ${origin}/v2/apps/${row.id}/proxy/${slug}/ followed by the path.`,
+      );
+    }
     // A route naming no operations allows everything: one line, not one per operation it has no example for.
     if (route.operations === undefined) {
       if (seen.size === 0) notes.push(`${slug} has no example here: it allows any model, so none is picked. List a model for it in the app's provider settings to get one.`);

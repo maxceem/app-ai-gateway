@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capabilitiesOf, operationsOf, PROVIDER_TYPES, providerLabel } from "./providers";
+import { CAPABILITIES, capabilitiesOf, operationsOf, PROVIDER_TYPES, providerLabel, suggestedPath } from "./providers";
 
 describe("provider types", () => {
   it("lists every built-in provider with its label", () => {
@@ -24,7 +24,7 @@ describe("provider types", () => {
     expect(operationsOf({ type: "nothing" })).toEqual([]);
   });
 
-  it("names the endpoints a custom provider's paths add: each API style's path, and the plain ones under passthrough", () => {
+  it("names the endpoints a custom provider's paths add: each API style's path, and the plain ones under custom.paths", () => {
     const custom = operationsOf({
       type: "custom",
       passthrough: [
@@ -35,23 +35,21 @@ describe("provider types", () => {
     });
     expect(custom.map(({ name, endpoints }) => ({ name, endpoints }))).toEqual([
       { name: "custom.openai-chat", endpoints: ["POST chat/completions"] },
-      { name: "passthrough", endpoints: ["GET models/{model_id}", "GET live (WebSocket)"] },
+      { name: "custom.paths", endpoints: ["GET models/{model_id}", "GET live (WebSocket)"] },
     ]);
   });
 
-  it("adds passthrough for listed paths, and a custom provider's operation for each API style it lists", () => {
-    expect(operationsOf({ type: "openai", passthrough: [{ method: "GET", path: "v1/files" }] }).at(-1)).toEqual({
-      name: "passthrough",
-      session: false,
-      capability: "paths",
-      alias: false,
-      endpoints: ["GET v1/files"],
-    });
-    expect(operationsOf({ type: "openai", passthrough: [] }).some((operation) => operation.name === "passthrough")).toBe(false);
+  it("offers custom.paths as Other endpoints, never as an API style, and nothing for a built-in provider's stored paths", () => {
     expect(operationsOf({ type: "custom", passthrough: [{ method: "POST", path: "chat", style: "openai-chat" }, { method: "GET", path: "models" }] })).toEqual([
       { name: "custom.openai-chat", session: false, capability: "text", alias: false, endpoints: ["POST chat"] },
-      { name: "passthrough", session: false, capability: "paths", alias: false, endpoints: ["GET models"] },
+      { name: "custom.paths", session: false, capability: "paths", alias: false, endpoints: ["GET models"] },
     ]);
+    expect(CAPABILITIES.paths).toBe("Other endpoints");
+    expect(capabilitiesOf(operationsOf({ type: "custom", passthrough: [{ method: "GET", path: "models" }] }))).toEqual(["paths"]);
+    // A built-in connection's stored paths are ignored: an app lists its own passthrough endpoints.
+    const openai = operationsOf({ type: "openai", passthrough: [{ method: "GET", path: "v1/files" }] });
+    expect(openai.map((operation) => operation.name)).toEqual(operationsOf({ type: "openai" }).map((operation) => operation.name));
+    expect(openai.some((operation) => operation.capability === "paths")).toBe(false);
     expect(operationsOf({ type: "custom" })).toEqual([]);
   });
 
@@ -62,5 +60,19 @@ describe("provider types", () => {
     expect(capabilitiesOf(operationsOf({ type: "elevenlabs" }))).toEqual(["speech", "transcription", "agents"]);
     expect(capabilitiesOf(operationsOf({ type: "deepgram" }))).toEqual(["transcription"]);
     expect(capabilitiesOf(operationsOf({ type: "fal" }))).toEqual(["media"]);
+  });
+});
+
+describe("suggestedPath", () => {
+  it("finds a suggested endpoint where the provider reads it: through Cloudflare or a base URL, as saving does", () => {
+    expect(suggestedPath("openai", "POST", "v1/realtime/client_secrets")?.liveToken).toBe(true);
+    expect(suggestedPath("openai", "POST", "realtime/client_secrets")).toBeNull();
+    const cloudflare = { baseUrl: null, cloudflareGateway: { accountId: "a", gatewayId: "g" } };
+    expect(suggestedPath("openai", "POST", "realtime/client_secrets", cloudflare)?.liveToken).toBe(true);
+    expect(suggestedPath("openai", "POST", "realtime/client_secrets", { baseUrl: "https://example.com/v1/", cloudflareGateway: null })?.liveToken).toBe(true);
+    expect(suggestedPath("openai", "GET", "v1/files", cloudflare)).toBeNull();
+    // A connection that leaves the fields out goes straight to the provider.
+    expect(suggestedPath("openai", "POST", "realtime/client_secrets", {})).toBeNull();
+    expect(suggestedPath("openai", "POST", "realtime/client_secrets", { baseUrl: null, cloudflareGateway: undefined })).toBeNull();
   });
 });

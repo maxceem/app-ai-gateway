@@ -209,7 +209,7 @@ before(async () => {
     app("gem-h8", "org_a", v1App(headerUser, { gem: { allowed_paths: ["v1beta/models/gemini-2.5-flash:generateContent"], allowed_models: ["gemini-2.5-flash", "gemini-4-neon"] } })),
     // Only Vercel carries its rewrite.
     app("vercel-i9", "org_a", v1App(headerUser, { "claude-vercel": { allowed_paths: [], allowed_models: ["fast", "claude-fable-5-2"] } }, { routing: { providers: { mode: "selected", selected: { "claude-vercel": { allowed_paths: [], allowed_models: ["fast", "claude-fable-5-2"] } } }, model_rewrites: { fast: "claude-fable-5-2" } } })),
-    // The same passthrough set as chat-a1: theirs is the set the connection lists.
+    // The same passthrough paths as chat-a1: each app keeps its own list all the same.
     app("files2-k11", "org_a", v1App(headerUser, { openai: { allowed_paths: [{ path: "v1/files", methods: ["GET", "POST"] }, "v1/realtime/client_secrets"], allowed_models: [] } })),
     // A Vercel model whose prefixed name another rewrite takes elsewhere.
     app("vercel-l12", "org_a", JSON.stringify({ ...JSON.parse(v1App(headerUser, {})), routing: { providers: { mode: "selected", selected: { "claude-vercel": { allowed_paths: ["v1/messages"], allowed_models: ["claude-fable-5-2"] } } }, model_rewrites: { "anthropic/claude-fable-5-2": "openai/gpt-6.2-sol" } } })),
@@ -219,13 +219,15 @@ before(async () => {
     app("slashes-r18", "org_a", v1App(headerUser, { "openai-proxy": { allowed_paths: [{ path: "v1/files/data", methods: ["GET"] }, { path: "v1/files//data", methods: ["GET"] }, { path: "v1/files/name:{model}", methods: ["GET"] }], allowed_models: [] } })),
     // Names v2 would trim: a model list, a rewrite key, an endpoint model.
     app("spaced-s19", "org_a", JSON.stringify({ ...JSON.parse(v1App(headerUser, {}, { endpoints: { padded: { provider: "openai", model: " gpt-6.2-sol ", kind: "text", api_style: "responses" } } })), routing: { providers: { mode: "selected", selected: { "claude-vercel": { allowed_paths: ["v1/messages"], allowed_models: [" claude-fable-5-2 "] }, gem: { allowed_paths: ["v1beta/models/gemini-2.5-flash:generateContent"], allowed_models: [] } } }, model_rewrites: { " gemini-2.5-flash ": "gemini-4-neon" } } })),
-    // Two passthrough sets on one connection, one app each: a tie.
+    // Two apps with different passthrough paths on one connection: each keeps its own.
     app("tie-p16", "org_a", v1App(headerUser, { "openai-proxy": { allowed_paths: [{ path: "v1/assistants", methods: ["GET"] }], allowed_models: [] } })),
     app("tie-q17", "org_a", v1App(headerUser, { "openai-proxy": { allowed_paths: [{ path: "v1/vector_stores", methods: ["GET"] }], allowed_models: [] } })),
-    // A padded rewrite beside a passthrough-only route, which never reads model names (Sol round 5, item 1).
+    // A padded rewrite beside a route with passthrough endpoints only, which never reads model names (Sol round 5, item 1).
     app("padded-t20", "org_a", JSON.stringify({ ...JSON.parse(v1App(headerUser, {})), routing: { providers: { mode: "selected", selected: { "openai-proxy": { allowed_paths: [{ path: "v1/assistants", methods: ["GET"] }], allowed_models: [] } } }, model_rewrites: { " fast ": "gpt-6.2-sol" } } })),
     // An all-mode app with a padded rewrite: the routes it hits are dropped, and the summary names only the rest (Sol round 5, item 2).
     app("all-u21", "org_a", JSON.stringify({ ...JSON.parse(v1App(attest, "all")), routing: { providers: { mode: "all" }, model_rewrites: { " fast ": "gpt-6.2-sol" } } }), { auth_type: "apple_app_attest" }),
+    // Several methods on one path: each is judged on its own, as an operation or a passthrough endpoint.
+    app("methods-v22", "org_a", v1App(headerUser, { openai: { allowed_paths: [{ path: "v1/chat/completions", methods: ["GET", "POST"] }, { path: "v1/batches", methods: ["GET", "POST", "GET"] }], allowed_models: [] } })),
     // A rewrite carried by Vercel and by a direct connection.
     app("mixed-j10", "org_a", JSON.stringify({ ...JSON.parse(v1App(headerUser, {})), routing: { providers: { mode: "selected", selected: { openai: { allowed_paths: [], allowed_models: [] }, "claude-vercel": { allowed_paths: [], allowed_models: ["fast"] } } }, model_rewrites: { fast: "claude-fable-5-2" } } })),
     insert("app_api_key", { id: "ak1", app_id: "chat-a1", name: "server", key_hash: "akh1", key_prefix: "agw_live_ab", status: "active", created_at: "2026-03-01 08:00:00", last_used_at: "2026-11-20 12:00:00" }),
@@ -475,18 +477,30 @@ test("a rewrite only Vercel carries names the full model; a listed name the app 
   assert.ok(readFirst(said("app mixed-j10", /rewrite of fast to claude-fable-5-2 is carried by Vercel AI Gateway \(claude-vercel\).*Vercel now refuses it/u, "changed")));
 });
 
-test("allowed paths become operations, or passthrough paths judged by the console's rules", () => {
+test("allowed paths become operations, or the app's own passthrough endpoints judged by the console's rules", () => {
   const openai = config("chat-a1").routing.providers.openai;
-  assert.deepEqual(new Set(openai.operations), new Set(["openai.chat", "openai.responses", "passthrough"]));
+  assert.deepEqual(new Set(openai.operations), new Set(["openai.chat", "openai.responses"]));
   assert.deepEqual(openai.models, ["gpt-6.2-sol"]);
   assert.equal(openai.max_output_tokens, 2048);
   said("app chat-a1", /v1beta\/models\/\{model\}:generateContent was not moved: it is Gemini's API/u, "left_out");
   said("app chat-a1", /the passthrough path v1\/\{model\} was not moved: v2 decodes what its \{…\} part captures/u, "left_out");
-  const listed = JSON.parse(row("provider_connection", "p_direct")!.passthrough_json as string).paths as { method: string; path: string; set_fields?: unknown[] }[];
-  assert.deepEqual(listed.map((one) => `${one.method} ${one.path}`).sort(), ["GET v1/files", "POST v1/files", "POST v1/realtime/client_secrets"]);
-  // A live-session token mint gets the safe defaults a new listing gets.
+  // A path with two methods becomes one endpoint per method.
+  const listed = openai.passthrough as { method: string; path: string; set_fields?: unknown[] }[];
+  assert.deepEqual(listed.map((one) => `${one.method} ${one.path}`), ["GET v1/files", "POST v1/files", "POST v1/realtime/client_secrets"]);
+  // A live-session token mint gets the safe defaults a new endpoint gets, in the app's own settings.
   assert.ok(listed.find((one) => one.path === "v1/realtime/client_secrets")!.set_fields!.length > 0);
-  said("connection openai (p_direct) of account org_a", /v1\/realtime\/client_secrets mints a short-lived secret/u, "changed");
+  assert.equal(listed.find((one) => one.path === "v1/files")!.set_fields, undefined);
+  said("app chat-a1", /On openai, the passthrough endpoint POST v1\/realtime\/client_secrets mints a short-lived secret/u, "changed");
+  // A built-in connection lists no passthrough endpoints of its own.
+  assert.equal(row("provider_connection", "p_direct")!.passthrough_json, null);
+});
+
+test("each method of a v1 path is judged on its own: an operation only for a method it serves (methods)", () => {
+  const openai = config("methods-v22").routing.providers.openai;
+  // POST v1/chat/completions is openai.chat; GET is not, so it never grants openai.chat.
+  assert.deepEqual(openai.operations, ["openai.chat"]);
+  // The repeated GET is kept once.
+  assert.deepEqual(openai.passthrough.map((one: { method: string; path: string }) => `${one.method} ${one.path}`), ["GET v1/chat/completions", "GET v1/batches", "POST v1/batches"]);
 });
 
 test("a path with other slashes than the request's matched only those slashes in v1, so it is left out (Sol round 3, item 3; round 4, item 2)", () => {
@@ -513,21 +527,18 @@ test("a model name, rewrite or endpoint model v2 would spell differently is left
   said("app spaced-s19", /The Custom Endpoint padded was not moved: v1 sent its model " gpt-6\.2-sol " exactly as written, and v2 trims it/u, "left_out");
 });
 
-test("passthrough sets that tie go to the same set whatever the input order and locale (Sol round 4, item 4)", async () => {
-  const settings = readV1Settings(loadV1Export(exportSql));
-  const listing = async (apps: typeof settings.apps) => {
-    const moved = await migrateSettings({ ...settings, apps }, { now: NOW, reseal: vaultResealer(V1_VAULT, V2_VAULT) });
-    return JSON.parse(moved.rows.provider_connection.find((one) => one.id === "p_proxy")!.passthrough_json as string).paths;
-  };
-  const forward = await listing(settings.apps);
-  assert.deepEqual(forward, [{ method: "GET", path: "v1/assistants" }]);
-  assert.deepEqual(await listing([...settings.apps].reverse()), forward);
-  said("app tie-q17", /its passthrough paths \(GET v1\/vector_stores\) were not moved/u, "left_out");
+test("two apps with different passthrough paths on one connection each keep their own, with no operation (passthrough only)", () => {
+  // v1 let each app reach only the paths it listed. In v2 each app lists its own, so neither reaches the other's.
+  assert.deepEqual(config("tie-p16").routing.providers["openai-proxy"], { operations: [], passthrough: [{ method: "GET", path: "v1/assistants" }] });
+  assert.deepEqual(config("tie-q17").routing.providers["openai-proxy"], { operations: [], passthrough: [{ method: "GET", path: "v1/vector_stores" }] });
+  assert.equal(row("provider_connection", "p_proxy")!.passthrough_json, null);
+  assert.ok(!lines("app tie-p16").some((line) => line.kind === "left_out"), "nothing of tie-p16 is left out");
+  assert.ok(!lines("app tie-q17").some((line) => line.kind === "left_out"), "nothing of tie-q17 is left out");
 });
 
 test("a {name} part other than {model} was literal text in v1, and is not turned into a wildcard (Fable 7)", () => {
   said("app chat-a1", /the path v1\/files\/\{file_id\} was not moved: v1 matched its \{file_id\} as that literal text/u, "left_out");
-  const listed = JSON.parse(row("provider_connection", "p_direct")!.passthrough_json as string).paths as { path: string }[];
+  const listed = config("chat-a1").routing.providers.openai.passthrough as { path: string }[];
   assert.ok(!listed.some((one) => one.path.includes("{file_id}")));
 });
 
@@ -536,15 +547,16 @@ test("fixed_model and clamp are reported where v2 behaves differently (Sol 7, Fa
   said("app chat-a1", /v1 capped output on v1\/chat\/completions in its anthropic field\. v2 caps openai\.chat in its chat-completion-tokens field/u, "changed");
 });
 
-test("passthrough moves only for the apps that listed the connection's set, never widened to others (Sol round 3, item 4)", () => {
-  // chat-a1 and files2-k11 listed the same set, the one most apps on the connection listed: theirs is listed, and both get it.
-  assert.ok(config("chat-a1").routing.providers.openai.operations.includes("passthrough"));
-  assert.ok(config("files2-k11").routing.providers.openai.operations.includes("passthrough"));
-  // files-b2 listed another set: a connection of its own would need another slug, which its installed copies do not call.
-  assert.equal(config("files-b2").routing.providers.openai, undefined);
-  said("app files-b2", /On openai, its passthrough paths \(POST v1\/batches\) were not moved\. .*installed copies do not call/u, "left_out");
-  said("app files-b2", /On openai, nothing else v1 allowed is left/u, "left_out");
-  assert.ok(!result.report.some((line) => line.what.includes("can now be reached by")), "no access widens");
+test("each app keeps its own passthrough endpoints on a shared connection, never widened to others (Sol round 3, item 4)", () => {
+  const paths = (id: string) => (config(id).routing.providers.openai?.passthrough ?? []).map((one: { method: string; path: string }) => `${one.method} ${one.path}`);
+  assert.deepEqual(paths("chat-a1"), ["GET v1/files", "POST v1/files", "POST v1/realtime/client_secrets"]);
+  assert.deepEqual(paths("files2-k11"), ["GET v1/files", "POST v1/files", "POST v1/realtime/client_secrets"]);
+  // files-b2 listed another path: it keeps it, and only it.
+  assert.deepEqual(config("files-b2").routing.providers.openai, { operations: [], passthrough: [{ method: "POST", path: "v1/batches" }] });
+  // No operation grants a passthrough endpoint any more.
+  for (const app of table("app")) {
+    for (const route of Object.values(JSON.parse(app.config_json as string).routing.providers) as { operations?: string[] }[]) assert.ok(!route.operations?.includes("passthrough"), `${app.id as string}`);
+  }
 });
 
 test("an exact path's model becomes the model list; an operation the shared list would widen is left out (Sol round 3, item 4)", () => {
@@ -582,7 +594,7 @@ test("a {model} that covers only part of the model name is left out (Sol 3)", ()
 test("an empty path list reaches v1's defaults only, never a live session; lost styles and called paths are named (Fable 1, Sol 5)", () => {
   const proxy = config("chat-a1").routing.providers["openai-proxy"];
   assert.ok(proxy.operations.includes("openai.chat") && proxy.operations.includes("openai.images") && proxy.operations.includes("openai.speech"));
-  assert.ok(!proxy.operations.includes("openai.realtime") && !proxy.operations.includes("passthrough"));
+  assert.ok(!proxy.operations.includes("openai.realtime") && proxy.passthrough === undefined);
   said("app chat-a1", /On openai-proxy, v1 allowed its default API styles and OpenAI's own endpoints.*not openai\.realtime/u, "changed");
   // The row had a base URL: v1 sent Gemini-native calls there, and the app made some.
   said("app chat-a1", /On openai-proxy, v1 sent gemini_native requests to the connection's base URL/u, "left_out");
@@ -665,6 +677,8 @@ test("every row fits v2's tables, and v2's save checks are run on each app", asy
   // A model v2 has no price for still moves: it served in v1. The report says the console would refuse it.
   assert.ok(judged.some((line) => line.subject === "app chat-a1" && line.what.includes("made-up-model")));
   for (const line of judged) assert.equal(line.kind, "check");
+  // Every passthrough endpoint the migration writes passes v2's own save check.
+  assert.ok(!judged.some((line) => /passthrough/u.test(line.what)), judged.map((line) => line.what).join("\n"));
   // The report never holds a secret.
   const text = JSON.stringify([...result.report, ...judged]);
   for (const secret of [...Object.values(KEY), CF_TOKEN, CF_TOKEN_2, VERCEL_TOKEN, OTHER_TOKEN, "ya29.made-up", "salt:hash"]) assert.ok(!text.includes(secret));
@@ -700,16 +714,13 @@ test("the report starts with what to read before applying, with ids and fixed ex
   assert.ok(first !== -1 && first < markdown.indexOf("## Rows"));
   assert.match(markdown, /details\.json is private: do not share it/u);
   const section = markdown.slice(first, markdown.indexOf("## Rows"));
-  for (const code of ["passthrough_set_other", "base_url_moved", "vercel_connection"]) assert.match(section, new RegExp(`\`${code}\``, "u"));
+  for (const code of ["path_literal_part", "base_url_moved", "vercel_connection"]) assert.match(section, new RegExp(`\`${code}\``, "u"));
   // Lines that need no decision come last, under their own heading (Fable round 3).
   const routine = section.indexOf("### Routine, no action");
   assert.ok(routine > section.indexOf("### Not moved"));
   for (const subject of ["invitations", "people", "CLI and MCP sign-ins", "App Attest keys"]) assert.ok(section.indexOf(subject, routine) > routine, subject);
   // Never what a line is about: no connection name, URL, path or model.
   for (const detail of ["openai-cfbase", "gateway.ai.cloudflare.com", "v1/files", "gpt-6.2-sol", "claude-vercel", "llm-proxy.example.com"]) assert.ok(!markdown.includes(detail), detail);
-  // A widening names the apps it reaches.
-  const widened = result.report.find((line) => line.code === "passthrough_widened");
-  if (widened !== undefined) assert.match(markdown, new RegExp(`apps ${widened.apps!.join(", ")}`, "u"));
 });
 
 test("the script reads an export and writes its files only its user can read, and says what to read first (Sol 6, Fable 5)", () => {
@@ -869,10 +880,10 @@ async function interruptLoad(signal: "SIGINT" | "SIGTERM"): Promise<void> {
   assert.deepEqual(readdirSync(temporary), [], `the copy is deleted on ${signal}`);
 }
 
-test("a padded rewrite never drops a passthrough-only route, which reads no model name (Sol round 5, item 1)", () => {
+test("a padded rewrite never drops a route with passthrough endpoints only, which reads no model name (Sol round 5, item 1)", () => {
   said("app padded-t20", /rewrite of " fast " to "gpt-6\.2-sol" was not moved: v1 matched and sent the names exactly as written, and v2 trims them, which would change what it rewrites\.$/u, "left_out");
-  // The passthrough-only route stays, with the set the connection lists.
-  assert.deepEqual(config("padded-t20").routing.providers["openai-proxy"], { operations: ["passthrough"] });
+  // The route stays, with the app's own passthrough endpoint.
+  assert.deepEqual(config("padded-t20").routing.providers["openai-proxy"], { operations: [], passthrough: [{ method: "GET", path: "v1/assistants" }] });
 });
 
 test("the all-mode summary names only the routes left after a padded rewrite drops some (Sol round 5, item 2)", () => {

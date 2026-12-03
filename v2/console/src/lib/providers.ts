@@ -3,8 +3,9 @@ import { destinationText, keyDestinations, type RouteSetting } from "@providers/
 import { BUILT_IN_PROVIDERS } from "@providers/index";
 import { providerTypes } from "@providers/provider-types";
 import { AGENT_OPERATION } from "@contracts/app-config";
-import { connectionOperations, PASSTHROUGH_OPERATION } from "@contracts/connection-operations";
-import type { SuggestedPath } from "@providers/operation";
+import { connectionOperations, CUSTOM_PATHS_OPERATION } from "@contracts/connection-operations";
+import { compilePassthrough, ProviderMatcher, upstreamRoute } from "@providers/matcher";
+import type { HttpMethod, SuggestedPath } from "@providers/operation";
 
 /** What people call each built-in provider, and a custom one. A type this build does not know shows as itself. */
 export function providerLabel(type: string): string {
@@ -32,11 +33,35 @@ export function cloudflareCapable(type: string): boolean {
 /** Every provider type a connection can be added for, by label, then a custom provider. */
 export const PROVIDER_TYPES: { type: string; label: string }[] = providerTypes().map(({ type, label }) => ({ type, label }));
 
-/** A provider's suggested path for a listed method and path (plan section 4.5): its safe defaults, and whether it mints a live-session secret. */
-export function suggestedPath(type: string, method: string, path: string): SuggestedPath | null {
+/** Where a connection sends its requests: a base URL, or Cloudflare AI Gateway. Left out: the provider's own hosts. */
+export interface ConnectionRoute {
+  readonly baseUrl?: string | null | undefined;
+  readonly cloudflareGateway?: object | null | undefined;
+}
+
+const MATCHERS = new Map<string, ProviderMatcher>();
+
+/**
+ * A provider's suggested passthrough endpoint for a method and path (plan section 4.5): its safe defaults,
+ * and whether it mints a live-session secret. Judged where the provider reads the path, as saving judges it,
+ * so through Cloudflare `realtime/client_secrets` is OpenAI's `v1/realtime/client_secrets`.
+ */
+export function suggestedPath(type: string, method: string, path: string, route?: ConnectionRoute): SuggestedPath | null {
   if (!Object.hasOwn(BUILT_IN_PROVIDERS, type)) return null;
-  const bare = path.replace(/^\/+/u, "");
-  return BUILT_IN_PROVIDERS[type]!.suggestedPaths?.find((entry) => entry.method === method && entry.path === bare) ?? null;
+  const description = BUILT_IN_PROVIDERS[type]!;
+  if ((description.suggestedPaths ?? []).length === 0) return null;
+  let compiled;
+  try {
+    compiled = compilePassthrough([{ method: method as HttpMethod, path }])[0];
+  } catch {
+    return null;
+  }
+  if (compiled === undefined) return null;
+  let matcher = MATCHERS.get(type);
+  if (matcher === undefined) MATCHERS.set(type, (matcher = new ProviderMatcher(description)));
+  // A field left out means none: never read as "through Cloudflare".
+  const setting = { baseUrl: route?.baseUrl ?? null, cloudflareGateway: route?.cloudflareGateway ?? null };
+  return matcher.suggestionFor(compiled, upstreamRoute(description, setting));
 }
 
 /** The API styles a custom provider's path may speak. */
@@ -56,7 +81,7 @@ export const CAPABILITIES = {
   live: "Live voice",
   agents: "Voice agents",
   media: "Image, video and audio models",
-  paths: "Passthrough paths",
+  paths: "Other endpoints",
 } as const;
 
 export type Capability = keyof typeof CAPABILITIES;
@@ -100,7 +125,7 @@ export interface OperationChoice {
   endpoints: string[];
 }
 
-/** What an app may enable on a connection: its type's operations, and what its listed paths add. */
+/** What an app may enable on a connection: its type's operations, and what a custom provider's endpoints add. */
 interface ConnectionShape {
   readonly type: string;
   readonly passthrough?:
@@ -111,19 +136,21 @@ interface ConnectionShape {
 /**
  * The operations an app may enable on a connection, in order: its type's own,
  * a custom provider's operation for each API style it lists, then
- * `passthrough` when it lists paths to pass through.
+ * `custom.paths` when it lists plain or WebSocket endpoints.
  */
 export function operationsOf(connection: ConnectionShape): OperationChoice[] {
   const description = Object.hasOwn(BUILT_IN_PROVIDERS, connection.type) ? BUILT_IN_PROVIDERS[connection.type] : undefined;
   const declared = new Map((description?.operations ?? []).map((operation) => [operation.name, operation]));
   return connectionOperations(connection, [...declared.keys()]).map((name) => {
     const operation = declared.get(name);
-    const custom = name.startsWith(`${CUSTOM_PROVIDER_TYPE}.`) ? name.slice(CUSTOM_PROVIDER_TYPE.length + 1) : undefined;
-    const listed = (connection.passthrough ?? []).filter((path) => (name === PASSTHROUGH_OPERATION ? path.style === undefined : path.style === custom));
+    const paths = name === CUSTOM_PATHS_OPERATION;
+    // `custom.paths` is not an API style: it stands for the plain and WebSocket endpoints.
+    const style = !paths && name.startsWith(`${CUSTOM_PROVIDER_TYPE}.`) ? name.slice(CUSTOM_PROVIDER_TYPE.length + 1) : undefined;
+    const listed = (connection.passthrough ?? []).filter((path) => (paths ? path.style === undefined : style !== undefined && path.style === style));
     return {
       name,
       session: operation?.session !== undefined,
-      capability: name === PASSTHROUGH_OPERATION ? "paths" : capabilityOf(operation ?? { style: custom }),
+      capability: paths ? "paths" : capabilityOf(operation ?? { style }),
       alias: operation?.v1Layout === true,
       endpoints:
         operation !== undefined

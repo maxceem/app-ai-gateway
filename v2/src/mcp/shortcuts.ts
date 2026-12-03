@@ -8,7 +8,8 @@
  * app, turns the shortcuts into operations against it, and saves them at the
  * caller's revision, or the one it read. v1's `providers` and
  * `all_providers` are not here: `config.routing.all_providers` and the
- * entries of `config.routing.providers` are set through operations.
+ * entries of `config.routing.providers`, their passthrough endpoints
+ * included, are set through operations.
  */
 import { z } from "zod";
 import type { AppPatchOperation } from "../contracts/admin.ts";

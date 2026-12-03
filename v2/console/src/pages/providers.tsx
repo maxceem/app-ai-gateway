@@ -36,7 +36,7 @@ import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
 import { RowAction, RowActions } from "@/components/row-actions";
 import { PLAIN_FIELD, SECRET_FIELD } from "@/lib/secret-field";
-import { cloudflareCapable, keyDestinationText, PROVIDER_TYPES, providerLabel, suggestedPath } from "@/lib/providers";
+import { cloudflareCapable, keyDestinationText, PROVIDER_TYPES, providerLabel, suggestedPath, type ConnectionRoute } from "@/lib/providers";
 import { cloudflareIdProblem, normalizedBaseUrl } from "@providers/destinations";
 import { ApiError } from "@/lib/api";
 import { useApps, useCreateProvider, useDeleteProvider, useFreshProvider, useProviders, useTestProvider, useUpdateProvider } from "@/lib/queries";
@@ -148,8 +148,8 @@ export function ProvidersPage() {
   const [removing, setRemoving] = useState<ProviderConnection | null>(null);
   const [disabling, setDisabling] = useState<ProviderConnection | null>(null);
   // By id too, for the same reason.
-  const [pathsId, setPathsId] = useState<string | null>(null);
-  const listing = list.data?.providers.find((provider) => provider.id === pathsId) ?? null;
+  const [endpointsId, setEndpointsId] = useState<string | null>(null);
+  const listing = list.data?.providers.find((provider) => provider.id === endpointsId) ?? null;
   const [pricesId, setPricesId] = useState<string | null>(null);
   const pricing = list.data?.providers.find((provider) => provider.id === pricesId) ?? null;
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -157,8 +157,8 @@ export function ProvidersPage() {
   const [hostId, setHostId] = useState<string | null>(null);
   const hosting = list.data?.providers.find((provider) => provider.id === hostId) ?? null;
   useEffect(() => {
-    if (pathsId !== null && list.data && listing === null) setPathsId(null);
-  }, [pathsId, list.data, listing]);
+    if (endpointsId !== null && list.data && listing === null) setEndpointsId(null);
+  }, [endpointsId, list.data, listing]);
 
   const providers = list.data?.providers ?? [];
   const referencingApps = (slug: string) => appsNaming(apps.data?.apps ?? [], slug);
@@ -284,10 +284,13 @@ export function ProvidersPage() {
                           Cloudflare AI Gateway
                         </RowAction>
                       ) : null}
-                      <RowAction onSelect={() => setPathsId(provider.id)}>
-                        <ListTree />
-                        {provider.type === "custom" ? "Paths" : "Passthrough paths"}
-                      </RowAction>
+                      {/* A built-in provider's passthrough endpoints are listed in each app's settings. */}
+                      {provider.type === "custom" ? (
+                        <RowAction onSelect={() => setEndpointsId(provider.id)}>
+                          <ListTree />
+                          Endpoints
+                        </RowAction>
+                      ) : null}
                       <DropdownMenuSeparator />
                       {provider.status === "disabled" ? (
                         <RowAction onSelect={() => void setStatus(provider, "active")}>
@@ -317,7 +320,7 @@ export function ProvidersPage() {
       {/* Keyed by connection, so each replace starts with an empty draft. */}
       <ReplaceKeyDialog key={rotatingId ?? "none"} provider={rotating} onClose={() => setRotatingId(null)} />
       <CloudflareDialog key={`cf-${cloudflareId ?? "none"}`} provider={routing} onClose={() => setCloudflareId(null)} />
-      <PathsDialog key={`paths-${pathsId ?? "none"}`} provider={listing} onClose={() => setPathsId(null)} />
+      <EndpointsDialog key={`endpoints-${endpointsId ?? "none"}`} provider={listing} onClose={() => setEndpointsId(null)} />
       <PricesDialog key={`prices-${pricesId ?? "none"}`} provider={pricing} onClose={() => setPricesId(null)} />
       <RenameDialog key={`rename-${renamingId ?? "none"}`} provider={renaming} onClose={() => setRenamingId(null)} />
       <HostDialog key={`host-${hostId ?? "none"}`} provider={hosting} onClose={() => setHostId(null)} />
@@ -917,27 +920,27 @@ function customReady(draft: CustomDraft): boolean {
 }
 
 /**
- * What the gateway does, and does not, for the paths a person lists (plan
- * section 4.5), said where they are listed. A built-in provider's passthrough
- * paths have no price. A custom provider's API-style paths are priced by
- * model, and its passthrough paths may have a flat price per request.
+ * What the gateway does, and does not, for the endpoints a person lists (plan
+ * section 4.5), said where they are listed. An app's passthrough endpoints
+ * have no price. A custom provider's API-style endpoints are priced by
+ * model, and its passthrough endpoints may have a flat price per request.
  */
-export function TrustNotice({ kind }: { kind: "builtIn" | "custom" }) {
-  const subject = kind === "custom" ? "Custom providers" : "Passthrough paths";
+export function TrustNotice({ kind }: { kind: "passthrough" | "custom" }) {
+  const subject = kind === "custom" ? "Custom providers" : "Passthrough endpoints";
   const supported =
     kind === "custom"
       ? [
           "Your API key stays protected in the gateway, never in your app.",
           "Request limits apply.",
-          "A path of an API style is counted from each answer and priced at your model prices, so spending limits apply.",
-          "A passthrough path with a price counts that price for each request, so spending limits apply.",
+          "An endpoint of an API style is counted from each answer and priced at your model prices, so spending limits apply.",
+          "A passthrough endpoint with a price counts that price for each request, so spending limits apply.",
         ]
-      : ["Your API key stays protected in the gateway, never in your app.", "Request limits apply."]
+      : ["Your API key stays protected in the gateway, never in your app.", "Request limits apply."];
   const unsupported =
     kind === "custom"
       ? [
-          "Counting what a passthrough path really costs: it counts your price, not the provider's.",
-          "A passthrough path without a price counts at no cost, and goes through even when a spending limit is reached.",
+          "Counting what a passthrough endpoint really costs: it counts your price, not the provider's.",
+          "A passthrough endpoint without a price counts at no cost, and goes through even when a spending limit is reached.",
         ]
       : ["Requests are not counted in usage cost.", "Budget limit is not applied, even if reached."];
   return (
@@ -1000,10 +1003,13 @@ function CustomFields({ draft, onChange }: { draft: CustomDraft; onChange: (draf
 
 type ListedPath = NonNullable<ProviderConnection["passthrough"]>[number];
 
-type FieldSetting = NonNullable<ListedPath["set_fields"]>[number];
+export type FieldSetting = NonNullable<ListedPath["set_fields"]>[number];
+
+/** An endpoint with field settings: a custom provider's, or an app's passthrough endpoint. */
+type SettingsPath = { method: string; path: string; websocket?: boolean | undefined; set_fields?: readonly FieldSetting[] | undefined };
 
 /**
- * The key a listed path's field settings are kept under while its row is
+ * The key a listed endpoint's field settings are kept under while its row is
  * edited: the method and the path, with each part's name left out, so
  * renaming `{file_id}` to `{id}` keeps the same settings, and whether it is a
  * WebSocket path, so a plain GET at the same address keeps its own.
@@ -1011,21 +1017,27 @@ type FieldSetting = NonNullable<ListedPath["set_fields"]>[number];
 export const pathKey = (path: { method: string; path: string; websocket?: boolean }) =>
   `${path.method} ${path.path.replace(/^\/+/u, "").replace(/\{[^}]*\}/gu, "{}")}${path.websocket === true ? " websocket" : ""}`;
 
-/** A field setting as a request sends it: without what an answer adds about it. */
-function settingOnly({ label: _label, reason: _reason, suggested_value: _suggested, ...setting }: FieldSetting): FieldSetting {
+/**
+ * A field setting as shown: for a field the provider suggests, its short
+ * name, why it is there, and the value it suggests. Shown only, never sent.
+ */
+type ShownField = FieldSetting & { label?: string; reason?: string; suggested_value?: unknown };
+
+/** A field setting as it is saved: without what is only shown about it. */
+function settingOnly({ label: _label, reason: _reason, suggested_value: _suggested, ...setting }: ShownField): FieldSetting {
   return setting;
 }
 
 /**
- * The paths to save: each line, with its field settings as they stand in
- * the draft. A path the draft has no settings for is sent without any, so a
- * newly listed one gets the provider's safe defaults and a kept one keeps
- * none; an empty list sets none.
+ * The endpoints to save: each line, with its field settings as they stand in
+ * the draft. An endpoint the draft has no settings for is sent without any, so
+ * a newly listed one gets the provider's safe defaults and a kept one keeps
+ * what it has; an empty list sets none.
  */
-export function pathsToSave(paths: readonly ListedPath[], fields: Readonly<Record<string, readonly FieldSetting[]>>): ListedPath[] {
+export function pathsToSave<Path extends SettingsPath>(paths: readonly Path[], fields: Readonly<Record<string, readonly FieldSetting[]>>): Path[] {
   return paths.map((path) => {
     const set = fields[pathKey(path)];
-    return set === undefined ? path : { ...path, set_fields: set.map(settingOnly) };
+    return set === undefined ? path : { ...path, set_fields: [...set] };
   });
 }
 
@@ -1035,17 +1047,22 @@ function valueText(field: { value?: unknown; suggested_value?: unknown; as?: str
   return field.as === "time_from_now" ? `${text} seconds from sending` : text;
 }
 
-/** The key a field's typed text is kept under in the dialog draft. */
-const textKey = (path: ListedPath, field: { in: string; name: string }) => `${pathKey(path)}|${field.in}:${field.name}`;
+/** The key a field's typed text is kept under in the draft. */
+const textKey = (path: SettingsPath, field: { in: string; name: string }) => `${pathKey(path)}|${field.in}:${field.name}`;
 
 /**
- * The field settings shown for a listed path: its own, or for a newly listed
- * path the provider's safe defaults that saving will write in.
+ * The field settings shown for a listed endpoint: its own, or for a newly
+ * listed one the provider's safe defaults that saving will write in. A field
+ * the provider suggests shows its label and reason, read from the provider
+ * here, as only the settings are saved.
  */
-function shownFields(type: string, path: ListedPath, isNew: boolean, fields: readonly FieldSetting[] | undefined): FieldSetting[] {
-  const suggested = suggestedPath(type, path.method, path.path);
+function shownFields(type: string, path: SettingsPath, isNew: boolean, fields: readonly FieldSetting[] | undefined, route?: ConnectionRoute): ShownField[] {
+  const suggested = suggestedPath(type, path.method, path.path, route);
   return fields !== undefined
-      ? [...fields]
+      ? fields.map((field) => {
+          const known = suggested?.fields.find((entry) => entry.in === field.in && entry.name === field.name);
+          return known === undefined ? field : { ...field, label: known.label, reason: known.reason, suggested_value: known.value };
+        })
       : isNew && suggested !== null
         ? suggested.fields.map((field) => ({
             in: field.in,
@@ -1061,11 +1078,41 @@ function shownFields(type: string, path: ListedPath, isNew: boolean, fields: rea
 }
 
 /**
- * A listed path's field settings, and for a newly listed path the provider's
- * safe defaults that saving will write in (plan section 4.5): each with its
- * label, the reason, and its value, which a person can change or remove.
+ * Whether any field value shown for these endpoints is typed so it does not
+ * read as JSON: saving waits until it does, or until it is removed.
  */
-function SafeDefaults({
+export function unreadableValues(
+  type: string,
+  paths: readonly SettingsPath[],
+  saved: ReadonlySet<string>,
+  fields: Readonly<Record<string, readonly FieldSetting[]>>,
+  texts: Readonly<Record<string, string>>,
+  route?: ConnectionRoute,
+): boolean {
+  return paths.some((path) =>
+    shownFields(type, path, !saved.has(pathKey(path)), fields[pathKey(path)], route).some((field) => {
+      const typed = texts[textKey(path, field)];
+      if (typed === undefined) return false;
+      try {
+        JSON.parse(typed);
+        return false;
+      } catch {
+        return true;
+      }
+    }),
+  );
+}
+
+/** What to say when a value typed for a field does not read as JSON. */
+export const UNREADABLE_VALUE = 'Write each value as JSON, such as 60 or "true".';
+
+/**
+ * A listed endpoint's field settings, and for a newly listed one the
+ * provider's safe defaults that saving will write in (plan section 4.5): each
+ * with its label, the reason, and its value, which a person can change or
+ * remove.
+ */
+export function SafeDefaults({
   type,
   path,
   isNew,
@@ -1073,17 +1120,20 @@ function SafeDefaults({
   onChange,
   textOf,
   onText,
+  route,
 }: {
   type: string;
-  path: ListedPath;
+  path: SettingsPath;
   isNew: boolean;
   fields: readonly FieldSetting[] | undefined;
   onChange: (fields: FieldSetting[]) => void;
-  /** A field's text as typed so far, kept in the dialog draft so it survives while a path line is briefly invalid. */
+  /** A field's text as typed so far, kept in the draft so it survives while a path is briefly invalid. */
   textOf: (key: string) => string | undefined;
   onText: (key: string, text: string) => void;
+  /** Where the connection sends its requests, which decides which suggested endpoint a path is. */
+  route?: ConnectionRoute;
 }) {
-  const shown = shownFields(type, path, isNew, fields);
+  const shown = shownFields(type, path, isNew, fields, route);
   if (shown.length === 0) return null;
   return (
     <div className="space-y-2 rounded-md border p-3 text-sm" data-testid="safe-defaults">
@@ -1100,7 +1150,7 @@ function SafeDefaults({
                 {field.in} {field.name}
               </code>
             </span>
-            <Button type="button" variant="ghost" size="sm" onClick={() => onChange(shown.filter((_, other) => other !== index))}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => onChange(shown.filter((_, other) => other !== index).map(settingOnly))}>
               Remove
             </Button>
           </div>
@@ -1118,7 +1168,7 @@ function SafeDefaults({
               } catch {
                 return;
               }
-              onChange(shown.map((other, at) => (at === index ? { ...other, value } : other)));
+              onChange(shown.map((other, at) => settingOnly(at === index ? { ...other, value } : other)));
             }}
           />
           {field.suggested_value !== undefined && JSON.stringify(field.suggested_value) !== JSON.stringify(field.value) ? (
@@ -1131,7 +1181,7 @@ function SafeDefaults({
 }
 
 /**
- * What a live-session token path gives up (plan D4), said where a person
+ * What a live-session token endpoint gives up (plan D4), said where a person
  * lists one. The known holes are named, not hidden.
  */
 export function LiveTokenNotice() {
@@ -1141,7 +1191,7 @@ export function LiveTokenNotice() {
       <AlertTitle>Live-session tokens are not metered, not capped</AlertTitle>
       <AlertDescription>
         <ul className="list-disc space-y-1 pl-4">
-          <li>A path here mints a short-lived secret. The live call it starts goes straight to the provider, so the gateway cannot count its cost or end it.</li>
+          <li>An endpoint here mints a short-lived secret. The live call it starts goes straight to the provider, so the gateway cannot count its cost or end it.</li>
           <li>Each mint still needs the app's sign-in and counts toward its request limits.</li>
           <li>Its safe defaults let the secret start a call for 60 seconds only, where the provider lets the request set it.</li>
           <li>ElevenLabs' token carries a link that can start more calls within about 15 minutes.</li>
@@ -1152,24 +1202,22 @@ export function LiveTokenNotice() {
   );
 }
 
-/** The field settings a saved list holds, by path. */
-function fieldsOf(listed: readonly ListedPath[]): Record<string, FieldSetting[]> {
+/** The field settings a saved list holds, by endpoint. */
+export function fieldsOf(listed: readonly SettingsPath[]): Record<string, FieldSetting[]> {
   return Object.fromEntries(listed.filter((path) => path.set_fields !== undefined).map((path) => [pathKey(path), [...path.set_fields!]]));
 }
 
 /**
- * The paths a connection lists. On a built-in provider, listing the first one
- * is a trust choice, made here with what it gives up in view. A custom
- * provider's was made when it was added.
+ * A custom provider's endpoints: every one it serves, each with its method,
+ * path, price and type. The trust choice was made when it was added.
  */
-export function PathsDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
+export function EndpointsDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
   const update = useUpdateProvider();
-  const custom = provider?.type === "custom";
-  // The paths the draft was made from, saved at the revision it was opened at (`useOpenedRevision`).
+  // The endpoints the draft was made from, saved at the revision it was opened at (`useOpenedRevision`).
   const [listed, setListed] = useState(provider?.passthrough ?? []);
   const [rows, setRows] = useState<PathRow[]>(() => rowsOfPaths(listed));
   const [fields, setFields] = useState<Record<string, FieldSetting[]>>(() => fieldsOf(listed));
-  // Field values as typed so far, by path and field (`textKey`): saving checks the ones still shown.
+  // Field values as typed so far, by endpoint and field (`textKey`): saving checks the ones still shown.
   const [texts, setTexts] = useState<Record<string, string>>({});
   const opened = useOpenedRevision(
     provider,
@@ -1182,43 +1230,27 @@ export function PathsDialog({ provider, onClose }: { provider: ProviderConnectio
     },
     onClose,
   );
-  const problems = pathRowProblems(rows, custom, pathKey);
-  const paths = pathsOfRows(rows, custom, pathKey);
+  const problems = pathRowProblems(rows, true, pathKey);
+  const paths = pathsOfRows(rows, true, pathKey);
   const type = provider?.type ?? "";
   const saved = new Set(listed.map(pathKey));
   // Saving is offered only when it would change something: a blank row lists nothing, so adding one changes nothing.
-  const changed = rowsChanged(rows, listed, custom) || JSON.stringify(fields) !== JSON.stringify(fieldsOf(listed)) || Object.keys(texts).length > 0;
-  const anyTokens = rows.some((row) => {
-    const path = listedOf(row, custom);
-    return path !== null && suggestedPath(type, path.method, path.path)?.liveToken === true;
-  });
+  const changed = rowsChanged(rows, listed, true) || JSON.stringify(fields) !== JSON.stringify(fieldsOf(listed)) || Object.keys(texts).length > 0;
   const setRow = (index: number, change: Partial<PathRow>) => setRows(rows.map((row, at) => (at === index ? { ...row, ...change } : row)));
 
   const save = async () => {
     if (!provider || paths === null) return;
-    const unreadable = paths.some((path) =>
-      shownFields(type, path, !saved.has(pathKey(path)), fields[pathKey(path)]).some((field) => {
-        const typed = texts[textKey(path, field)];
-        if (typed === undefined) return false;
-        try {
-          JSON.parse(typed);
-          return false;
-        } catch {
-          return true;
-        }
-      }),
-    );
-    if (unreadable) {
-      toast.error("Write each value as JSON, such as 60 or \"true\".");
+    if (unreadableValues(type, paths, saved, fields, texts)) {
+      toast.error(UNREADABLE_VALUE);
       return;
     }
     try {
       await update.mutateAsync({ id: provider.id, body: { revision: opened.revision, passthrough: paths.length === 0 ? null : pathsToSave(paths, fields) } });
       if (!opened.mounted.current) return;
-      toast.success(paths.length === 0 ? "No paths listed" : "Paths saved");
+      toast.success(paths.length === 0 ? "No endpoints listed" : "Endpoints saved");
       onClose();
     } catch (error) {
-      opened.failed(error, "Could not save the paths");
+      opened.failed(error, "Could not save the endpoints");
     } finally {
       update.reset();
     }
@@ -1230,13 +1262,9 @@ export function PathsDialog({ provider, onClose }: { provider: ProviderConnectio
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title={custom ? "Paths" : "Passthrough paths"}
-      description={
-        custom
-          ? "Every path this provider serves."
-          : "Add paths the gateway doesn't support. The gateway sends each request to the provider as it is."
-      }
-      submitLabel="Save paths"
+      title="Endpoints"
+      description="Every endpoint this provider serves."
+      submitLabel="Save endpoints"
       className="sm:max-w-3xl"
       pending={update.isPending}
       disabled={opened.conflict || opened.reloading || paths === null || !changed}
@@ -1246,20 +1274,20 @@ export function PathsDialog({ provider, onClose }: { provider: ProviderConnectio
         <ConflictNotice
           reloading={opened.reloading}
           onReload={() => void opened.reload()}
-          title="These paths changed since you opened them"
-          body="Someone else saved this provider. Reload to see their paths, then make your change again."
-          label="Reload paths"
+          title="These endpoints changed since you opened them"
+          body="Someone else saved this provider. Reload to see their endpoints, then make your change again."
+          label="Reload endpoints"
         />
       ) : null}
       <fieldset className="space-y-3" disabled={opened.reloading} aria-busy={opened.reloading}>
-        {rows.length === 0 ? <EmptyState>No paths listed.</EmptyState> : null}
+        {rows.length === 0 ? <EmptyState>No endpoints listed.</EmptyState> : null}
         {rows.map((row, index) => {
-          const path = listedOf(row, custom);
+          const path = listedOf(row, true);
           return (
             <PathRowFields
               key={row.key}
               row={row}
-              custom={custom}
+              custom
               problem={problems[index] ?? null}
               onChange={(change) => setRow(index, change)}
               onRemove={() => setRows(rows.filter((_, at) => at !== index))}
@@ -1280,40 +1308,35 @@ export function PathsDialog({ provider, onClose }: { provider: ProviderConnectio
         })}
         <Button type="button" variant="outline" size="sm" onClick={() => setRows([...rows, emptyPathRow()])}>
           <Plus className="size-4" />
-          Add path
+          Add endpoint
         </Button>
       </fieldset>
       <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
         <li>
           <span className="font-medium text-foreground">Path</span>: you can add placeholders in braces, for example:{" "}
-          <code>{custom ? "models/{model_id}/versions/{version_id}" : "v1/threads/{thread_id}/messages/{message_id}"}</code>.
+          <code>{"models/{model_id}/versions/{version_id}"}</code>.
         </li>
-        {custom ? (
-          <li>
-            <span className="font-medium text-foreground">Price</span>: what one request to a passthrough path costs you, in dollars, the same every time,
-            as search and scraping APIs charge. Leave it empty to count its requests at no cost.
-          </li>
-        ) : null}
-        {custom ? (
-          <li>
-            <span className="font-medium text-foreground">Type</span>: a path of an API style, such as OpenAI chat completions, is read like that API and
-            priced by model, at this provider's prices. A passthrough path is sent as it is. A live WebSocket path is priced by the minute.
-          </li>
-        ) : null}
+        <li>
+          <span className="font-medium text-foreground">Price</span>: what one request to a passthrough endpoint costs you, in dollars, the same every time,
+          as search and scraping APIs charge. Leave it empty to count its requests at no cost.
+        </li>
+        <li>
+          <span className="font-medium text-foreground">Type</span>: an endpoint of an API style, such as OpenAI chat completions, is read like that API
+          and priced by model, at this provider's prices. A passthrough endpoint is sent as it is. A live WebSocket endpoint is priced by the minute.
+        </li>
       </ul>
-      <TrustNotice kind={custom ? "custom" : "builtIn"} />
-      {anyTokens ? <LiveTokenNotice /> : null}
+      <TrustNotice kind="custom" />
     </FormDialog>
   );
 }
 
 /**
- * One listed path: its method and path on one line, and on a custom provider
- * its price and type. A path of an API style is a POST priced by model; a live
- * WebSocket path is a GET priced by the minute. A built-in provider's path has
- * no price.
+ * One listed endpoint: its method and path on one line, and on a custom
+ * provider its price and type. An endpoint of an API style is a POST priced
+ * by model; a live WebSocket endpoint is a GET priced by the minute. An app's
+ * passthrough endpoint has no price and no type.
  */
-function PathRowFields({
+export function PathRowFields({
   row,
   custom,
   problem,
@@ -1326,12 +1349,12 @@ function PathRowFields({
   problem: PathProblem | null;
   onChange: (change: Partial<PathRow>) => void;
   onRemove: () => void;
-  /** What the path sets on each request, shown under it. */
+  /** What the endpoint sets on each request, shown under it. */
   children?: React.ReactNode;
 }) {
   const styled = row.kind !== "passthrough" && row.kind !== "websocket";
   const method = row.kind === "websocket" ? "GET" : styled ? "POST" : row.method;
-  const name = row.path.trim() === "" ? "New path" : row.path.trim();
+  const name = row.path.trim() === "" ? "New endpoint" : row.path.trim();
   return (
     <div className="space-y-2" role="group" aria-label={name}>
       <div className="flex flex-wrap items-center gap-2">

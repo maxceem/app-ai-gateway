@@ -28,7 +28,6 @@ import { SessionCore } from "../relay/src/start.js";
 import { passthroughJson } from "../src/admin/providers.ts";
 import { GatewayError } from "../src/core/errors.ts";
 import { websocketPrice } from "../src/pricing/billability.ts";
-import { openai } from "../src/providers/openai.ts";
 import type { PassthroughPath } from "../src/providers/matcher.ts";
 import { compiledPassthrough, compiledWebsocket, readPassthrough, storedPassthrough } from "../src/providers/passthrough.ts";
 import { adapterFor, closeForRelay } from "../src/relay/contract.ts";
@@ -64,7 +63,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 // Saving a WebSocket path.
 
-const custom = { kind: "custom" as const, baseUrl: BASE, auth: AUTH };
+const custom = { baseUrl: BASE, auth: AUTH };
 /** The save check's answer: what it stores, or the message it refuses with. */
 function saved(asked: Record<string, unknown>[], before: readonly PassthroughPath[] = [], subject: Parameters<typeof passthroughJson>[0] = custom): string {
   try {
@@ -92,29 +91,27 @@ describe(`saving a WebSocket path (step 10b, split keys ${splitKeysOn ? "on" : "
   });
 
   it.each([
-    ["no price a minute", { method: "GET", path: "v1/live", websocket: true }, "per_minute: a WebSocket path needs a price per minute"],
-    ["a method other than GET", { method: "POST", path: "v1/live", websocket: true, per_minute: 0.06 }, "method: a WebSocket path is a GET"],
+    ["no price a minute", { method: "GET", path: "v1/live", websocket: true }, "per_minute: a WebSocket endpoint needs a price per minute"],
+    ["a method other than GET", { method: "POST", path: "v1/live", websocket: true, per_minute: 0.06 }, "method: a WebSocket endpoint is a GET"],
     ["an API style", { method: "GET", path: "v1/live", websocket: true, per_minute: 0.06, style: "openai-chat" }, "priced per minute"],
     ["a price per request", { method: "GET", path: "v1/live", websocket: true, per_minute: 0.06, per_request: 0.01 }, "priced per minute"],
     ["field settings", { method: "GET", path: "v1/live", websocket: true, per_minute: 0.06, set_fields: [{ in: "query", name: "voice", value: "a" }] }, "sets no fields"],
-    ["a price a minute on a plain path", { method: "GET", path: "v1/live", per_minute: 0.06 }, "only a WebSocket path has a price per minute"],
+    ["a price a minute on a plain path", { method: "GET", path: "v1/live", per_minute: 0.06 }, "only a WebSocket endpoint has a price per minute"],
     ["a price too large to store", { method: "GET", path: "v1/live", websocket: true, per_minute: 1e12 }, "per_minute: the price is too large"],
   ])("refuses a WebSocket path with %s", (_name, entry, problem) => {
     expect(saved([entry])).toContain(problem);
   });
 
-  it("refuses a second WebSocket path, and one on a built-in provider", () => {
+  it("refuses a second WebSocket path", () => {
     const two = saved([
       { method: "GET", path: "v1/live", websocket: true, per_minute: 0.06 },
       { method: "GET", path: "v1/other", websocket: true, per_minute: 0.06 },
     ]);
-    expect(two).toContain("list one WebSocket path per provider; GET v1/live is one already");
-    const builtIn = saved([{ method: "GET", path: "v1/live", websocket: true, per_minute: 0.06 }], [], { kind: "builtIn", description: openai, cloudflareGateway: null, baseUrl: null });
-    expect(builtIn).toContain("only a custom provider's path can be a WebSocket session");
+    expect(two).toContain("list one WebSocket endpoint per provider; GET v1/live is one already");
   });
 
   it("refuses a WebSocket path that is a known provider's built-in session: that one is metered by its own adapter", () => {
-    const xai = saved([{ method: "GET", path: "v1/realtime", websocket: true, per_minute: 0.06 }], [], { kind: "custom", baseUrl: "https://api.x.ai/", auth: AUTH });
+    const xai = saved([{ method: "GET", path: "v1/realtime", websocket: true, per_minute: 0.06 }], [], { baseUrl: "https://api.x.ai/", auth: AUTH });
     expect(xai).toMatch(/^refused: .*built-in xai\.realtime endpoint/u);
   });
 
@@ -175,7 +172,7 @@ describe(`saving a WebSocket path (step 10b, split keys ${splitKeysOn ? "on" : "
     const paths = readPassthrough(storedPassthrough([{ method: "GET", path: "v1/live" }, LIVE], AUTH));
     expect(compiledPassthrough(paths).map((one) => one.listed.websocket)).toEqual([undefined]);
     expect(compiledWebsocket(paths).map((one) => one.listed.websocket)).toEqual([true]);
-    expect(saved([{ method: "GET", path: "v1/live" }, { method: "GET", path: "v1/live" }])).toContain("matches the same requests as another listed path");
+    expect(saved([{ method: "GET", path: "v1/live" }, { method: "GET", path: "v1/live" }])).toContain("matches the same requests as another endpoint");
   });
 
   it("reads a stored WebSocket path only with its price: one without was never saved, and would bill nothing", () => {
@@ -233,7 +230,7 @@ const start = (appId: string, slug: string, key: string, body: Record<string, un
 
 describe(`starting a session on a WebSocket path (step 10b, split keys ${splitKeysOn ? "on" : "off"})`, () => {
   it("starts it on a conversational slot with the generic adapter: the app's options go on without its own credentials, and the key goes in the connection's header", async () => {
-    const { appId, slug, key } = await seedLive([PLAIN, LIVE], ["passthrough"]);
+    const { appId, slug, key } = await seedLive([PLAIN, LIVE], ["custom.paths"]);
     const response = await start(appId, slug, key, { path: "v1/live?voice=alloy&api_key=theirs&access_token=t&x-api-key=k&Authorization=b&apiKey=c&accessToken=d&lang=en", model: "ignored" });
     expect(response.status).toBe(201);
     const { payload } = parseTicket(((await response.json()) as { ticket: string }).ticket)!;
@@ -257,12 +254,12 @@ describe(`starting a session on a WebSocket path (step 10b, split keys ${splitKe
     expect(generic).not.toHaveProperty("clock");
   });
 
-  it("is reached only by an app that allows passthrough, only at the listed path, and never by an HTTP request", async () => {
+  it("is reached only by an app that allows custom.paths, only at the listed path, and never by an HTTP request", async () => {
     const without = await seedLive([LIVE], ["custom.openai-chat"]);
     const refused = await start(without.appId, without.slug, without.key, { path: "v1/live" });
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ error: { code: "path_not_allowed" } });
-    const { appId, slug, key } = await seedLive([PLAIN, LIVE], ["passthrough"], ["some-model"]);
+    const { appId, slug, key } = await seedLive([PLAIN, LIVE], ["custom.paths"], ["some-model"]);
     // A plain listed path is HTTP passthrough, not a live session.
     expect((await start(appId, slug, key, { path: "v1/echo/1" })).status).toBe(403);
     expect((await start(appId, slug, key, { path: "v1/other" })).status).toBe(403);
@@ -280,7 +277,7 @@ describe(`starting a session on a WebSocket path (step 10b, split keys ${splitKe
 // The session's slices at the checkpoint, and in the pricing sweep.
 
 async function startedSession(paths: readonly PassthroughPath[] = [LIVE]) {
-  const seeded = await seedLive(paths, ["passthrough"]);
+  const seeded = await seedLive(paths, ["custom.paths"]);
   const response = await start(seeded.appId, seeded.slug, seeded.key, { path: "v1/live" });
   expect(response.status).toBe(201);
   const { ticket, session_id: sessionId } = (await response.json()) as { ticket: string; session_id: string };

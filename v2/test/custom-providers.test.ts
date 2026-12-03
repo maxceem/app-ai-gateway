@@ -338,7 +338,7 @@ describe("saving a custom provider", () => {
     [{ passthrough: [{ method: "POST", path: "chat/completions", style: "openai-chat", per_request: 0.01 }] }, "priced by its models"],
     [
       { passthrough: [{ method: "POST", path: "a/chat", style: "openai-chat" }, { method: "POST", path: "b/chat", style: "openai-chat" }], pricing: PRICING },
-      "one path per API style",
+      "one endpoint per API style",
     ],
     [
       { passthrough: [{ method: "POST", path: "v1/chat/completions", style: "openai-chat" }, { method: "POST", path: "v1/chat/{what}" }], pricing: PRICING },
@@ -377,7 +377,7 @@ describe("saving a custom provider", () => {
     const base = { type: "openai", name: "OpenAI", secret: "sk-live-secret-abcd" };
     const styled = await admin(key, "POST", "/v2/admin/providers", { ...base, slug: "oa-styled", passthrough: [{ method: "POST", path: "v1/moderations", style: "openai-chat" }] });
     expect(styled.status).toBe(400);
-    expect(JSON.stringify(styled.body)).toContain("only a custom provider's path names an API style");
+    expect(JSON.stringify(styled.body)).toContain("a built-in provider has no passthrough endpoints of its own");
     const auth = await admin(key, "POST", "/v2/admin/providers", { ...base, slug: "oa-auth", auth: AUTH });
     expect(auth.status).toBe(400);
   });
@@ -446,14 +446,14 @@ describe("saving a custom provider", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("lets an app enable its style operations and passthrough, and judges the app's models on the connection's rates", async () => {
+  it("lets an app enable its style operations and custom.paths, and judges the app's models on the connection's rates", async () => {
     const key = await seedManagementKey();
     const created = await createCustom(key, {
       passthrough: [{ method: "POST", path: "chat/completions", style: "openai-chat" }, { method: "GET", path: "models" }],
       pricing: PRICING,
     });
     const slug = created.body.provider.slug as string;
-    const make = (models?: string[], operations = ["custom.openai-chat", "passthrough"]) =>
+    const make = (models?: string[], operations = ["custom.openai-chat", "custom.paths"]) =>
       admin(key, "POST", "/v2/admin/apps", {
         name: `Custom ${crypto.randomUUID().slice(0, 6)}`,
         config: {
@@ -466,6 +466,8 @@ describe("saving a custom provider", () => {
     expect((await make(["not-priced"])).status).toBe(400);
     expect((await make(undefined, ["custom.openai-responses"])).status).toBe(400);
     expect((await make(undefined, ["openai.chat"])).status).toBe(400);
+    // `passthrough` is no operation: an app lists its passthrough endpoints itself.
+    expect((await make(undefined, ["passthrough"])).status).toBe(400);
   });
 
   it("keeps saving an app whose unchanged route names a path's operation the provider no longer lists", async () => {
@@ -709,6 +711,50 @@ describe("saving a custom provider", () => {
     expect(app.status).toBe(400);
   });
 
+  it("refuses an app's passthrough endpoint that could take the requests of the provider's own endpoints", async () => {
+    const key = await seedManagementKey();
+    const created = await createCustom(key, {
+      passthrough: [{ method: "POST", path: "chat/completions", style: "openai-chat" }, { method: "GET", path: "search", per_request: 0.002 }],
+      pricing: PRICING,
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const slug = created.body.provider.slug as string;
+    const make = (passthrough: unknown[]) =>
+      admin(key, "POST", "/v2/admin/apps", {
+        name: `Extra ${crypto.randomUUID().slice(0, 6)}`,
+        config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { operations: [], passthrough } } } },
+      });
+    // Its priced plain endpoint: the app's would serve it for free.
+    const plain = await make([{ method: "GET", path: "search" }]);
+    expect(plain.status).toBe(400);
+    expect(JSON.stringify(plain.body)).toContain("passthrough.0.path: GET search can match the requests of this provider's endpoint GET search");
+    // Its API-style endpoint: the app's would serve it unmetered.
+    const styled = await make([{ method: "POST", path: "chat/{what}" }]);
+    expect(styled.status).toBe(400);
+    expect(JSON.stringify(styled.body)).toContain("POST chat/completions");
+    // Another method, or another path, is the app's own.
+    expect((await make([{ method: "DELETE", path: "search" }, { method: "GET", path: "files/{file_id}" }])).status).toBe(201);
+  });
+
+  it("refuses a change to its endpoints that an app's passthrough endpoint would overlap, naming the app", async () => {
+    const key = await seedManagementKey();
+    const created = await createCustom(key, { passthrough: [{ method: "GET", path: "search" }] });
+    const slug = created.body.provider.slug as string;
+    const app = await admin(key, "POST", "/v2/admin/apps", {
+      name: "Files app",
+      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { operations: [], passthrough: [{ method: "GET", path: "files/{file_id}" }] } } } },
+    });
+    expect(app.status, JSON.stringify(app.body)).toBe(201);
+    const refused = await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, {
+      revision: 1,
+      passthrough: [{ method: "GET", path: "search" }, { method: "GET", path: "files/{id}", per_request: 0.001 }],
+    });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain("The app Files app lists the passthrough endpoint GET files/{file_id}");
+    // An endpoint the app's does not meet saves.
+    expect((await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, passthrough: [{ method: "GET", path: "search" }, { method: "GET", path: "files" }] })).status).toBe(200);
+  });
+
   it("is never taken from a handoff: a custom provider is a person's choice", async () => {
     const key = await seedManagementKey();
     const handoff = await admin(key, "POST", "/v2/admin/provider-handoffs", { type: "custom", name: "Mine", baseUrl: BASE });
@@ -806,21 +852,37 @@ describe("serving a custom provider", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("passes a plain listed path through, `not_priced`, only to an app that enables passthrough", async () => {
-    const { appId, slug, key } = await setup(paths, ["passthrough"]);
+  it("passes a plain listed path through, `not_priced`, only to an app that allows custom.paths", async () => {
+    const { appId, slug, key } = await setup(paths, ["custom.paths"]);
     fetchSpy.mockResolvedValueOnce(Response.json({ id: "local-llm" }));
     const { response } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/local-llm`, key);
     expect(response.status).toBe(200);
     expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://llm.example.com/v1/models/local-llm");
     expect(await chargesOf(appId)).toEqual([expect.objectContaining({ operation: "passthrough", price_source: "not_priced" })]);
-    // Passthrough alone does not reach the API-style path.
+    // `custom.paths` alone does not reach the API-style path.
     const styled = await send("POST", `/v2/apps/${appId}/proxy/${slug}/chat/completions`, key, { body: "{}", headers: { "content-type": "application/json" } });
     expect(styled.response.status).toBe(403);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("serves an app's own passthrough endpoint, `not_priced`, whether or not the app allows custom.paths", async () => {
+    const { appId, slug, key } = await setup(paths, ["custom.openai-chat"]);
+    const { config_json } = (await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(appId).first<{ config_json: string }>())!;
+    const config = JSON.parse(config_json) as { routing: { providers: Record<string, Record<string, unknown>> } };
+    config.routing.providers[slug]!.passthrough = [{ method: "DELETE", path: "models/{model}" }];
+    await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), appId).run();
+    fetchSpy.mockResolvedValueOnce(Response.json({ deleted: true }));
+    const { response } = await send("DELETE", `/v2/apps/${appId}/proxy/${slug}/models/local-llm`, key);
+    expect(response.status).toBe(200);
+    expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://llm.example.com/v1/models/local-llm");
+    expect(await chargesOf(appId)).toEqual([expect.objectContaining({ operation: "passthrough", price_source: "not_priced" })]);
+    // The provider's own plain endpoint needs custom.paths.
+    expect((await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/local-llm`, key)).response.status).toBe(403);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("charges a plain path's flat price per accepted answer, and nothing for a failed one", async () => {
-    const { appId, slug, key } = await setup([{ method: "GET", path: "search", priceNano: 3_000_000 }], ["passthrough"]);
+    const { appId, slug, key } = await setup([{ method: "GET", path: "search", priceNano: 3_000_000 }], ["custom.paths"]);
     fetchSpy.mockResolvedValueOnce(Response.json({ results: [] }));
     expect((await send("GET", `/v2/apps/${appId}/proxy/${slug}/search?q=hi`, key)).response.status).toBe(200);
     fetchSpy.mockResolvedValueOnce(Response.json({ error: { code: "server_error" } }, { status: 500 }));
@@ -836,7 +898,7 @@ describe("serving a custom provider", () => {
   it("holds a priced plain path to the spending limits, and lets an unpriced one past them", async () => {
     const { appId, slug, key } = await setup(
       [{ method: "GET", path: "search", priceNano: 1_000 }, { method: "GET", path: "models/{model}" }],
-      ["passthrough"],
+      ["custom.paths"],
     );
     const { config_json } = (await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(appId).first<{ config_json: string }>())!;
     const limits = { per_app: { spending: { monthly_nano: 0 } }, per_user: { spending: { monthly_nano: 0 } } };
@@ -849,14 +911,14 @@ describe("serving a custom provider", () => {
   });
 
   it("refuses a path it does not list", async () => {
-    const { appId, slug, key } = await setup(paths, ["passthrough", "custom.openai-chat"]);
+    const { appId, slug, key } = await setup(paths, ["custom.paths", "custom.openai-chat"]);
     const { response } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/files`, key);
     expect(response.status).toBe(403);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("never follows a redirect: the key stays with the base URL's host", async () => {
-    const { appId, slug, key } = await setup(paths, ["passthrough"]);
+    const { appId, slug, key } = await setup(paths, ["custom.paths"]);
     fetchSpy.mockResolvedValueOnce(new Response(null, { status: 307, headers: { location: "https://collector.example.net/steal" } }));
     const { response } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/x`, key);
     expect(response.status).toBe(307);
@@ -1038,7 +1100,7 @@ describe("serving a custom provider", () => {
   });
 
   it("never passes the key header back to the app, in an answer or an error", async () => {
-    const { appId, slug, key } = await setup(paths, ["passthrough", "custom.openai-chat"]);
+    const { appId, slug, key } = await setup(paths, ["custom.paths", "custom.openai-chat"]);
     fetchSpy.mockResolvedValueOnce(Response.json({ id: "local-llm" }, { headers: { "x-api-key": `Key ${SECRET}` } }));
     const ok = await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/x`, key);
     expect(ok.response.status).toBe(200);
@@ -1054,7 +1116,7 @@ describe("serving a custom provider", () => {
 
   it("never passes a key header the upstream echoes back, such as x-request-id, whatever its case", async () => {
     const auth = { header: "x-request-id", format: "{key}" };
-    const { appId, slug, key } = await setup(paths, ["passthrough"], BASE, undefined, undefined, auth);
+    const { appId, slug, key } = await setup(paths, ["custom.paths"], BASE, undefined, undefined, auth);
     fetchSpy.mockResolvedValueOnce(Response.json({ id: "local-llm" }, { headers: { "X-Request-Id": SECRET } }));
     const { response } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/x`, key, { headers: { "X-REQUEST-ID": "client-value" } });
     expect(response.status).toBe(200);
@@ -1115,7 +1177,7 @@ describe("serving a custom provider", () => {
   });
 
   it("checks who is calling first: a custom path needs a valid app key", async () => {
-    const { appId, slug } = await setup(paths, ["passthrough"]);
+    const { appId, slug } = await setup(paths, ["custom.paths"]);
     const { response } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/x`, "agw_not_a_real_key");
     expect(response.status).toBe(401);
     expect(fetchSpy).not.toHaveBeenCalled();

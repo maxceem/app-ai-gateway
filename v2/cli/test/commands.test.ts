@@ -119,7 +119,7 @@ test("app add writes only the settings its flags name: environments, status, and
     [
       "app", "add", "--name", "My App", "--team-id", "ABCDE12345", "--bundle-id", "com.example.app",
       "--attest-environments", "production,development", "--status", "disabled",
-      "--providers", "openai", "--providers", "mine=custom.openai-chat+passthrough", "--json",
+      "--providers", "openai", "--providers", "mine=custom.openai-chat+custom.paths", "--json",
     ],
     (_path, options) => {
       sent.push(options.body);
@@ -138,7 +138,7 @@ test("app add writes only the settings its flags name: environments, status, and
           app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.app", environments: ["production", "development"] },
         },
         // A bare slug allows everything the connection offers, as the console does; named ones go as written.
-        routing: { providers: { openai: {}, mine: { operations: ["custom.openai-chat", "passthrough"] } } },
+        routing: { providers: { openai: {}, mine: { operations: ["custom.openai-chat", "custom.paths"] } } },
       },
     },
   ]);
@@ -284,9 +284,10 @@ test("provider add --type custom sends its key header, format and paths, read as
   // A custom provider's paths are chosen where it is added: never through a browser step.
   const browser = await run(["provider", "add", "--type", "custom", "--base-url", "https://llm.example.com/v1/", "--browser", "--json"], () => assert.fail("nothing is sent"));
   assert.equal(browser.json().error.code, "invalid_input");
-  // A built-in provider's paths are a trust choice made in the console, or with agw provider update.
+  // A built-in provider has no endpoints of its own: an app lists its passthrough endpoints in its config.
   const builtIn = await run(["provider", "add", "--type", "openai", "--path", "GET v1/files", "--key-stdin", "--json"], () => assert.fail("nothing is sent"));
   assert.match(builtIn.json().error.message, /only for --type custom/u);
+  assert.match(builtIn.json().error.nextAction, /routing\.providers\.<slug>\.passthrough/u);
 });
 
 test("when no browser opens, the hand-off link goes to a private file and only its path is printed", async () => {

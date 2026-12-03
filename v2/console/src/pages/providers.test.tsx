@@ -21,6 +21,16 @@ const PROVIDER = {
   updatedAt: "2026-11-02T00:00:00.000Z",
 };
 
+/** A custom provider: the only kind whose endpoints are listed on the provider. */
+const CUSTOM = {
+  ...PROVIDER,
+  type: "custom",
+  name: "My LLM",
+  slug: "my-llm",
+  baseUrl: "https://llm.example.com/v1/",
+  auth: { header: "x-api-key", format: "{key}" },
+};
+
 const SECRET = "sk-test-0123456789";
 
 function stub(providers: unknown[] = [PROVIDER], test: unknown = { validated: true }, testStatus = 200) {
@@ -42,13 +52,13 @@ const bodyOf = (fetchMock: ReturnType<typeof stub>, url: string, method: string)
 
 afterEach(() => vi.unstubAllGlobals());
 
-/** The text field of a listed path's row, found by the path it shows. */
+/** The text field of a listed endpoint's row, found by the path it shows. */
 const pathField = (path: string) => within(screen.getByRole("group", { name: path })).getByRole("textbox", { name: "Path" }) as HTMLInputElement;
 
-/** Lists one more path in the open paths dialog: in its empty row, or in a new one. */
+/** Lists one more endpoint in the open Endpoints dialog: in its empty row, or in a new one. */
 async function addPath(method: string, path: string, price?: string) {
-  if (screen.queryByRole("group", { name: "New path" }) === null) await userEvent.click(screen.getByRole("button", { name: "Add path" }));
-  const row = within(screen.getByRole("group", { name: "New path" }));
+  if (screen.queryByRole("group", { name: "New endpoint" }) === null) await userEvent.click(screen.getByRole("button", { name: "Add endpoint" }));
+  const row = within(screen.getByRole("group", { name: "New endpoint" }));
   const [methodSelect, pathInput, priceInput] = [row.getByRole("combobox", { name: "Method" }), row.getByRole("textbox", { name: "Path" }), row.queryByRole("textbox", { name: /price/i })];
   if (method !== "GET") await chooseOption(methodSelect, method);
   if (price !== undefined) {
@@ -66,6 +76,13 @@ async function chooseCloudflare(behind: string) {
   await chooseOption(screen.getByRole("combobox", { name: /provider behind the gateway/i }), behind);
 }
 
+
+/** Opens a custom provider's Endpoints dialog. */
+async function openEndpoints(name = "My LLM") {
+  await userEvent.click(await screen.findByRole("button", { name: `Actions for ${name}` }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: /^endpoints$/i }));
+  await screen.findByRole("dialog", { name: "Endpoints" });
+}
 
 /** Opens the add form's "Additional options", where the base URL is. */
 async function openMoreOptions() {
@@ -384,7 +401,7 @@ describe("testResultText", () => {
     expect(testResultText({ validated: false, reason: "unexpected_status", status: 403 }).text).toMatch(/403/);
   });
 
-  it("adds a custom provider with its base URL and key header, saying what the gateway does for its paths", async () => {
+  it("adds a custom provider with its base URL and key header, saying what the gateway does for its endpoints", async () => {
     const fetchMock = stub([]);
     renderAuthenticated(<ProvidersPage />);
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
@@ -401,11 +418,11 @@ describe("testResultText", () => {
     await userEvent.paste("X-Api-Key");
     await userEvent.click(screen.getByLabelText(/^api key$/i));
     await userEvent.paste(SECRET);
-    // What the gateway does for its paths is in view; no confirmation is asked.
+    // What the gateway does for its endpoints is in view; no confirmation is asked.
     expect(screen.getByText("Custom providers support:")).toBeTruthy();
     expect(screen.getByText("Custom providers don't support:")).toBeTruthy();
-    expect(screen.getByText(/a path of an api style is counted from each answer/i)).toBeTruthy();
-    expect(screen.getByText(/a passthrough path without a price counts at no cost/i)).toBeTruthy();
+    expect(screen.getByText(/an endpoint of an api style is counted from each answer/i)).toBeTruthy();
+    expect(screen.getByText(/a passthrough endpoint without a price counts at no cost/i)).toBeTruthy();
     expect(screen.queryByRole("checkbox")).toBeNull();
     const add = screen.getByRole("button", { name: /^add provider$/i, hidden: false }) as HTMLButtonElement;
     expect(add.disabled).toBe(false);
@@ -421,58 +438,31 @@ describe("testResultText", () => {
     );
   });
 
-  it("lists a built-in provider's first passthrough paths, with no price, saying what the gateway does for them", async () => {
-    const fetchMock = stub();
+  it("offers a built-in provider no endpoints of its own: an app lists its passthrough endpoints", async () => {
+    stub([PROVIDER, CUSTOM]);
     renderAuthenticated(<ProvidersPage />);
     await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
-    await screen.findByRole("group", { name: "New path" });
-    // A built-in provider's path has no price: the gateway never reads its answer.
-    expect(screen.queryByRole("textbox", { name: /price/i })).toBeNull();
-    await addPath("GET", "v1/files/{file_id}");
-    await addPath("POST", "v1/moderations");
-    expect(screen.getByText("Passthrough paths support:")).toBeTruthy();
-    expect(screen.getByText(/request limits apply/i)).toBeTruthy();
-    expect(screen.getByText(/requests are not counted in usage cost/i)).toBeTruthy();
-    expect(screen.queryByText(/counts that price/i)).toBeNull();
-    const save = screen.getByRole("button", { name: /save paths/i }) as HTMLButtonElement;
-    expect(save.disabled).toBe(false);
-    await userEvent.click(save);
-    await waitFor(() =>
-      expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({
-        revision: 3,
-        passthrough: [
-          { method: "GET", path: "v1/files/{file_id}" },
-          { method: "POST", path: "v1/moderations" },
-        ],
-      }),
-    );
+    expect(await screen.findByRole("menuitem", { name: /pricing/i })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: /endpoints|paths/i })).toBeNull();
   });
 
-  it("edits a custom provider's paths with their API styles, the choice made when it was added", async () => {
-    const custom = {
-      ...PROVIDER,
-      type: "custom",
-      name: "My LLM",
-      baseUrl: "https://llm.example.com/v1/",
-      auth: { header: "x-api-key", format: "{key}" },
-      passthrough: [{ method: "POST", path: "chat/completions", style: "openai-chat" }],
-    };
+  it("edits a custom provider's endpoints with their API styles, the choice made when it was added", async () => {
+    const custom = { ...CUSTOM, passthrough: [{ method: "POST", path: "chat/completions", style: "openai-chat" }] };
     const fetchMock = stub([custom]);
     renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for My LLM" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^paths$/i }));
+    await openEndpoints();
+    expect(screen.getByText("Every endpoint this provider serves.")).toBeTruthy();
     const chat = within(await screen.findByRole("group", { name: "chat/completions" }));
     expect(chat.getByRole("combobox", { name: "Type" }).textContent).toBe("OpenAI chat completions");
-    // A path of an API style is a POST, priced by model.
+    // An endpoint of an API style is a POST, priced by model.
     expect((chat.getByRole("combobox", { name: "Method" }) as HTMLButtonElement).disabled).toBe(true);
     expect(chat.getByText("Priced by model")).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: /i understand/i })).toBeNull();
     await addPath("GET", "models");
-    // A custom provider's passthrough path may have a flat price per request, as a search API charges.
+    // A custom provider's passthrough endpoint may have a flat price per request, as a search API charges.
     await addPath("GET", "v1/search", "0.005");
     expect(screen.getByText(/counts that price for each request/i)).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
+    await userEvent.click(screen.getByRole("button", { name: /save endpoints/i }));
     await waitFor(() =>
       expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({
         revision: 3,
@@ -486,21 +476,20 @@ describe("testResultText", () => {
   });
 });
 
-describe("PathsDialog saving", () => {
-  it("offers Save only when the paths would change: an empty row lists nothing", async () => {
-    stub([{ ...PROVIDER, passthrough: [{ method: "GET", path: "v1/files" }] }]);
+describe("EndpointsDialog saving", () => {
+  it("offers Save only when the endpoints would change: an empty row lists nothing", async () => {
+    stub([{ ...CUSTOM, passthrough: [{ method: "GET", path: "v1/files" }] }]);
     renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
+    await openEndpoints();
     await screen.findByRole("group", { name: "v1/files" });
-    const save = () => (screen.getByRole("button", { name: /save paths/i }) as HTMLButtonElement).disabled;
+    const save = () => (screen.getByRole("button", { name: /save endpoints/i }) as HTMLButtonElement).disabled;
     expect(save()).toBe(true);
-    await userEvent.click(screen.getByRole("button", { name: "Add path" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add endpoint" }));
     expect(save()).toBe(true);
-    await userEvent.click(within(screen.getByRole("group", { name: "New path" })).getByRole("textbox", { name: "Path" }));
+    await userEvent.click(within(screen.getByRole("group", { name: "New endpoint" })).getByRole("textbox", { name: "Path" }));
     await userEvent.paste("v1/batches");
     expect(save()).toBe(false);
-    // Removing the saved path is a change too: it lists none.
+    // Removing the saved endpoint is a change too: it lists none.
     await userEvent.click(screen.getByRole("button", { name: "Remove v1/batches" }));
     expect(save()).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "Remove v1/files" }));
@@ -508,10 +497,10 @@ describe("PathsDialog saving", () => {
   });
 });
 
-describe("PathsDialog after a conflict", () => {
+describe("EndpointsDialog after a conflict", () => {
   it("keeps the revision it was opened at, shows the conflict, and saves only after a reload", async () => {
-    const opened = { ...PROVIDER, passthrough: [{ method: "GET", path: "v1/files" }] };
-    const changed = { ...PROVIDER, revision: 4, passthrough: [{ method: "GET", path: "v1/files" }, { method: "GET", path: "v1/batches" }] };
+    const opened = { ...CUSTOM, passthrough: [{ method: "GET", path: "v1/files" }] };
+    const changed = { ...CUSTOM, revision: 4, passthrough: [{ method: "GET", path: "v1/files" }, { method: "GET", path: "v1/batches" }] };
     let puts = 0;
     let lists = 0;
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -526,23 +515,22 @@ describe("PathsDialog after a conflict", () => {
     vi.stubGlobal("fetch", fetchMock);
     const puts_ = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => JSON.parse(String(init!.body)));
     renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
+    await openEndpoints();
     await screen.findByRole("group", { name: "v1/files" });
     await addPath("POST", "v1/moderations");
-    await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
-    expect(await screen.findByText(/these paths changed since you opened them/i)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /save endpoints/i }));
+    expect(await screen.findByText(/these endpoints changed since you opened them/i)).toBeTruthy();
     expect(puts_()[0]).toMatchObject({ revision: 3 });
     // The list has reloaded at revision 4 by now; the draft is still from 3, so saving it is held back.
     await waitFor(() => expect(lists).toBeGreaterThan(1));
-    expect((screen.getByRole("button", { name: /save paths/i }) as HTMLButtonElement).disabled).toBe(true);
-    await userEvent.click(screen.getByRole("button", { name: /reload paths/i }));
+    expect((screen.getByRole("button", { name: /save endpoints/i }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: /reload endpoints/i }));
     await screen.findByRole("group", { name: "v1/batches" });
     expect(screen.getAllByRole("textbox", { name: "Path" }).map((field) => (field as HTMLInputElement).value)).toEqual(["v1/files", "v1/batches"]);
-    // The reload shows their paths: nothing to save until the change is made again.
-    expect((screen.getByRole("button", { name: /save paths/i }) as HTMLButtonElement).disabled).toBe(true);
+    // The reload shows their endpoints: nothing to save until the change is made again.
+    expect((screen.getByRole("button", { name: /save endpoints/i }) as HTMLButtonElement).disabled).toBe(true);
     await addPath("POST", "v1/moderations");
-    await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
+    await userEvent.click(screen.getByRole("button", { name: /save endpoints/i }));
     await waitFor(() =>
       expect(puts_()[1]).toMatchObject({
         revision: 4,
@@ -730,123 +718,12 @@ describe("PricesDialog closed while its save is pending", () => {
   });
 });
 
-describe("safe defaults on listed paths", () => {
-  const EXPIRY = { in: "body", name: "expires_after", value: { anchor: "created_at", seconds: 60 } };
-
-  it("shows a new token path's safe defaults and the warning, and lets the server write them in", async () => {
-    const listed = { ...PROVIDER, passthrough: [{ method: "GET", path: "v1/files" }] };
-    const fetchMock = stub([listed]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
-    await screen.findByRole("group", { name: "v1/files" });
-    expect(screen.queryByText(/not metered, not capped/i)).toBeNull();
-    await addPath("POST", "v1/realtime/client_secrets");
-    expect(await screen.findByText(/^live-session tokens are not metered, not capped$/i)).toBeTruthy();
-    expect(screen.getByText(/elevenlabs' token carries a link that can start more calls within about 15 minutes/i)).toBeTruthy();
-    expect(screen.getByText(/one openai client secret can start several calls before it expires/i)).toBeTruthy();
-    expect(screen.getByText("Token expiry")).toBeTruthy();
-    expect(screen.getByText(/set when you save/i)).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
-    await waitFor(() =>
-      expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({
-        revision: 3,
-        passthrough: [
-          { method: "GET", path: "v1/files" },
-          { method: "POST", path: "v1/realtime/client_secrets" },
-        ],
-      }),
-    );
-  });
-
-  it("removes a suggested default before it is ever set: the path is sent with none", async () => {
-    const fetchMock = stub([{ ...PROVIDER, passthrough: [{ method: "GET", path: "v1/files" }] }]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
-    await screen.findByRole("group", { name: "v1/files" });
-    await addPath("POST", "v1/realtime/client_secrets");
-    await userEvent.click(await screen.findByRole("button", { name: /^remove$/i }));
-    await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
-    await waitFor(() =>
-      expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toMatchObject({
-        passthrough: [{ method: "GET", path: "v1/files" }, { method: "POST", path: "v1/realtime/client_secrets", set_fields: [] }],
-      }),
-    );
-  });
-
-  it("shows a saved path's settings with their reason, keeps them when other lines change, and changes a value", async () => {
-    const saved = { ...EXPIRY, value: { anchor: "created_at", seconds: 120 }, label: "Token expiry", reason: "A short expiry limits new calls.", suggested_value: EXPIRY.value };
-    const fetchMock = stub([{ ...PROVIDER, passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [saved] }] }]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
-    expect((await screen.findByRole("group", { name: "v1/realtime/client_secrets" })).textContent).toContain("POST");
-    expect(screen.getByText("A short expiry limits new calls.")).toBeTruthy();
-    expect(screen.getByText(/suggested:/i)).toBeTruthy();
-    const value = screen.getByRole("textbox", { name: /value of token expiry/i }) as HTMLInputElement;
-    await userEvent.clear(value);
-    await userEvent.click(value);
-    await userEvent.paste('{"anchor":"created_at","seconds":30}');
-    await addPath("GET", "v1/files");
-    await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
-    await waitFor(() =>
-      expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({
-        revision: 3,
-        passthrough: [
-          { method: "POST", path: "v1/realtime/client_secrets", set_fields: [{ ...EXPIRY, value: { anchor: "created_at", seconds: 30 } }] },
-          { method: "GET", path: "v1/files" },
-        ],
-      }),
-    );
-  });
-
-  it("saves the value shown when Enter is pressed while the value is still focused", async () => {
-    const saved = { ...EXPIRY, value: { anchor: "created_at", seconds: 120 }, label: "Token expiry", reason: "A short expiry limits new calls.", suggested_value: EXPIRY.value };
-    const fetchMock = stub([{ ...PROVIDER, passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [saved] }] }]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
-    const value = (await screen.findByRole("textbox", { name: /value of token expiry/i })) as HTMLInputElement;
-    await userEvent.clear(value);
-    await userEvent.click(value);
-    await userEvent.paste('{"anchor":"created_at","seconds":30}');
-    await userEvent.keyboard("{Enter}");
-    await waitFor(() =>
-      expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({
-        revision: 3,
-        passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [{ ...EXPIRY, value: { anchor: "created_at", seconds: 30 } }] }],
-      }),
-    );
-  });
-
-  it("does not save while a value shown is not JSON", async () => {
-    const saved = { ...EXPIRY, value: { anchor: "created_at", seconds: 120 }, label: "Token expiry", reason: "A short expiry limits new calls.", suggested_value: EXPIRY.value };
-    const fetchMock = stub([{ ...PROVIDER, passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [saved] }] }]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
-    const value = (await screen.findByRole("textbox", { name: /value of token expiry/i })) as HTMLInputElement;
-    await userEvent.clear(value);
-    await userEvent.click(value);
-    const error = vi.spyOn(toast, "error");
-    await userEvent.paste("{seconds: 30");
-    await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/write each value as json/i)));
-    expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toBeUndefined();
-    error.mockRestore();
-  });
-});
-
-describe("field settings while paths are edited", () => {
+describe("field settings while endpoints are edited", () => {
   const LIMIT = { in: "query", name: "limit", value: 10 };
-  const open = async () => {
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /passthrough paths/i }));
-  };
+  const open = () => openEndpoints();
 
-  it("keeps a path's settings when one of its named parts is renamed", async () => {
-    const fetchMock = stub([{ ...PROVIDER, passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [LIMIT] }] }]);
+  it("keeps an endpoint's settings when one of its named parts is renamed", async () => {
+    const fetchMock = stub([{ ...CUSTOM, passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [LIMIT] }] }]);
     renderAuthenticated(<ProvidersPage />);
     await open();
     await screen.findByRole("group", { name: "v1/files/{file_id}" });
@@ -854,7 +731,7 @@ describe("field settings while paths are edited", () => {
     await userEvent.clear(path);
     await userEvent.click(path);
     await userEvent.paste("v1/files/{id}");
-    await userEvent.click(screen.getByRole("button", { name: "Save paths" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save endpoints" }));
     await waitFor(() =>
       expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({
         revision: 3,
@@ -864,7 +741,7 @@ describe("field settings while paths are edited", () => {
   });
 
   it("keeps a value's unfinished text while a path line is briefly wrong, and still will not save it", async () => {
-    const fetchMock = stub([{ ...PROVIDER, passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [LIMIT] }] }]);
+    const fetchMock = stub([{ ...CUSTOM, passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [LIMIT] }] }]);
     renderAuthenticated(<ProvidersPage />);
     await open();
     const value = await screen.findByRole("textbox", { name: /value of limit/i });
@@ -877,19 +754,19 @@ describe("field settings while paths are edited", () => {
     await userEvent.paste("v1/files/{file_id}");
     expect(((await screen.findByRole("textbox", { name: /value of limit/i })) as HTMLInputElement).value).toBe("[1,");
     const error = vi.spyOn(toast, "error");
-    await userEvent.click(screen.getByRole("button", { name: "Save paths" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save endpoints" }));
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/write each value as json/i)));
     expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toBeUndefined();
     error.mockRestore();
   });
 
   it("saves once a value that does not read as JSON is removed", async () => {
-    const fetchMock = stub([{ ...PROVIDER, passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [LIMIT] }] }]);
+    const fetchMock = stub([{ ...CUSTOM, passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [LIMIT] }] }]);
     renderAuthenticated(<ProvidersPage />);
     await open();
     await userEvent.clear(await screen.findByRole("textbox", { name: /value of limit/i }));
     await userEvent.click(screen.getByRole("button", { name: "Remove" }));
-    await userEvent.click(screen.getByRole("button", { name: "Save paths" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save endpoints" }));
     await waitFor(() =>
       expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({
         revision: 3,
@@ -899,13 +776,13 @@ describe("field settings while paths are edited", () => {
   });
 });
 
-describe("listed path settings", () => {
+describe("listed endpoint settings", () => {
   it("keep a plain GET's settings with it, not with a WebSocket path at the same address (Sol, #274 round 3)", () => {
     const http = { method: "GET" as const, path: "v1/live" };
     const live = { method: "GET" as const, path: "v1/live", websocket: true as const, per_minute: 0.06 };
     expect(pathKey(http)).not.toBe(pathKey(live));
-    const setting = { in: "query" as const, name: "format", value: "json", label: "Format" };
-    expect(pathsToSave([http, live], { [pathKey(http)]: [setting] })).toEqual([{ ...http, set_fields: [{ in: "query", name: "format", value: "json" }] }, live]);
+    const setting = { in: "query" as const, name: "format", value: "json" };
+    expect(pathsToSave([http, live], { [pathKey(http)]: [setting] })).toEqual([{ ...http, set_fields: [setting] }, live]);
   });
 });
 

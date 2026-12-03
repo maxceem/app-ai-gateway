@@ -178,11 +178,11 @@ export async function providerAdd(ctx: Context, flags: Flags): Promise<ProviderR
 }
 
 /**
- * A custom provider's key header and format, and the paths it serves, each
- * `--path` one line (`METHOD path`, then `$<dollars>` or an API style, or
- * `websocket $<dollars>/min` for a live WebSocket path). Null for a built-in type, which takes
- * none of them: its listed paths are a trust choice made in the console, or
- * with agw provider update.
+ * A custom provider's key header and format, and the endpoints it serves,
+ * each `--path` one line (`METHOD path`, then `$<dollars>` or an API style,
+ * or `websocket $<dollars>/min` for a live WebSocket endpoint). Null for a
+ * built-in type, which takes none of them: an app lists the passthrough
+ * endpoints it needs in its own config.
  */
 export function customFields(type: string, flags: Flags): { auth: { header: string; format: string }; passthrough?: ListedPath[] } | null {
   const lines = flagList(flags.path);
@@ -193,7 +193,7 @@ export function customFields(type: string, flags: Flags): { auth: { header: stri
       fail(
         "invalid_input",
         `${given.join(", ")} ${given.length === 1 ? "is" : "are"} only for --type custom.`,
-        "List a built-in provider's passthrough paths in the console, or with agw provider update.",
+        "A built-in provider has no endpoints of its own to list. Add passthrough endpoints to each app's config instead, at routing.providers.<slug>.passthrough, in the console or with agw app update --operations.",
       );
     return null;
   }
@@ -301,8 +301,11 @@ async function appDocument(flags: Flags): Promise<AppDocument> {
 /**
  * `--providers`, as the app's routing: each `slug`, or `slug=operation+operation`.
  * A bare slug allows everything the connection offers, as the console does
- * when a connection is allowed: its entry names no operations. Nothing when
- * the flag is not given.
+ * when a connection is allowed: its entry names no operations. A custom
+ * provider's plain and WebSocket endpoints are the operation `custom.paths`.
+ * An app's own passthrough endpoints are not operations: they go in the app
+ * config (`--file`, or `agw app update --operations`). Nothing when the flag
+ * is not given.
  */
 function routingOf(entries: string[]): { routing?: { providers: Record<string, { operations?: string[] }> } } {
   if (entries.length === 0) return {};

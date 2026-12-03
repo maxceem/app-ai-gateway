@@ -3,11 +3,14 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, Route, Routes } from "react-router-dom";
 import { toast } from "sonner";
-import { AppDetailPage, JOB_CHECK_OVERDUE_MS, jobCheckOverdue, routingOf, scopeOf } from "./app-detail";
+import { AppDetailPage, JOB_CHECK_OVERDUE_MS, draftOf, jobCheckOverdue, routingOf, scopeOf } from "./app-detail";
 import { SidebarContent } from "@/components/app-sidebar";
 import { testApp } from "@/test/fixtures";
 import { renderAuthenticated, settled } from "@/test/render";
 import { chooseOption } from "@/test/select";
+import { emptyPathRow } from "@/lib/path-rows";
+import { pathKey } from "@/pages/providers";
+import { suggestedPath } from "@/lib/providers";
 
 const APP_URL = "/v2/admin/apps/my-app";
 
@@ -87,12 +90,39 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("routingOf and scopeOf", () => {
   it("saves a connection's draft as its routing entry, naming no operations for everything it offers", () => {
-    expect(routingOf({ allowed: true, everything: false, operations: ["openai.chat"], models: [" gpt-a", "gpt-b", "gpt-a "], maxOutputTokens: "500" })).toEqual({
+    const none = { rows: [], fields: {}, texts: {} };
+    expect(routingOf({ allowed: true, everything: false, operations: ["openai.chat"], models: [" gpt-a", "gpt-b", "gpt-a "], maxOutputTokens: "500", ...none })).toEqual({
       operations: ["openai.chat"],
       models: ["gpt-a", "gpt-b"],
       max_output_tokens: 500,
     });
-    expect(routingOf({ allowed: true, everything: true, operations: ["openai.chat"], models: [], maxOutputTokens: "" })).toEqual({});
+    expect(routingOf({ allowed: true, everything: true, operations: ["openai.chat"], models: [], maxOutputTokens: "", ...none })).toEqual({});
+  });
+
+  it("saves passthrough endpoints apart from the operations, and none ticked as operations: []", () => {
+    const rows = [
+      { ...emptyPathRow(), method: "GET" as const, path: " v1/files/{file_id} " },
+      // A blank row lists nothing.
+      emptyPathRow(),
+      { ...emptyPathRow(), method: "POST" as const, path: "v1/realtime/client_secrets" },
+    ];
+    const kept = { in: "body" as const, name: "expires_after", value: { anchor: "created_at", seconds: 30 } };
+    expect(
+      routingOf({ allowed: true, everything: false, operations: [], models: [], maxOutputTokens: "", rows, fields: { [pathKey(rows[2]!)]: [kept] }, texts: {} }),
+    ).toEqual({
+      operations: [],
+      passthrough: [
+        // No settings in the draft: sent without any, so a new one gets the provider's safe defaults.
+        { method: "GET", path: "v1/files/{file_id}" },
+        { method: "POST", path: "v1/realtime/client_secrets", set_fields: [kept] },
+      ],
+    });
+  });
+
+  it("reads a passthrough-only route as Selected, even on a provider with no endpoints of its own", () => {
+    const draft = draftOf({ operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] }, []);
+    expect(draft.everything).toBe(false);
+    expect(routingOf(draft)).toEqual({ operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] });
   });
 
   it("turns typed limits into numbers and nano-dollars, refusing what is not a number", () => {
@@ -145,24 +175,6 @@ describe("AppDetailPage", () => {
     // The chevron toggles once, not twice through the row as well.
     await userEvent.click(chevron);
     expect(chevron.getAttribute("aria-expanded")).toBe("true");
-  });
-
-  it("lists a provider's passthrough paths from its settings, saved on the provider", async () => {
-    const fetchMock = stub({ "PUT /v2/admin/providers/p1": { body: { provider: PROVIDERS.providers[0] } } });
-    renderTab("providers");
-
-    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
-    expect(screen.getByText(/need a path the gateway does not know/i)).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Add a passthrough path" }));
-    const row = within(await screen.findByRole("group", { name: "New path" }));
-    await chooseOption(row.getByRole("combobox", { name: "Method" }), "POST");
-    await userEvent.click(row.getByRole("textbox", { name: "Path" }));
-    await userEvent.paste("v1/moderations");
-    await userEvent.click(screen.getByRole("button", { name: /save paths/i }));
-    await waitFor(() => {
-      const put = fetchMock.mock.calls.find(([input, init]) => String(input) === "/v2/admin/providers/p1" && init?.method === "PUT");
-      expect(put && JSON.parse(String(put[1]!.body))).toEqual({ revision: 1, passthrough: [{ method: "POST", path: "v1/moderations" }] });
-    });
   });
 
   it("names the real endpoints behind each use, on hover", async () => {
@@ -1021,3 +1033,207 @@ describe("AppDetailPage", () => {
     await waitFor(() => expect(putBody(fetchMock)?.config.conversations).toEqual({ store: false, keep: { images: true, audio: true, files: true }, retention_days: 180 }));
   });
 });
+
+describe("passthrough endpoints on the app page", () => {
+  const CUSTOM = {
+    ...PROVIDERS.providers[0],
+    id: "p3",
+    type: "custom",
+    slug: "my-llm",
+    name: "My LLM",
+    baseUrl: "https://llm.example.test/v1/",
+    passthrough: [
+      { method: "POST", path: "chat/completions", style: "openai-chat" },
+      { method: "GET", path: "models/{model_id}" },
+    ],
+  };
+  const appWith = (routing: object) => testApp({ config: { ...testApp().config, routing } });
+  const saveButton = () => screen.queryByRole("button", { name: /save changes/i });
+
+  /** Lists one more passthrough endpoint in the open provider's settings. */
+  async function addEndpoint(method: string, path: string) {
+    await userEvent.click(screen.getByRole("button", { name: "Add endpoint" }));
+    const row = within(screen.getByRole("group", { name: "New endpoint" }));
+    if (method !== "GET") await chooseOption(row.getByRole("combobox", { name: "Method" }), method);
+    await userEvent.click(row.getByRole("textbox", { name: "Path" }));
+    await userEvent.paste(path);
+  }
+
+  it("lists a passthrough endpoint for this app only, saved with the app", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    expect(screen.getByText("All supported endpoints")).toBeTruthy();
+    // Passthrough is no longer a use: it is listed on its own, and starts empty.
+    expect(screen.queryByRole("checkbox", { name: /passthrough/i })).toBeNull();
+    expect(screen.getByText("Passthrough endpoints")).toBeTruthy();
+    expect(screen.getByText("Endpoints the gateway doesn't support. Sent to the provider as they are.")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Path" })).toBeNull();
+    // A blank row lists nothing, so there is nothing to save.
+    await userEvent.click(screen.getByRole("button", { name: "Add endpoint" }));
+    expect(saveButton()).toBeNull();
+    expect((screen.getByRole("textbox", { name: "Path" }) as HTMLInputElement).placeholder).toBe("v1/files/{file_id}");
+    expect(screen.getByText(/requests are not counted in usage cost/i)).toBeTruthy();
+    expect(screen.getByText(/budget limit is not applied/i)).toBeTruthy();
+    await userEvent.click(screen.getByRole("textbox", { name: "Path" }));
+    await userEvent.paste("v1/files/{file_id}");
+    expect(screen.getByText("Customized")).toBeTruthy();
+    await userEvent.click(saveButton()!);
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers.openai).toEqual({
+      operations: ["openai.chat"],
+      passthrough: [{ method: "GET", path: "v1/files/{file_id}" }],
+    });
+    // Nothing is saved on the provider.
+    expect(fetchMock.mock.calls.some(([input, init]) => String(input).startsWith("/v2/admin/providers/") && init?.method === "PUT")).toBe(false);
+  });
+
+  it("checks each row before saving: a path with a space, or one listed twice", async () => {
+    stub();
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await addEndpoint("GET", "v1/files/{file_id}");
+    await addEndpoint("GET", "v1/files/{id}");
+    expect(screen.getByText("This endpoint is listed twice.")).toBeTruthy();
+    expect(screen.getByText("Check the settings of openai: fix the passthrough endpoints.")).toBeTruthy();
+  });
+
+  it("keeps the rows when switching between all and selected endpoints, and saves none ticked as operations: []", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Chat and text" }));
+    expect(screen.getByText("Choose at least one, or add a passthrough endpoint.")).toBeTruthy();
+    await addEndpoint("POST", "v1/moderations");
+    expect(screen.getByText("Only the passthrough endpoints below.")).toBeTruthy();
+    // To all and back: the row stays.
+    await userEvent.click(screen.getByRole("switch", { name: "Endpoints this app can call" }));
+    expect(pathValue()).toEqual(["v1/moderations"]);
+    await userEvent.click(screen.getByRole("switch", { name: "Endpoints this app can call" }));
+    expect(pathValue()).toEqual(["v1/moderations"]);
+    // Choosing again starts from every use: untick them for a passthrough-only route.
+    for (const box of screen.getAllByRole("checkbox")) if ((box as HTMLButtonElement).getAttribute("aria-checked") === "true") await userEvent.click(box);
+    await userEvent.click(saveButton()!);
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers.openai).toEqual({ operations: [], passthrough: [{ method: "POST", path: "v1/moderations" }] });
+  });
+
+  it("keeps a provider with passthrough endpoints as an entry under All providers, and Reset clears them", async () => {
+    const stored = appWith({ all_providers: true, providers: { openai: { passthrough: [{ method: "GET", path: "v1/files" }] } } });
+    const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: stored } }, [`PUT ${APP_URL}`]: { body: { app: stored } } });
+    renderTab("providers");
+
+    // An entry left untouched stays, as it adds endpoints.
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai-eu" }));
+    expect(screen.getAllByText("Customized")).toHaveLength(1);
+    await addEndpoint("GET", "v1/batches");
+    await userEvent.click(saveButton()!);
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing).toEqual({
+      all_providers: true,
+      providers: { openai: { passthrough: [{ method: "GET", path: "v1/files" }] }, "openai-eu": { passthrough: [{ method: "GET", path: "v1/batches" }] } },
+    });
+  });
+
+  it("drops the entry under All providers once Reset clears its passthrough endpoints", async () => {
+    const stored = appWith({ all_providers: true, providers: { openai: { passthrough: [{ method: "GET", path: "v1/files" }] } } });
+    const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: stored } }, [`PUT ${APP_URL}`]: { body: { app: stored } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    expect(pathValue()).toEqual(["v1/files"]);
+    await userEvent.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    expect(screen.queryByRole("textbox", { name: "Path" })).toBeNull();
+    await userEvent.click(saveButton()!);
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing).toEqual({ all_providers: true, providers: {} });
+  });
+
+  it("shows a new suggested endpoint's safe defaults and the live-token warning, and lets the server write them in", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    expect(screen.queryByText(/not metered, not capped/i)).toBeNull();
+    await addEndpoint("POST", "v1/realtime/client_secrets");
+    expect(await screen.findByText(/^live-session tokens are not metered, not capped$/i)).toBeTruthy();
+    expect(screen.getByText("Token expiry")).toBeTruthy();
+    expect(screen.getByText(/set when you save/i)).toBeTruthy();
+    await userEvent.click(saveButton()!);
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers.openai.passthrough).toEqual([{ method: "POST", path: "v1/realtime/client_secrets" }]);
+  });
+
+  it("removes a suggested default before it is ever set: the endpoint is sent with none", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await addEndpoint("POST", "v1/realtime/client_secrets");
+    await userEvent.click(await screen.findByRole("button", { name: /^remove$/i }));
+    await userEvent.click(saveButton()!);
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers.openai.passthrough).toEqual([{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [] }]);
+  });
+
+  it("shows a saved endpoint's settings with the provider's label and reason, and changes a value", async () => {
+    const suggested = suggestedPath("openai", "POST", "v1/realtime/client_secrets")!.fields[0]!;
+    const saved = { in: suggested.in, name: suggested.name, value: 120 };
+    const stored = appWith({ providers: { openai: { operations: ["openai.chat"], passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [saved] }] } } });
+    const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: stored } }, [`PUT ${APP_URL}`]: { body: { app: stored } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    expect(screen.getByText(suggested.reason)).toBeTruthy();
+    expect(screen.getByText(/suggested:/i)).toBeTruthy();
+    expect(screen.queryByText(/set when you save/i)).toBeNull();
+    const value = screen.getByRole("textbox", { name: "Value of Token expiry" });
+    await userEvent.clear(value);
+    await userEvent.click(value);
+    await userEvent.paste("30");
+    await userEvent.click(saveButton()!);
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    // Only the setting is sent: the label and reason are shown, never saved.
+    expect(putBody(fetchMock).config.routing.providers.openai.passthrough).toEqual([
+      { method: "POST", path: "v1/realtime/client_secrets", set_fields: [{ ...saved, value: 30 }] },
+    ]);
+  });
+
+  it("does not save while a value shown is not JSON", async () => {
+    const stored = appWith({ providers: { openai: { operations: ["openai.chat"], passthrough: [{ method: "GET", path: "v1/files", set_fields: [{ in: "query", name: "limit", value: 10 }] }] } } });
+    stub({ [`GET ${APP_URL}`]: { body: { app: stored } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    const value = screen.getByRole("textbox", { name: "Value of limit" });
+    await userEvent.clear(value);
+    await userEvent.type(value, "[[1,");
+    expect(await screen.findByText('Check the settings of openai: write each value as JSON, such as 60 or "true".')).toBeTruthy();
+  });
+
+  it("shows a custom provider's plain endpoints as Other endpoints, with their requests on hover", async () => {
+    stub({ "GET /v2/admin/providers": { body: { providers: [...PROVIDERS.providers, CUSTOM] } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("switch", { name: "Enable my-llm" }));
+    await userEvent.click(screen.getByRole("button", { name: "Limits for my-llm" }));
+    expect(screen.getByText("All supported endpoints")).toBeTruthy();
+    await userEvent.click(screen.getByRole("switch", { name: "Endpoints this app can call" }));
+    const other = screen.getByText("Other endpoints").closest("label")!;
+    expect(other.getAttribute("aria-description")).toBe("GET models/{model_id}");
+    expect(screen.getByRole("checkbox", { name: "Chat and text" })).toBeTruthy();
+    // A custom provider takes the app's own passthrough endpoints too.
+    expect(screen.getByText("Passthrough endpoints")).toBeTruthy();
+  });
+});
+
+/** The paths of the open provider's passthrough endpoints, in order. */
+const pathValue = () => screen.queryAllByRole("textbox", { name: "Path" }).map((field) => (field as HTMLInputElement).value);

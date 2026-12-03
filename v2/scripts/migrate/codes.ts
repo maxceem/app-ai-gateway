@@ -59,7 +59,7 @@ export const REPORT_CODES = {
   all_mode_lost: "The app reached connections that were not moved.",
   connection_dropped: "The app's access to a connection that was not moved is dropped.",
   provider_unknown: "The app allowed a connection its account does not have. That entry is dropped.",
-  default_reach: "With no paths listed, v2 allows the operations v1's defaults reached, and no passthrough path.",
+  default_reach: "With no paths listed, v2 allows the operations v1's defaults reached, and no passthrough endpoint.",
   default_url_moved: "Some operations v1's defaults reached would go to another URL in v2, so they are not allowed.",
   style_lost: "v1 sent other providers' API styles to the connection's base URL. v2 does not serve them on this connection type.",
   default_path_lost: "v2 does not serve some paths v1 allowed by default.",
@@ -74,7 +74,7 @@ export const REPORT_CODES = {
   rewrite_prefixed: "A rewrite only Vercel AI Gateway carries now names the full model.",
   rewrite_mixed: "A rewrite carried by Vercel AI Gateway and other connections keeps the short name, which Vercel now refuses.",
 
-  // Listed paths and passthrough (plan 9.1).
+  // Listed paths and passthrough endpoints (plan 9.1). A path no operation serves becomes a passthrough endpoint in the app's own settings.
   path_spelling: "A listed path v2 would read differently (spaces, or . and .. parts) is not moved.",
   path_slashes: "A listed path with repeated slashes is not moved: v2 reads them as one.",
   path_slash_twin: "A listed path v2 cannot tell apart from another of the app's paths is not moved.",
@@ -83,12 +83,10 @@ export const REPORT_CODES = {
   path_url_moved: "A listed path v2 would send to another URL than v1 is not moved.",
   path_rewrite_moves: "A listed path whose model the app rewrites would go to another URL in v2, so it is not moved.",
   path_other_provider: "A listed path that is another provider's API on this connection is not moved.",
-  path_vercel_passthrough: "A listed path Vercel AI Gateway serves no operation for is not moved: v2 lists no passthrough path through it.",
+  path_vercel_passthrough: "A listed path Vercel AI Gateway serves no operation for is not moved: v2 takes no passthrough endpoint through it.",
   path_template: "A passthrough path with a {…} part is not moved: v2 decodes and encodes again what it captures.",
   passthrough_refused: "A passthrough path the console's save rules refuse, or that v2 would send elsewhere, is not moved.",
-  passthrough_set_other: "v2 lists passthrough paths per connection. The app's set differs from the one the connection now lists, so its paths are not moved.",
-  passthrough_widened: "A passthrough path one app listed can now be reached by other apps on the same connection.",
-  safe_defaults: "A listed path that mints a short-lived secret gets the safe defaults a new listing gets.",
+  safe_defaults: "A passthrough endpoint that mints a short-lived secret gets the safe defaults a new endpoint gets.",
   fixed_model: "v1 used a fixed model for requests to a path that named none. v2 refuses a request that names no model.",
   clamp: "v1 capped output in another field than v2 does for this operation.",
 

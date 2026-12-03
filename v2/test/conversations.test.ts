@@ -16,7 +16,6 @@ import { appFolderName, appPrefix } from "../src/conversations/storage.ts";
 import type { ConversationLog } from "../src/do/ConversationLog.ts";
 import { planIncludes } from "../src/billing/access.ts";
 import { sealForTest, asConsoleCreate } from "./split-keys.ts";
-import { storedPassthrough } from "../src/providers/passthrough.ts";
 import { ACCOUNT_ID, clearCaches, ledger, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedAccount, seedAppKey, seedManagementKey, tokenForAppKey } from "./helpers.ts";
 
 beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
@@ -1341,11 +1340,8 @@ describe("conversation storage through the gateway", () => {
 
   it("stores model calls alone: never a passthrough path", async () => {
     const slug = await connection();
-    await env.DB.prepare("UPDATE provider_connection SET passthrough_json = ? WHERE slug = ?")
-      .bind(storedPassthrough([{ method: "GET", path: "v1/files/{file_id}" }]), slug)
-      .run();
     const { appId, key } = await appWith({
-      routing: { providers: { [slug]: { operations: ["passthrough"] } } },
+      routing: { providers: { [slug]: { operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] } } },
       conversations: { store: true },
     });
     fetchSpy.mockImplementation(async () => Response.json({ id: "file-1", filename: "menu.pdf" }));

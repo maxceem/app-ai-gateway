@@ -87,7 +87,7 @@ const PRICE_SOURCE_TEXT: Record<Charge["price_source"], string> = {
   list_rate: "Priced from the price list.",
   customer_rate: "Priced from your own rate for this model.",
   unresolved: "Not priced yet: the usage is kept, and a correction prices it once a price exists.",
-  not_priced: "A passthrough path with no price: counted, not charged.",
+  not_priced: "A passthrough endpoint with no price: counted, not charged.",
 };
 
 /** Whether the app's traffic names installs: App Attest apps only. */

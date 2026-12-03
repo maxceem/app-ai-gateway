@@ -14,17 +14,16 @@
  *   write-only as the key is. Through it, the provider key is optional:
  *   Cloudflare can use the keys in its own key store. The key's origin is the
  *   gateway, so turning it on or off moves the key, by the rule above.
- * - Passthrough paths (plan section 4.5) are checked when saved: each must be
- *   a valid template, and a newly listed one must follow the named-part rule
- *   and not be a built-in provider endpoint (`passthroughJson`). There are no refused
- *   paths: admin paths work too, if the customer lists them. A newly listed
- *   path the provider suggests safe defaults for gets them written in.
+ * - A built-in provider lists no passthrough endpoints of its own: each app
+ *   lists the ones it needs (`./app-passthrough.ts`). A save that names some
+ *   is refused. When its route moves, every app's endpoints on it are judged
+ *   again (`checkAppsPassthrough`).
  * - A custom provider (type `custom`, `../providers/custom.ts`) needs its
- *   base URL and the header its key is sent in. Its listed paths are its
- *   whole API; one that names an API style is an operation of that style,
- *   priced at the connection's rates. It takes neither Cloudflare AI Gateway
- *   nor serving providers. Only a person or key with the manage grant can
- *   save one, as any base URL.
+ *   base URL and the header its key is sent in. Its endpoints are its whole
+ *   API; one that names an API style is an operation of that style, priced
+ *   at the connection's rates (`passthroughJson`). It takes neither
+ *   Cloudflare AI Gateway nor serving providers. Only a person or key with
+ *   the manage grant can save one, as any base URL.
  * - A base URL's path is normalized as request paths are (`checkedBaseUrl`).
  *   On the provider's own host it is the plain address, and Cloudflare AI
  *   Gateway is reached through its setting, never a base URL
@@ -77,9 +76,7 @@ import {
 import { builtInProvider } from "../providers/index.ts";
 import {
   compilePassthrough,
-  DIRECT_ROUTE,
   listingShape,
-  apiPrefixesOf,
   namedPartProblem,
   ProviderMatcher,
   upstreamRoute,
@@ -87,7 +84,7 @@ import {
   type PassthroughPath,
   type UpstreamRoute,
 } from "../providers/matcher.ts";
-import type { FieldSetting, OperationDescription, ProviderAuth, ProviderDescription, SuggestedPath } from "../providers/operation.ts";
+import type { FieldSetting, OperationDescription, ProviderAuth, ProviderDescription } from "../providers/operation.ts";
 import { readCustomAuth, readPassthrough, storedPassthrough } from "../providers/passthrough.ts";
 import { TemplateError } from "../providers/path.ts";
 import { cloudflareIdProblem, normalizedBaseUrl } from "../providers/destinations.ts";
@@ -95,6 +92,7 @@ import { sealedUpstreamRequest, type SealedUpstreamRequest } from "../providers/
 import { keyNeededToMove, sealedForWrite, sealingRoot } from "../vault/split-keys.ts";
 import { vault } from "../vault/client.ts";
 import { requireManage, type AdminVariables } from "./actor.ts";
+import { accountApps, checkAppsPassthrough, checkedFields, type PassthroughTarget } from "./app-passthrough.ts";
 import { checkConnectionChange, checkNewConnection, parseBody } from "./apps.ts";
 import { planCap } from "./plan-caps.ts";
 import { probeProviderKey } from "./provider-test.ts";
@@ -254,188 +252,78 @@ function pricingFromRates(rates: CustomerRates): DollarPricing {
   return pricing as DollarPricing;
 }
 
-/**
- * Listed paths back to how the API writes them, the price in dollars. A
- * field setting the provider suggests (`suggestedPaths`) carries its label,
- * reason and suggested value, read from the description now, never stored,
- * so every console, CLI and MCP answer says why it is there.
- */
-function passthroughView(
-  stored: string | null,
-  description: ProviderDescription | null = null,
-  route: UpstreamRoute = DIRECT_ROUTE,
-): z.output<typeof PassthroughPathSchema>[] | undefined {
+/** A custom provider's endpoints back to how the API writes them, the price in dollars. */
+function passthroughView(stored: string | null): z.output<typeof PassthroughPathSchema>[] | undefined {
   const paths = readPassthrough(stored);
   if (paths.length === 0) return undefined;
-  // Only a listing with field settings needs the matcher, for their labels and reasons.
-  let matcher: ProviderMatcher | null = null;
-  return paths.map((listed) => {
-    let suggested: SuggestedPath | null = null;
-    try {
-      if (description !== null && listed.setFields !== undefined && listed.setFields.length > 0) {
-        matcher ??= new ProviderMatcher(description);
-        suggested = matcher.suggestionFor(compilePassthrough([listed])[0]!, route);
-      }
-    } catch {
-      // A path that no longer compiles still shows as stored.
-    }
-    return {
-      method: listed.method,
-      path: listed.path,
-      ...(listed.priceNano !== undefined ? { per_request: listed.priceNano / NANO_PER_DOLLAR } : {}),
-      ...(listed.style !== undefined && isCustomStyle(listed.style) ? { style: listed.style } : {}),
-      ...(listed.setFields !== undefined && listed.setFields.length > 0 ? { set_fields: listed.setFields.map((field) => fieldView(field, suggested)) } : {}),
-      ...(listed.websocket === true ? { websocket: true as const, per_minute: (listed.perMinuteNano ?? 0) / NANO_PER_DOLLAR } : {}),
-    };
-  });
+  return paths.map((listed) => ({
+    method: listed.method,
+    path: listed.path,
+    ...(listed.priceNano !== undefined ? { per_request: listed.priceNano / NANO_PER_DOLLAR } : {}),
+    ...(listed.style !== undefined && isCustomStyle(listed.style) ? { style: listed.style } : {}),
+    ...(listed.setFields !== undefined && listed.setFields.length > 0 ? { set_fields: listed.setFields.map(fieldView) } : {}),
+    ...(listed.websocket === true ? { websocket: true as const, per_minute: (listed.perMinuteNano ?? 0) / NANO_PER_DOLLAR } : {}),
+  }));
 }
 
-/** A field setting as the API writes it, with its suggestion's label, reason and suggested value when it has one. */
-function fieldView(field: FieldSetting, suggested: SuggestedPath | null): z.output<typeof FieldSettingSchema> {
-  const suggestion = suggested?.fields.find((entry) => entry.in === field.in && entry.name === field.name);
+/** A field setting as the API writes it. */
+function fieldView(field: FieldSetting): z.output<typeof FieldSettingSchema> {
   return {
     in: field.in,
     name: field.name,
     value: field.value,
     ...(field.as !== undefined ? { as: field.as } : {}),
     ...(field.aliases !== undefined && field.aliases.length > 0 ? { aliases: [...field.aliases] } : {}),
-    ...(suggestion !== undefined ? { label: suggestion.label, reason: suggestion.reason, suggested_value: suggestion.value } : {}),
   };
 }
 
-/** A suggested field as a listing stores it: without its label and reason. */
-function settingOf(field: FieldSetting): FieldSetting {
-  return {
-    in: field.in,
-    name: field.name,
-    value: field.value,
-    ...(field.as !== undefined ? { as: field.as } : {}),
-    ...(field.aliases !== undefined ? { aliases: field.aliases } : {}),
-  };
+/** A custom provider's base URL and key header: what its endpoints are judged against. */
+export interface CustomSubject {
+  readonly baseUrl: string;
+  readonly auth: ProviderAuth;
 }
 
-/** The most seconds a `time_from_now` value may hold: 30 days. */
-const MAX_SECONDS_FROM_NOW = 30 * 24 * 60 * 60;
-/** Field names a JavaScript object treats specially (`set_fields`). */
-const RESERVED_FIELD_NAMES: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
-
-/** A listing's field settings, checked: each names a field once, and its value fits where it goes. */
-function checkedFields(
-  asked: readonly z.output<typeof FieldSettingSchema>[] | undefined,
-  where: string,
-  method: string,
-): FieldSetting[] | undefined {
-  if (asked === undefined) return undefined;
-  const seen = new Set<string>();
-  // Every body field name set so far, with its settings index: a parent and its child would overwrite each other.
-  const bodyNames: { readonly path: readonly string[]; readonly name: string }[] = [];
-  return asked.map((field, index) => {
-    const at = `${where}.set_fields.${index}`;
-    if (!Object.hasOwn(field, "value") || field.value === undefined) throw new GatewayError(400, "invalid_request", `${at}.value: a value is needed`);
-    // A GET is sent with no body, so a body field could never reach the provider.
-    if (field.in === "body" && (method === "GET" || method === "HEAD")) {
-      throw new GatewayError(400, "invalid_request", `${at}.in: a ${method} request has no body; set a query parameter instead`);
-    }
-    const names = [field.name, ...(field.aliases ?? [])];
-    for (const name of names) {
-      const key = `${field.in}:${name}`;
-      if (seen.has(key)) throw new GatewayError(400, "invalid_request", `${at}: ${name} is set twice`);
-      seen.add(key);
-      if (field.in === "body" && name.split(".").includes("")) throw new GatewayError(400, "invalid_request", `${at}: ${name} is not a field name`);
-      // Names a JavaScript object treats specially never reach a body as a plain field.
-      if (field.in === "body" && name.split(".").some((piece) => RESERVED_FIELD_NAMES.has(piece))) {
-        throw new GatewayError(400, "invalid_request", `${at}: ${name} uses a reserved name (__proto__, constructor or prototype)`);
-      }
-    }
-    if (field.in === "body") {
-      for (const name of names) {
-        const path = name.split(".");
-        const clash = bodyNames.find((other) => {
-          const shorter = Math.min(other.path.length, path.length);
-          return other.path.slice(0, shorter).every((piece, depth) => piece === path[depth]);
-        });
-        if (clash !== undefined) {
-          throw new GatewayError(400, "invalid_request", `${at}: ${name} and ${clash.name} are the same field or one holds the other; set one of them`);
-        }
-        // Checked against the setting's own other names and aliases too, not only earlier settings'.
-        bodyNames.push({ path, name });
-      }
-    }
-    if (field.as === "time_from_now") {
-      if (!Number.isSafeInteger(field.value) || (field.value as number) < 0 || (field.value as number) > MAX_SECONDS_FROM_NOW) {
-        throw new GatewayError(400, "invalid_request", `${at}.value: a time from now is a whole number of seconds, from 0 to ${MAX_SECONDS_FROM_NOW}`);
-      }
-    } else if (field.in === "query" && typeof field.value !== "string") {
-      throw new GatewayError(400, "invalid_request", `${at}.value: a query parameter's value is a string`);
-    }
-    if (JSON.stringify(field.value).length > 4096) throw new GatewayError(400, "invalid_request", `${at}.value: the value is too large`);
-    return settingOf(field as FieldSetting);
-  });
-}
-
-/** What a connection's listed paths are judged against: a built-in provider, or a custom one's base URL and key header. */
-export type ListingSubject =
-  | { readonly kind: "builtIn"; readonly description: ProviderDescription; readonly cloudflareGateway: object | null; readonly baseUrl: string | null }
-  | { readonly kind: "custom"; readonly baseUrl: string; readonly auth: ProviderAuth };
-
-/** A connection's listed paths, checked: what to store, and the description they make (a custom provider's operations). */
+/** A custom provider's endpoints, checked: what to store, and the description they make (its operations). */
 interface CheckedListing {
   readonly stored: string | null;
   readonly description: ProviderDescription;
 }
 
 /**
- * A connection's passthrough list as stored, checked (plan section 4.5):
+ * A custom provider's endpoints as stored, checked (plan section 4.5):
  *
  * - each path is a template whose parts in braces match one segment, listed
  *   once per method;
  * - its price, if any, is whole nano-dollars that the one charge function
- *   bills (`resolvePassthrough`, `callGap`);
+ *   bills (`resolvePassthrough`, `callGap`): a plain endpoint may have a flat
+ *   price per request, as search or scraping APIs charge;
  * - its field settings, if any, each name a field once (`checkedFields`);
- * - a path not listed before follows the named-part rule
- *   (`namedPartProblem`), and may not be a built-in provider endpoint: listed paths
- *   are matched first, so it would take a declared operation's requests
- *   unmetered ("turn it on for the app instead"). That is judged where the
- *   provider reads the path, through a base URL or Cloudflare AI Gateway
- *   (`upstreamTargets`). Paths listed before on the same route are not
- *   judged again, so a later release that declares one never stops a save.
- *   A new route judges them all (`before` is then empty).
- * - a path first listed (not in `stored`) that the provider suggests safe
- *   defaults for (`suggestedPaths`) gets them, unless the request names its
- *   own `set_fields`, even an empty list. Removed later, they stay removed.
- * - a built-in provider's path has no price. The gateway never reads its
- *   answer, and what such a path costs is rarely a flat amount per request:
- *   many are free (files, token mints), others are billed per token or over
- *   time. Its requests are charged `not_priced`. A custom provider's plain
- *   path may have a flat price per request, as search or scraping APIs charge.
- * - a custom provider's path may name an API style (`../providers/custom.ts`):
- *   a POST, with no flat price (its models' rates price it), one per style.
- *   It is then one of the provider's operations, so no plain listing may
- *   overlap it, nor another style's path.
- * - a custom provider may list one WebSocket path (plan D4, D10): a GET with
- *   a price per minute, and nothing else (no style, no price per request, no
- *   field settings). A live session reaches it, never an HTTP request.
+ * - an endpoint not listed before follows the named-part rule
+ *   (`namedPartProblem`). Endpoints listed before are not judged again, so a
+ *   later release never stops a save. A new base URL judges them all
+ *   (`before` is then empty).
+ * - an endpoint may name an API style (`../providers/custom.ts`): a POST,
+ *   with no flat price (its models' rates price it), one per style. It is
+ *   then one of the provider's operations, so no plain endpoint may overlap
+ *   it, nor another style's endpoint.
+ * - on a known provider's host, a plain endpoint may not be one of that
+ *   provider's declared operations, which would pass it through unmetered.
+ * - it may list one WebSocket endpoint (plan D4, D10): a GET with a price per
+ *   minute, and nothing else (no style, no price per request, no field
+ *   settings). A live session reaches it, never an HTTP request.
  */
 export function passthroughJson(
-  subject: ListingSubject,
+  subject: CustomSubject,
   asked: readonly z.output<typeof PassthroughPathSchema>[],
   before: readonly PassthroughPath[],
-  stored: readonly PassthroughPath[] = before,
 ): CheckedListing {
-  const shapesOf = (paths: readonly PassthroughPath[]) =>
-    new Set(paths.flatMap((listed) => {
-      try {
-        return [listingKey(compilePassthrough([listed])[0]!)];
-      } catch {
-        return [];
-      }
-    }));
-  const known = shapesOf(before);
-  const kept = shapesOf(stored);
-  // A built-in connection's matcher and route, built once: which provider path a listing reaches decides
-  // its suggestion (through Cloudflare, the setting's prefix) and whether it is a built-in provider endpoint.
-  const builtInMatcher = subject.kind === "builtIn" ? new ProviderMatcher(subject.description) : null;
-  const builtInRoute = subject.kind === "builtIn" ? upstreamRoute(subject.description, subject) : DIRECT_ROUTE;
+  const known = new Set(before.flatMap((listed) => {
+    try {
+      return [listingKey(compilePassthrough([listed])[0]!)];
+    } catch {
+      return [];
+    }
+  }));
   const seen = new Set<string>();
   const styles = new Set<string>();
   let websocketAt: string | null = null;
@@ -443,37 +331,28 @@ export function passthroughJson(
     const where = `passthrough.${index}`;
     const key = `${entry.method} ${entry.path}`;
     if (entry.websocket === true) {
-      if (subject.kind !== "custom") throw new GatewayError(400, "invalid_request", `${where}.websocket: only a custom provider's path can be a WebSocket session`);
-      if (entry.method !== "GET") throw new GatewayError(400, "invalid_request", `${where}.method: a WebSocket path is a GET`);
-      if (entry.per_minute === undefined) throw new GatewayError(400, "invalid_request", `${where}.per_minute: a WebSocket path needs a price per minute`);
+      if (entry.method !== "GET") throw new GatewayError(400, "invalid_request", `${where}.method: a WebSocket endpoint is a GET`);
+      if (entry.per_minute === undefined) throw new GatewayError(400, "invalid_request", `${where}.per_minute: a WebSocket endpoint needs a price per minute`);
       if (entry.style !== undefined || entry.per_request !== undefined) {
-        throw new GatewayError(400, "invalid_request", `${where}: a WebSocket path is priced per minute; it names no API style and no price per request`);
+        throw new GatewayError(400, "invalid_request", `${where}: a WebSocket endpoint is priced per minute; it names no API style and no price per request`);
       }
       if (entry.set_fields !== undefined && entry.set_fields.length > 0) {
-        throw new GatewayError(400, "invalid_request", `${where}.set_fields: a WebSocket path is relayed as it is; it sets no fields`);
+        throw new GatewayError(400, "invalid_request", `${where}.set_fields: a WebSocket endpoint is relayed as it is; it sets no fields`);
       }
-      if (websocketAt !== null) throw new GatewayError(400, "invalid_request", `${where}.websocket: list one WebSocket path per provider; ${websocketAt} is one already`);
+      if (websocketAt !== null) throw new GatewayError(400, "invalid_request", `${where}.websocket: list one WebSocket endpoint per provider; ${websocketAt} is one already`);
       websocketAt = key;
     } else if (entry.per_minute !== undefined) {
-      throw new GatewayError(400, "invalid_request", `${where}.per_minute: only a WebSocket path has a price per minute`);
-    }
-    if (entry.per_request !== undefined && subject.kind !== "custom") {
-      throw new GatewayError(
-        400,
-        "invalid_request",
-        `${where}.per_request: a built-in provider's passthrough path has no price. Its requests count at no cost, and spending limits do not apply to them`,
-      );
+      throw new GatewayError(400, "invalid_request", `${where}.per_minute: only a WebSocket endpoint has a price per minute`);
     }
     if (entry.style !== undefined) {
-      if (subject.kind !== "custom") throw new GatewayError(400, "invalid_request", `${where}.style: only a custom provider's path names an API style`);
-      if (entry.method !== "POST") throw new GatewayError(400, "invalid_request", `${where}.method: a path of the ${entry.style} style is a POST`);
+      if (entry.method !== "POST") throw new GatewayError(400, "invalid_request", `${where}.method: an endpoint of the ${entry.style} style is a POST`);
       if (entry.per_request !== undefined) {
-        throw new GatewayError(400, "invalid_request", `${where}.per_request: a path of an API style is priced by its models' rates, not per request`);
+        throw new GatewayError(400, "invalid_request", `${where}.per_request: an endpoint of an API style is priced by its models' rates, not per request`);
       }
-      if (styles.has(entry.style)) throw new GatewayError(400, "invalid_request", `${where}.style: list one path per API style; ${entry.style} has one already`);
+      if (styles.has(entry.style)) throw new GatewayError(400, "invalid_request", `${where}.style: list one endpoint per API style; ${entry.style} has one already`);
       styles.add(entry.style);
       if (entry.set_fields !== undefined && entry.set_fields.length > 0) {
-        throw new GatewayError(400, "invalid_request", `${where}.set_fields: a path of an API style is served as that style; it sets no fields`);
+        throw new GatewayError(400, "invalid_request", `${where}.set_fields: an endpoint of an API style is served as that style; it sets no fields`);
       }
     }
     const nanoOf = (dollars: number | undefined, field: string): number | undefined => {
@@ -502,45 +381,41 @@ export function passthroughJson(
       if (!(error instanceof TemplateError)) throw error;
       throw new GatewayError(400, "invalid_request", `${where}.path: ${error.message}`);
     }
-    // Two listings that match the same requests are one, whatever their parts are called. A WebSocket path
+    // Two endpoints that match the same requests are one, whatever their parts are called. A WebSocket endpoint
     // and a plain GET at the same address are two: live sessions reach one, HTTP requests the other (Sol, #274 round 3).
     const shape = `${listingShape(bare.method, compiled.template)}${bare.websocket === true ? "\u0000websocket" : ""}`;
-    if (seen.has(shape)) throw new GatewayError(400, "invalid_request", `${where}: ${key} matches the same requests as another listed path`);
+    if (seen.has(shape)) throw new GatewayError(400, "invalid_request", `${where}: ${key} matches the same requests as another endpoint`);
     seen.add(shape);
     if (callGap(resolvePassthrough(bare)) !== null) {
       throw new GatewayError(400, "invalid_request", `${where}.per_request: the price cannot be charged`);
     }
     const isNew = !known.has(listingKey(compiled));
     if (isNew) {
-      const problem = namedPartProblem(compiled.template, subject.kind === "custom" ? [] : apiPrefixesOf(subject.description));
+      const problem = namedPartProblem(compiled.template, []);
       if (problem !== null) throw new GatewayError(400, "invalid_request", `${where}.path: ${problem}`);
     }
-    // First listed with no settings of its own: the provider's safe defaults, written in so the customer sees them.
-    const suggested =
-      setFields === undefined && !kept.has(listingKey(compiled)) ? (builtInMatcher?.suggestionFor(compiled, builtInRoute)?.fields.map(settingOf) ?? []) : [];
-    const fields = setFields ?? suggested;
-    const listed: PassthroughPath = { ...bare, ...(fields.length > 0 ? { setFields: fields } : {}) };
+    const listed: PassthroughPath = { ...bare, ...(setFields !== undefined && setFields.length > 0 ? { setFields } : {}) };
     return { where, key, listed, compiled: { listed, template: compiled.template }, isNew };
   });
-  // Two listings that can match one request need no refusal: the more specific one serves it (`moreSpecific`).
-  // A plain GET that could match a WebSocket path's address is served as listed: HTTP passthrough sends only
+  // Two endpoints that can match one request need no refusal: the more specific one serves it (`moreSpecific`).
+  // A plain GET that could match a WebSocket endpoint's address is served as listed: HTTP passthrough sends only
   // allowed headers, so it never opens a WebSocket.
   const paths = checked.map((one) => one.listed);
-  // A custom provider's description holds its API-style paths as operations, so it is built from this save.
-  const description = subject.kind === "custom" ? customDescription({ baseUrl: subject.baseUrl, auth: subject.auth, paths }) : subject.description;
-  const route = builtInMatcher !== null ? builtInRoute : upstreamRoute(description, { baseUrl: subject.kind === "custom" ? subject.baseUrl : null, cloudflareGateway: null });
-  const matcher = builtInMatcher ?? new ProviderMatcher(description);
-  // A new API-style path is an operation the plain listings could now overlap: they are judged against it again.
+  // Its description holds its API-style endpoints as operations, so it is built from this save.
+  const description = customDescription({ baseUrl: subject.baseUrl, auth: subject.auth, paths });
+  const route = upstreamRoute(description, { baseUrl: subject.baseUrl, cloudflareGateway: null });
+  const matcher = new ProviderMatcher(description);
+  // A new API-style endpoint is an operation the plain endpoints could now overlap: they are judged against it again.
   const styleAdded = checked.some((one) => one.listed.style !== undefined && one.isNew);
   // A custom provider on a built-in provider's host takes only two things from that provider (plan 4.5): its
-  // built-in provider endpoints are never listed as plain paths, which would serve them unmetered, and an API-style path
-  // reads answers by that provider's rules (`./providers/custom.ts`). Nothing else: no prices, regions or headers.
-  const owner = subject.kind === "custom" ? knownHostOwner(subject.baseUrl) : null;
+  // declared endpoints are never listed as plain endpoints, which would serve them unmetered, and an API-style
+  // endpoint reads answers by that provider's rules (`./providers/custom.ts`). Nothing else: no prices, regions or headers.
+  const owner = knownHostOwner(subject.baseUrl);
   const ownerMatcher = owner === null ? null : new ProviderMatcher(owner);
-  const ownerRoute = owner === null || subject.baseUrl === null ? null : upstreamRoute(owner, { baseUrl: subject.baseUrl, cloudflareGateway: null });
+  const ownerRoute = owner === null ? null : upstreamRoute(owner, { baseUrl: subject.baseUrl, cloudflareGateway: null });
   for (const { where, key, listed, compiled, isNew } of checked) {
-    // A path new or changed in this save is judged for its style: one already listed keeps working.
-    if (isNew && subject.kind === "custom" && listed.style !== undefined && isCustomStyle(listed.style)) {
+    // An endpoint new or changed in this save is judged for its style: one already listed keeps working.
+    if (isNew && listed.style !== undefined && isCustomStyle(listed.style)) {
       const problem = customStyleProblem(listed.style, subject.baseUrl, listed.path);
       if (problem !== null) throw new GatewayError(400, "invalid_request", `${where}.style: ${problem}`);
       // On a known provider's host, a path its declared operation serves speaks that operation's style:
@@ -555,12 +430,12 @@ export function passthroughJson(
           "invalid_request",
           declaredStyle !== undefined && isCustomStyle(declaredStyle)
             ? `${where}.style: ${key} is ${owner!.label}'s ${declared} operation, which speaks ${declaredStyle}; list it with the style ${declaredStyle}`
-            : `${where}.style: ${key} is ${owner!.label}'s ${declared} operation, which a custom path cannot meter; use a ${owner!.label} connection for it`,
+            : `${where}.style: ${key} is ${owner!.label}'s ${declared} operation, which a custom endpoint cannot meter; use a ${owner!.label} connection for it`,
         );
       }
     }
-    // As on a built-in connection: a plain path newly listed on a known provider's host may not take
-    // one of that provider's declared operations, which would pass it through unmetered.
+    // A plain endpoint newly listed on a known provider's host may not take one of that provider's
+    // declared operations, which would pass it through unmetered.
     if (isNew && listed.style === undefined && ownerMatcher !== null && ownerRoute !== null) {
       const declared = ownerMatcher.overlappingOperation(compiled, ownerRoute);
       if (declared !== null) {
@@ -575,28 +450,22 @@ export function passthroughJson(
       }
     }
     if (listed.style !== undefined && isCustomStyle(listed.style)) {
-      // Its own operation aside, no other style's path may take its requests.
+      // Its own operation aside, no other style's endpoint may take its requests.
       const name = customOperationName(listed.style);
       const others = new ProviderMatcher({ ...description, operations: description.operations.filter((operation) => operation.name !== name) });
       const other = others.overlappingOperation(compiled, route);
-      if (other !== null) throw new GatewayError(400, "invalid_request", `${where}.path: ${key} can match the requests of the ${other} path; list paths that do not overlap`);
+      if (other !== null) throw new GatewayError(400, "invalid_request", `${where}.path: ${key} can match the requests of the ${other} endpoint; list endpoints that do not overlap`);
       continue;
     }
     if (!isNew && !styleAdded) continue;
-    // Listed paths are matched before declared operations, so a listing that
-    // could match any of an operation's paths would take its requests unmetered.
+    // Plain endpoints are matched before operations, so one that could match an
+    // API-style endpoint's requests would take them unmetered.
     const operation = matcher.overlappingOperation(compiled, route);
     if (operation !== null) {
-      throw new GatewayError(
-        400,
-        "invalid_request",
-        subject.kind === "custom"
-          ? `${where}.path: ${key} can match the requests of the ${operation} path; list paths that do not overlap`
-          : `${where}.path: ${key} is built in as the ${operation} operation; turn it on for the app instead`,
-      );
+      throw new GatewayError(400, "invalid_request", `${where}.path: ${key} can match the requests of the ${operation} endpoint; list endpoints that do not overlap`);
     }
   }
-  return { stored: storedPassthrough(paths, subject.kind === "custom" ? subject.auth : null), description };
+  return { stored: storedPassthrough(paths, subject.auth), description };
 }
 
 /**
@@ -658,17 +527,14 @@ function listingKey(compiled: CompiledPassthrough): string {
 function sameRoute(a: UpstreamRoute, b: UpstreamRoute): boolean {
   const same = (x: readonly string[] | null, y: readonly string[] | null) =>
     x === null || y === null ? x === y : x.length === y.length && x.every((piece, index) => piece === y[index]);
-  return same(a.basePath, b.basePath) && same(a.cloudflarePrefix, b.cloudflarePrefix);
+  return same(a.basePath, b.basePath) && same(a.cloudflarePrefix, b.cloudflarePrefix) && (a.passthroughHost ?? "main") === (b.passthroughHost ?? "main");
 }
 
 export function providerView(row: ConnectionRow) {
-  const builtIn = builtInProvider(row.type);
-  const passthrough = passthroughView(
-    row.passthrough_json,
-    builtIn,
-    builtIn === null ? DIRECT_ROUTE : upstreamRoute(builtIn, { baseUrl: row.base_url, cloudflareGateway: readCloudflareGateway(row.cloudflare_gateway_json) }),
-  );
-  const auth = row.type === CUSTOM_PROVIDER_TYPE ? readCustomAuth(row.passthrough_json) : null;
+  // A built-in connection lists no endpoints of its own: any it stored before is ignored.
+  const custom = row.type === CUSTOM_PROVIDER_TYPE;
+  const passthrough = custom ? passthroughView(row.passthrough_json) : undefined;
+  const auth = custom ? readCustomAuth(row.passthrough_json) : null;
   return {
     id: row.id,
     type: row.type,
@@ -808,6 +674,15 @@ function servingProvidersJson(description: ProviderDescription, list: readonly s
   return list.length === 0 ? null : JSON.stringify(list);
 }
 
+/** A built-in provider lists no passthrough endpoints: each app lists its own. */
+function builtInPassthrough(): GatewayError {
+  return new GatewayError(
+    400,
+    "invalid_request",
+    "passthrough: a built-in provider has no passthrough endpoints of its own; add them in each app's settings for this provider",
+  );
+}
+
 /** A connection with no key reaches its provider only through Cloudflare AI Gateway, with Cloudflare's stored keys. */
 function keyNeeded(): GatewayError {
   return new GatewayError(400, "invalid_request", "secret: a connection needs the provider's key, unless it goes through Cloudflare AI Gateway");
@@ -919,22 +794,25 @@ export async function createProvider(c: AdminContext): Promise<Response> {
       : await vault(c.env).seal("providerKey", keyIdentity(actor.accountId, id, body.type, origin, customSetting?.auth ?? null), body.secret, root);
   const cloudflareJson = cloudflare === null ? null : await storedCloudflare(c.env, actor.accountId, id, cloudflare, root);
   const servingJson = builtIn === null ? null : servingProvidersJson(builtIn, body.servingProviders);
-  // A custom provider always stores its key header, so its paths are judged even when it lists none yet.
-  const listing =
-    customSetting !== null
-      ? passthroughJson({ kind: "custom", ...customSetting }, body.passthrough ?? [], [])
-      : body.passthrough === undefined
-        ? null
-        : passthroughJson({ kind: "builtIn", description: builtIn!, baseUrl, cloudflareGateway: cloudflare }, body.passthrough, []);
+  if (customSetting === null && (body.passthrough ?? []).length > 0) throw builtInPassthrough();
+  // A custom provider always stores its key header, so its endpoints are judged even when it lists none yet.
+  const listing = customSetting !== null ? passthroughJson(customSetting, body.passthrough ?? [], []) : null;
   const passthroughStored = listing?.stored ?? null;
   const operations = listing?.description.operations ?? builtIn!.operations;
   const newRates = body.pricing === undefined ? null : ratesFromPricing(body.pricing, body.type, operations);
   assertModesSelectable(listing?.description ?? builtIn!, baseUrl, newRates, null);
-  // Apps may already route to the slug (a connection deleted and made again): their calls are judged on the new rates.
+  // Apps may already route to the slug (a connection deleted and made again): their calls are judged on the new
+  // rates, and their passthrough endpoints against its endpoints.
   await checkNewConnection(
     c.env.DB,
     actor.accountId,
-    { slug, type: body.type, baseUrl, ...(listing !== null && custom ? { description: listing.description } : {}) },
+    {
+      slug,
+      type: body.type,
+      baseUrl,
+      cloudflareGateway: cloudflare,
+      ...(listing !== null && custom ? { description: listing.description, paths: readPassthrough(listing.stored) } : {}),
+    },
     newRates,
   );
   const cap = await planCap(c.env, c.env.DB, actor.accountId, "provider");
@@ -1084,12 +962,11 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
       : description === null
         ? null
         : servingProvidersJson(description, body.servingProviders);
-  // Listed paths are judged on the route they will be sent on. A route that
-  // changes where the provider reads a path (a base URL's path, or going
-  // through Cloudflare or not) judges every listed path again, kept or sent.
-  // Another Cloudflare gateway, or another host with the same path, does not.
-  let passthroughStored = current.passthrough_json;
-  const storedPaths = readPassthrough(current.passthrough_json);
+  if (!custom && (body.passthrough ?? []).length > 0) throw builtInPassthrough();
+  // A route that changes where the provider reads a path (a base URL's path, or going through Cloudflare or
+  // not) moves the provider's own endpoints. Another Cloudflare gateway, or another host with the same path,
+  // does not. A custom provider's endpoints are then all judged again, kept or sent.
+  const storedPaths = custom ? readPassthrough(current.passthrough_json) : [];
   const oldDescription = describeConnection({ type: current.type, baseUrl: current.base_url, passthrough: storedPaths, customAuth: storedAuth });
   const newDescription = customSetting !== null ? customDescription({ ...customSetting, paths: storedPaths }) : description;
   const routeMoved =
@@ -1099,23 +976,18 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
       upstreamRoute(oldDescription, { baseUrl: current.base_url, cloudflareGateway: storedCloudflareSetting }),
       upstreamRoute(newDescription, { baseUrl, cloudflareGateway: cloudflare }),
     );
-  // Another known provider's host behind the same path: its declared provider endpoints are judged against every listing again.
+  // Another known provider's host behind the same path: its declared endpoints are judged against every endpoint again.
   const ownerOf = (url: string | null) => (url === null ? null : (knownHostOwner(url)?.type ?? null));
   const ownerMoved = ownerOf(current.base_url) !== ownerOf(baseUrl);
   const authMoved = customSetting !== null && (storedAuth?.header !== customSetting.auth.header || storedAuth?.format !== customSetting.auth.format);
-  const kept = body.passthrough === undefined && (routeMoved || ownerMoved || authMoved) ? (passthroughView(current.passthrough_json, description) ?? []) : undefined;
-  const askedPaths = body.passthrough === null ? (custom ? [] : null) : (body.passthrough ?? kept);
-  // The description the connection has once saved: its paths decide a custom provider's operations.
+  // A built-in connection lists no endpoints of its own: any it stored before is dropped with this save.
+  let passthroughStored = custom ? current.passthrough_json : null;
+  const kept = custom && body.passthrough === undefined && (routeMoved || ownerMoved || authMoved) ? (passthroughView(current.passthrough_json) ?? []) : undefined;
+  const askedPaths = !custom ? undefined : body.passthrough === null ? [] : (body.passthrough ?? kept);
+  // The description the connection has once saved: its endpoints decide a custom provider's operations.
   let operationsDescription: ProviderDescription | null = custom ? newDescription : description;
-  if (askedPaths === null) passthroughStored = null;
-  else if (askedPaths !== undefined) {
-    const priorPaths = routeMoved || ownerMoved ? [] : storedPaths;
-    let checked: CheckedListing;
-    if (customSetting !== null) checked = passthroughJson({ kind: "custom", ...customSetting }, askedPaths, priorPaths, storedPaths);
-    else {
-      if (description === null) throw new GatewayError(400, "invalid_request", `passthrough: provider type ${current.type} is not supported`);
-      checked = passthroughJson({ kind: "builtIn", description, baseUrl, cloudflareGateway: cloudflare }, askedPaths, priorPaths, storedPaths);
-    }
+  if (askedPaths !== undefined && customSetting !== null) {
+    const checked = passthroughJson(customSetting, askedPaths, routeMoved || ownerMoved ? [] : storedPaths);
     passthroughStored = checked.stored;
     operationsDescription = checked.description;
   }
@@ -1133,6 +1005,8 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
   // Every change that affects which calls the connection serves, or their price, is judged against the
   // apps that route to it, by one rule (`checkConnectionChange`): its rates (a replacement, a deletion
   // inside it, or `null`), its paths and a custom provider's API styles, its base URL.
+  // The account's apps, read once for every check below that needs them.
+  const apps = accountApps(c.env.DB, actor.accountId);
   if (body.pricing !== undefined || askedPaths !== undefined || baseUrl !== current.base_url) {
     const finalRates = body.pricing === undefined ? oldRates : newRates;
     if (oldDescription !== null && operationsDescription !== null) {
@@ -1142,8 +1016,23 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
         { slug: current.slug, type: current.type },
         { description: oldDescription, baseUrl: current.base_url, rates: oldRates },
         { description: operationsDescription, baseUrl, rates: finalRates },
+        apps,
       );
     }
+  }
+  // Apps' passthrough endpoints are matched before the provider's own, so a change that moves the provider's
+  // endpoints judges every app's endpoints on it again: none may take a supported endpoint's requests.
+  // A custom provider's endpoints by what they match: a new price or key header moves none.
+  const endpointShapes = (json: string | null) => JSON.stringify(readPassthrough(json).map((listed) => [listed.method, listed.path, listed.style ?? "", listed.websocket === true]));
+  const endpointsMoved = custom
+    ? endpointShapes(passthroughStored) !== endpointShapes(current.passthrough_json) || baseUrl !== current.base_url
+    : routeMoved || ownerMoved;
+  if (endpointsMoved && operationsDescription !== null) {
+    const target: PassthroughTarget =
+      custom
+        ? { kind: "custom", description: operationsDescription, baseUrl: baseUrl!, paths: readPassthrough(passthroughStored) }
+        : { kind: "builtIn", description: operationsDescription, baseUrl, cloudflareGateway: cloudflare };
+    await checkAppsPassthrough(c.env.DB, actor.accountId, current.slug, target, apps);
   }
   const rates = body.pricing === undefined ? current.rates_json : newRates === null ? null : JSON.stringify(newRates);
   const result = await c.env.DB.prepare(

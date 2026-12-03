@@ -22,7 +22,9 @@ import { ledgerDb } from "../ledger/database.ts";
 import { attachLookupKeyCopies, openSession, PROVIDER_LOOKUP_WINDOW_MS } from "../ledger/sessions.ts";
 import { admitSession, releaseSessionLeases } from "../limits/session-admission.ts";
 import { backendModels, knownModel, listOf, priceSources, resolveCall } from "../pricing/billability.ts";
-import { compiledWebsocket, PASSTHROUGH, WEBSOCKET_OPERATION } from "../providers/passthrough.ts";
+import { compiledWebsocket, WEBSOCKET_OPERATION } from "../providers/passthrough.ts";
+import { CUSTOM_PATHS_OPERATION } from "../contracts/connection-operations.ts";
+import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
 import { connectionDescription, loadConnection, reachedRoute, sealedCredentials } from "../providers/connections.ts";
 import { priceKeyValues, removeOutbound } from "../proxy/request-fields.ts";
 import { storeKeyCopies } from "../vault/key-copies.ts";
@@ -142,10 +144,11 @@ export async function startSessionHandler(c: ProxyContext): Promise<Response> {
 
       // The provider's own live-session path, as for any operation it declares. Its query holds the
       // session's options (Deepgram's audio format, ElevenLabs' output format), sent on as they are.
-      // A custom provider's listed WebSocket path is reached as its other listed paths are, by an app
-      // that allows passthrough, and served by the generic adapter (plan D4, D10).
+      // A custom provider's WebSocket endpoint is reached as its plain endpoints are, by an app that
+      // allows `custom.paths`, and served by the generic adapter (plan D4, D10).
       const [path = "", search] = splitQuery(request.data.path);
-      const websocket = routeAllows(routing, PASSTHROUGH) ? compiledWebsocket(connection.passthrough ?? []) : [];
+      const websocket =
+        connection.type === CUSTOM_PROVIDER_TYPE && routeAllows(routing, CUSTOM_PATHS_OPERATION) ? compiledWebsocket(connection.passthrough ?? []) : [];
       const matcher = matcherFor(description);
       const route = upstreamRoute(description, connection);
       let match = matcher.match("GET", path, { route, passthrough: websocket });

@@ -226,7 +226,7 @@ export function safeLine(line: ReportLine): SafeLine {
   };
 }
 
-/** Lines grouped by code, each code once with its explanation and the subjects it is about (apps added for a widening). */
+/** Lines grouped by code, each code once with its explanation and the subjects it is about, with the apps a line names. */
 function byCode(lines: readonly ReportLine[]): { code: string; explanation: string; subjects: string[] }[] {
   const groups = new Map<string, ReportLine[]>();
   for (const line of lines) (groups.get(line.code) ?? groups.set(line.code, []).get(line.code)!).push(line);

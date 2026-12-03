@@ -1,12 +1,12 @@
 /**
  * Live-session token paths through a live v2 deployment (plan step 5, D4,
- * changed in step 5d): a path that mints a short-lived secret for a live
- * call works once listed. When first listed, the provider's safe defaults
- * are written into it (`set_fields`), shown back with their label, reason
- * and suggested value: a 60-second window here, which each mint is sent
- * with, whatever the client asked for. The customer may change or remove
- * them. Each mint is charged as a `live_token` call. Everything is made
- * through the management API and removed afterwards.
+ * changed in step 5d): an endpoint that mints a short-lived secret for a
+ * live call works once an app lists it as a passthrough endpoint. When first
+ * listed, the provider's safe defaults are written into it (`set_fields`): a
+ * 60-second window here, which each mint is sent with, whatever the client
+ * asked for. The customer may change or remove them. Each mint is charged as
+ * a `live_token` call. Everything is made through the management API and
+ * removed afterwards.
  *
  *   V2_BASE_URL=https://gateway.example.com \
  *   V2_MANAGEMENT_KEY=agw_mgmt_… \
@@ -38,18 +38,18 @@ const run = Date.now().toString(36);
 const TOKEN_PATH = "v1/realtime/client_secrets";
 const providerIds: string[] = [];
 const appIds: string[] = [];
-/** A connection that lists its token path as is, and one that removed its safe default. */
+/** An app that lists the token endpoint as is, and one that removed its safe default, each on its own connection. */
 const optedIn = { slug: `smoke-live-${run}`, appId: "", key: "" };
 const plain = { slug: `smoke-live-plain-${run}`, appId: "", key: "" };
 
-async function connection(slug: string, passthrough: unknown[]): Promise<{ status: number; body: any }> {
-  return admin("POST", "/v2/admin/providers", { type: "openai", name: `Smoke ${slug}`, slug, secret: "sk-mock-smoke-key", baseUrl: mockUrl, passthrough });
+async function connection(slug: string): Promise<{ status: number; body: any }> {
+  return admin("POST", "/v2/admin/providers", { type: "openai", name: `Smoke ${slug}`, slug, secret: "sk-mock-smoke-key", baseUrl: mockUrl });
 }
 
-async function newApp(slug: string): Promise<{ id: string; key: string }> {
+async function newApp(slug: string, passthrough: unknown[]): Promise<{ id: string; key: string }> {
   const app = await admin("POST", "/v2/admin/apps", {
     name: `Smoke ${slug}`,
-    config: { authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, routing: { providers: { [slug]: { operations: ["passthrough"] } } } },
+    config: { authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, routing: { providers: { [slug]: { operations: [], passthrough } } } },
   });
   assert.equal(app.status, 201, JSON.stringify(app.body));
   appIds.push(app.body.app.id);
@@ -58,14 +58,14 @@ async function newApp(slug: string): Promise<{ id: string; key: string }> {
 
 before(async () => {
   if (skip !== false) return;
-  const opted = await connection(optedIn.slug, [{ method: "POST", path: TOKEN_PATH }]);
+  const opted = await connection(optedIn.slug);
   assert.equal(opted.status, 201, JSON.stringify(opted.body));
   providerIds.push(opted.body.provider.id);
-  const other = await connection(plain.slug, [{ method: "POST", path: TOKEN_PATH, set_fields: [] }]);
+  const other = await connection(plain.slug);
   assert.equal(other.status, 201, JSON.stringify(other.body));
   providerIds.push(other.body.provider.id);
-  ({ id: optedIn.appId, key: optedIn.key } = await newApp(optedIn.slug));
-  ({ id: plain.appId, key: plain.key } = await newApp(plain.slug));
+  ({ id: optedIn.appId, key: optedIn.key } = await newApp(optedIn.slug, [{ method: "POST", path: TOKEN_PATH }]));
+  ({ id: plain.appId, key: plain.key } = await newApp(plain.slug, [{ method: "POST", path: TOKEN_PATH, set_fields: [] }]));
 });
 
 after(async () => {
@@ -81,16 +81,14 @@ async function mint(target: { slug: string; appId: string; key: string }, user: 
   });
 }
 
-test("a token path saves once listed, with its safe defaults written in and explained", { skip }, async () => {
-  const read = await admin("GET", `/v2/admin/providers/${providerIds[0]}`);
+test("a token endpoint saves once an app lists it, with its safe defaults written in", { skip }, async () => {
+  const read = await admin("GET", `/v2/admin/apps/${optedIn.appId}`);
   assert.equal(read.status, 200);
-  const [listed] = read.body.provider.passthrough as { set_fields: Record<string, unknown>[] }[];
-  assert.equal(listed!.set_fields.length, 1);
-  const [field] = listed!.set_fields;
-  assert.deepEqual({ in: field!.in, name: field!.name, value: field!.value }, { in: "body", name: "expires_after", value: { anchor: "created_at", seconds: 60 } });
-  assert.equal(field!.label, "Token expiry");
-  assert.equal(typeof field!.reason, "string");
-  assert.deepEqual(field!.suggested_value, { anchor: "created_at", seconds: 60 });
+  const [listed] = read.body.app.config.routing.providers[optedIn.slug].passthrough as { set_fields: Record<string, unknown>[] }[];
+  assert.deepEqual(listed!.set_fields, [{ in: "body", name: "expires_after", value: { anchor: "created_at", seconds: 60 } }]);
+  // Removed when first listed, they stay removed: none is stored.
+  const removed = await admin("GET", `/v2/admin/apps/${plain.appId}`);
+  assert.deepEqual(removed.body.app.config.routing.providers[plain.slug].passthrough, [{ method: "POST", path: TOKEN_PATH }]);
 });
 
 test("a token path whose safe default was removed sends what the client asked for", { skip }, async () => {

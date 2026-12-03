@@ -4,7 +4,7 @@ import { emptyPathRow, pathRowProblems, pathsOfRows, rowsOfPaths, type PathRow }
 
 const row = (change: Partial<PathRow>): PathRow => ({ ...emptyPathRow(), ...change });
 
-describe("listed path rows", () => {
+describe("listed endpoint rows", () => {
   it("read back as a custom provider's paths, each kind with its own price", () => {
     const paths = [
       { method: "GET" as const, path: "v1/search", per_request: 0.005 },
@@ -15,18 +15,19 @@ describe("listed path rows", () => {
     expect(pathsOfRows(rowsOfPaths(paths), true, pathKey)).toEqual(paths);
   });
 
-  it("read back as a built-in provider's paths, which have no price", () => {
+  it("read back as an app's passthrough endpoints, which have no price", () => {
     const paths = [{ method: "GET" as const, path: "v1/files/{id}" }, { method: "POST" as const, path: "v1/moderations" }];
     expect(pathsOfRows(rowsOfPaths(paths), false, pathKey)).toEqual(paths);
-    // Nothing typed as a price reaches a built-in provider's path, and nothing about it is refused.
+    // Nothing typed as a price reaches an app's passthrough endpoint, and nothing about it is refused.
     expect(pathRowProblems([row({ path: "v1/a", price: "abc" })], false, pathKey)).toEqual([null]);
     expect(pathsOfRows([row({ path: "v1/a", price: "0.5" })], false, pathKey)).toEqual([{ method: "GET", path: "v1/a" }]);
   });
 
-  it("start with one empty row, which is left out rather than refused", () => {
+  it("start with one empty row, which is left out rather than refused, or with none when asked", () => {
     const rows = rowsOfPaths([]);
     expect(rows).toHaveLength(1);
     expect(pathsOfRows(rows, true, pathKey)).toEqual([]);
+    expect(rowsOfPaths([], false)).toEqual([]);
   });
 
   it("take a price with or without a dollar sign, and send none for a path of an API style", () => {
@@ -41,14 +42,14 @@ describe("listed path rows", () => {
     [row({ path: "v1/a b" }), { on: "path", text: "A path has no spaces." }],
     [row({ path: "v1/a", price: "-1" }), { on: "price", text: "Write the price in dollars, such as 0.002." }],
     [row({ path: "v1/a", price: "abc" }), { on: "price", text: "Write the price in dollars, such as 0.002." }],
-    [row({ path: "v1/live", kind: "websocket" }), { on: "price", text: "A live WebSocket path needs a price a minute." }],
+    [row({ path: "v1/live", kind: "websocket" }), { on: "price", text: "A live WebSocket endpoint needs a price a minute." }],
   ])("say what is wrong with %j", (wrong, problem) => {
     expect(pathRowProblems([wrong], true, pathKey)).toEqual([problem]);
     expect(pathsOfRows([wrong], true, pathKey)).toBeNull();
   });
 
-  it("refuse a path listed twice, even with its id named differently", () => {
+  it("refuse an endpoint listed twice, even with its id named differently", () => {
     const rows = [row({ path: "v1/files/{file_id}" }), row({ path: "/v1/files/{id}" })];
-    expect(pathRowProblems(rows, false, pathKey)).toEqual([null, { on: "path", text: "This path is listed twice." }]);
+    expect(pathRowProblems(rows, false, pathKey)).toEqual([null, { on: "path", text: "This endpoint is listed twice." }]);
   });
 });

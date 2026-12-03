@@ -81,7 +81,7 @@ export interface Billing {
   /** Null when billable; otherwise why not. */
   readonly problem: BillingProblem | null;
   /**
-   * A passthrough path listed with no price: billable, charged `not_priced`
+   * A passthrough endpoint with no price: billable, charged `not_priced`
    * (plan section 4.5). Budgets are not enforced on it, and nothing is
    * retried or logged as unpriced. Only `resolvePassthrough` sets it.
    */
@@ -535,12 +535,12 @@ export function backendModelAllowed(route: RouteModels, sources: PriceSources, o
 }
 
 /**
- * How a call to a listed passthrough path is billed (plan section 4.5): one
- * request, at the flat price a custom provider lists for the path, as the
- * customer's rate; or, with no price, `not_priced`, as every built-in
- * provider's path is. It has no model, so no
- * model list or rewrite applies, and it is always admitted. Serving calls it
- * for each request, and saving a connection checks each listed price with it
+ * How a call to a passthrough endpoint is billed (plan section 4.5): one
+ * request, at the flat price a custom provider lists for its own plain
+ * endpoint, as the customer's rate; or, with no price, `not_priced`, as every
+ * endpoint an app lists itself is. It has no model, so no model list or
+ * rewrite applies, and it is always admitted. Serving calls it for each
+ * request, and saving a custom provider checks each listed price with it
  * (`callGap`), so the two cannot disagree. A request that reaches a
  * live-session token path (plan D4) is billed the same way, as a
  * `live_token` call.

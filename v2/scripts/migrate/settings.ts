@@ -37,14 +37,13 @@
  * - Access never widens silently. An app reaches in v2 what it reached in v1:
  *   with no paths listed, v1's default API styles and its type's own
  *   endpoints (`./v1-defaults.ts`), never live sessions. Where v2 cannot
- *   draw the same line (one model list per connection, paths listed per
- *   connection), the report names the exact difference.
+ *   draw the same line (one model list per connection), the report names
+ *   the exact difference.
  * - An app's allowed paths become operations. A path no operation serves
- *   becomes a passthrough path on the connection, judged by the same rules
- *   as a save in the console (`passthroughJson`), with the safe defaults a
- *   new listing gets. v2 lists paths per connection, so a path one app listed
- *   becomes reachable by every app on that connection that allows
- *   passthrough: reported as a widening.
+ *   becomes a passthrough endpoint in that app's own settings, one per
+ *   method. It is judged by the same rules as a save in the console
+ *   (`checkAppPassthrough`), and gets the safe defaults a new endpoint gets.
+ *   Each app keeps its own list, as in v1, so no other app reaches it.
  * - Budgets move from dollars to whole nano-dollars, and a budget above zero
  *   stays above zero.
  *
@@ -52,15 +51,15 @@
  * every row left out, every widened access, and every change that makes an
  * installed app fail.
  */
-import { AppConfigSchema, ConversationsConfigSchema, conversationsAreDefault, routeAllows, type AppConfig } from "../../src/contracts/app-config.ts";
+import { AppConfigSchema, ConversationsConfigSchema, conversationsAreDefault, PASSTHROUGH_ENDPOINT_METHODS, type AppConfig, type PassthroughEndpoint } from "../../src/contracts/app-config.ts";
 import { ModelPricingSchema } from "../../src/contracts/admin.ts";
-import { checkCloudflareIds, checkDestination, checkedBaseUrl, passthroughJson, ratesFromPricing, type ListingSubject } from "../../src/admin/providers.ts";
+import { checkAppPassthrough, type PassthroughTarget } from "../../src/admin/app-passthrough.ts";
+import { checkCloudflareIds, checkDestination, checkedBaseUrl, ratesFromPricing } from "../../src/admin/providers.ts";
 import { keyOrigin, type ConnectionRecord } from "../../src/providers/connections.ts";
 import { declaredHostNames, hostMatches, knownHostOwner } from "../../src/providers/custom.ts";
 import { BUILT_IN_PROVIDERS, builtInProvider } from "../../src/providers/index.ts";
 import { ProviderMatcher } from "../../src/providers/matcher.ts";
 import type { ApiStyle, HttpMethod, OperationDescription, ProviderDescription } from "../../src/providers/operation.ts";
-import { PASSTHROUGH } from "../../src/providers/passthrough.ts";
 import { endpointOperationProblem, endpointUpstream, streamingSibling } from "../../src/providers/endpoints.ts";
 import { upstreamUrl } from "../../src/providers/route.ts";
 import {
@@ -92,7 +91,7 @@ export interface ReportLine {
   readonly first?: true;
   /** The whole list behind a line that names only an example, for `report.json`. */
   readonly details?: readonly string[];
-  /** The apps a line is about, by id, where its subject is a connection: safe to share, unlike `what`. */
+  /** The apps a line is about, by id: safe to share, unlike `what`. */
   readonly apps?: readonly string[];
   /** How many rows or objects a line counts, where it counts some. */
   readonly count?: number;
@@ -277,9 +276,8 @@ interface MovedConnection {
   /** What v2's address rules read of the connection (`upstreamUrl`). */
   readonly record: ConnectionRecord;
   readonly matcher: ProviderMatcher;
-  readonly subject: ListingSubject & { readonly kind: "builtIn" };
-  /** Paths apps listed in v1, accepted for this connection, with the apps that listed each. */
-  readonly listed: { readonly asked: { method: HttpMethod; path: string }; readonly apps: Set<string> }[];
+  /** What an app's passthrough endpoints on it are judged against (`checkAppPassthrough`). */
+  readonly target: PassthroughTarget & { readonly kind: "builtIn" };
   readonly row: Row;
 }
 
@@ -603,8 +601,7 @@ async function moveConnection(
     v1,
     record: { baseUrl, cloudflareGateway: ids === null ? null : { ...ids, tokenBlob: "", tokenHint: null } } as unknown as ConnectionRecord,
     matcher: new ProviderMatcher(description),
-    subject: { kind: "builtIn", description, cloudflareGateway: ids, baseUrl },
-    listed: [],
+    target: { kind: "builtIn", description, cloudflareGateway: ids, baseUrl },
     row: {
       id: provider.id,
       account_id: provider.organization_id,
@@ -617,6 +614,7 @@ async function moveConnection(
       base_url: baseUrl,
       cloudflare_gateway_json: cloudflareJson,
       rates_json: movedRates(provider, description.type, modelPrefix, notes, subject),
+      // A built-in connection lists no passthrough endpoints: each app lists its own.
       passthrough_json: null,
       revision: 1,
       created_by: provider.created_by,
@@ -654,8 +652,8 @@ interface V1Policy {
 interface Route {
   readonly connection: MovedConnection;
   readonly operations: string[];
-  /** Passthrough paths the app listed in v1, each fit to list as it is: granted only if its set is the one the connection lists (`migrateSettings`). */
-  readonly passthrough?: readonly { method: HttpMethod; path: string }[];
+  /** The app's own passthrough endpoints, as v2 stores them: safe defaults written in. */
+  readonly passthrough?: readonly PassthroughEndpoint[];
   /** The model list, as v1 named the models; absent for none. */
   readonly models?: string[];
   readonly max_output_tokens?: number;
@@ -664,24 +662,26 @@ interface Route {
 /** Matchers for every built-in type, to tell another provider's API from a plain passthrough path. */
 const MATCHERS = new Map(Object.values(BUILT_IN_PROVIDERS).map((description) => [description.type, new ProviderMatcher(description)]));
 
-/** Why a v1 passthrough path cannot be listed on the connection as it is, or null: the same URL as v1, and the console's own save rules. */
-function passthroughProblem(connection: MovedConnection, asked: { method: HttpMethod; path: string }): string | null {
+/**
+ * A v1 passthrough path added to an app's list on one connection, judged as
+ * the console judges a save (`checkAppPassthrough`): the list as v2 stores
+ * it, or why the path cannot be added as it is. It must also go to the same
+ * URL as in v1.
+ */
+function addPassthrough(connection: MovedConnection, list: readonly PassthroughEndpoint[], asked: { method: HttpMethod; path: string }): PassthroughEndpoint[] | string {
   const v1 = v1Url(connection.v1, asked.path);
   const v2 = v2Url(connection, "main", asked.path, true);
   if (v2 !== v1) {
-    return `v1 sent it to ${v1}, and v2 would send it ${v2 === null ? "nowhere" : `to ${v2}`}.${repeatsNote([v1])} To allow it at v2's address, list it on ${connection.slug} and turn passthrough on for the app in the console`;
+    return `v1 sent it to ${v1}, and v2 would send it ${v2 === null ? "nowhere" : `to ${v2}`}.${repeatsNote([v1])} To allow it at v2's address, add it to the app's passthrough endpoints for ${connection.slug} in the console`;
   }
+  // v1 stored the methods it was sent: one v2 does not take would make the whole app unfit.
+  if (!(PASSTHROUGH_ENDPOINT_METHODS as readonly string[]).includes(asked.method)) return `v2 takes no ${asked.method} passthrough endpoint`;
   try {
-    passthroughJson(connection.subject, [asked], []);
+    // Judged as new, against the whole list so far: each one is new to v2.
+    return checkAppPassthrough(connection.target, [...list, asked as PassthroughEndpoint], [], [], "passthrough");
   } catch (error) {
     return reason(error);
   }
-  return null;
-}
-
-/** The key of an app's exact set of passthrough paths on one connection. */
-function pathSetKey(paths: readonly { method: string; path: string }[]): string {
-  return [...new Set(paths.map((one) => `${one.method} ${one.path}`))].sort().join("\n");
 }
 
 /**
@@ -761,7 +761,7 @@ function defaultRoute(app: V1App, slug: string, policy: V1Policy, connection: Mo
   report.push({
     kind: "changed", code: "default_reach",
     subject,
-    what: `On ${slug}, v1 allowed its default API styles and ${label}'s own endpoints. v2 names each: it now allows those ${moved.size} operations, and no passthrough path.${reach.sessions.length > 0 ? ` As in v1, not ${list(reach.sessions)}, which an app reached only by listing it.` : ""}`,
+    what: `On ${slug}, v1 allowed its default API styles and ${label}'s own endpoints. v2 names each: it now allows those ${moved.size} operations, and no passthrough endpoint.${reach.sessions.length > 0 ? ` As in v1, not ${list(reach.sessions)}, which an app reached only by listing it.` : ""}`,
   });
   if (elsewhere.length > 0) {
     const [example] = elsewhere;
@@ -817,14 +817,15 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
   const pinned = new Map<string, Set<string>>();
   /** Operations a listed path left open to any model. */
   const open = new Set<string>();
-  const passthrough: { method: HttpMethod; path: string }[] = [];
+  /** The app's own passthrough endpoints on this connection, as v2 stores them. */
+  let passthrough: PassthroughEndpoint[] = [];
   const notMoved = (code: ReportCode, what: string) => report.push({ kind: "left_out", code, subject, what: `On ${slug}, ${what}. Requests to it are refused with path_not_allowed.` });
   // v1 compared each stored path with the request's path exactly, slashes included; v2 reads repeated slashes as one.
   const folded = (path: string) => path.split("/").filter((part) => part !== "").join("/");
   const entries = (policy.allowed_paths ?? []).map((entry) => (typeof entry === "string" ? entry : entry.path));
   for (const entry of policy.allowed_paths ?? []) {
     const path = typeof entry === "string" ? entry : entry.path;
-    const methods: readonly HttpMethod[] = (typeof entry === "string" ? undefined : entry.methods) ?? ["POST"];
+    const methods = [...new Set<HttpMethod>((typeof entry === "string" ? undefined : entry.methods) ?? ["POST"])];
     if (path.trim() !== path || path.split("/").some((part) => part === "." || part === "..")) {
       notMoved("path_spelling", `the path ${JSON.stringify(path)} was not moved: v1 matched it exactly as written, and v2 would read it otherwise (it trims spaces and refuses . and .. parts)`);
       continue;
@@ -842,70 +843,96 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
       notMoved("path_literal_part", `the path ${path} was not moved: v1 matched its ${path.match(LITERAL_PART)![0]} as that literal text, never as an id, and v2 would read it as any id. List the exact path again if the app needs it`);
       continue;
     }
-    const where = addresses(connection, samplePath(path));
-    if (where.operation !== null) {
-      const operation = where.operation;
-      // A `{model}` part must be the whole model segment: `gemini-{model}` let v1 match only part of it.
-      if (path.includes("{model}") && !(operation.model.in === "path" && where.parts[operation.model.part] === "sample")) {
-        notMoved("path_partial_model", `the path ${path} was not moved: its {model} covers only part of the model name, a limit v2 cannot hold`);
-        continue;
-      }
-      if (where.v2 !== where.v1) {
-        notMoved("path_url_moved",
-          `the path ${path} was not moved: v1 sent it to ${where.v1}, and v2 would send it ${where.v2 === null ? "nowhere" : `to ${where.v2}`}.${repeatsNote([where.v1])} To allow it at v2's address, add ${operation.name} to the app's entry for ${slug} in the console`,
-        );
-        continue;
-      }
-      const exactModel = operation.model.in === "path" && !path.includes("{model}") ? where.parts[operation.model.part] : undefined;
-      // v1 rewrote only the body; v2 writes a rewritten model into the path too, so the exact path's URL would move.
-      if (exactModel !== undefined && Object.hasOwn(rewrites, exactModel)) {
-        notMoved("path_rewrite_moves", `the path ${path} was not moved: the app rewrites ${exactModel} to ${rewrites[exactModel]}, which v1 wrote into the body only and v2 writes into the path, so the request would go to another URL`);
-        continue;
-      }
-      operations.add(operation.name);
-      // An exact path names its model, as v1 matched it: that model only.
-      if (exactModel !== undefined) pinned.set(operation.name, new Set([...(pinned.get(operation.name) ?? []), exactModel]));
-      else open.add(operation.name);
-      if (typeof entry !== "string" && entry.fixed_model !== undefined) {
-        report.push({
-          kind: "changed", code: "fixed_model",
-          subject,
-          what: `On ${slug}, v1 used the model ${entry.fixed_model} for a request to ${path} that named none. v2 has no fixed model per path, and refuses a request that names no model.`,
-          first: true,
-        });
-      }
-      if (typeof entry !== "string" && entry.clamp !== undefined && policy.max_output_tokens !== undefined) {
-        const v1Caps = V2_CAPS_OF_CLAMP[entry.clamp] ?? [];
-        const v2Cap = operation.policy?.outputCap;
-        if (v2Cap === undefined ? v1Caps.length > 0 : !v1Caps.includes(v2Cap)) {
+    // Each method on its own: v1 allowed only the methods listed, so an operation is granted only for a method it serves.
+    let saidOnce = false;
+    for (const method of methods) {
+      // A path with several methods names the method in each line, so the lines differ.
+      const named = methods.length > 1 ? `${method} ${path}` : path;
+      const where = addresses(connection, samplePath(path), method);
+      if (where.operation !== null) {
+        const operation = where.operation;
+        // A `{model}` part must be the whole model segment: `gemini-{model}` let v1 match only part of it.
+        if (path.includes("{model}") && !(operation.model.in === "path" && where.parts[operation.model.part] === "sample")) {
+          notMoved("path_partial_model", `the path ${named} was not moved: its {model} covers only part of the model name, a limit v2 cannot hold`);
+          continue;
+        }
+        if (where.v2 !== where.v1) {
+          notMoved("path_url_moved",
+            `the path ${named} was not moved: v1 sent it to ${where.v1}, and v2 would send it ${where.v2 === null ? "nowhere" : `to ${where.v2}`}.${repeatsNote([where.v1])} To allow it at v2's address, add ${operation.name} to the app's entry for ${slug} in the console`,
+          );
+          continue;
+        }
+        const exactModel = operation.model.in === "path" && !path.includes("{model}") ? where.parts[operation.model.part] : undefined;
+        // v1 rewrote only the body; v2 writes a rewritten model into the path too, so the exact path's URL would move.
+        if (exactModel !== undefined && Object.hasOwn(rewrites, exactModel)) {
+          notMoved("path_rewrite_moves", `the path ${named} was not moved: the app rewrites ${exactModel} to ${rewrites[exactModel]}, which v1 wrote into the body only and v2 writes into the path, so the request would go to another URL`);
+          continue;
+        }
+        operations.add(operation.name);
+        // An exact path names its model, as v1 matched it: that model only.
+        if (exactModel !== undefined) pinned.set(operation.name, new Set([...(pinned.get(operation.name) ?? []), exactModel]));
+        else open.add(operation.name);
+        // Said once per path, however many of its methods became operations.
+        if (saidOnce) continue;
+        saidOnce = true;
+        if (typeof entry !== "string" && entry.fixed_model !== undefined) {
           report.push({
-            kind: "changed", code: "clamp",
+            kind: "changed", code: "fixed_model",
             subject,
-            what: `On ${slug}, v1 capped output on ${path} in its ${entry.clamp} field. v2 caps ${operation.name} ${v2Cap === undefined ? "nowhere: it has no output to cap" : `in its ${v2Cap} field`}.`,
+            what: `On ${slug}, v1 used the model ${entry.fixed_model} for a request to ${path} that named none. v2 has no fixed model per path, and refuses a request that names no model.`,
+            first: true,
           });
         }
+        if (typeof entry !== "string" && entry.clamp !== undefined && policy.max_output_tokens !== undefined) {
+          const v1Caps = V2_CAPS_OF_CLAMP[entry.clamp] ?? [];
+          const v2Cap = operation.policy?.outputCap;
+          if (v2Cap === undefined ? v1Caps.length > 0 : !v1Caps.includes(v2Cap)) {
+            report.push({
+              kind: "changed", code: "clamp",
+              subject,
+              what: `On ${slug}, v1 capped output on ${path} in its ${entry.clamp} field. v2 caps ${operation.name} ${v2Cap === undefined ? "nowhere: it has no output to cap" : `in its ${v2Cap} field`}.`,
+            });
+          }
+        }
+        continue;
       }
-      continue;
-    }
-    // Another provider's API on this connection: v2 serves each type's own operations only (plan 9.1).
-    const other = [...MATCHERS].find(([type, matcher]) => type !== v1Type && type !== connection.description.type && matcher.match("POST", samplePath(path)).kind === "operation");
-    if (other !== undefined) {
-      notMoved("path_other_provider", `the path ${path} was not moved: it is ${BUILT_IN_PROVIDERS[other[0]]!.label}'s API, which v2 does not serve on ${a(connection.description.label)} connection`);
-      continue;
-    }
-    if (connection.v1Description !== null) {
-      notMoved("path_vercel_passthrough", `the path ${path} was not moved: ${connection.description.label} serves no such operation, and v2 lists no passthrough path through it`);
-      continue;
-    }
-    // v2 decodes what a {…} part captures and encodes it again for the provider; v1 matched and sent the request's path as it came.
-    if (path.includes("{")) {
-      notMoved("path_template", `the passthrough path ${path} was not moved: v2 decodes what its {…} part captures and encodes it again, so a request v1 refused could pass, or reach the provider spelled differently. List the exact paths the app calls`);
-      continue;
-    }
-    for (const method of methods) {
-      const problem = passthroughProblem(connection, { method, path });
-      if (problem !== null) notMoved("passthrough_refused", `the passthrough path ${method} ${path} was not moved: ${problem}`);
-      else passthrough.push({ method, path });
+      // Another provider's API on this connection: v2 serves each type's own operations only (plan 9.1).
+      const other = [...MATCHERS].find(([type, matcher]) => type !== v1Type && type !== connection.description.type && matcher.match(method, samplePath(path)).kind === "operation");
+      if (other !== undefined) {
+        notMoved("path_other_provider", `the path ${named} was not moved: it is ${BUILT_IN_PROVIDERS[other[0]]!.label}'s API, which v2 does not serve on ${a(connection.description.label)} connection`);
+        continue;
+      }
+      if (connection.v1Description !== null) {
+        notMoved("path_vercel_passthrough", `the path ${named} was not moved: ${connection.description.label} serves no such operation, and v2 takes no passthrough endpoint through it`);
+        continue;
+      }
+      // v2 decodes what a {…} part captures and encodes it again for the provider; v1 matched and sent the request's path as it came.
+      if (path.includes("{")) {
+        notMoved("path_template", `the passthrough path ${named} was not moved: v2 decodes what its {…} part captures and encodes it again, so a request v1 refused could pass, or reach the provider spelled differently. List the exact paths the app calls`);
+        continue;
+      }
+      // Listed twice in v1: the same access, kept once.
+      if (passthrough.some((one) => one.method === method && one.path === path)) continue;
+      // Past v2's limits, the endpoint alone is left out: the rest of the app still moves.
+      if (path.trim().length > 500 || passthrough.length >= 100) {
+        notMoved("passthrough_refused", `the passthrough path ${method} ${path} was not moved: v2 takes at most 100 passthrough endpoints per provider, each up to 500 characters`);
+        continue;
+      }
+      const added = addPassthrough(connection, passthrough, { method, path });
+      if (typeof added === "string") {
+        notMoved("passthrough_refused", `the passthrough path ${method} ${path} was not moved: ${added}`);
+        continue;
+      }
+      passthrough = added;
+      // The safe defaults a new endpoint gets, said in the report.
+      const fields = added.at(-1)!.set_fields ?? [];
+      if (fields.length > 0) {
+        report.push({
+          kind: "changed", code: "safe_defaults",
+          subject,
+          what: `On ${slug}, the passthrough endpoint ${method} ${path} mints a short-lived secret, so it gets the safe defaults a new endpoint gets: ${fields.map((field) => `${field.name} = ${JSON.stringify(field.value)}`).join(", ")}. If the app asked for a longer-lived secret, it now gets one that expires sooner.`,
+        });
+      }
     }
   }
 
@@ -1060,7 +1087,8 @@ function namesForV2(app: V1App, routes: ReadonlyMap<string, Route>, rewrites: Re
   const sources = new Set(Object.keys(rewrites));
   const moved: Record<string, string> = {};
   for (const [source, target] of Object.entries(rewrites)) {
-    const carriers = [...routes.values()].filter((route) => route.operations.some((name) => name !== PASSTHROUGH) && (route.models === undefined || route.models.includes(source)));
+    // A route with passthrough endpoints only never reads a model name.
+    const carriers = [...routes.values()].filter((route) => route.operations.length > 0 && (route.models === undefined || route.models.includes(source)));
     const prefixes = new Set(carriers.map((route) => route.connection.modelPrefix));
     const [only] = prefixes;
     if (prefixes.size === 1 && only !== null && only !== undefined) {
@@ -1081,6 +1109,11 @@ function namesForV2(app: V1App, routes: ReadonlyMap<string, Route>, rewrites: Re
   }
   const providers: Record<string, unknown> = {};
   for (const [slug, route] of routes) {
+    // Passthrough endpoints only (`operations: []`): v1 read no model name on them, so no model list or cap goes with them.
+    if (route.operations.length === 0) {
+      providers[slug] = { operations: [], passthrough: route.passthrough };
+      continue;
+    }
     // Each listed model, as the app names it in v2, must reach the provider as the same model v1 sent: v1 rewrote, then put the prefix on.
     const models = route.models?.flatMap((model) => {
       const named = sources.has(model) ? model : wireModel(route.connection, model);
@@ -1095,19 +1128,26 @@ function namesForV2(app: V1App, routes: ReadonlyMap<string, Route>, rewrites: Re
       return [];
     });
     if (models !== undefined && models.length === 0) {
-      report.push({ kind: "left_out", code: "route_empty", subject, what: `On ${slug}, no model of the app's list reaches the provider as it did in v1, so the app no longer reaches ${slug}.` });
+      if (route.passthrough !== undefined) {
+        // Its passthrough endpoints read no model name, so they stay on their own.
+        report.push({ kind: "left_out", code: "model_rewrite_moves", subject, what: `On ${slug}, no model of the app's list reaches the provider as it did in v1, so its operations were left out. Only its passthrough endpoints on ${slug} are kept.` });
+        providers[slug] = { operations: [], passthrough: route.passthrough };
+      } else {
+        report.push({ kind: "left_out", code: "route_empty", subject, what: `On ${slug}, no model of the app's list reaches the provider as it did in v1, so the app no longer reaches ${slug}.` });
+      }
       continue;
     }
     providers[slug] = {
       operations: route.operations,
       ...(models !== undefined ? { models: [...new Set(models)] } : {}),
       ...(route.max_output_tokens !== undefined ? { max_output_tokens: route.max_output_tokens } : {}),
+      ...(route.passthrough !== undefined ? { passthrough: route.passthrough } : {}),
     };
   }
   return { providers, rewrites: moved };
 }
 
-/** An app's routes and v1 settings, before its passthrough is settled across the connection's apps. */
+/** An app's routes and v1 settings, before its v2 settings are written. */
 interface AppPlan {
   readonly app: V1App;
   readonly v1: Record<string, unknown>;
@@ -1152,7 +1192,7 @@ function planApp(app: V1App, connections: ReadonlyMap<string, MovedConnection>, 
       report.push({
         kind: "changed", code: "all_mode",
         subject,
-        what: "v1 let it reach every connection of its account. v2 keeps that: it reaches every connection, now and later, each for everything it offers, with any model that has a price. That includes live sessions and the paths a connection lists, which v1's defaults did not reach.",
+        what: "v1 let it reach every connection of its account. v2 keeps that: it reaches every connection, now and later, each for everything it offers, with any model that has a price. That includes live sessions, which v1's defaults did not reach. It never includes passthrough endpoints: each app's own are moved to its own settings.",
       });
       if (leftOut.size > 0) {
         report.push({ kind: "left_out", code: "all_mode_lost", subject, what: `It reached ${list(leftOut)} in v1, which ${leftOut.size === 1 ? "was" : "were"} not moved: see each connection's line. A connection added back with the same slug is reached again.` });
@@ -1180,13 +1220,22 @@ function planApp(app: V1App, connections: ReadonlyMap<string, MovedConnection>, 
   }
   for (const [source, target] of respelled) {
     // Every route that could carry the trimmed name would now rewrite it, which v1 never did.
-    // A route with only passthrough paths so far never reads a model name (v1's passthrough skips models and rewrites).
+    // A route with passthrough endpoints only never reads a model name (v1's passthrough skips models and rewrites).
     const carriers = [...routes].filter(([, route]) => route.operations.length > 0 && (route.models === undefined || route.models.includes(source) || route.models.includes(source.trim())));
-    for (const [slug] of carriers) routes.delete(slug);
+    const kept: string[] = [];
+    for (const [slug, route] of carriers) {
+      // Its passthrough endpoints read no model name, so they stay on their own.
+      if (route.passthrough === undefined) {
+        routes.delete(slug);
+      } else {
+        routes.set(slug, { connection: route.connection, operations: [], passthrough: route.passthrough });
+        kept.push(slug);
+      }
+    }
     report.push({
       kind: "left_out", code: "rewrite_spelling",
       subject,
-      what: `Its rewrite of ${JSON.stringify(source)} to ${JSON.stringify(target)} was not moved: v1 matched and sent the names exactly as written, and v2 trims them, which would change what it rewrites.${carriers.length > 0 ? ` The routes that could carry it were left out with it: ${list(carriers.map(([slug]) => slug))}.` : ""}`,
+      what: `Its rewrite of ${JSON.stringify(source)} to ${JSON.stringify(target)} was not moved: v1 matched and sent the names exactly as written, and v2 trims them, which would change what it rewrites.${carriers.length > 0 ? ` The routes that could carry it were left out with it: ${list(carriers.map(([slug]) => slug))}.` : ""}${kept.length > 0 ? ` Only the app's passthrough endpoints on ${list(kept)} are kept.` : ""}`,
     });
   }
   if (routing.providers?.mode === "all") {
@@ -1241,76 +1290,6 @@ function finishApp(plan: AppPlan, connections: ReadonlyMap<string, MovedConnecti
     return parsed.data;
   }
   return conversationsAreDefault(conversations.data) ? parsed.data : { ...parsed.data, conversations: conversations.data };
-}
-
-/**
- * Passthrough per connection, as v1 allowed it per app. v2 lists passthrough
- * paths per connection, with one switch per app, so only apps that listed
- * exactly the same set can share it. The set most apps on the connection
- * listed is listed on it, and those apps get passthrough. An app with another
- * set does not: a connection of its own would need another slug, and its
- * installed copies call the connection by its slug (`/proxy/<slug>/…`), so
- * they would not reach it. Its other operations stay.
- */
-function settlePassthrough(plans: readonly AppPlan[], report: ReportLine[]): void {
-  const byConnection = new Map<MovedConnection, { plan: AppPlan; slug: string; route: Route }[]>();
-  for (const plan of plans) {
-    for (const [slug, route] of plan.routes) {
-      if ((route.passthrough ?? []).length === 0) continue;
-      byConnection.set(route.connection, [...(byConnection.get(route.connection) ?? []), { plan, slug, route }]);
-    }
-  }
-  for (const [connection, users] of byConnection) {
-    const bySet = new Map<string, typeof users>();
-    for (const user of users) {
-      const key = pathSetKey(user.route.passthrough!);
-      bySet.set(key, [...(bySet.get(key) ?? []), user]);
-    }
-    // Ties go to the first set in plain code-unit order, the same on every machine, whatever its locale.
-    const [home] = [...bySet.entries()].sort((x, y) => y[1].length - x[1].length || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
-    const [homeKey, homeUsers] = home!;
-    // Listed together, as the console saves them: a path the whole list refuses is dropped for the group.
-    const listed: { method: HttpMethod; path: string }[] = [];
-    for (const asked of homeUsers[0]!.route.passthrough!) {
-      if (listed.some((one) => one.method === asked.method && one.path === asked.path)) continue;
-      try {
-        passthroughJson(connection.subject, [...listed, asked], []);
-        listed.push(asked);
-      } catch (error) {
-        for (const user of homeUsers) {
-          report.push({ kind: "left_out", code: "passthrough_refused", subject: `app ${user.plan.app.id}`, what: `On ${user.slug}, the passthrough path ${asked.method} ${asked.path} was not moved: ${reason(error)}. Requests to it are refused with path_not_allowed.` });
-        }
-      }
-    }
-    const appIds = new Set(homeUsers.map((user) => user.plan.app.id));
-    for (const asked of listed) connection.listed.push({ asked, apps: appIds });
-    for (const user of homeUsers) user.route.operations.push(PASSTHROUGH);
-    // The safe defaults a first listing gets, said in the report.
-    for (const asked of listed) {
-      const alone = JSON.parse(passthroughJson(connection.subject, [asked], []).stored ?? "{}") as { paths?: { set_fields?: { name: string; value: unknown }[] }[] };
-      const fields = alone.paths?.[0]?.set_fields ?? [];
-      if (fields.length === 0) continue;
-      report.push({
-        kind: "changed", code: "safe_defaults",
-        subject: `connection ${connection.slug} (${connection.id}) of account ${connection.accountId}`,
-        what: `The listed path ${asked.method} ${asked.path} mints a short-lived secret, so it gets the safe defaults a new listing gets: ${fields.map((field) => `${field.name} = ${JSON.stringify(field.value)}`).join(", ")}. An app that asked for a longer-lived secret now gets one that expires sooner.`,
-      });
-    }
-    for (const [key, group] of bySet) {
-      if (key === homeKey) continue;
-      for (const user of group) {
-        report.push({
-          kind: "left_out", code: "passthrough_set_other",
-          subject: `app ${user.plan.app.id}`,
-          what: `On ${user.slug}, its passthrough paths (${key.split("\n").join(", ")}) were not moved. v2 lists passthrough paths per connection, and ${connection.slug} now lists the set ${list([...appIds])} used (${homeKey.split("\n").join(", ")}). A connection of its own would need another slug, which its installed copies do not call. To restore them, add a connection for these paths in the console and point the app's requests at it.`,
-        });
-        if (user.route.operations.length === 0) {
-          user.plan.routes.delete(user.slug);
-          report.push({ kind: "left_out", code: "route_empty", subject: `app ${user.plan.app.id}`, what: `On ${user.slug}, nothing else v1 allowed is left, so the app no longer reaches ${user.slug}.` });
-        }
-      }
-    }
-  }
 }
 
 // ---------------------------------------------------------------- the run
@@ -1505,14 +1484,13 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
     throw new Error(`none of the ${count(unopened, "key or gateway token", "keys and gateway tokens")} opened with v1's vault: the v1 vault file is probably wrong`);
   }
 
-  // Apps: each one's routes first, then each connection's passthrough, then the settings.
+  // Apps: each one's routes, then its settings.
   const plans: AppPlan[] = [];
   for (const app of v1.apps) {
     if (!kept.has(app.organization_id)) continue;
     const plan = planApp(app, connections.get(app.organization_id) ?? new Map(), leftOut.get(app.organization_id) ?? new Set(), v1.usageRoutes[app.id] ?? [], report);
     if (plan !== null) plans.push(plan);
   }
-  settlePassthrough(plans, report);
   const apps = new Map<string, { accountId: string; config: AppConfig }>();
   for (const plan of plans) {
     const { app } = plan;
@@ -1532,30 +1510,8 @@ export async function migrateSettings(v1: V1Settings, options: MigrationOptions)
     });
   }
 
-  // Each connection's listed paths, now that every app has added its own, and who else can now reach them.
   for (const account of connections.values()) {
     for (const connection of account.values()) {
-      if (connection.listed.length > 0) {
-        connection.row.passthrough_json = passthroughJson(connection.subject, connection.listed.map((one) => one.asked), []).stored;
-        const allowing = [...apps]
-          .filter(([, app]) => {
-            if (app.accountId !== connection.accountId) return false;
-            const route = app.config.routing.providers[connection.slug] ?? (app.config.routing.all_providers === true ? {} : undefined);
-            return route !== undefined && routeAllows(route, PASSTHROUGH);
-          })
-          .map(([id]) => id);
-        for (const { asked, apps: listedBy } of connection.listed) {
-          const widened = allowing.filter((id) => !listedBy.has(id));
-          if (widened.length === 0) continue;
-          report.push({
-            kind: "check", code: "passthrough_widened",
-            subject: `connection ${connection.slug} (${connection.id}) of account ${connection.accountId}`,
-            what: `The path ${asked.method} ${asked.path}, listed in v1 by ${list(listedBy)}, can now be reached by ${list(widened)} too: v2 lists paths per connection, with one passthrough switch per app. To keep them apart, give those apps a connection of their own.`,
-            apps: widened,
-            first: true,
-          });
-        }
-      }
       rows.provider_connection.push(connection.row);
     }
   }

@@ -818,7 +818,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "update_provider",
     title: "Update a provider connection",
     description:
-      "Changes a provider connection's name, custom pricing or status (\"disabled\" pauses it and keeps its key; prefer that to removing it). Send the revision list_providers returned: a connection changed since is refused rather than overwritten. A key is never an argument: change it in the console or with agw.",
+      "Changes a provider connection's name, custom pricing or status (\"disabled\" pauses it and keeps its key; prefer that to removing it), or a custom provider's endpoints (passthrough). A built-in provider takes no passthrough endpoints: an app lists the ones it needs in its own config, at config.routing.providers.<slug>.passthrough (use patch_app). Send the revision list_providers returned: a connection changed since is refused rather than overwritten. A key is never an argument: change it in the console or with agw.",
     operations: ["updateProvider"],
     input: z.object({ id: PATH_ARGUMENTS.id! }).extend(PROVIDER_UPDATE.omit({ secret: true }).shape),
     annotations: writes({ destructive: false, idempotent: true }),
@@ -865,7 +865,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "add_app",
     title: "Create an app",
     description:
-      "Creates an app from a document {name, config, status?}, the same one validate_app judges: call validate_app first. Two calls: without handle it checks the document and reserves the creation, creating nothing; with the same document and the answer's handle it creates the app, once. Repeating that call answers the same app again rather than creating another. The gateway assigns the app's id. An app-key app's first key is never in the answer: reveal_url names the page where a person signed in as an owner or admin sees it once. With split keys on, no key is made: make_key_at names the app's Keys page, where the person makes it with their passkey.",
+      "Creates an app from a document {name, config, status?}, the same one validate_app judges: call validate_app first. An endpoint the gateway does not support is listed per provider, in config.routing.providers.<slug>.passthrough ({method, path} each); leaving operations out or all_providers never includes one. Two calls: without handle it checks the document and reserves the creation, creating nothing; with the same document and the answer's handle it creates the app, once. Repeating that call answers the same app again rather than creating another. The gateway assigns the app's id. An app-key app's first key is never in the answer: reveal_url names the page where a person signed in as an owner or admin sees it once. With split keys on, no key is made: make_key_at names the app's Keys page, where the person makes it with their passkey.",
     operations: ["createReservedApp"],
     input: z.object({
       config: APP_DOCUMENT.meta({
@@ -925,7 +925,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "patch_app",
     title: "Change part of an app",
     description:
-      "Changes only the settings named, leaving the rest of the app as it is: the way to make a small edit. Either send operations, or shortcut arguments, not both. Operations are RFC 6902 add, replace or remove, applied in order, each at a JSON Pointer into get_app's app document: /name, /status, or under /config, such as /config/limits/per_app/requests/per_minute. A value is written as given, so null means unlimited for a limit; only remove deletes. Operations need the revision get_app returned. The common settings have shortcut arguments (name, status, team_id, bundle_id, attest_environments), which may be sent without a revision: they apply to the app as it is now. The result is judged exactly as update_app would judge the whole document, and nothing is saved unless every change applies and the result is accepted.",
+      "Changes only the settings named, leaving the rest of the app as it is: the way to make a small edit. Either send operations, or shortcut arguments, not both. Operations are RFC 6902 add, replace or remove, applied in order, each at a JSON Pointer into get_app's app document: /name, /status, or under /config, such as /config/limits/per_app/requests/per_minute, or /config/routing/providers/<slug>/passthrough for the endpoints the gateway does not support that this app sends to that provider as they are ({method, path} each; operations [] with them allows only those). A value is written as given, so null means unlimited for a limit; only remove deletes. Operations need the revision get_app returned. The common settings have shortcut arguments (name, status, team_id, bundle_id, attest_environments), which may be sent without a revision: they apply to the app as it is now. The result is judged exactly as update_app would judge the whole document, and nothing is saved unless every change applies and the result is accepted.",
     operations: ["patchApp", "getApp"],
     input: z
       .object({

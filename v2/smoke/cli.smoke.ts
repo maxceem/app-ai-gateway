@@ -207,7 +207,18 @@ function everyOption(slug: string, mock: string, storage: Storage): Record<strin
   };
   const routing = {
     all_providers: true,
-    providers: { [slug]: { operations: ["openai.chat", "openai.responses"], models: ["gpt-4o-mini"], max_output_tokens: 512 } },
+    providers: {
+      [slug]: {
+        operations: ["openai.chat", "openai.responses"],
+        models: ["gpt-4o-mini"],
+        max_output_tokens: 512,
+        // The app's own passthrough endpoints, one with a field setting.
+        passthrough: [
+          { method: "GET", path: "v1/files/{file_id}" },
+          { method: "GET", path: "v1/batches", set_fields: [{ in: "query", name: "limit", value: "5" }] },
+        ],
+      },
+    },
     model_rewrites: { "smoke-alias": "gpt-4o-mini" },
   };
   const endpoints = {
