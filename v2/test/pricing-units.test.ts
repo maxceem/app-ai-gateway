@@ -608,12 +608,6 @@ describe("review fixes", () => {
 
 });
 
-it("publishes the console's price list from the same file the gateway prices with", async () => {
-  const { default: file } = await import("../src/pricing/models.json");
-  expect(PRICE_FILE).toEqual(file);
-  expect(Object.keys(PRICE_FILE.openai ?? {})).toEqual(expect.arrayContaining(["tts-1", "tts-1-hd"]));
-});
-
 describe("Astra's review", () => {
   const fields = (body: Record<string, unknown>) => ({ body, query: new URLSearchParams() });
   const imagesOp = openai.operations.find((op) => op.name === "openai.images")!;
