@@ -1,5 +1,11 @@
 {
   "openai": {
+    "gpt-live-1.1": {
+      "kind": "live",
+      "per_minute": 0.05,
+      "author": "OpenAI",
+      "release_date": "2026-12-03"
+    },
     "gpt-6.1-sol-healthcare": {
       "kind": "text",
       "input": 2.0,
@@ -755,13 +761,15 @@
       "kind": "speech",
       "per_million_characters": 15.0,
       "author": "OpenAI",
-      "release_date": "2023-11-06"
+      "release_date": "2023-11-06",
+      "retirement_date": "2027-01-06"
     },
     "tts-1-hd": {
       "kind": "speech",
       "per_million_characters": 30.0,
       "author": "OpenAI",
-      "release_date": "2023-11-06"
+      "release_date": "2023-11-06",
+      "retirement_date": "2027-01-06"
     },
     "gpt-realtime-2.1": {
       "kind": "realtime",
@@ -794,7 +802,8 @@
       "cached_input_audio": 0.4,
       "output": 24.0,
       "audio_output": 64.0,
-      "author": "OpenAI"
+      "author": "OpenAI",
+      "retirement_date": "2027-06-01"
     },
     "gpt-realtime-1.5": {
       "kind": "realtime",
@@ -816,7 +825,8 @@
       "cached_input_audio": 0.3,
       "output": 2.4,
       "audio_output": 20.0,
-      "author": "OpenAI"
+      "author": "OpenAI",
+      "retirement_date": "2027-01-20"
     },
     "gpt-realtime": {
       "kind": "realtime",
@@ -827,7 +837,8 @@
       "cached_input_audio": 0.4,
       "output": 16.0,
       "audio_output": 64.0,
-      "author": "OpenAI"
+      "author": "OpenAI",
+      "retirement_date": "2027-01-20"
     },
     "gpt-realtime-mini-2025-12-15": {
       "kind": "realtime",
@@ -838,19 +849,22 @@
       "cached_input_audio": 0.3,
       "output": 2.4,
       "audio_output": 20.0,
-      "author": "OpenAI"
+      "author": "OpenAI",
+      "retirement_date": "2027-01-20"
     },
     "gpt-4o-mini-transcribe-2025-12-15": {
       "kind": "transcription",
       "input": 1.25,
       "output": 5.0,
       "author": "OpenAI",
-      "release_date": "2025-12-15"
+      "release_date": "2025-12-15",
+      "retirement_date": "2027-02-26"
     },
     "gpt-live-1": {
       "kind": "live",
       "per_minute": 0.05,
-      "author": "OpenAI"
+      "author": "OpenAI",
+      "retirement_date": "2027-06-01"
     },
     "gpt-realtime-2025-08-28": {
       "kind": "realtime",
@@ -861,7 +875,8 @@
       "cached_input_audio": 0.4,
       "output": 16.0,
       "audio_output": 64.0,
-      "author": "OpenAI"
+      "author": "OpenAI",
+      "retirement_date": "2027-01-20"
     }
   },
   "anthropic": {
@@ -1115,6 +1130,13 @@
     }
   },
   "xai": {
+    "grok-voice-latest": {
+      "kind": "realtime",
+      "per_minute": 0.08,
+      "per_text_message": 0.004,
+      "author": "xAI",
+      "release_date": "2026-12-03"
+    },
     "grok-imagine-image": {
       "kind": "image",
       "per_image": 0.02,
@@ -1244,6 +1266,17 @@
     }
   },
   "gemini": {
+    "gemini-4-live": {
+      "kind": "realtime",
+      "input": 0.75,
+      "output": 4.5,
+      "image_input": 1.0,
+      "audio_input": 3.0,
+      "video_input": 1.0,
+      "audio_output": 12.0,
+      "author": "Google",
+      "release_date": "2026-12-03"
+    },
     "gemini-4-neon": {
       "kind": "text",
       "input": 3.0,
@@ -1383,6 +1416,7 @@
       "kind": "text",
       "input": 0.25,
       "cached_input": 0.025,
+      "cached_input_audio": 0.05,
       "output": 1.5,
       "audio_input": 0.5,
       "author": "Google",
@@ -1486,11 +1520,12 @@
       "kind": "text",
       "input": 0.5,
       "cached_input": 0.05,
+      "cached_input_audio": 0.1,
       "output": 3.0,
       "audio_input": 1.0,
       "author": "Google",
       "modes": {
-        "flex": { "factor": 0.5, "cached_input": 0.05 },
+        "flex": { "factor": 0.5, "cached_input": 0.05, "cached_input_audio": 0.1 },
         "priority": { "factor": 1.8 }
       },
       "release_date": "2025-12-17"
@@ -1563,11 +1598,12 @@
       "kind": "text",
       "input": 0.1,
       "cached_input": 0.01,
+      "cached_input_audio": 0.03,
       "output": 0.4,
       "audio_input": 0.3,
       "author": "Google",
       "modes": {
-        "flex": { "factor": 0.5, "cached_input": 0.01 },
+        "flex": { "factor": 0.5, "cached_input": 0.01, "cached_input_audio": 0.03 },
         "priority": { "factor": 1.8 }
       },
       "release_date": "2025-06-17"
@@ -1610,7 +1646,8 @@
       "video_input": 3.0,
       "output": 2.0,
       "audio_output": 12.0,
-      "author": "Google"
+      "author": "Google",
+      "retirement_date": "2027-03-31"
     },
     "gemini-2.5-flash-native-audio-latest": {
       "kind": "realtime",
@@ -1620,7 +1657,8 @@
       "video_input": 3.0,
       "output": 2.0,
       "audio_output": 12.0,
-      "author": "Google"
+      "author": "Google",
+      "unlisted_since": "2026-12-03"
     }
   },
   "perplexity": {
@@ -1947,12 +1985,12 @@
       "input": 0.1,
       "cached_input": 0.01,
       "cache_write": 0.125,
-      "cache_write_1h": 0.2,
+      "cache_write_1h": 0.125,
       "output": 0.5,
       "long_input": 0.5,
       "long_cached_input": 0.05,
       "long_cache_write": 0.625,
-      "long_cache_write_1h": 1.0,
+      "long_cache_write_1h": 0.625,
       "long_output": 2.5,
       "long_context_threshold": 100000,
       "author": "Anthropic",
@@ -1963,7 +2001,7 @@
       "input": 2.0,
       "cached_input": 0.1,
       "cache_write": 2.5,
-      "cache_write_1h": 4.0,
+      "cache_write_1h": 2.5,
       "output": 10.0,
       "author": "Anthropic",
       "release_date": "2026-09-28"
@@ -1973,7 +2011,7 @@
       "input": 4.0,
       "cached_input": 0.2,
       "cache_write": 5.0,
-      "cache_write_1h": 8.0,
+      "cache_write_1h": 5.0,
       "output": 20.0,
       "author": "Anthropic",
       "release_date": "2026-09-22"
@@ -1983,7 +2021,7 @@
       "input": 8.0,
       "cached_input": 0.2,
       "cache_write": 10.0,
-      "cache_write_1h": 16.0,
+      "cache_write_1h": 10.0,
       "output": 40.0,
       "author": "Anthropic",
       "release_date": "2026-11-09"
