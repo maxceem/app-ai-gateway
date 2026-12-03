@@ -32,6 +32,13 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--border-radius": "var(--radius)",
         } as React.CSSProperties
       }
+      // An error needs attention, so it stands out in sonner's own red, for
+      // light and dark themes alike; every other toast keeps the plain look.
+      toastOptions={{
+        classNames: {
+          error: "bg-(--error-bg)! text-(--error-text)! border-(--error-border)! [&_[data-description]]:text-inherit!",
+        },
+      }}
       {...props}
     />
   )
