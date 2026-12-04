@@ -150,25 +150,22 @@ export function TagsInput({
           {...(showList ? mergeProps(api.getInputProps(), list.getInputProps()) : api.getInputProps())}
           aria-label={ariaLabel}
           aria-describedby={describedBy}
-          // The placeholder matches a plain input's text; what is typed matches the tags.
-          className="h-7 min-w-32 flex-1 bg-transparent px-2 font-mono text-xs outline-none placeholder:font-sans placeholder:text-base placeholder:text-muted-foreground disabled:cursor-not-allowed md:placeholder:text-sm"
+          // What is typed matches the tags; the placeholder's style is the console's one, in index.css.
+          className="h-7 min-w-32 flex-1 bg-transparent px-2 font-mono text-xs outline-none disabled:cursor-not-allowed"
         />
       </div>
       {showList ? (
         <div {...list.getPositionerProps()} className="z-50">
           <ul
             {...list.getContentProps()}
-            className={cn(
-              "max-h-60 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none",
-              // Nothing left to offer for what is typed: the list stays closed rather than empty.
-              offered.length === 0 && "hidden",
-            )}
+            // Nothing left to offer for what is typed: the list stays closed rather than empty.
+            className={cn(SUGGESTION_LIST, offered.length === 0 && "hidden")}
           >
             {offered.map((suggestion) => (
               <li
                 key={suggestion}
                 {...list.getItemProps({ item: suggestion })}
-                className="cursor-default rounded-sm px-2 py-1.5 font-mono text-xs outline-none select-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                className={SUGGESTION_ITEM}
               >
                 {suggestion}
               </li>
@@ -180,6 +177,11 @@ export function TagsInput({
     </div>
   );
 }
+
+/** The list of suggestions under a field, and one suggestion in it: shared with `SuggestInput`. */
+export const SUGGESTION_LIST = "max-h-60 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none";
+export const SUGGESTION_ITEM =
+  "cursor-default rounded-sm px-2 py-1.5 font-mono text-xs outline-none select-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground";
 
 /** Every value split at the delimiter, trimmed, without empty or repeated ones. */
 function tidy(values: string[], delimiter: string | RegExp): string[] {

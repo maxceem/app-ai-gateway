@@ -227,7 +227,7 @@ describe("Errors tab", () => {
   it("reads a typed user once it settles, not once per letter", async () => {
     await withFakeDebounce(async (user, settle) => {
       const { fetchMock } = renderTab();
-      await screen.findByText("No refusal samples.");
+      await screen.findByText("No blocked requests.");
       await user.type(screen.getByRole("textbox", { name: "Refusal user ID" }), "user-9");
       await settle();
       await waitFor(() => expect(urls(fetchMock, "/rejection-events").some((url) => url.includes("user=user-9"))).toBe(true));
@@ -277,7 +277,7 @@ describe("Errors tab", () => {
 
   it("offers a retry when the refusal samples cannot be read", async () => {
     renderTab({ refusalStatus: 500 });
-    expect(await screen.findByText(/Could not load refusal samples/u)).toBeTruthy();
+    expect(await screen.findByText(/Could not load blocked requests/u)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 });

@@ -1,6 +1,7 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
+import { useProblemShown } from "@/components/problem"
 
 function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   return (
@@ -14,6 +15,8 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
         className
       )}
       {...props}
+      // Red only once its problem shows (see `Problem`).
+      aria-invalid={useProblemShown() ? props["aria-invalid"] : undefined}
     />
   )
 }

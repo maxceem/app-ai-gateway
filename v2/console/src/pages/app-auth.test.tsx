@@ -66,6 +66,17 @@ const saveDisabled = () => {
   return button === null || button.hasAttribute("disabled");
 };
 
+/**
+ * Whether Save refuses to save: no save bar, its button disabled, or a click
+ * that shows the form's problems instead of saving (see `Problem`).
+ */
+async function saveBlocked(): Promise<boolean> {
+  if (saveDisabled()) return true;
+  await userEvent.click(saveButton());
+  // Problems show at once, as the click is handled; a save would have gone on its way instead.
+  return screen.queryByRole("button", { name: "Save changes" }) !== null && screen.queryAllByRole("alert").length > 0;
+}
+
 /** Saves, and waits until the page shows the save went through and the form is clean again. */
 async function saveAndSettle() {
   const saved = vi.spyOn(toast, "success");
@@ -122,9 +133,13 @@ describe("Sign-in tab", () => {
     const team = await screen.findByLabelText("Apple Team ID");
     await userEvent.clear(team);
     await userEvent.type(team, "short");
+    // Said once the person leaves the field.
+    expect(within(fieldOf("Apple Team ID")).queryByRole("alert")).toBeNull();
+    // Tab would stay in the field, on the link in its hint.
+    await userEvent.click(document.body);
 
     expect(within(fieldOf("Apple Team ID")).getByRole("alert").textContent).toBe("Must be 10 uppercase letters or digits, like ABCDE12345.");
-    expect(saveDisabled()).toBe(true);
+    expect(await saveBlocked()).toBe(true);
   });
 
   it("says nothing about an empty claim until the person leaves it", async () => {
@@ -132,12 +147,15 @@ describe("Sign-in tab", () => {
     renderSignIn("subscription");
 
     await userEvent.click(await screen.findByRole("radio", { name: /Require a subscription/ }));
-    expect(saveDisabled()).toBe(true);
     expect(screen.queryByText("Enter a claim name and at least one value.")).toBeNull();
     await userEvent.click(screen.getByLabelText("Claim 1"));
     await userEvent.tab();
+    // Still in the claim's row: its match type.
+    expect(screen.queryByText("Enter a claim name and at least one value.")).toBeNull();
+    await userEvent.click(document.body);
     // One plain message under the claim, not one per field.
     expect(screen.getAllByText("Enter a claim name and at least one value.")).toHaveLength(1);
+    expect(await saveBlocked()).toBe(true);
   });
 
   it("signs a server app's users in through Auth0, paid users only, with a RevenueCat entitlement", async () => {
@@ -228,12 +246,12 @@ describe("Sign-in tab", () => {
     await screen.findByLabelText("Firebase project id");
     await chooseOption("Identity provider", "Supabase Auth");
 
-    // Saving waits for it at once; the message waits until the field is left empty.
-    expect(saveDisabled()).toBe(true);
+    // The message waits until the field is left empty, or a save is tried.
     expect(screen.queryByText("Enter the project ref.")).toBeNull();
     await userEvent.click(screen.getByLabelText("Project ref"));
     await userEvent.tab();
     expect(screen.getByText("Enter the project ref.")).toBeTruthy();
+    expect(await saveBlocked()).toBe(true);
   });
 
   it("stores an equals claim as the type chosen, starting from the empty claim paid users only adds", async () => {
@@ -243,7 +261,7 @@ describe("Sign-in tab", () => {
     // Choosing paid users only adds an empty claim, which cannot be saved as it is.
     await userEvent.click(await screen.findByRole("radio", { name: /Require a subscription/ }));
     expect(screen.getAllByLabelText(/^Claim \d+$/u)).toHaveLength(1);
-    expect(saveDisabled()).toBe(true);
+    expect(await saveBlocked()).toBe(true);
 
     await userEvent.type(screen.getByLabelText("Claim 1"), "tier");
     await chooseOption("Match 1", "equals number");
@@ -515,8 +533,8 @@ describe("Sign-in tab", () => {
 
     await screen.findByLabelText("Claim 1");
     await chooseOption("Match 1", "equals true or false");
+    expect(await saveBlocked()).toBe(true);
     expect(screen.getByText("Choose true or false.")).toBeTruthy();
-    expect(saveDisabled()).toBe(true);
   });
 
   it("saves a change of a claim's match type alone, text 3 becoming the number 3", async () => {
@@ -642,15 +660,15 @@ describe("Sign-in tab", () => {
     await userEvent.clear(screen.getByLabelText("Value 1"));
     await userEvent.type(screen.getByLabelText("Value 1"), "9007199254740993");
 
+    expect(await saveBlocked()).toBe(true);
     expect(screen.getByText(/This number cannot be kept exactly. A large id must be text/)).toBeTruthy();
-    expect(saveDisabled()).toBe(true);
 
     // The same limit, however the whole number is written.
     for (const spelling of ["9007199254740992.0", "9.007199254740992e15"]) {
       await userEvent.clear(screen.getByLabelText("Value 1"));
       await userEvent.type(screen.getByLabelText("Value 1"), spelling);
       expect(screen.getByText(/This number cannot be kept exactly. A large id must be text/)).toBeTruthy();
-      expect(saveDisabled()).toBe(true);
+      expect(await saveBlocked()).toBe(true);
     }
 
     // A safe whole number written with a fraction or an exponent is fine.
@@ -712,8 +730,8 @@ describe("Sign-in tab", () => {
     for (const typed of ["9007199254740991.1", "1.00000000000000001", "1e-400", "1.00000000000000001e15"]) {
       await userEvent.clear(screen.getByLabelText("Value 1"));
       await userEvent.type(screen.getByLabelText("Value 1"), typed);
+      expect(await saveBlocked()).toBe(true);
       expect(screen.getByText(/This number cannot be kept exactly/)).toBeTruthy();
-      expect(saveDisabled()).toBe(true);
     }
   });
 
@@ -738,9 +756,9 @@ describe("Sign-in tab", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Remove audience 1" }));
 
+    expect(await saveBlocked()).toBe(true);
     const field = screen.getByText("Audience (aud)").closest("div.space-y-2") as HTMLElement;
     expect(within(field).getByRole("alert")).toBeTruthy();
-    expect(saveDisabled()).toBe(true);
   });
 
   it("drops the console's label for a paid check when Don't require a subscription ends it", async () => {

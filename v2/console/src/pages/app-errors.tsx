@@ -141,7 +141,7 @@ export function ErrorsTab({ appId }: { appId: string }) {
           </AlertTitle>
           <AlertDescription>
             App Review tests apps from Apple&apos;s network, so a build in review most likely could not use this app&apos;s AI features.
-            Last seen {formatDateTime(apple.last_seen)}. Look for attempts from Apple Inc. under Recent attempts below.
+            Last seen {formatDateTime(apple.last_seen)}. Look for attempts from Apple Inc. under Sign-in attempts below.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -166,8 +166,8 @@ export function ErrorsTab({ appId }: { appId: string }) {
       <Card className="py-0">
         <CardHeader className="pt-6">
           <SectionHeader
-            title="Failures by cause"
-            description="Authentication failures, provider errors, and sampled pre-provider refusals, busiest first. Sample counts are not exact request totals."
+            title="Errors by cause"
+            description="How many requests failed, grouped by why, most common first. Start here to see what goes wrong most."
             action={<RangePicker value={days} onChange={setDays} />}
           />
         </CardHeader>
@@ -220,11 +220,11 @@ export function ErrorsTab({ appId }: { appId: string }) {
       <Card className="py-0">
         <CardHeader className="pt-6">
           <SectionHeader
-            title="Recent refusal samples"
+            title="Blocked requests"
             description={
               rejectionsWindowed
-                ? `Filtered by reason or scope: ${rejectionWindow.from} to ${rejectionWindow.to}, at most 31 days at a time. Move back through the ${KEPT_DAYS} days kept below.`
-                : `Requests stopped before a provider call, by the app's limits or by its settings, such as a model it does not allow. At most one sample per user a minute; this is diagnostic history, not an exact count. Kept ${KEPT_DAYS} days.`
+                ? `Showing ${rejectionWindow.from} to ${rejectionWindow.to}. A filter covers 31 days at a time; use Older to go further back.`
+                : `Requests the gateway stopped before they reached the provider, for example a limit was reached or a model isn't allowed. One example per user a minute, kept ${KEPT_DAYS} days.`
             }
           />
           <div className="flex flex-wrap gap-2 pt-3">
@@ -293,7 +293,7 @@ export function ErrorsTab({ appId }: { appId: string }) {
               ) : rejections.isError ? (
                 <TableRow>
                   <TableCell colSpan={8} className="py-8 text-center text-sm text-muted-foreground">
-                    Could not load refusal samples.{" "}
+                    Could not load blocked requests.{" "}
                     <Button variant="outline" size="sm" onClick={() => void rejections.refetch()}>
                       Retry
                     </Button>
@@ -302,7 +302,7 @@ export function ErrorsTab({ appId }: { appId: string }) {
               ) : rejections.data?.events.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={8} className="py-8 text-center text-sm text-muted-foreground">
-                    No refusal samples.
+                    No blocked requests.
                   </TableCell>
                 </TableRow>
               ) : (
@@ -369,11 +369,11 @@ export function ErrorsTab({ appId }: { appId: string }) {
       <Card className="py-0">
         <CardHeader className="pt-6">
           <SectionHeader
-            title="Recent attempts"
+            title="Sign-in attempts"
             description={
               eventsWindowed
-                ? `Filtered by outcome: ${eventWindow.from} to ${eventWindow.to}, at most 31 days at a time. Move back through the ${KEPT_DAYS} days kept below.`
-                : `Every token exchange and key registration, and every App Attest challenge that nothing used, newest first. Kept ${KEPT_DAYS} days.`
+                ? `Showing ${eventWindow.from} to ${eventWindow.to}. A filter covers 31 days at a time; use Older to go further back.`
+                : `Each time a user's device signed in to the gateway or set up App Attest, and whether it worked, newest first. Kept ${KEPT_DAYS} days.`
             }
             action={
               <Select

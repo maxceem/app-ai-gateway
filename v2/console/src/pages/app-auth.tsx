@@ -26,6 +26,7 @@ import { Field, SectionHeader } from "@/components/field";
 import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
 import { LeaveGuard } from "@/components/leave-guard";
+import { ProblemsShown } from "@/components/problem";
 import { SaveBar } from "@/components/save-bar";
 import { SecretRevealDialog } from "@/components/secret-reveal-dialog";
 import { StaleDraftNotice } from "@/components/stale-draft-notice";
@@ -245,6 +246,7 @@ export function SignInTab({ app, level }: { app: App; level?: string | undefined
   const setIssuer = (issuer: SignInDraft["issuer"]) => form.setDraft({ ...draft, issuer });
 
   return (
+    <ProblemsShown all={form.problemsShown}>
     <div className="space-y-4">
       <LeaveGuard dirty={form.dirty} samePage={samePage} />
       {form.stale ? <StaleDraftNotice onDiscard={form.discard} /> : null}
@@ -305,19 +307,18 @@ export function SignInTab({ app, level }: { app: App; level?: string | undefined
         dirty={form.dirty}
         pending={form.pending}
         name={app.name}
-        reason={
-          form.stale
-            ? "This app changed since you started editing. Discard your edits to load the latest version."
-            : issues.size === 0
-              ? undefined
-              : !problemsHere && elsewhere !== undefined
-                ? `Open ${elsewhere.label} and fix the fields marked there.`
-                : "Fix the fields marked above."
-        }
+        reason={form.stale ? "This app changed since you started editing. Discard your edits to load the latest version." : undefined}
+        invalid={issues.size > 0}
+        onShowProblems={() => {
+          form.showProblems();
+          // Problems only on a level that is not open are out of view, so the level is named.
+          if (!problemsHere && elsewhere !== undefined) toast.error(`Open ${elsewhere.label} and fix the fields marked there.`);
+        }}
         onSave={() => void form.save("Auth policy saved")}
         onDiscard={form.discard}
       />
     </div>
+    </ProblemsShown>
   );
 }
 

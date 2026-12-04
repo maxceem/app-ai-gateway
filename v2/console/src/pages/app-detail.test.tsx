@@ -203,8 +203,13 @@ describe("AppDetailPage", () => {
     expect(screen.getByText("Switch openai-eu on to change these settings.")).toBeTruthy();
     const endpoints = () => screen.getByRole("radio", { name: "Selected endpoints" }) as HTMLButtonElement;
     expect(endpoints().disabled).toBe(true);
+    // A click on the locked settings points at the switch.
+    await userEvent.click(document.querySelector("#routing-openai-eu > .cursor-not-allowed")!);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Switch openai-eu on to change these settings.");
     await userEvent.click(screen.getByRole("switch", { name: "Enable openai-eu" }));
     expect(endpoints().disabled).toBe(false);
+    // The switch keeps its own state, which its colors follow.
+    expect(screen.getByRole("switch", { name: "Enable openai-eu" }).getAttribute("data-state")).toBe("checked");
     expect(screen.queryByText("Switch openai-eu on to change these settings.")).toBeNull();
   });
 
@@ -359,6 +364,14 @@ describe("AppDetailPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
     expect(screen.getByRole("radio", { name: "Selected endpoints" }).getAttribute("aria-checked")).toBe("true");
     for (const box of screen.getAllByRole("checkbox")) expect(box.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("adds a provider from the app's provider list", async () => {
+    stub();
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Add provider" }));
+    expect(await screen.findByRole("dialog", { name: "Add a provider" })).toBeTruthy();
   });
 
   it("drops a provider's entry under All providers once its limits are removed", async () => {
@@ -743,16 +756,6 @@ describe("AppDetailPage", () => {
     for (const newer of screen.getAllByRole("button", { name: "Newer" })) expect(newer.hasAttribute("disabled")).toBe(true);
   });
 
-  it("sends an explicit null configuration as typed, for the gateway to refuse", async () => {
-    const fetchMock = stub({ [`PUT ${APP_URL}`]: { status: 400, body: { error: { code: "invalid_request", message: "config: required" } } } });
-    renderTab("settings");
-    const editor = await screen.findByLabelText("Configuration");
-    await userEvent.clear(editor);
-    await userEvent.type(editor, "null");
-    await userEvent.click(screen.getByRole("button", { name: /save configuration/i }));
-    await waitFor(() => expect(putBody(fetchMock)).toMatchObject({ config: null }));
-  });
-
   it("deletes the app only with the typed id, which the request repeats", async () => {
     const fetchMock = stub({ [`DELETE ${APP_URL}?confirm=my-app`]: { body: { deleted: true } } });
     renderTab("settings");
@@ -776,11 +779,10 @@ describe("AppDetailPage", () => {
     await waitFor(() => expect(router.location.pathname).toBe("/apps/my-app/limits"));
   });
 
-  it("asks before leaving Settings with an unsaved configuration", async () => {
+  it("asks before leaving Settings with an unsaved name", async () => {
     stub();
     const { router } = renderWithRail("settings");
-    const box = await screen.findByRole("textbox", { name: "Configuration" });
-    fireEvent.change(box, { target: { value: "{}" } });
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Renamed" } });
     await userEvent.click(screen.getByRole("link", { name: "Limits" }));
     expect(await screen.findByText(/leave without saving/i)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: /cancel/i }));
@@ -791,8 +793,7 @@ describe("AppDetailPage", () => {
   it("leaves without asking once the app it edits is deleted", async () => {
     stub({ [`DELETE ${APP_URL}?confirm=my-app`]: { body: { deleted: true } } });
     const { router } = renderTab("settings");
-    const box = await screen.findByRole("textbox", { name: "Configuration" });
-    fireEvent.change(box, { target: { value: "{}" } });
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Renamed" } });
     await userEvent.click(screen.getByRole("button", { name: /^delete app$/i }));
     await userEvent.type(await screen.findByLabelText(/to continue/i), "my-app");
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^delete app$/i }));
@@ -800,73 +801,27 @@ describe("AppDetailPage", () => {
     expect(screen.queryByText(/leave without saving/i)).toBeNull();
   });
 
-  it("keeps an unsaved configuration when the app changed meanwhile, and says so", async () => {
-    // Someone else changed the configuration; the rename's answer and every
-    // later read carry that change.
-    const changed = testApp({ name: "Renamed", revision: 3, config: { ...testApp().config, routing: { providers: {} } } });
-    let renamed = false;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === APP_URL && init?.method === "PUT") renamed = true;
-        if (url === "/v2/admin/providers") return new Response(JSON.stringify(PROVIDERS));
-        return new Response(JSON.stringify({ app: renamed ? changed : testApp() }));
-      }),
-    );
-    renderTab("settings");
-    const editor = await screen.findByLabelText("Configuration");
-    await userEvent.clear(editor);
-    await userEvent.type(editor, '{{"mine":true}');
-    const rename = screen.getByLabelText("Name");
-    await userEvent.clear(rename);
-    await userEvent.type(rename, "Renamed");
-    await userEvent.click(screen.getByRole("button", { name: /^rename$/i }));
-    expect(await screen.findByText(/changed since you started editing/i)).toBeTruthy();
-    expect((screen.getByLabelText("Configuration") as HTMLTextAreaElement).value).toBe('{"mine":true}');
-    await userEvent.click(screen.getByRole("button", { name: /discard my edits/i }));
-    expect((screen.getByLabelText("Configuration") as HTMLTextAreaElement).value).toBe(JSON.stringify(changed.config, null, 2));
-  });
-
-  it("ends the conflict notice once the kept draft is saved, so a fresh edit does not bring it back", async () => {
-    const changed = testApp({ name: "Renamed", revision: 3, config: { ...testApp().config, routing: { providers: {} } } });
+  it("keeps a name being typed when the app is renamed elsewhere, and says so", async () => {
     let current = testApp();
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === "/v2/admin/providers") return new Response(JSON.stringify(PROVIDERS));
-        if (url === APP_URL && init?.method === "PUT") {
-          const body = JSON.parse(String(init.body));
-          // The rename lands on top of someone else's change; a later save
-          // stores what it sent.
-          // Like the gateway, the stored config gets its omitted defaults.
-          const withDefaults = (config: Record<string, unknown>) => ({ ...config, limits: testApp().config.limits });
-          current = current.revision === 2 ? changed : testApp({ ...body, config: withDefaults(body.config), revision: current.revision + 1 });
-        }
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/v2/admin/providers") return new Response(JSON.stringify(PROVIDERS));
         return new Response(JSON.stringify({ app: current }));
       }),
     );
     const { client } = renderTab("settings");
-    // The draft leaves out `limits`, which the gateway fills in on save.
-    const { limits: _omitted, ...withoutLimits } = testApp().config;
-    const mine = { ...withoutLimits, routing: { providers: { openai: { operations: ["openai.chat"], models: ["gpt-a"] } } } };
-    fireEvent.change(await screen.findByLabelText("Configuration"), { target: { value: JSON.stringify(mine) } });
-    const rename = screen.getByLabelText("Name");
-    await userEvent.clear(rename);
-    await userEvent.type(rename, "Renamed");
-    await userEvent.click(screen.getByRole("button", { name: /^rename$/i }));
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Mine" } });
+    current = testApp({ name: "Theirs", revision: 3 });
+    await client.invalidateQueries();
     expect(await screen.findByText(/changed since you started editing/i)).toBeTruthy();
-
-    await userEvent.click(screen.getByRole("button", { name: /save configuration/i }));
-    await waitFor(() => expect(screen.queryByText(/changed since you started editing/i)).toBeNull());
-    const next = { ...mine, routing: { providers: { openai: { operations: ["openai.chat"], models: ["gpt-b"] } } } };
-    fireEvent.change(screen.getByLabelText("Configuration"), { target: { value: JSON.stringify(next) } });
-    await settled(client);
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Mine");
+    await userEvent.click(screen.getByRole("button", { name: /discard my edits/i }));
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Theirs");
     expect(screen.queryByText(/changed since you started editing/i)).toBeNull();
   });
 
-  it("locks the name and configuration while a save runs", async () => {
+  it("locks the name while a save runs", async () => {
     let answer: (response: Response) => void = () => undefined;
     vi.stubGlobal(
       "fetch",
@@ -883,9 +838,6 @@ describe("AppDetailPage", () => {
     await userEvent.type(rename, "Renamed");
     await userEvent.click(screen.getByRole("button", { name: /^rename$/i }));
     await waitFor(() => expect((screen.getByLabelText("Name") as HTMLInputElement).disabled).toBe(true));
-    expect((screen.getByLabelText("Configuration") as HTMLTextAreaElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: /^check$/i }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: /save configuration/i }) as HTMLButtonElement).disabled).toBe(true);
     answer(new Response(JSON.stringify({ app: testApp({ name: "Renamed", revision: 3 }) })));
     await waitFor(() => expect((screen.getByLabelText("Name") as HTMLInputElement).disabled).toBe(false));
   });
@@ -915,39 +867,6 @@ describe("AppDetailPage", () => {
     answer(new Response(JSON.stringify({ app: testApp({ revision: 3 }) })));
   });
 
-  it("keeps the conflict notice after a rename while the configuration draft is still unsaved", async () => {
-    const changed = testApp({ name: "Renamed", revision: 3, config: { ...testApp().config, routing: { providers: {} } } });
-    let current = testApp();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === "/v2/admin/providers") return new Response(JSON.stringify(PROVIDERS));
-        if (url === APP_URL && init?.method === "PUT") {
-          const body = JSON.parse(String(init.body));
-          current = current.revision === 2 ? changed : testApp({ ...current, name: body.name, revision: current.revision + 1 });
-        }
-        return new Response(JSON.stringify({ app: current }));
-      }),
-    );
-    const { client } = renderTab("settings");
-    const editor = await screen.findByLabelText("Configuration");
-    await userEvent.clear(editor);
-    await userEvent.type(editor, '{{"mine":true}');
-    const rename = screen.getByLabelText("Name");
-    await userEvent.clear(rename);
-    await userEvent.type(rename, "Renamed");
-    await userEvent.click(screen.getByRole("button", { name: /^rename$/i }));
-    expect(await screen.findByText(/changed since you started editing/i)).toBeTruthy();
-
-    await userEvent.clear(screen.getByLabelText("Name"));
-    await userEvent.type(screen.getByLabelText("Name"), "Renamed again");
-    await userEvent.click(screen.getByRole("button", { name: /^rename$/i }));
-    await waitFor(() => expect((screen.getByLabelText("Name") as HTMLInputElement).disabled).toBe(false));
-    await settled(client);
-    expect(screen.getByText(/changed since you started editing/i)).toBeTruthy();
-  });
-
   it("says the providers could not load, rather than that every connection was removed", async () => {
     vi.stubGlobal(
       "fetch",
@@ -962,44 +881,6 @@ describe("AppDetailPage", () => {
     expect(screen.queryByText(/was removed/i)).toBeNull();
   });
 
-  it("keeps the conflict notice after a configuration save while the name draft is still unresolved", async () => {
-    let current = testApp();
-    let puts = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === "/v2/admin/providers") return new Response(JSON.stringify(PROVIDERS));
-        if (url === APP_URL && init?.method === "PUT") {
-          puts += 1;
-          if (puts === 1) {
-            current = testApp({ name: "Production", revision: 3 });
-            return new Response(JSON.stringify({ error: { code: "app_revision_conflict", message: "stale" } }), { status: 409 });
-          }
-          const body = JSON.parse(String(init.body));
-          current = testApp({ ...current, config: body.config, revision: current.revision + 1 });
-        }
-        return new Response(JSON.stringify({ app: current }));
-      }),
-    );
-    const { client } = renderTab("settings");
-    const rename = await screen.findByLabelText("Name");
-    await userEvent.clear(rename);
-    await userEvent.type(rename, "Mobile");
-    fireEvent.change(screen.getByLabelText("Configuration"), {
-      target: { value: JSON.stringify({ ...testApp().config, routing: { providers: {} } }) },
-    });
-    await userEvent.click(screen.getByRole("button", { name: /save configuration/i }));
-    expect(await screen.findByText(/changed since you started editing/i)).toBeTruthy();
-
-    await userEvent.click(screen.getByRole("button", { name: /save configuration/i }));
-    await waitFor(() => expect(puts).toBe(2));
-    await waitFor(() => expect((screen.getByLabelText("Configuration") as HTMLTextAreaElement).disabled).toBe(false));
-    await settled(client);
-    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Mobile");
-    expect(screen.getByText(/changed since you started editing/i)).toBeTruthy();
-  });
-
   it("says the keys or users could not load, rather than that there are none", async () => {
     stub({
       "GET /v2/admin/apps/my-app/keys": { status: 503, body: { error: { code: "internal_error", message: "boom" } } },
@@ -1012,17 +893,6 @@ describe("AppDetailPage", () => {
     renderTab("users");
     expect(await screen.findByText(/could not load the users/i)).toBeTruthy();
     expect(screen.queryByText(/no users yet/i)).toBeNull();
-  });
-
-  it("saves the whole configuration as typed", async () => {
-    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
-    renderTab("settings");
-    const editor = await screen.findByLabelText("Configuration");
-    await userEvent.clear(editor);
-    // The editor takes braces literally only when escaped for userEvent.
-    await userEvent.type(editor, '{{"authentication":{{"type":"api_key","end_user":{{"source":"none"}}}');
-    await userEvent.click(screen.getByRole("button", { name: /save configuration/i }));
-    await waitFor(() => expect(putBody(fetchMock)?.config).toEqual({ authentication: { type: "api_key", end_user: { source: "none" } } }));
   });
 
   it("turns conversation history on with the kept media and days, keeping the rest of the configuration", async () => {
@@ -1049,6 +919,9 @@ describe("AppDetailPage", () => {
     const days = screen.getByLabelText("Keep for (days)");
     await userEvent.clear(days);
     await userEvent.type(days, "401");
+    // Said once the person leaves the field.
+    expect(screen.queryByText(/whole number from 1 to 400/i)).toBeNull();
+    await userEvent.click(document.body);
     expect(screen.getByText(/whole number from 1 to 400/i)).toBeTruthy();
     expect((screen.getByRole("button", { name: /save conversation history/i }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -1132,8 +1005,12 @@ describe("passthrough endpoints on the app page", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
     await addEndpoint("GET", "v1/files/{file_id}");
     await addEndpoint("GET", "v1/files/{id}");
+    await userEvent.click(document.body);
     expect(screen.getByText("This endpoint is listed twice.")).toBeTruthy();
-    expect(screen.getByText("Check the settings of openai: fix the passthrough endpoints.")).toBeTruthy();
+    // Save says what is wrong instead of saving.
+    const error = vi.spyOn(toast, "error");
+    await userEvent.click(saveButton()!);
+    expect(error).toHaveBeenCalledWith("Check the settings of openai: fix the passthrough endpoints.");
   });
 
   it("keeps the rows when switching between all and selected endpoints, and saves none ticked as operations: []", async () => {
@@ -1142,6 +1019,7 @@ describe("passthrough endpoints on the app page", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Chat and text" }));
+    await userEvent.click(document.body);
     expect(screen.getByText("Choose at least one, or add a passthrough endpoint.")).toBeTruthy();
     await addEndpoint("POST", "v1/moderations");
     expect(screen.getByText("Only the passthrough endpoints below.")).toBeTruthy();
@@ -1250,7 +1128,10 @@ describe("passthrough endpoints on the app page", () => {
     const value = screen.getByRole("textbox", { name: "Value of limit" });
     await userEvent.clear(value);
     await userEvent.type(value, "[[1,");
-    expect(await screen.findByText('Check the settings of openai: write each value as JSON, such as 60 or "true".')).toBeTruthy();
+    // Save says what is wrong instead of saving.
+    const error = vi.spyOn(toast, "error");
+    await userEvent.click(saveButton()!);
+    expect(error).toHaveBeenCalledWith('Check the settings of openai: write each value as JSON, such as 60 or "true".');
   });
 
   it("shows a custom provider's plain endpoints as Other endpoints, with their requests on hover", async () => {

@@ -37,21 +37,23 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { hasProviderMark, ProviderIcon } from "@/components/brand-icon";
 import { BudgetCell } from "@/components/budget";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EmptyState, Field, PageHeader, SectionHeader } from "@/components/field";
 import { GuardedButton } from "@/components/guarded-button";
 import { Hint } from "@/components/hint";
-import { PageActionProvider } from "@/components/page-action";
+import { PageAction, PageActionProvider } from "@/components/page-action";
+import { Problem, ProblemArea, ProblemsShown, useShowAllProblems } from "@/components/problem";
 import { MonthPicker } from "@/components/pickers";
 import { RelativeTime } from "@/components/relative-time";
 import { SaveBar } from "@/components/save-bar";
 import { AllOrSelected } from "@/components/all-or-selected";
 import { TagsInput } from "@/components/tags-input";
 import {
+  AddProviderButton,
   fieldsOf,
   LiveTokenNotice,
   PathRowFields,
@@ -84,7 +86,6 @@ import {
   useProviders,
   useSplitKeys,
   useUserAction,
-  useValidateApp,
   useSelectAccount,
 } from "@/lib/queries";
 import type { App, AppConfig, AppSnippetExample, EndUser, JobSummary } from "@/lib/types";
@@ -511,6 +512,7 @@ function RoutingPanel({
   kindOf,
   pending,
   off,
+  onLockedClick,
   type,
   route,
   saved,
@@ -530,6 +532,8 @@ function RoutingPanel({
   pending: boolean;
   /** The provider is switched off: its settings show, but cannot change until it is on. */
   off: boolean;
+  /** A click on the settings while the provider is off: the row points at its switch. */
+  onLockedClick: () => void;
   /** The provider's type, for its suggested passthrough endpoints. */
   type: string;
   /** Where the connection sends its requests, which decides which suggested endpoint a path is. */
@@ -547,6 +551,8 @@ function RoutingPanel({
   const capabilities = capabilitiesOf(operations);
   const ticked = new Set(chosenCapabilities(draft.operations, operations));
   const namesOf = (capability: Capability) => operations.filter((operation) => operation.capability === capability).map((operation) => operation.name);
+  const max = draft.maxOutputTokens.trim();
+  const maxProblem = max !== "" && !/^[1-9]\d*$/u.test(max) ? "Use a whole number." : undefined;
   const select = (capability: Capability) => onChange({ operations: [...new Set([...draft.operations, ...namesOf(capability)])] });
   // Listed models whose use isn't selected: the app could not call them. Only a warning, as the price list may not know every way a model answers.
   const unreachable = draft.everything
@@ -558,8 +564,14 @@ function RoutingPanel({
       });
   // Sections sit well apart and each heading stays close to its own field, so each section reads as one setting.
   return (
-    <div id={id} className="space-y-8 border-t bg-muted/30 px-6 py-5">
-      {off ? <p className="text-xs text-muted-foreground">Switch {slug} on to change these settings.</p> : null}
+    <div id={id} className="relative space-y-8 border-t bg-muted/30 px-6 py-5">
+      {off ? (
+        <>
+          <p className="sr-only">Switch {slug} on to change these settings.</p>
+          {/* Over the locked fields, which take no clicks of their own: a click here points at the switch instead. */}
+          <div aria-hidden className="absolute inset-0 z-10 cursor-not-allowed" onClick={onLockedClick} />
+        </>
+      ) : null}
       <div className="space-y-3">
         <div className="space-y-3">
           <Label id={`uses-mode-${slug}-label`} className="w-fit">Endpoints this app can call</Label>
@@ -585,7 +597,8 @@ function RoutingPanel({
             <p className="text-xs text-muted-foreground">Voice agents are left out until you list their agent ids under Models.</p>
           ) : null
         ) : (
-          <div className="space-y-2">
+          // Its problem shows once the person has left the uses (see `Problem`).
+          <ProblemArea className="space-y-2">
             {/* In a box like the models field, so the uses read as the part "Selected endpoints" opens, not more choices beside it. */}
             <div className="flex flex-wrap gap-x-5 gap-y-2.5 rounded-md border bg-background px-3 py-2.5 shadow-xs dark:bg-input/30">
               {capabilities.map((capability) => {
@@ -621,15 +634,12 @@ function RoutingPanel({
                 );
               })}
             </div>
-            {ticked.size > 0 ? null : listsEndpoints(draft) ? (
-              <p className="text-xs text-muted-foreground">Only the passthrough endpoints below.</p>
-            ) : (
-              <p className="text-xs text-destructive">Choose at least one, or add a passthrough endpoint.</p>
-            )}
+            {ticked.size === 0 && listsEndpoints(draft) ? <p className="text-xs text-muted-foreground">Only the passthrough endpoints below.</p> : null}
+            <Problem>{ticked.size === 0 && !listsEndpoints(draft) ? "Choose at least one, or add a passthrough endpoint." : undefined}</Problem>
             {ticked.has("agents") && modelMode === "all" ? (
               <p className="text-xs text-muted-foreground">Voice agents need their agent ids listed under Models.</p>
             ) : null}
-          </div>
+          </ProblemArea>
         )}
       </div>
       <div className="space-y-3">
@@ -703,8 +713,10 @@ function RoutingPanel({
           placeholder="No cap"
           disabled={disabled}
           autoComplete="off"
+          aria-invalid={maxProblem !== undefined || undefined}
           onChange={(event) => onChange({ maxOutputTokens: event.target.value })}
         />
+        <Problem>{maxProblem}</Problem>
       </Field>
       <PassthroughEndpoints slug={slug} draft={draft} type={type} route={route} saved={saved} disabled={disabled} onChange={onChange} />
       {/* Back to all endpoints, all models and no output cap: what a provider has before it is customized. */}
@@ -817,6 +829,13 @@ function ProvidersTab({ app }: { app: App }) {
   const [drafts, setDrafts] = useState<Record<string, RoutingDraft>>({});
   const [modeDraft, setModeDraft] = useState<ProviderMode | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // The provider whose switch says, for a moment, to switch it on: after a click on its locked settings.
+  const [nudged, setNudged] = useState<string | null>(null);
+  useEffect(() => {
+    if (nudged === null) return;
+    const timer = setTimeout(() => setNudged(null), 2500);
+    return () => clearTimeout(timer);
+  }, [nudged]);
   useEffect(() => {
     setDrafts({});
     setModeDraft(null);
@@ -846,11 +865,18 @@ function ProvidersTab({ app }: { app: App }) {
     }
   };
 
-  const invalid = connections.flatMap((connection) => {
+  const problemsOf = connections.flatMap((connection) => {
     const draft = draftFor(connection.slug);
     const problem = reaches(draft) ? draftProblem(draft, connection.type, savedEndpoints(connection.slug), connection) : null;
-    return problem === null ? [] : [`Check the settings of ${connection.slug}: ${problem}`];
-  })[0];
+    return problem === null ? [] : [{ slug: connection.slug, text: `Check the settings of ${connection.slug}: ${problem}` }];
+  });
+  // A try to save with problems shows every one of them, opens each provider that has one, and names the first.
+  const shown = useShowAllProblems();
+  const showProblems = () => {
+    shown.showAll();
+    setExpanded((current) => ({ ...current, ...Object.fromEntries(problemsOf.map(({ slug }) => [slug, true])) }));
+    toast.error(problemsOf[0]!.text);
+  };
 
   const submit = async () => {
     const next: Record<string, ProviderRouting> = {};
@@ -875,6 +901,7 @@ function ProvidersTab({ app }: { app: App }) {
     if (saved) {
       setDrafts({});
       setModeDraft(null);
+      shown.hideAll();
     }
   };
 
@@ -892,9 +919,14 @@ function ProvidersTab({ app }: { app: App }) {
 
 
   return (
+    <ProblemsShown all={shown.all}>
     <div className="space-y-4">
       <LeaveGuard dirty={dirty} />
-      <div className="space-y-3">
+      {/* Beside the section's title, like every other section's create button. */}
+      <PageAction>
+        <AddProviderButton plus />
+      </PageAction>
+      <div className="space-y-3 pb-2">
         <Label id="provider-access-mode-label" className="w-fit">Providers this app can call</Label>
         <AllOrSelected
           id="provider-access-mode"
@@ -912,8 +944,8 @@ function ProvidersTab({ app }: { app: App }) {
             <div className="px-6 py-5">
               <EmptyState>
                 {mode === "all"
-                  ? "No providers yet. Add one on the Providers page and this app can use it right away."
-                  : "No providers to choose from. Add one on the Providers page, then come back to allow this app to call it."}
+                  ? "No providers yet. Add one and this app can use it right away."
+                  : "No providers yet. Add one, then switch it on for this app."}
               </EmptyState>
             </div>
           ) : (
@@ -966,13 +998,21 @@ function ProvidersTab({ app }: { app: App }) {
                       </div>
                       {/* Under "All providers" every provider is on, so there is nothing to switch. */}
                       {mode === "selected" ? (
-                        <Switch
-                          aria-label={`Enable ${connection.slug}`}
-                          checked={draft.allowed}
-                          // Every field is locked while a save runs, so its answer never wipes a later edit.
-                          disabled={pending}
-                          onCheckedChange={(checked) => change(connection.slug, { allowed: checked })}
-                        />
+                        <Tooltip open={nudged === connection.slug && !on}>
+                          {/* On a wrapper: the trigger sets its own `data-state`, which would replace the switch's checked state and its colors. */}
+                          <TooltipTrigger asChild>
+                            <span className="inline-flex">
+                              <Switch
+                                aria-label={`Enable ${connection.slug}`}
+                                checked={draft.allowed}
+                                // Every field is locked while a save runs, so its answer never wipes a later edit.
+                                disabled={pending}
+                                onCheckedChange={(checked) => change(connection.slug, { allowed: checked })}
+                              />
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent>Switch {connection.slug} on to change these settings.</TooltipContent>
+                        </Tooltip>
                       ) : null}
                       <Button
                         variant="ghost"
@@ -997,6 +1037,7 @@ function ProvidersTab({ app }: { app: App }) {
                         kindOf={(model) => (priceList ? modelKind(connection, model, priceList) : undefined)}
                         pending={pending}
                         off={!on}
+                        onLockedClick={() => setNudged(connection.slug)}
                         type={connection.type}
                         route={connection}
                         saved={savedEndpoints(connection.slug)}
@@ -1033,11 +1074,13 @@ function ProvidersTab({ app }: { app: App }) {
         dirty={dirty}
         pending={pending}
         name={app.name}
-        reason={invalid}
+        invalid={problemsOf.length > 0}
+        onShowProblems={showProblems}
         onSave={() => void submit()}
         onDiscard={() => {
           setDrafts({});
           setModeDraft(null);
+          shown.hideAll();
         }}
       />
       {/* A price is the provider's, not the app's: it saves on its own, and every app calling the provider uses it. */}
@@ -1048,6 +1091,7 @@ function ProvidersTab({ app }: { app: App }) {
         onClose={() => setPricing(null)}
       />
     </div>
+    </ProblemsShown>
   );
 }
 
@@ -1145,10 +1189,13 @@ function LimitsTab({ app }: { app: App }) {
   const [perUser, setPerUser] = useState(() => scopeDraft(limits.per_user));
   const [perApp, setPerApp] = useState(() => scopeDraft(limits.per_app));
   const [budgetScope, setBudgetScope] = useState(limits.per_user.spending.scope ?? "");
+  // Every problem shows once a save is tried, until the form starts again (see `Problem`).
+  const shown = useShowAllProblems();
   const reset = () => {
     setPerUser(scopeDraft(limits.per_user));
     setPerApp(scopeDraft(limits.per_app));
     setBudgetScope(limits.per_user.spending.scope ?? "");
+    shown.hideAll();
   };
   useEffect(reset, [app.revision, limits]);
 
@@ -1183,6 +1230,7 @@ function LimitsTab({ app }: { app: App }) {
   };
 
   return (
+    <ProblemsShown all={shown.all}>
     <div className="space-y-4">
       <LeaveGuard dirty={limitsDirty} />
       <div className="grid gap-4 lg:grid-cols-2">
@@ -1197,6 +1245,8 @@ function LimitsTab({ app }: { app: App }) {
             ) : null}
           </CardHeader>
           <CardContent className="space-y-4">
+            {/* The card's fields share one message, shown once the person has left them (see `Problem`). */}
+            <ProblemArea className="space-y-4">
             <ScopeFields
               id="per-user"
               draft={perUser}
@@ -1234,7 +1284,8 @@ function LimitsTab({ app }: { app: App }) {
                 </Field>
               ) : null}
             </ScopeFields>
-            {user === null ? <p className="text-xs text-destructive">{NOT_A_LIMIT}</p> : null}
+            <Problem>{user === null ? NOT_A_LIMIT : undefined}</Problem>
+            </ProblemArea>
             {identifiesUsers ? null : (
               <Alert role="status">
                 <TriangleAlert />
@@ -1256,8 +1307,10 @@ function LimitsTab({ app }: { app: App }) {
             <CardTitle className="text-sm">Per-app limits</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <ScopeFields id="per-app" draft={perApp} per="application" disabled={pending} onChange={(next) => setPerApp({ ...perApp, ...next })} />
-            {whole === null ? <p className="text-xs text-destructive">{NOT_A_LIMIT}</p> : null}
+            <ProblemArea className="space-y-4">
+              <ScopeFields id="per-app" draft={perApp} per="application" disabled={pending} onChange={(next) => setPerApp({ ...perApp, ...next })} />
+              <Problem>{whole === null ? NOT_A_LIMIT : undefined}</Problem>
+            </ProblemArea>
           </CardContent>
         </Card>
       </div>
@@ -1265,11 +1318,13 @@ function LimitsTab({ app }: { app: App }) {
         dirty={limitsDirty}
         pending={pending}
         name={app.name}
-        reason={!user || !whole ? "Fix the limits marked above." : undefined}
+        invalid={!user || !whole}
+        onShowProblems={shown.showAll}
         onSave={() => void submit()}
         onDiscard={reset}
       />
     </div>
+    </ProblemsShown>
   );
 }
 
@@ -1641,10 +1696,7 @@ function JobsTab({ app }: { app: App }) {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Jobs the app submitted, such as image and video jobs, newest first. Each is charged an estimate when it is submitted, and corrected to what
-        the provider billed once its result is read. A cancelled job ends in one of three ways, whether it was cancelled here or at the provider: a
-        queued job the provider confirms with no billed units is free; a cancel or failure the provider bills is charged at the job's saved rate
-        (by the reported units, or one job for a flat price per job); and if the provider's billed units cannot be read, the estimate stays.
+        Long-running requests this app started, such as image and video jobs, newest first.
       </p>
       {jobs.isError && jobs.data !== undefined ? (
         // A failed background refresh keeps the last rows and their warnings.
@@ -1733,36 +1785,23 @@ function JobsTab({ app }: { app: App }) {
 }
 
 // ---------------------------------------------------------------------------
-/** Whether typed JSON means the same as the stored text, ignoring layout. */
-function sameJson(typed: string, stored: string): boolean {
-  try {
-    return JSON.stringify(JSON.parse(typed), null, 2) === stored;
-  } catch {
-    return false;
-  }
-}
-
-// Settings: name, on or off, the whole configuration, and deleting
+// Settings: name, on or off, conversation storage, and deleting
 
 function SettingsTab({ app }: { app: App }) {
   const navigate = useNavigate();
   const { readOnly } = useConsoleSession();
   const { save, pending } = useSaveApp(app, { keepsEdits: true });
-  const validate = useValidateApp(app.id);
   const remove = useDeleteApp();
-  const stored = JSON.stringify(app.config, null, 2);
   const [conversationChanged, setConversationChanged] = useState(false);
   const releaseLeave = useRef<(() => void) | null>(null);
   const [name, setName] = useState(app.name);
-  const [text, setText] = useState(stored);
   const [deleting, setDeleting] = useState(false);
   const [copied, setCopied] = useState(false);
-  // What each draft started from. When the stored value changes, an untouched
+  // What the name draft started from. When the saved name changes, an untouched
   // draft follows it, and so does one that now matches it (such as after its
   // own save). An edited draft is kept, and the page says the saved version
-  // changed, so nothing typed is lost and the next save uses the new revision.
+  // changed, so nothing typed is lost.
   const [nameBase, setNameBase] = useState(app.name);
-  const [textBase, setTextBase] = useState(stored);
   const [changedElsewhere, setChangedElsewhere] = useState(false);
   useEffect(() => {
     if (app.name === nameBase) return;
@@ -1770,59 +1809,21 @@ function SettingsTab({ app }: { app: App }) {
     else setChangedElsewhere(true);
     setNameBase(app.name);
   }, [app.name, nameBase, name]);
-  useEffect(() => {
-    if (stored === textBase) return;
-    if (text === textBase || sameJson(text, stored)) setText(stored);
-    else setChangedElsewhere(true);
-    setTextBase(stored);
-  }, [stored, textBase, text]);
-  // Once both drafts match what is saved, by a save or by discarding, the
+  // Once the draft matches what is saved, by a save or by discarding, the
   // conflict is over: a later edit starts fresh.
-  const draftsSaved = name.trim() === app.name && sameJson(text, stored);
+  const draftsSaved = name.trim() === app.name;
   useEffect(() => {
     if (changedElsewhere && draftsSaved) setChangedElsewhere(false);
   }, [changedElsewhere, draftsSaved]);
-  // A saved draft becomes what the gateway stored, defaults filled in, and
-  // ends any conflict: comparing the two could differ only by those defaults.
   const saveName = async () => {
     const saved = await save({ name: name.trim() }, "App renamed");
     if (!saved) return;
     setName(saved.name);
     setNameBase(saved.name);
-    // The conflict ends only once the configuration draft is saved or
-    // discarded too: the `draftsSaved` effect clears it then.
-  };
-  const saveConfig = async () => {
-    const saved = await save({ config: parsed }, "Configuration saved");
-    if (!saved) return;
-    const text = JSON.stringify(saved.config, null, 2);
-    setText(text);
-    setTextBase(text);
-    // The draft now matches what was stored exactly, so the `draftsSaved`
-    // effect ends the conflict once the name draft matches too.
   };
   const discardDrafts = () => {
     setName(app.name);
-    setText(stored);
     setChangedElsewhere(false);
-  };
-
-  let parsed: unknown = undefined;
-  let parseError: string | null = null;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    parseError = error instanceof Error ? error.message : "Not valid JSON";
-  }
-
-  const check = async () => {
-    try {
-      // The saved name, as Save sends: renaming has its own button.
-      await validate.mutateAsync({ name: app.name, config: parsed, status: app.status });
-      toast.success("The configuration is valid");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "The configuration is not valid");
-    }
   };
 
   const confirmDelete = async () => {
@@ -1852,7 +1853,7 @@ function SettingsTab({ app }: { app: App }) {
   return (
     <div className="space-y-4">
       <LeaveGuard dirty={!draftsSaved || conversationChanged} releaseRef={releaseLeave} />
-      {changedElsewhere && (name.trim() !== app.name || !sameJson(text, stored)) ? (
+      {changedElsewhere && !draftsSaved ? (
         <Alert>
           <AlertCircle />
           <AlertTitle>This app was changed since you started editing</AlertTitle>
@@ -1894,18 +1895,12 @@ function SettingsTab({ app }: { app: App }) {
             <code className="block rounded-md bg-muted px-3 py-2 font-mono text-xs break-all">
               {window.location.origin}/v2/apps/{app.id}/proxy/&#123;provider&#125;/&#123;provider_path&#125;
             </code>
-            <p className="text-xs text-muted-foreground">
-              {exchanges ? (
-                <>
-                  Auth exchange lives at <span className="font-mono">/v2/apps/{app.id}/auth/token</span>.
-                </>
-              ) : (
-                <>
-                  Clients send their API key as the <span className="font-mono">Authorization</span> bearer credential; this app has no
-                  token exchange.
-                </>
-              )}
-            </p>
+            {exchanges ? null : (
+              <p className="text-xs text-muted-foreground">
+                Clients send their API key as the <span className="font-mono">Authorization</span> bearer credential; this app has no token
+                exchange.
+              </p>
+            )}
           </Field>
         </CardContent>
       </Card>
@@ -1930,33 +1925,6 @@ function SettingsTab({ app }: { app: App }) {
       </Card>
 
       <ConversationStorage app={app} onChanged={setConversationChanged} />
-
-      <Card>
-        <CardHeader>
-          <SectionHeader title="Configuration" description="The whole configuration: sign-in, providers and limits. Checked in full before it is saved." />
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <Textarea
-            aria-label="Configuration"
-            className="min-h-72 font-mono text-xs"
-            spellCheck={false}
-            value={text}
-            // Locked while a save runs, so its answer never overwrites a later edit.
-            disabled={readOnly || pending}
-            onChange={(event) => setText(event.target.value)}
-          />
-          {parseError ? <p className="text-sm text-destructive">Not valid JSON: {parseError}</p> : null}
-          <div className="flex gap-2">
-            <Button type="button" variant="outline" disabled={parseError !== null || validate.isPending || pending} onClick={() => void check()}>
-              Check
-            </Button>
-            <GuardedButton disabled={parseError !== null || pending} onClick={() => void saveConfig()}>
-              {pending ? <Loader2 className="size-4 animate-spin" /> : null}
-              Save configuration
-            </GuardedButton>
-          </div>
-        </CardContent>
-      </Card>
 
       <Card className="border-destructive/40">
         <CardHeader>
@@ -2099,13 +2067,10 @@ function ConversationStorage({ app, onChanged }: { app: App; onChanged: (changed
                 className="max-w-32"
                 onChange={(event) => setDraft({ ...draft, days: event.target.value })}
               />
-              {daysValid ? (
-                <p className="text-xs text-muted-foreground">Nightly maintenance deletes stored days older than this.</p>
-              ) : (
-                <p className="text-sm text-destructive">
-                  Use a whole number from {CONVERSATION_RETENTION_DAYS.min} to {CONVERSATION_RETENTION_DAYS.max}.
-                </p>
-              )}
+              <p className="text-xs text-muted-foreground">Nightly maintenance deletes stored days older than this.</p>
+              <Problem>
+                {daysValid ? undefined : `Use a whole number from ${CONVERSATION_RETENTION_DAYS.min} to ${CONVERSATION_RETENTION_DAYS.max}.`}
+              </Problem>
             </Field>
           </>
         ) : null}

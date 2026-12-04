@@ -6,7 +6,9 @@ import { GuardedButton } from "@/components/guarded-button";
  * v1's bar along the foot of an app's page: shown only while the open
  * section has unsaved changes, with the way to discard them or save them.
  * Each section saves its own part of the app, so each draws its own bar.
- * `reason` says why the changes cannot be saved as they stand.
+ * `reason` says why the changes cannot be saved at all, such as a newer
+ * version of the app. `invalid` changes have problems: Save then shows every
+ * one of them, through `onShowProblems`, instead of saving (see `Problem`).
  */
 export function SaveBar({
   dirty,
@@ -14,6 +16,8 @@ export function SaveBar({
   name,
   disabled,
   reason,
+  invalid = false,
+  onShowProblems,
   onSave,
   onDiscard,
 }: {
@@ -23,6 +27,8 @@ export function SaveBar({
   name: string;
   disabled?: boolean;
   reason?: string | undefined;
+  invalid?: boolean;
+  onShowProblems?: () => void;
   onSave: () => void;
   onDiscard: () => void;
 }) {
@@ -38,7 +44,7 @@ export function SaveBar({
           <Button type="button" variant="outline" size="sm" onClick={onDiscard} disabled={pending}>
             Discard
           </Button>
-          <GuardedButton size="sm" reason={reason} onClick={onSave} disabled={disabled || pending}>
+          <GuardedButton size="sm" reason={reason} onClick={invalid ? onShowProblems : onSave} disabled={disabled || pending}>
             {pending ? <Loader2 className="size-4 animate-spin" /> : null}
             Save changes
           </GuardedButton>

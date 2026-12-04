@@ -810,6 +810,9 @@ describe("provider gaps from v1", () => {
     await openMoreOptions();
     await userEvent.click(screen.getByRole("textbox", { name: /base url/i }));
     await userEvent.paste("http://insecure.example.com");
+    // Said once the person leaves the field.
+    expect(screen.queryByText(/base url must use https/i)).toBeNull();
+    await userEvent.tab();
     expect(screen.getByText(/base url must use https/i)).toBeTruthy();
     await userEvent.clear(screen.getByRole("textbox", { name: /base url/i }));
     await userEvent.click(screen.getByRole("textbox", { name: /base url/i }));
@@ -1288,6 +1291,7 @@ describe("the prices editor", () => {
     const box = screen.getByLabelText(/prices by model/i);
     await userEvent.click(box);
     await userEvent.paste('{"m": {"per_request": 1e-400}}');
+    await userEvent.tab();
     expect(screen.getByText(/per_request 1e-400: .*stored as 0/i)).toBeTruthy();
     expect((screen.getByRole("button", { name: /save pricing/i }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Edit as a form" }) as HTMLButtonElement).disabled).toBe(true);

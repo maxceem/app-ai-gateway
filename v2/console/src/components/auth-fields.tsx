@@ -29,7 +29,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ChoiceList, type Choice } from "@/components/choice-list";
 import { Field } from "@/components/field";
-import { Problem } from "@/components/problem";
+import { Problem, ProblemArea, useProblemShown } from "@/components/problem";
 import {
   ISSUER_PRESETS,
   REVENUECAT_CLAIM_PATH,
@@ -616,8 +616,6 @@ export function IdentityProviderFields({
   onChange: (next: IssuerForm) => void;
 }) {
   const preset = issuerPreset(form.provider);
-  // A missing value is pointed out under its own field, once the person has left that field: never on arrival.
-  const [visited, setVisited] = useState<ReadonlySet<string>>(new Set());
   const choose = (provider: IssuerProvider) => {
     if (provider === form.provider) return;
     // What this editor holds is remembered; another editor gets back what it held, or starts afresh.
@@ -693,13 +691,11 @@ export function IdentityProviderFields({
             const last = index === preset.inputs.length - 1;
             // Under the field it is about, before its hint, as every field's problem is. A value still missing is
             // named first; what the preset builds from the values is judged, under the last one, once none is.
-            const shown = !visited.has(input.key)
-              ? undefined
-              : empty
-                ? `Enter the ${inSentence(input.label)}.`
-                : last && missingInputs(preset, form.values).length === 0
-                  ? problem
-                  : undefined;
+            const shown = empty
+              ? `Enter the ${inSentence(input.label)}.`
+              : last && missingInputs(preset, form.values).length === 0
+                ? problem
+                : undefined;
             return (
               <Field key={input.key} label={input.label} htmlFor={`issuer-${input.key}`} hint={input.hint}>
                 <Input
@@ -711,7 +707,6 @@ export function IdentityProviderFields({
                   // Not `required`: browsers then show their own "fill out this field" tooltip; the form says it in its own words.
                   aria-required
                   disabled={disabled}
-                  onBlur={() => setVisited((seen) => new Set(seen).add(input.key))}
                   onChange={(event) => onChange({ ...form, values: { ...form.values, [input.key]: event.target.value } })}
                 />
                 <Problem>{shown}</Problem>
@@ -793,9 +788,6 @@ function rowIn(row: ClaimRow, mode: ClaimMode): ClaimRow {
   return { ...row, mode, text: carried, earlier };
 }
 
-/** No problems, for claim rows not yet visited. */
-const NO_ISSUES: AuthIssues = new Map();
-
 /** What a claim row with no name, or no value, says under it. */
 const CLAIM_INCOMPLETE = "Enter a claim name and at least one value.";
 
@@ -837,6 +829,8 @@ function ClaimValueTags({
 }) {
   const [typed, setTyped] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  // Red only once its problem shows, as every shared input (see `Problem`).
+  const shown = useProblemShown();
   const add = () => {
     if (typed.trim() !== "") onChange([...values, typed]);
     setTyped("");
@@ -856,7 +850,7 @@ function ClaimValueTags({
       className={cn(
         "flex min-h-9 w-full min-w-0 flex-wrap items-center gap-1 rounded-md border border-input bg-transparent px-1 py-0.5 shadow-xs transition-[color,box-shadow] dark:bg-input/30",
         "focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50",
-        invalid && "border-destructive ring-destructive/20 dark:ring-destructive/40",
+        invalid && shown && "border-destructive ring-destructive/20 dark:ring-destructive/40",
         disabled && "cursor-not-allowed opacity-50",
       )}
       // A click on the field's empty space types into it, as in any input.
@@ -896,7 +890,7 @@ function ClaimValueTags({
         aria-invalid={invalid || undefined}
         value={typed}
         placeholder="Type and press Enter"
-        className="h-7 min-w-32 flex-1 bg-transparent px-1.5 font-mono text-xs outline-none placeholder:font-sans placeholder:text-muted-foreground disabled:cursor-not-allowed"
+        className="h-7 min-w-32 flex-1 bg-transparent px-2 font-mono text-xs outline-none disabled:cursor-not-allowed"
         autoComplete="off"
         disabled={disabled}
         onChange={(event) => setTyped(event.target.value)}
@@ -920,9 +914,6 @@ function ClaimsEditor({
   onChange: (next: ClaimRow[]) => void;
 }) {
   const [helperNote, setHelperNote] = useState<string | null>(null);
-  // A claim row's problems are pointed out once the person has left one of its fields: never on arrival.
-  const [visited, setVisited] = useState<ReadonlySet<number>>(new Set());
-  const visit = (index: number) => setVisited((seen) => (seen.has(index) ? seen : new Set(seen).add(index)));
   // The value field to focus once the row it belongs to is on the page.
   const focusValue = useRef<number | null>(null);
   useEffect(() => {
@@ -971,24 +962,24 @@ function ClaimsEditor({
         </div>
         {rows.map((row, index) => {
           const claim = index + 1;
-          const rowIssues = visited.has(index) ? issues : NO_ISSUES;
           const at = `end_user.issuer.required_claims.${index}`;
           const valueAt = `${at}.${row.mode === "contains" ? "contains" : "equals"}`;
           const nameMissing = row.path.trim() === "";
           // True or false not chosen yet has its own message.
           const valueMissing = row.mode === "contains" ? row.values.length === 0 : row.mode !== "boolean" && row.text.trim() === "";
-          const wrong = issueAt(rowIssues, at) !== undefined;
+          const wrong = issueAt(issues, at) !== undefined;
           // One message per claim, under it: the first of its problems, the claim name before the value. Anything
           // not under one field is said too, so no problem is ever hidden.
           const problem = !wrong
             ? undefined
             : nameMissing || valueMissing
               ? CLAIM_INCOMPLETE
-              : (issueAt(rowIssues, `${at}.path`) ?? issueAt(rowIssues, valueAt) ?? issueAt(rowIssues, at));
-          const pathWrong = wrong && (nameMissing || issueAt(rowIssues, `${at}.path`) !== undefined);
-          const valueWrong = wrong && (valueMissing || issueAt(rowIssues, valueAt) !== undefined);
+              : (issueAt(issues, `${at}.path`) ?? issueAt(issues, valueAt) ?? issueAt(issues, at));
+          const pathWrong = wrong && (nameMissing || issueAt(issues, `${at}.path`) !== undefined);
+          const valueWrong = wrong && (valueMissing || issueAt(issues, valueAt) !== undefined);
           return (
-            <div key={index} className="space-y-1.5" onBlur={() => visit(index)}>
+            // A claim row's problem shows once the person has left the row (see `Problem`).
+            <ProblemArea key={index} className="space-y-1.5">
               {/* One line with room for it; stacked without. Every field is the same height. */}
               <div className={cn("grid grid-cols-[minmax(0,1fr)_2.25rem] items-start gap-2", CLAIM_COLUMNS)}>
                 <Input
@@ -1077,7 +1068,7 @@ function ClaimsEditor({
                   Use the entitlement identifier from RevenueCat (Product catalog → Entitlements). Any one of these values is enough.
                 </p>
               ) : null}
-            </div>
+            </ProblemArea>
           );
         })}
       </div>

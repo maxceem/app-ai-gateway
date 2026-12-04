@@ -303,13 +303,6 @@ export function usePatchApp(appId: string) {
   });
 }
 
-/** Checks a whole app as a save would, without saving it. */
-export function useValidateApp(appId: string) {
-  return useMutation({
-    mutationFn: (body: OperationRequest<"validateApp">) => call("validateApp", { params: { app: appId }, body }),
-  });
-}
-
 export function useDeleteApp() {
   const client = useQueryClient();
   return useMutation({

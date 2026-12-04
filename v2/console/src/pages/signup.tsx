@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Problem, ProblemArea } from "@/components/problem";
 import { AuthLayout, GoogleButton } from "@/pages/auth-shell";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { loginUrlFor, postAuthPath } from "@/lib/auth-redirect";
@@ -92,7 +93,7 @@ export function SignupPage() {
                 onChange={(event) => setEmail(event.target.value)}
               />
             </div>
-            <div className="space-y-2">
+            <ProblemArea className="space-y-2">
               <Label htmlFor="password">Password</Label>
               <Input
                 id="password"
@@ -106,12 +107,8 @@ export function SignupPage() {
               <p className="text-xs text-muted-foreground">
                 At least {MIN_PASSWORD_LENGTH} characters.
               </p>
-            </div>
-            {tooShort ? (
-              <p className="text-sm text-destructive">
-                Use at least {MIN_PASSWORD_LENGTH} characters.
-              </p>
-            ) : null}
+              <Problem>{tooShort ? `Use at least ${MIN_PASSWORD_LENGTH} characters.` : undefined}</Problem>
+            </ProblemArea>
             {signUp.isError ? (
               <p role="alert" className="text-sm text-destructive">
                 {authErrorMessage(signUp.error, "Sign-up failed")}

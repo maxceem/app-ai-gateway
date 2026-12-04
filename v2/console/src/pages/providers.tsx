@@ -34,6 +34,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EmptyState, Field, PageHeader } from "@/components/field";
 import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
+import { Problem, ProblemArea } from "@/components/problem";
 import { RowAction, RowActions } from "@/components/row-actions";
 import { PLAIN_FIELD, SECRET_FIELD } from "@/lib/secret-field";
 import { cloudflareCapable, keyDestinationText, PROVIDER_TYPES, providerLabel, suggestedPath, type ConnectionRoute } from "@/lib/providers";
@@ -530,7 +531,7 @@ function CloudflareFields({
           // The token belongs to the account and gateway it was typed for.
           onChange={(event) => onChange({ ...draft, accountId: event.target.value, token: "" })}
         />
-        {idProblem(draft.accountId, stored?.accountId) === null ? null : <p className="text-sm text-destructive">{idProblem(draft.accountId, stored?.accountId)}</p>}
+        <Problem>{idProblem(draft.accountId, stored?.accountId)}</Problem>
       </Field>
       <Field label="Cloudflare Gateway ID" htmlFor="cloudflare-gateway">
         <Input
@@ -539,7 +540,7 @@ function CloudflareFields({
           value={draft.gatewayId}
           onChange={(event) => onChange({ ...draft, gatewayId: event.target.value, token: "" })}
         />
-        {idProblem(draft.gatewayId, stored?.gatewayId) === null ? null : <p className="text-sm text-destructive">{idProblem(draft.gatewayId, stored?.gatewayId)}</p>}
+        <Problem>{idProblem(draft.gatewayId, stored?.gatewayId)}</Problem>
       </Field>
       <Field
         label="Gateway token"
@@ -567,14 +568,16 @@ function CloudflareFields({
 
 /**
  * A button that opens the add-provider dialog wherever it is placed, as v1's
- * did: the Getting started panel in the sidebar uses it.
+ * did: the Getting started panel in the sidebar uses it, and so does an app's
+ * provider list.
  */
-export function AddProviderButton({ label = "Add provider", size = "sm" }: { label?: string; size?: "sm" | "xs" }) {
+export function AddProviderButton({ label = "Add provider", size = "sm", plus = false }: { label?: string; size?: "sm" | "xs"; plus?: boolean }) {
   const [open, setOpen] = useState(false);
   const list = useProviders();
   return (
     <>
       <GuardedButton size={size} onClick={() => setOpen(true)}>
+        {plus ? <Plus className="size-4" /> : null}
         {label}
       </GuardedButton>
       <AddProviderDialog open={open} onOpenChange={setOpen} providers={list.data?.providers ?? []} />
@@ -852,7 +855,7 @@ function AddProviderDialog({
             aria-invalid={slugInvalid || undefined}
             onChange={(event) => setSlug(event.target.value)}
           />
-          {slugInvalid ? <p className="text-sm text-destructive">Use lowercase letters, digits and dashes.</p> : null}
+          <Problem>{slugInvalid ? "Use lowercase letters, digits and dashes." : undefined}</Problem>
         </Field>
       ) : null}
       {!isCustom && !viaCloudflare ? (
@@ -1356,7 +1359,8 @@ export function PathRowFields({
   const method = row.kind === "websocket" ? "GET" : styled ? "POST" : row.method;
   const name = row.path.trim() === "" ? "New endpoint" : row.path.trim();
   return (
-    <div className="space-y-2" role="group" aria-label={name}>
+    // Its problem shows once the person has left the row (see `Problem`).
+    <ProblemArea className="space-y-2" role="group" aria-label={name}>
       <div className="flex flex-wrap items-center gap-2">
         <Select value={method} disabled={row.kind !== "passthrough"} onValueChange={(value) => onChange({ method: value as Method })}>
           <SelectTrigger aria-label="Method" className="w-28 font-mono text-xs">
@@ -1418,9 +1422,9 @@ export function PathRowFields({
           <Trash2 className="size-4" />
         </Button>
       </div>
-      {problem !== null ? <p className="text-sm text-destructive">{problem.text}</p> : null}
+      <Problem>{problem?.text}</Problem>
       {children}
-    </div>
+    </ProblemArea>
   );
 }
 
@@ -1529,7 +1533,7 @@ function HostField({
         aria-invalid={problem !== null || undefined}
         onChange={(event) => onChange(event.target.value)}
       />
-      {problem !== null ? <p className="text-sm text-destructive">{problem}</p> : null}
+      <Problem>{problem}</Problem>
     </Field>
   );
 }
@@ -2141,8 +2145,8 @@ export function PricesDialog({
               aria-busy={reloading}
               onChange={(event) => setText(event.target.value)}
             />
+            <Problem>{"problem" in parsed && text.trim() !== "" ? parsed.problem : undefined}</Problem>
           </Field>
-          {"problem" in parsed && text.trim() !== "" ? <p className="text-sm text-destructive">{parsed.problem}</p> : null}
         </>
       )}
       {modeProblem ? <p className="text-sm text-muted-foreground">{modeProblem}</p> : null}
@@ -2175,7 +2179,8 @@ function PriceRowFields({
   const kept = hiddenFields(row);
   const locked = severalUnits(row);
   return (
-    <div className="space-y-2 rounded-md border p-3" role="group" aria-label={row.model.trim() === "" ? "New model" : row.model}>
+    // The row's problems show once the person has left the row (see `Problem`).
+    <ProblemArea className="space-y-2 rounded-md border p-3" role="group" aria-label={row.model.trim() === "" ? "New model" : row.model}>
       <div className="flex items-end gap-2">
         <Field label="Model" htmlFor={`${id}-model`} className="flex-1">
           <Input
@@ -2190,7 +2195,7 @@ function PriceRowFields({
           <Trash2 className="size-4" />
         </Button>
       </div>
-      {problems.model ? <p className="text-sm text-destructive">{problems.model}</p> : null}
+      <Problem>{problems.model}</Problem>
       <div className="grid grid-cols-3 gap-2">
         {TOKEN_FIELDS.map(({ field, label }) => (
           <Field key={field} label={`${field === "cached_input" ? "Cached" : label} $/1M`} htmlFor={`${id}-${field}`}>
@@ -2205,7 +2210,9 @@ function PriceRowFields({
           </Field>
         ))}
       </div>
-      {TOKEN_FIELDS.map(({ field }) => (problems[field] ? <p key={field} className="text-sm text-destructive">{problems[field]}</p> : null))}
+      {TOKEN_FIELDS.map(({ field }) => (
+        <Problem key={field}>{problems[field]}</Problem>
+      ))}
       <div className="flex items-end gap-2">
         <Field label="Unit rate $" htmlFor={`${id}-unit-amount`} className="w-32">
           <Input
@@ -2234,12 +2241,12 @@ function PriceRowFields({
           </Select>
         </Field>
       </div>
-      {problems.unit ? <p className="text-sm text-destructive">{problems.unit}</p> : null}
+      <Problem>{problems.unit}</Problem>
       {locked ? <p className="text-xs text-muted-foreground">This model has several unit rates. Edit them as JSON.</p> : null}
-      {problems.row ? <p className="text-sm text-destructive">{problems.row}</p> : null}
+      <Problem>{problems.row}</Problem>
       {kept.length > 0 ? (
         <p className="text-xs text-muted-foreground">Also kept as saved: {kept.join(", ")}. Edit them as JSON.</p>
       ) : null}
-    </div>
+    </ProblemArea>
   );
 }

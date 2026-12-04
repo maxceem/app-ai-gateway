@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import { toast } from "sonner";
 import { AppDetailPage } from "./app-detail";
-import { endpointOperations, rewriteProblem } from "./app-models";
+import { endpointOperations, rewriteProblems } from "./app-models";
 import { appServer } from "@/test/app-server";
 import { testApp } from "@/test/fixtures";
 import { renderAuthenticated } from "@/test/render";
@@ -44,11 +44,20 @@ function renderTab(tab: string) {
 const fieldOf = (label: string | HTMLElement) =>
   (typeof label === "string" ? screen.getByLabelText(label) : label).closest("div.space-y-2") as HTMLElement;
 
-/** Whether nothing can be saved: v1's save bar is gone, or its button is disabled. */
-const saveDisabled = () => {
+/** The problems said on the page: alerts with words, leaving out the suggestion list's empty announcer. */
+const problemsShown = () => screen.queryAllByRole("alert").filter((alert) => alert.textContent !== "");
+
+/**
+ * Tries to save, as a person would: true when nothing was saved because the form has problems. Save then
+ * shows every problem, and the save bar stays.
+ */
+async function trySave(): Promise<boolean> {
   const button = screen.queryByRole("button", { name: "Save changes" });
-  return button === null || button.hasAttribute("disabled");
-};
+  if (button === null || button.hasAttribute("disabled")) return true;
+  await userEvent.click(button);
+  // Problems show at once, as the click is handled; a save would have gone on its way instead.
+  return screen.queryByRole("button", { name: "Save changes" }) !== null && problemsShown().length > 0;
+}
 
 /** Saves, and waits until the save went through and the form is clean again, its save bar gone. */
 async function saveAndSettle(done: string) {
@@ -71,12 +80,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("rewriteProblem and endpointOperations", () => {
-  it("asks for both sides of every rewrite, once per model, within the contract's limits", () => {
-    expect(rewriteProblem([{ from: "a", to: "b" }])).toBeUndefined();
-    expect(rewriteProblem([{ from: "a", to: "" }])).toMatch(/both models/);
-    expect(rewriteProblem([{ from: "a", to: "b" }, { from: " a ", to: "c" }])).toMatch(/rewritten twice/);
-    expect(rewriteProblem([{ from: "a", to: "m".repeat(201) }])).toMatch(/^a: /);
+describe("rewriteProblems and endpointOperations", () => {
+  it("asks for both sides of every rewrite, once per model, within the contract's limits, each under its own row", () => {
+    expect(rewriteProblems([{ from: "a", to: "b" }])).toEqual([undefined]);
+    expect(rewriteProblems([{ from: "a", to: "b" }, { from: "a2", to: "" }])).toEqual([undefined, "Fill in both models, or remove the row."]);
+    expect(rewriteProblems([{ from: "a", to: "b" }, { from: " a ", to: "c" }])).toEqual([undefined, "a is rewritten twice. Keep one row for it."]);
+    expect(rewriteProblems([{ from: "x", to: "y" }, { from: "a", to: "m".repeat(201) }])[1]).toBeTruthy();
   });
 
   it("offers only the operations a Custom Endpoint can use", () => {
@@ -84,6 +93,8 @@ describe("rewriteProblem and endpointOperations", () => {
     expect(operations).toContain("openai.chat");
     expect(operations.every((name) => name.startsWith("openai."))).toBe(true);
     expect(operations).not.toContain("passthrough");
+    // A path v1 served by its shape alone, which OpenAI does not document, is not offered.
+    expect(operations).not.toContain("openai.chat.bare");
   });
 
   it("offers a custom provider's operation only at a path a Custom Endpoint can use, as the gateway judges it", () => {
@@ -99,8 +110,12 @@ describe("Rewrites tab", () => {
     renderTab("rewrites");
 
     await userEvent.click(await screen.findByRole("button", { name: "Add rewrite" }));
+    // A new row says nothing until it is left, or a save is tried.
+    expect(problemsShown()).toEqual([]);
     await userEvent.type(screen.getByLabelText("Rewrite 1 source model"), "house-model");
-    expect(saveDisabled()).toBe(true);
+    expect(problemsShown()).toEqual([]);
+    expect(await trySave()).toBe(true);
+    expect(problemsShown().map((alert) => alert.textContent)).toEqual(["Fill in both models, or remove the row."]);
     await userEvent.type(screen.getByLabelText("Rewrite 1 target model"), "gpt-5.5-mini");
     await saveAndSettle("Rewrites saved");
 
@@ -133,6 +148,29 @@ describe("Rewrites tab", () => {
     expect(await screen.findByText("gpt-b has no price")).toBeTruthy();
   });
 
+  it("suggests the models of the providers the app uses, one per field", async () => {
+    const prices = {
+      openai: { "gpt-a": { kind: "text", input: 1, output: 2 }, "gpt-b": { kind: "text", input: 1, output: 2 } },
+      anthropic: { "claude-a": { kind: "text", input: 1, output: 2 } },
+    };
+    const server = appServer(testApp(), { ...PROVIDERS, "/v2/admin/prices": { prices } });
+    renderTab("rewrites");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Add rewrite" }));
+    await userEvent.click(screen.getByLabelText("Rewrite 1 source model"));
+    // Only openai is allowed for this app, so claude-a is not offered.
+    const offered = await screen.findAllByRole("option");
+    expect(offered.map((option) => option.textContent)).toEqual(["gpt-a", "gpt-b"]);
+    await userEvent.type(screen.getByLabelText("Rewrite 1 source model"), "a");
+    await userEvent.click(screen.getByRole("option", { name: "gpt-a" }));
+    expect((screen.getByLabelText("Rewrite 1 source model") as HTMLInputElement).value).toBe("gpt-a");
+    // Any other model can still be typed.
+    await userEvent.type(screen.getByLabelText("Rewrite 1 target model"), "house-model");
+    await saveAndSettle("Rewrites saved");
+
+    expect(server.patches[0]!.operations).toEqual([{ op: "add", path: "/config/routing/model_rewrites", value: { "gpt-a": "house-model" } }]);
+  });
+
   it("refuses a model name longer than the contract allows", async () => {
     appServer(testApp());
     renderTab("rewrites");
@@ -142,13 +180,82 @@ describe("Rewrites tab", () => {
     await userEvent.click(screen.getByLabelText("Rewrite 1 target model"));
     await userEvent.paste("m".repeat(201));
 
-    expect(screen.getByRole("alert").textContent).toMatch(/^a: /);
-    expect(saveDisabled()).toBe(true);
+    expect(await trySave()).toBe(true);
+    expect(problemsShown()[0]!.textContent).toMatch(/200/);
   });
 });
 
 describe("Custom Endpoints tab", () => {
   const QUICK = { provider: "openai", operation: "openai.responses", model: "gpt-5.5-mini", fallback: [] };
+
+  it("names each endpoint by its slug alone, its address on hover, and opens it from anywhere on its header", async () => {
+    appServer(appWith({ endpoints: { quick: QUICK } }), PROVIDERS);
+    renderTab("endpoints");
+
+    const slug = await screen.findByText("/quick");
+    expect(slug.getAttribute("aria-description")).toBe(`POST ${window.location.origin}/v2/apps/my-app/endpoints/quick`);
+    // No summary line: what it calls is in its settings.
+    expect(screen.queryByText(/openai\.responses/)).toBeNull();
+    await userEvent.click(slug);
+    expect(screen.getByRole("button", { name: "Edit quick" }).getAttribute("aria-expanded")).toBe("true");
+    expect((screen.getByLabelText("Model") as HTMLInputElement).value).toBe("gpt-5.5-mini");
+    await userEvent.click(slug);
+    expect(screen.queryByLabelText("Model")).toBeNull();
+  });
+
+  it("suggests the provider's models that fit the operation, and names one as the field's example", async () => {
+    const prices = {
+      openai: {
+        "gpt-a": { kind: "text", input: 1, output: 2 },
+        "gpt-b": { kind: "text", input: 1, output: 2 },
+        "voice-a": { kind: "speech", input: 1, output: 2 },
+      },
+      anthropic: { "claude-a": { kind: "text", input: 1, output: 2 } },
+    };
+    appServer(appWith({ endpoints: { quick: { ...QUICK, model: "" } } }), { ...PROVIDERS, "/v2/admin/prices": { prices } });
+    renderTab("endpoints");
+
+    await userEvent.click(await screen.findByText("/quick"));
+    const model = screen.getByLabelText("Model") as HTMLInputElement;
+    await waitFor(() => expect(model.placeholder).toBe("gpt-a"));
+    await userEvent.click(model);
+    // A speech model does not answer a Responses call, and another provider's models are not offered.
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["gpt-a", "gpt-b"]);
+    await userEvent.click(screen.getByRole("option", { name: "gpt-b" }));
+    expect(model.value).toBe("gpt-b");
+  });
+
+  it("suggests a fallback's models from its own provider, and names one as the field's example", async () => {
+    const prices = {
+      openai: { "gpt-a": { kind: "text", input: 1, output: 2 } },
+      anthropic: { "claude-a": { kind: "text", input: 1, output: 2 }, "claude-b": { kind: "text", input: 1, output: 2 } },
+    };
+    appServer(appWith({ endpoints: { quick: QUICK } }), { ...PROVIDERS, "/v2/admin/prices": { prices } });
+    renderTab("endpoints");
+
+    await userEvent.click(await screen.findByText("/quick"));
+    await userEvent.click(screen.getByRole("button", { name: "Add fallback" }));
+    // The fallback's own fields, by their ids: the endpoint has a Provider and a Model too.
+    await chooseOption(document.querySelector<HTMLElement>('[id^="fallback-provider-"]')!, "anthropic");
+    const model = document.querySelector<HTMLInputElement>('[id^="fallback-model-"]')!;
+    await waitFor(() => expect(model.placeholder).toBe("claude-a"));
+    await userEvent.click(model);
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["claude-a", "claude-b"]);
+    await userEvent.click(screen.getByRole("option", { name: "claude-b" }));
+    expect(model.value).toBe("claude-b");
+  });
+
+  it("opens an endpoint with a problem when a save is tried", async () => {
+    appServer(appWith({ endpoints: { quick: QUICK } }), PROVIDERS);
+    renderTab("endpoints");
+
+    await userEvent.click(await screen.findByText("/quick"));
+    await userEvent.clear(screen.getByLabelText("Model"));
+    await userEvent.click(screen.getByRole("button", { name: "Edit quick" }));
+    expect(screen.queryByLabelText("Model")).toBeNull();
+    expect(await trySave()).toBe(true);
+    expect(within(fieldOf("Model")).getByRole("alert")).toBeTruthy();
+  });
 
   it("adds a Custom Endpoint with parameters, a cap and a fallback, as one operation", async () => {
     const server = appServer(testApp(), PROVIDERS);
@@ -157,9 +264,10 @@ describe("Custom Endpoints tab", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Add endpoint" }));
     await userEvent.type(screen.getByLabelText("Slug"), "summarize");
     await chooseOption("Provider", "openai");
-    // No operation is picked for the person.
-    expect(within(fieldOf(screen.getByRole("combobox", { name: "Operation" }))).getByRole("alert").textContent).toBe("Choose an operation.");
-    await chooseOption("Operation", "openai.chat");
+    // No operation is picked for the person, and a try to save says so.
+    expect(await trySave()).toBe(true);
+    expect(within(fieldOf(screen.getByRole("combobox", { name: "Provider endpoint" }))).getByRole("alert").textContent).toBe("Choose a provider endpoint.");
+    await chooseOption("Provider endpoint", "/v1/chat/completions");
     await userEvent.type(screen.getByLabelText("Model"), "gpt-5.5-mini");
     await userEvent.type(screen.getByLabelText("Max output tokens"), "500");
     await userEvent.click(screen.getByLabelText("Parameters"));
@@ -214,7 +322,7 @@ describe("Custom Endpoints tab", () => {
 
     await screen.findByLabelText("Model");
     await chooseOption("Provider", "openai-eu");
-    expect(screen.getByRole("combobox", { name: "Operation" }).textContent).toContain("openai.responses");
+    expect(screen.getByRole("combobox", { name: "Provider endpoint" }).textContent).toContain("/v1/responses");
     await saveAndSettle("Custom endpoints saved");
 
     expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/endpoints/quick/provider", value: "openai-eu" }]);
@@ -227,7 +335,7 @@ describe("Custom Endpoints tab", () => {
 
     await screen.findAllByLabelText("Model");
     await chooseOption(screen.getAllByRole("combobox", { name: "Provider" })[1]!, "gemini-eu");
-    expect(screen.getAllByRole("combobox", { name: "Operation" })[1]!.textContent).toContain("gemini.generate.v1");
+    expect(screen.getByRole("combobox", { name: "Endpoint" }).textContent).toContain("/v1/models/{model}:generateContent");
     await saveAndSettle("Custom endpoints saved");
 
     expect(server.patches[0]!.operations).toEqual([
@@ -241,10 +349,10 @@ describe("Custom Endpoints tab", () => {
 
     await screen.findByLabelText("Model");
     await chooseOption("Provider", "anthropic");
-    expect(within(fieldOf(screen.getByRole("combobox", { name: "Operation" }))).getByRole("alert").textContent).toBe("Choose an operation.");
-    expect(saveDisabled()).toBe(true);
+    expect(await trySave()).toBe(true);
+    expect(within(fieldOf(screen.getByRole("combobox", { name: "Provider endpoint" }))).getByRole("alert").textContent).toBe("Choose a provider endpoint.");
 
-    await chooseOption("Operation", "anthropic.messages");
+    await chooseOption("Provider endpoint", "/v1/messages");
     await saveAndSettle("Custom endpoints saved");
     expect(server.patches[0]!.operations).toEqual([
       { op: "replace", path: "/config/endpoints/quick/provider", value: "anthropic" },
@@ -260,14 +368,14 @@ describe("Custom Endpoints tab", () => {
     await screen.findAllByLabelText("Model");
     const fallbackProvider = () => screen.getAllByRole("combobox", { name: "Provider" })[1]!;
     await chooseOption(fallbackProvider(), "anthropic");
-    expect(screen.getAllByRole("combobox", { name: "Operation" })[1]!.textContent).toContain("openai.images.edits");
+    expect(screen.getByRole("combobox", { name: "Endpoint" }).textContent).toContain("/v1/images/edits");
+    expect(await trySave()).toBe(true);
     expect(screen.getByText("openai.images.edits is not an operation of anthropic")).toBeTruthy();
-    expect(saveDisabled()).toBe(true);
 
     await chooseOption(fallbackProvider(), "openai");
-    expect(screen.getAllByRole("combobox", { name: "Operation" })[1]!.textContent).toContain("openai.images.edits");
+    expect(screen.getByRole("combobox", { name: "Endpoint" }).textContent).toContain("/v1/images/edits");
     expect(screen.queryByText(/is not an operation of/)).toBeNull();
-    expect(saveDisabled()).toBe(true);
+    expect(await trySave()).toBe(true);
   });
 
   it("applies the chosen operation's rules before saving", async () => {
@@ -275,21 +383,24 @@ describe("Custom Endpoints tab", () => {
     await renderEndpoints();
 
     await screen.findByLabelText("Model");
-    await chooseOption("Operation", "openai.transcription");
+    await chooseOption("Provider endpoint", "/v1/audio/transcriptions");
     await userEvent.type(screen.getByLabelText("Parameters"), "{{}");
+    // Said once the field is left.
+    await userEvent.tab();
     expect(within(fieldOf("Parameters")).getByRole("alert").textContent).toMatch(/takes an upload/);
 
-    await chooseOption("Operation", "openai.embeddings");
+    await chooseOption("Provider endpoint", "/v1/embeddings");
     await userEvent.clear(screen.getByLabelText("Parameters"));
     await userEvent.type(screen.getByLabelText("Max output tokens"), "100");
+    await userEvent.tab();
     expect(within(fieldOf("Max output tokens")).getByRole("alert").textContent).toMatch(/has no output to cap/);
     await userEvent.clear(screen.getByLabelText("Max output tokens"));
 
     await userEvent.click(screen.getByRole("button", { name: "Add fallback" }));
     await chooseOption(screen.getAllByRole("combobox", { name: "Provider" })[1]!, "anthropic");
     await userEvent.type(screen.getAllByLabelText("Model")[1]!, "claude-haiku-5-5");
+    expect(await trySave()).toBe(true);
     expect(screen.getByText(/anthropic has no openai-embeddings operation/)).toBeTruthy();
-    expect(saveDisabled()).toBe(true);
   });
 
   it("judges only new or changed Custom Endpoints by their operation's rules", async () => {
@@ -317,7 +428,7 @@ describe("Custom Endpoints tab", () => {
 
     // Saved as stored, so the endpoint is unchanged and its stored cap is not judged anew.
     expect(screen.queryByText(/has no output to cap/)).toBeNull();
-    expect(saveDisabled()).toBe(false);
+    expect(await trySave()).toBe(false);
   });
 
   it("does not count parameters whose keys only moved as a change, so an older Custom Endpoint's cap does not block another's save", async () => {
@@ -347,8 +458,8 @@ describe("Custom Endpoints tab", () => {
     await userEvent.click(model);
     await userEvent.paste("m".repeat(201));
 
+    expect(await trySave()).toBe(true);
     expect(within(fieldOf("Model")).getByRole("alert").textContent).toMatch(/200/);
-    expect(saveDisabled()).toBe(true);
   });
 
   it("refuses a number in the parameters too large to send", async () => {
@@ -358,6 +469,7 @@ describe("Custom Endpoints tab", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Add endpoint" }));
     await userEvent.click(screen.getByLabelText("Parameters"));
     await userEvent.paste('{"temperature": {"max": 1e400}}');
+    await userEvent.tab();
 
     expect(within(fieldOf("Parameters")).getByRole("alert").textContent).toMatch(/too large to send/);
   });
@@ -370,8 +482,8 @@ describe("Custom Endpoints tab", () => {
     const model = (await screen.findAllByLabelText("Model"))[0]!;
     await userEvent.type(model, "-2");
 
+    expect(await trySave()).toBe(true);
     expect(screen.getByText("anthropic.messages is not a openai-chat operation; a fallback must speak the Custom Endpoint's API style")).toBeTruthy();
-    expect(saveDisabled()).toBe(true);
   });
 
   it("checks the name and the parameters before saving", async () => {
@@ -382,9 +494,12 @@ describe("Custom Endpoints tab", () => {
     await userEvent.type(screen.getByLabelText("Slug"), "Bad Name");
     await userEvent.type(screen.getByLabelText("Parameters"), "not json");
 
+    // A field just left says its problem; the rest wait for a try to save.
     expect(within(fieldOf("Slug")).getByRole("alert").textContent).toBe("Use 1 to 64 characters from a-z, 0-9 and -.");
+    expect(within(fieldOf("Model")).queryByRole("alert")).toBeNull();
+    expect(await trySave()).toBe(true);
     expect(within(fieldOf("Parameters")).getByRole("alert").textContent).toBe("Not valid JSON.");
-    expect(saveDisabled()).toBe(true);
+    expect(within(fieldOf("Model")).getByRole("alert")).toBeTruthy();
   });
 
   it("shows a refusal about one Custom Endpoint's field inside that field", async () => {

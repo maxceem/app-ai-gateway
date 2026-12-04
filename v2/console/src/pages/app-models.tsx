@@ -17,16 +17,20 @@ import { Textarea } from "@/components/ui/textarea";
 import { hasProviderMark, ProviderIcon } from "@/components/brand-icon";
 import { EmptyState, Field } from "@/components/field";
 import { GuardedButton } from "@/components/guarded-button";
+import { Hint } from "@/components/hint";
 import { useConsoleSession } from "@/lib/console-session";
-import { useProviders } from "@/lib/queries";
+import { usePrices, useProviders } from "@/lib/queries";
+import { modelKind, suggestedModels } from "@/lib/model-prices";
+import { capabilitiesOf, capabilityOfKind, operationsOf } from "@/lib/providers";
+import { SuggestInput } from "@/components/suggest-input";
 import { StaleDraftNotice } from "@/components/stale-draft-notice";
-import { Problem } from "@/components/problem";
+import { Problem, ProblemArea, ProblemsShown } from "@/components/problem";
 import { usePatchForm } from "@/lib/save-app";
 import { LeaveGuard } from "@/components/leave-guard";
 import { PageAction } from "@/components/page-action";
 import { SaveBar } from "@/components/save-bar";
 import { cn } from "@/lib/utils";
-import type { App, ProviderConnection } from "@/lib/types";
+import type { App, PriceList, ProviderConnection } from "@/lib/types";
 import { ENDPOINT_SLUG_PATTERN, EndpointsConfigSchema, RoutingConfigSchema, type Endpoint } from "@contracts/app-config";
 import { sameJson } from "@contracts/canonical-json";
 import { CUSTOM_PROVIDER_TYPE, customDescription } from "@providers/custom";
@@ -46,20 +50,30 @@ const rowsOf = (stored: Rewrites): RewriteRow[] => Object.entries(stored ?? {}).
 const mapOf = (rows: RewriteRow[]): Rewrites =>
   rows.length === 0 ? undefined : Object.fromEntries(rows.map((row) => [row.from.trim(), row.to.trim()]));
 
-/** What is wrong with the rows, if anything, in words: the form's own rules, then the contract's. */
-export function rewriteProblem(rows: RewriteRow[]): string | undefined {
-  if (rows.some((row) => row.from.trim() === "" || row.to.trim() === "")) return "Fill in both models on every row, or remove the row.";
+/** What is wrong with each row, if anything, in words: the form's own rules, then the contract's. */
+export function rewriteProblems(rows: RewriteRow[]): (string | undefined)[] {
+  const problems: (string | undefined)[] = rows.map((row) => (row.from.trim() === "" || row.to.trim() === "" ? "Fill in both models, or remove the row." : undefined));
   const seen = new Set<string>();
-  for (const row of rows) {
+  rows.forEach((row, index) => {
     const source = row.from.trim();
-    if (seen.has(source)) return `${source} is rewritten twice. Keep one row for it.`;
+    if (problems[index] === undefined && seen.has(source)) problems[index] = `${source} is rewritten twice. Keep one row for it.`;
     seen.add(source);
+  });
+  if (problems.some((problem) => problem !== undefined)) return problems;
+  for (const issue of RoutingConfigSchema.shape.model_rewrites.safeParse(mapOf(rows)).error?.issues ?? []) {
+    // Under the row it is about, or the first row when it is about none.
+    const at = Math.max(0, rows.findIndex((row) => row.from.trim() === String(issue.path[0])));
+    problems[at] ??= sentence(issue.message);
   }
-  const parsed = RoutingConfigSchema.shape.model_rewrites.safeParse(mapOf(rows));
-  if (parsed.success) return undefined;
-  const issue = parsed.error.issues[0];
-  const where = issue?.path[0] === undefined ? "" : `${String(issue.path[0])}: `;
-  return `${where}${issue?.message ?? "is not valid"}`;
+  return problems;
+}
+
+/** The models the app's providers offer, for the rewrite fields to suggest: none until the price list loads. */
+function reachableModels(app: App, connections: readonly ProviderConnection[], prices: PriceList | undefined): string[] {
+  if (prices === undefined) return [];
+  const { all_providers: all, providers } = app.config.routing;
+  const reached = connections.filter((connection) => all === true || Object.hasOwn(providers ?? {}, connection.slug));
+  return [...new Set(reached.flatMap((connection) => suggestedModels(connection, prices)))].sort((a, b) => a.localeCompare(b));
 }
 
 /**
@@ -71,10 +85,14 @@ export function RewritesTab({ app }: { app: App }) {
   const form = usePatchForm<Rewrites, RewriteRow[]>(app, "/config/routing/model_rewrites", readRewrites, { toDraft: rowsOf, toStored: mapOf });
   const rows = form.draft;
   const change = form.setDraft;
-  const problem = rewriteProblem(rows);
+  const problems = rewriteProblems(rows);
   const disabled = readOnly || form.pending;
+  const providers = useProviders();
+  const prices = usePrices();
+  const models = reachableModels(app, providers.data?.providers ?? [], prices.data?.prices);
 
   return (
+    <ProblemsShown all={form.problemsShown}>
     <div className="space-y-4">
       <LeaveGuard dirty={form.dirty} />
       {form.stale ? <StaleDraftNotice onDiscard={form.discard} /> : null}
@@ -88,32 +106,37 @@ export function RewritesTab({ app }: { app: App }) {
         <CardContent className="space-y-2">
           {rows.length === 0 ? <EmptyState>No rewrites. Clients get exactly the model they ask for.</EmptyState> : null}
           {rows.map((row, index) => (
-            <div key={index} className="flex items-center gap-2">
-              <Input
+            // A row's problem shows once the person has left the row.
+            <ProblemArea key={index} className="space-y-1">
+            <div className="flex items-center gap-2">
+              <SuggestInput
                 value={row.from}
+                suggestions={models}
                 aria-label={`Rewrite ${index + 1} source model`}
                 placeholder="gpt-5.6-terra"
-                className="flex-1 font-mono text-xs"
+                className="flex-1"
                 autoComplete="off"
                 disabled={disabled}
-                onChange={(event) => change(rows.map((item, position) => (position === index ? { ...item, from: event.target.value } : item)))}
+                onChange={(from) => change(rows.map((item, position) => (position === index ? { ...item, from } : item)))}
               />
               <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <Input
+              <SuggestInput
                 value={row.to}
+                suggestions={models}
                 aria-label={`Rewrite ${index + 1} target model`}
                 placeholder="gpt-5.7"
-                className="flex-1 font-mono text-xs"
+                className="flex-1"
                 autoComplete="off"
                 disabled={disabled}
-                onChange={(event) => change(rows.map((item, position) => (position === index ? { ...item, to: event.target.value } : item)))}
+                onChange={(to) => change(rows.map((item, position) => (position === index ? { ...item, to } : item)))}
               />
               <Button type="button" variant="ghost" size="icon" aria-label={`Remove rewrite ${index + 1}`} disabled={disabled} onClick={() => change(rows.filter((_, position) => position !== index))}>
                 <Trash2 className="size-4" />
               </Button>
             </div>
+            <Problem>{problems[index]}</Problem>
+            </ProblemArea>
           ))}
-          <Problem className="pt-1 text-xs text-destructive">{problem}</Problem>
           <Problem className="pt-1 text-xs text-destructive">{form.refused?.message}</Problem>
         </CardContent>
       </Card>
@@ -121,17 +144,14 @@ export function RewritesTab({ app }: { app: App }) {
         dirty={form.dirty}
         pending={form.pending}
         name={app.name}
-        reason={
-          form.stale
-            ? "This app changed since you started editing. Discard your edits to load the latest version."
-            : problem === undefined
-              ? undefined
-              : "Fix the rewrites marked above."
-        }
+        reason={form.stale ? "This app changed since you started editing. Discard your edits to load the latest version." : undefined}
+        invalid={problems.some((problem) => problem !== undefined)}
+        onShowProblems={form.showProblems}
         onSave={() => void form.save("Rewrites saved")}
         onDiscard={form.discard}
       />
     </div>
+    </ProblemsShown>
   );
 }
 
@@ -249,13 +269,17 @@ function endpointsOf(drafts: EndpointDraft[]): Endpoints {
 /**
  * The operations of a connection an endpoint may use: a call measured from its
  * answer, a POST, naming its model where the endpoint can set it. The gateway
- * checks the rest when the endpoint is saved.
+ * checks the rest when the endpoint is saved. A path v1 served by its shape
+ * alone, which the provider does not document, is not offered: the list
+ * names each operation by its path. One already saved still shows.
  */
 export function endpointOperations(connection: { type: string; baseUrl?: string | null; passthrough?: ProviderConnection["passthrough"] }): string[] {
   const description = describe(connection);
   if (description === null) return [];
   // The gateway's own rule (`endpointOperationProblem`), on the operations at the paths this connection really has.
-  const names = description.operations.filter((operation) => endpointOperationProblem(description, operation) === null).map((operation) => operation.name);
+  const names = description.operations
+    .filter((operation) => operation.v1Layout !== true && endpointOperationProblem(description, operation) === null)
+    .map((operation) => operation.name);
   return [...new Set(names)];
 }
 
@@ -268,6 +292,16 @@ function describe(connection: { type: string; baseUrl?: string | null; passthrou
   if (Object.hasOwn(BUILT_IN_PROVIDERS, connection.type)) return BUILT_IN_PROVIDERS[connection.type]!;
   if (connection.type !== CUSTOM_PROVIDER_TYPE || !connection.baseUrl) return null;
   return customDescription({ baseUrl: connection.baseUrl, auth: { header: "authorization", format: "{key}" }, paths: connection.passthrough ?? [] });
+}
+
+/**
+ * How an operation reads in a list: the path it calls at the provider, such as
+ * `/v1/chat/completions`, which says more than its name. All of them are POST.
+ * One this build does not know keeps its name.
+ */
+function operationPath(connection: ProviderConnection | undefined, name: string): string {
+  const operation = (connection === undefined ? undefined : describe(connection)?.operations.find((item) => item.name === name)) ?? declaredOperation(name);
+  return operation === null ? name : `/${operation.match.path}`;
 }
 
 /** Whether a parsed value holds a number JSON cannot carry: one too large, which reads as Infinity and would be sent as null. */
@@ -284,7 +318,7 @@ function endpointProblems(draft: EndpointDraft, slugs: string[], connections: Pr
   if (!ENDPOINT_SLUG_PATTERN.test(draft.slug)) problems.slug = "Use 1 to 64 characters from a-z, 0-9 and -.";
   else if (slugs.filter((slug) => slug === draft.slug).length > 1) problems.slug = "Another Custom Endpoint has this name.";
   if (draft.provider === "") problems.provider = "Choose a provider.";
-  if (draft.operation === "") problems.operation = "Choose an operation.";
+  if (draft.operation === "") problems.operation = "Choose a provider endpoint.";
   if (draft.model.trim() === "") problems.model = "Name the model.";
   if (draft.maxOutputTokens.trim() !== "" && !/^[1-9]\d*$/u.test(draft.maxOutputTokens.trim())) problems.max_output_tokens = "Use a whole number, or leave it empty.";
   if (draft.params.trim() !== "") {
@@ -315,16 +349,25 @@ function endpointProblems(draft: EndpointDraft, slugs: string[], connections: Pr
 
 const NO_PROVIDER = "An endpoint calls one of your providers. Add a provider first.";
 
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+/** A model field's example where its provider offers none, or the price list has not loaded. */
+const EXAMPLE_MODEL = "gpt-5.5-mini";
 
-/** What a closed row says the endpoint does, in one line, as v1's list did. */
-function endpointSummary(draft: EndpointDraft): string {
-  return [
-    draft.operation || "no operation",
-    `${draft.provider || "no provider"} → ${draft.model.trim() || "no model"}`,
-    ...(draft.fallback.length > 0 ? [count(draft.fallback.length, "fallback")] : []),
-    ...(/^[1-9]\d*$/u.test(draft.maxOutputTokens.trim()) ? [`up to ${Number(draft.maxOutputTokens.trim()).toLocaleString("en-US")} output tokens`] : []),
-  ].join(" · ");
+/**
+ * The models an endpoint's model field suggests: the provider's priced models,
+ * leaving out those the price list says are for another use than the
+ * operation's, such as a speech model for a chat operation.
+ */
+function endpointModels(connection: ProviderConnection | undefined, operation: string, prices: PriceList | undefined): string[] {
+  if (connection === undefined || prices === undefined) return [];
+  const all = suggestedModels(connection, prices);
+  const choices = operationsOf(connection);
+  const use = choices.find((choice) => choice.name === operation)?.capability;
+  if (use === undefined) return all;
+  const uses = capabilitiesOf(choices);
+  return all.filter((model) => {
+    const fits = capabilityOfKind(modelKind(connection, model, prices), uses);
+    return fits === undefined || fits === use;
+  });
 }
 
 /**
@@ -343,6 +386,8 @@ export function EndpointsTab({ app }: { app: App }) {
   const refused = form.refused;
   const update = (key: number, next: Partial<EndpointDraft>) => change(drafts.map((draft) => (draft.key === key ? { ...draft, ...next } : draft)));
   const connections = providers.data?.providers ?? [];
+  const prices = usePrices();
+  const priceList = prices.data?.prices;
   const slugs = drafts.map((draft) => draft.slug);
   const problems = new Map(drafts.map((draft) => [draft.key, endpointProblems(draft, slugs, connections)]));
   // The contract's own rules, each said under the field it is about. Fields this console does not
@@ -394,6 +439,7 @@ export function EndpointsTab({ app }: { app: App }) {
   };
 
   return (
+    <ProblemsShown all={form.problemsShown}>
     <div className="space-y-4">
       <LeaveGuard dirty={form.dirty} />
       {form.stale ? <StaleDraftNotice onDiscard={form.discard} /> : null}
@@ -416,13 +462,21 @@ export function EndpointsTab({ app }: { app: App }) {
                 const connection = connections.find((item) => item.slug === draft.provider);
                 const operations = connection ? endpointOperations(connection) : [];
                 const style = declaredOperation(draft.operation)?.style;
+                const models = endpointModels(connection, draft.operation, priceList);
                 const open = expanded[draft.key] ?? false;
                 const name = draft.slug || "new endpoint";
                 const panelId = `endpoint-${draft.key}`;
-                const firstProblem = Object.values(found)[0];
+                const toggle = () => setExpanded((current) => ({ ...current, [draft.key]: !open }));
                 return (
                   <li key={draft.key}>
-                    <div className="flex items-center gap-3 px-6 py-3">
+                    {/* As a provider's row: the whole header opens the settings for a mouse; the chevron button stays the way in
+                        for a keyboard or screen reader. */}
+                    <div
+                      className="flex cursor-pointer items-center gap-3 px-6 py-3 transition-colors hover:bg-muted/50"
+                      onClick={(event) => {
+                        if (!(event.target as HTMLElement).closest("button")) toggle();
+                      }}
+                    >
                       <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
                         {connection === undefined ? (
                           <CircleSlash className="size-4" />
@@ -434,25 +488,20 @@ export function EndpointsTab({ app }: { app: App }) {
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="text-sm font-medium">{draft.slug || "New endpoint"}</span>
-                          <span className="truncate font-mono text-xs text-muted-foreground">
-                            POST /v2/apps/{app.id}/endpoints/{draft.slug || "<slug>"}
-                          </span>
+                          {/* The slug as a path, "/chat"; the full address the app calls it at shows on hover. */}
+                          {draft.slug ? (
+                            <Hint content={`POST ${window.location.origin}/v2/apps/${app.id}/endpoints/${draft.slug}`}>
+                              <span className="font-mono text-sm font-medium">/{draft.slug}</span>
+                            </Hint>
+                          ) : (
+                            <span className="text-sm font-medium">New endpoint</span>
+                          )}
                           {draft.provider && !connection ? (
                             <Badge variant="outline" className="border-muted-foreground/30 text-[11px] font-normal text-muted-foreground">
                               provider not configured
                             </Badge>
                           ) : null}
                         </div>
-                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                          {endpointSummary(draft)}
-                          {firstProblem && !open ? (
-                            <>
-                              {" · "}
-                              <span className="text-destructive">{firstProblem}</span>
-                            </>
-                          ) : null}
-                        </p>
                       </div>
                       <Button
                         variant="ghost"
@@ -461,7 +510,7 @@ export function EndpointsTab({ app }: { app: App }) {
                         aria-label={`Edit ${name}`}
                         aria-expanded={open}
                         aria-controls={panelId}
-                        onClick={() => setExpanded((current) => ({ ...current, [draft.key]: !open }))}
+                        onClick={toggle}
                       >
                         <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} />
                       </Button>
@@ -508,16 +557,16 @@ export function EndpointsTab({ app }: { app: App }) {
                             </Select>
                             <Problem>{found.provider ?? refusedAt(draft.slug, "provider")}</Problem>
                           </Field>
-                          <Field label="Operation" htmlFor={`endpoint-operation-${draft.key}`} className="min-w-[180px] flex-1">
+                          <Field label="Provider endpoint" htmlFor={`endpoint-operation-${draft.key}`} className="min-w-[180px] flex-1">
                             <Select value={draft.operation} disabled={disabled || connection === undefined} onValueChange={(operation) => update(draft.key, { operation })}>
                               <SelectTrigger id={`endpoint-operation-${draft.key}`} className="w-full bg-background">
-                                <SelectValue placeholder="Select an operation" />
+                                <SelectValue placeholder="Select an endpoint" />
                               </SelectTrigger>
                               <SelectContent>
                                 {/* A stored operation this build does not list still shows, so it is not lost. */}
                                 {[...new Set([...(draft.operation ? [draft.operation] : []), ...operations])].map((operationName) => (
                                   <SelectItem key={operationName} value={operationName}>
-                                    {operationName}
+                                    {operationPath(connection, operationName)}
                                   </SelectItem>
                                 ))}
                               </SelectContent>
@@ -530,14 +579,15 @@ export function EndpointsTab({ app }: { app: App }) {
                           htmlFor={`endpoint-model-${draft.key}`}
                           hint="Swap this at any time; clients keep calling the same slug. Only models with configured pricing are accepted."
                         >
-                          <Input
+                          <SuggestInput
                             id={`endpoint-model-${draft.key}`}
                             value={draft.model}
-                            placeholder="Model ID"
-                            className="bg-background font-mono text-xs"
+                            suggestions={models}
+                            placeholder={models[0] ?? EXAMPLE_MODEL}
+                            inputClassName="bg-background"
                             autoComplete="off"
                             disabled={disabled}
-                            onChange={(event) => update(draft.key, { model: event.target.value })}
+                            onChange={(model) => update(draft.key, { model })}
                           />
                           <Problem>{found.model ?? refusedAt(draft.slug, "model")}</Problem>
                         </Field>
@@ -594,10 +644,13 @@ export function EndpointsTab({ app }: { app: App }) {
                             const fallbackOperations = (fallbackConnection ? endpointOperations(fallbackConnection) : []).filter(
                               (operationName) => style === undefined || declaredOperation(operationName)?.style === style,
                             );
+                            // A fallback with no operation named speaks the endpoint's API, so its models are judged by that.
+                            const fallbackModels = endpointModels(fallbackConnection, one.operation || draft.operation, priceList);
                             const setFallback = (next: Partial<FallbackDraft>) =>
                               update(draft.key, { fallback: draft.fallback.map((item, position) => (position === index ? { ...item, ...next } : item)) });
                             return (
-                              <div key={index} className="space-y-1">
+                              // A fallback's problem shows once the person has left its row.
+                              <ProblemArea key={index} className="space-y-1">
                                 <div className="flex flex-wrap items-end gap-2">
                                   <div className="min-w-[150px] flex-1 space-y-1.5">
                                     <Label htmlFor={`fallback-provider-${draft.key}-${index}`} className="text-xs text-muted-foreground">
@@ -623,7 +676,7 @@ export function EndpointsTab({ app }: { app: App }) {
                                   </div>
                                   <div className="min-w-[150px] flex-1 space-y-1.5">
                                     <Label htmlFor={`fallback-operation-${draft.key}-${index}`} className="text-xs text-muted-foreground">
-                                      Operation
+                                      Endpoint
                                     </Label>
                                     <Select
                                       value={one.operation || "first"}
@@ -637,7 +690,7 @@ export function EndpointsTab({ app }: { app: App }) {
                                         <SelectItem value="first">The first that fits</SelectItem>
                                         {[...new Set([...(one.operation ? [one.operation] : []), ...fallbackOperations])].map((operationName) => (
                                           <SelectItem key={operationName} value={operationName}>
-                                            {operationName}
+                                            {operationPath(fallbackConnection, operationName)}
                                           </SelectItem>
                                         ))}
                                       </SelectContent>
@@ -647,14 +700,15 @@ export function EndpointsTab({ app }: { app: App }) {
                                     <Label htmlFor={`fallback-model-${draft.key}-${index}`} className="text-xs text-muted-foreground">
                                       Model
                                     </Label>
-                                    <Input
+                                    <SuggestInput
                                       id={`fallback-model-${draft.key}-${index}`}
                                       value={one.model}
-                                      placeholder="Model ID"
-                                      className="bg-background font-mono text-xs"
+                                      suggestions={fallbackModels}
+                                      placeholder={fallbackModels[0] ?? EXAMPLE_MODEL}
+                                      inputClassName="bg-background"
                                       autoComplete="off"
                                       disabled={disabled}
-                                      onChange={(event) => setFallback({ model: event.target.value })}
+                                      onChange={(model) => setFallback({ model })}
                                     />
                                   </div>
                                   <Button
@@ -669,7 +723,7 @@ export function EndpointsTab({ app }: { app: App }) {
                                   </Button>
                                 </div>
                                 <Problem>{found[`fallback.${index}`] ?? refusedAt(draft.slug, `fallback.${index}`)}</Problem>
-                              </div>
+                              </ProblemArea>
                             );
                           })}
                           <p className="text-xs text-muted-foreground">
@@ -712,16 +766,18 @@ export function EndpointsTab({ app }: { app: App }) {
         dirty={form.dirty}
         pending={form.pending}
         name={app.name}
-        reason={
-          form.stale
-            ? "This app changed since you started editing. Discard your edits to load the latest version."
-            : valid
-              ? undefined
-              : "Fix the endpoints marked above."
-        }
+        reason={form.stale ? "This app changed since you started editing. Discard your edits to load the latest version." : undefined}
+        invalid={!valid}
+        onShowProblems={() => {
+          form.showProblems();
+          // A closed row shows nothing of its problems, so every row with one opens.
+          const withProblems = drafts.filter((draft) => Object.keys(problems.get(draft.key) ?? {}).length > 0);
+          setExpanded((current) => ({ ...current, ...Object.fromEntries(withProblems.map((draft) => [draft.key, true])) }));
+        }}
         onSave={() => void submit()}
         onDiscard={form.discard}
       />
     </div>
+    </ProblemsShown>
   );
 }

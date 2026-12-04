@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { GuardedButton } from "@/components/guarded-button";
+import { ProblemsShown, useShowAllProblems } from "@/components/problem";
 import { useConsoleSession } from "@/lib/console-session";
 
 /**
@@ -56,10 +57,19 @@ export function FormDialog({
   // only visible control a read-only member sees disabled.
   const { readOnly } = useConsoleSession();
   const blocked = (readOnly && !anyRole) || disabled || pending;
+  // The dialog's own form: its problems show by the console's one rule (see `Problem`), and every one of them
+  // once a submit is tried. Nothing from the page behind it leaks in.
+  const problems = useShowAllProblems();
   const Submit = anyRole ? Button : GuardedButton;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) problems.hideAll();
+        onOpenChange(next);
+      }}
+    >
       <DialogContent
         className={className ?? "sm:max-w-md"}
         // Radix points the content at a description id it renders itself, and
@@ -76,6 +86,7 @@ export function FormDialog({
           autoComplete="off"
           onSubmit={(event) => {
             event.preventDefault();
+            problems.showAll();
             if (blocked) return;
             onSubmit();
           }}
@@ -92,7 +103,7 @@ export function FormDialog({
                 the dialog shows is always what was sent. It spaces the fields
                 itself: the body's spacing reaches only its direct children. */}
             <fieldset disabled={pending} className="min-w-0 space-y-4">
-              {children}
+              <ProblemsShown all={problems.all}>{children}</ProblemsShown>
             </fieldset>
           </DialogBody>
 
