@@ -37,3 +37,10 @@ export function modelHasPrice(connection: Connection, model: string, prices: Pri
     false
   );
 }
+
+/** The kind our price list names a model as, such as `text` or `speech`: none when the list doesn't have it. */
+export function modelKind(connection: Connection, model: string, prices: PriceList): string | undefined {
+  const listed = listedAs(connection.type, model);
+  const entry = Object.hasOwn(prices, listed.type) && Object.hasOwn(prices[listed.type]!, listed.model) ? prices[listed.type]![listed.model]! : undefined;
+  return typeof entry?.kind === "string" ? entry.kind : undefined;
+}

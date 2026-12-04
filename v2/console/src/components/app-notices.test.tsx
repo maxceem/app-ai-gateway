@@ -24,8 +24,8 @@ function appNaming(): App {
 describe("the app page's notices", () => {
   it("names each model the app uses that is retiring or unlisted, with where it is used", () => {
     expect(retiringModels(appNaming(), [OPENAI] as never, PRICES as never)).toEqual([
-      { type: "openai", model: "gpt-old", where: ["allowed on openai", "Custom Endpoint chat"], retirementDate: "2027-01-15", unlistedSince: null },
-      { type: "openai", model: "gpt-gone", where: ["rewrite from gpt-4"], retirementDate: null, unlistedSince: "2026-10-01" },
+      { type: "openai", model: "gpt-old", where: ["the openai model list", "the custom endpoint chat"], retirementDate: "2027-01-15", unlistedSince: null },
+      { type: "openai", model: "gpt-gone", where: ["the model rewrite from gpt-4"], retirementDate: null, unlistedSince: "2026-10-01" },
     ]);
   });
 
@@ -35,7 +35,7 @@ describe("the app page's notices", () => {
       config: { ...testApp().config, routing: { providers: { vercel: { operations: ["vercel.chat"], models: ["openai/gpt-old"] } } } },
     }) as unknown as App;
     expect(retiringModels(app, [vercel] as never, PRICES as never)).toEqual([
-      { type: "openai", model: "gpt-old", where: ["allowed on vercel"], retirementDate: "2027-01-15", unlistedSince: null },
+      { type: "openai", model: "gpt-old", where: ["the vercel model list"], retirementDate: "2027-01-15", unlistedSince: null },
     ]);
   });
 
@@ -44,7 +44,7 @@ describe("the app page's notices", () => {
       testApp({
         config: { ...testApp().config, routing: { providers: { openai: { operations } }, model_rewrites: { "gpt-4": "gpt-gone" } } },
       }) as unknown as App;
-    expect(retiringModels(enabling(["openai.chat"]), [OPENAI] as never, PRICES as never).map((entry) => entry.where)).toEqual([["rewrite from gpt-4"]]);
+    expect(retiringModels(enabling(["openai.chat"]), [OPENAI] as never, PRICES as never).map((entry) => entry.where)).toEqual([["the model rewrite from gpt-4"]]);
     // A live session is not rewritten, so a rewrite on an app enabling only that warns of nothing.
     expect(retiringModels(enabling(["openai.realtime"]), [OPENAI] as never, PRICES as never)).toEqual([]);
     // A source the connection does not allow is refused before it could be rewritten.
@@ -63,10 +63,8 @@ describe("the app page's notices", () => {
       "/v2/admin/apps/my-app/keys": { body: { keys: [{ id: "k1", name: "old", key_prefix: "agw_", status: "revoked", created_at: "", last_used_at: null }] } },
     });
     renderAuthenticated(<AppNotices app={appNaming()} />);
-    expect(await screen.findByText(/models this app uses are leaving/i)).toBeTruthy();
-    expect(screen.getByText(/retires on 2027-01-15/i)).toBeTruthy();
-    expect(screen.getByText(/unlisted since 2026-10-01, and still priced/i)).toBeTruthy();
-    expect(screen.getByText(/still priced and served, but no longer offered/i)).toBeTruthy();
+    expect(await screen.findByText(/stops working on 2027-01-15/i)).toBeTruthy();
+    expect(screen.getByText(/no longer offered for new apps, but it still works/i)).toBeTruthy();
     expect(await screen.findByText(/this app has no active api key/i)).toBeTruthy();
   });
 

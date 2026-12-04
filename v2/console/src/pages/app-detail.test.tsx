@@ -10,7 +10,7 @@ import { renderAuthenticated, settled } from "@/test/render";
 import { chooseOption } from "@/test/select";
 import { emptyPathRow } from "@/lib/path-rows";
 import { pathKey } from "@/pages/providers";
-import { suggestedPath } from "@/lib/providers";
+import { operationsOf, suggestedPath } from "@/lib/providers";
 
 const APP_URL = "/v2/admin/apps/my-app";
 
@@ -120,7 +120,7 @@ describe("routingOf and scopeOf", () => {
   });
 
   it("reads a passthrough-only route as Selected, even on a provider with no endpoints of its own", () => {
-    const draft = draftOf({ operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] }, []);
+    const draft = draftOf({ operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] });
     expect(draft.everything).toBe(false);
     expect(routingOf(draft)).toEqual({ operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] });
   });
@@ -167,10 +167,12 @@ describe("AppDetailPage", () => {
     renderTab("providers");
 
     const chevron = await screen.findByRole("button", { name: "Limits for openai" });
-    await userEvent.click(screen.getByText("/proxy/openai/*"));
+    // The row shows the slug; the address the app calls it at shows on hover.
+    expect(screen.getByText("openai", { selector: "span" }).getAttribute("aria-description")).toBe(`${window.location.origin}/v2/apps/my-app/proxy/openai/`);
+    await userEvent.click(screen.getByText("OpenAI main"));
     expect(chevron.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("checkbox", { name: "Chat and text" })).toBeTruthy();
-    await userEvent.click(screen.getByText("/proxy/openai/*"));
+    await userEvent.click(screen.getByText("OpenAI main"));
     expect(chevron.getAttribute("aria-expanded")).toBe("false");
     // The chevron toggles once, not twice through the row as well.
     await userEvent.click(chevron);
@@ -196,10 +198,10 @@ describe("AppDetailPage", () => {
     stub();
     renderTab("providers");
 
-    await userEvent.click(await screen.findByText("/proxy/openai-eu/*"));
+    await userEvent.click(await screen.findByText("OpenAI EU"));
     expect(screen.getByRole("button", { name: "Limits for openai-eu" }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Switch openai-eu on to change these settings.")).toBeTruthy();
-    const endpoints = () => document.getElementById("uses-mode-openai-eu") as HTMLButtonElement;
+    const endpoints = () => screen.getByRole("radio", { name: "Selected endpoints" }) as HTMLButtonElement;
     expect(endpoints().disabled).toBe(true);
     await userEvent.click(screen.getByRole("switch", { name: "Enable openai-eu" }));
     expect(endpoints().disabled).toBe(false);
@@ -211,7 +213,7 @@ describe("AppDetailPage", () => {
     renderTab("providers");
 
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
-    await userEvent.click(screen.getByRole("switch", { name: "Models this provider serves" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Selected models" }));
     const models = screen.getByRole("textbox", { name: "Models" }) as HTMLInputElement;
     // The field clears itself through the input's native value setter, which userEvent's typing does not track, so
     // each step sets the text as the browser has it after a key: a word, then the key that ends it.
@@ -242,6 +244,30 @@ describe("AppDetailPage", () => {
     expect(putBody(fetchMock).config.routing.providers.openai.models).toEqual(["gpt-a", "gpt-b", "gpt-c", "gpt-d", "gpt-e"]);
   });
 
+  it("warns when a listed model needs a use that isn't selected, and selects it", async () => {
+    stub({ "GET /v2/admin/prices": { body: { prices: { openai: { "gpt-a": { kind: "text", input: 1, output: 2 }, "voice-a": { kind: "speech", input: 1, output: 2 } } } } } });
+    renderTab("providers");
+
+    // openai allows chat only.
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Selected models" }));
+    const models = (await screen.findByRole("combobox", { name: "Models" })) as HTMLInputElement;
+    const tags = () => [...document.querySelectorAll("[data-part=item-text]")].map((tag) => tag.textContent);
+    await userEvent.click(models);
+    for (const model of ["gpt-a", "voice-a"]) {
+      fireEvent.input(models, { target: { value: model } });
+      await waitFor(() => expect(models.value).toBe(model));
+      fireEvent.keyDown(models, { key: "Enter" });
+      await waitFor(() => expect(tags()).toContain(model));
+    }
+    expect(await screen.findByText('"voice-a" needs "Text to speech" endpoint selected.')).toBeTruthy();
+    expect(screen.queryByText(/"gpt-a" needs/)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: 'Select "Text to speech"' }));
+    expect(screen.getByRole("checkbox", { name: "Text to speech" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByText(/needs "Text to speech"/)).toBeNull();
+  });
+
   it("flags a model with no price, suggests the priced ones, and opens the provider's pricing to add one", async () => {
     stub({
       "GET /v2/admin/prices": {
@@ -251,7 +277,7 @@ describe("AppDetailPage", () => {
     renderTab("providers");
 
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
-    await userEvent.click(screen.getByRole("switch", { name: "Models this provider serves" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Selected models" }));
     // With suggestions, the field is a combobox: it offers a list, and still takes any name typed.
     const models = (await screen.findByRole("combobox", { name: "Models" })) as HTMLInputElement;
     // Only the models still offered are suggested, in a list under the field.
@@ -282,7 +308,7 @@ describe("AppDetailPage", () => {
     renderTab("providers");
 
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
-    await userEvent.click(screen.getByRole("switch", { name: "Models this provider serves" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Selected models" }));
     const models = (await screen.findByRole("combobox", { name: "Models" })) as HTMLInputElement;
     const tags = () => [...document.querySelectorAll("[data-part=item-text]")].map((tag) => tag.textContent);
     await userEvent.click(models);
@@ -309,21 +335,30 @@ describe("AppDetailPage", () => {
     expect(putBody(fetchMock).config.routing.providers.openai.operations).toEqual(["openai.chat", "openai.images", "openai.images.edits"]);
   });
 
-  it("reaches every provider with All providers, keeping only the entries that limit one, and marks those", async () => {
+  it("reaches every provider with All providers, keeping only the entries that limit one", async () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("providers");
 
-    fireEvent.click(await screen.findByRole("switch", { name: "Providers this app can call" }));
-    // Every provider shows on, and cannot be switched off from here.
-    const locked = screen.getByRole("switch", { name: "Enable openai-eu" }) as HTMLButtonElement;
-    expect(locked.getAttribute("aria-checked")).toBe("true");
-    expect(locked.disabled).toBe(true);
-    // openai allows chat only: a limit of its own, marked on its row.
-    expect(screen.getAllByText("Customized")).toHaveLength(1);
+    fireEvent.click(await screen.findByRole("radio", { name: "All providers" }));
+    // Every provider is on, so no row has a switch.
+    expect(screen.queryByRole("switch", { name: "Enable openai-eu" })).toBeNull();
+    // openai allows chat only: settings of its own, marked with a dot on its row.
+    expect(screen.getAllByRole("img", { name: "Custom settings" })).toHaveLength(1);
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
     expect(putBody(fetchMock).config.routing).toEqual({ all_providers: true, providers: { openai: { operations: ["openai.chat"] } } });
+  });
+
+  it("shows a saved list naming every endpoint as Selected, so endpoints added later stay off", async () => {
+    const every = operationsOf(PROVIDERS.providers[0]!).map((operation) => operation.name);
+    const listed = testApp({ config: { ...testApp().config, routing: { providers: { openai: { operations: every } } } } });
+    stub({ [`GET ${APP_URL}`]: { body: { app: listed } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    expect(screen.getByRole("radio", { name: "Selected endpoints" }).getAttribute("aria-checked")).toBe("true");
+    for (const box of screen.getAllByRole("checkbox")) expect(box.getAttribute("aria-checked")).toBe("true");
   });
 
   it("drops a provider's entry under All providers once its limits are removed", async () => {
@@ -333,7 +368,8 @@ describe("AppDetailPage", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
     await userEvent.click(screen.getByRole("button", { name: "Reset to defaults" }));
-    expect(screen.queryByText("Customized")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset to defaults" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Custom settings" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
@@ -1078,7 +1114,6 @@ describe("passthrough endpoints on the app page", () => {
     expect(screen.getByText(/budget limit is not applied/i)).toBeTruthy();
     await userEvent.click(screen.getByRole("textbox", { name: "Path" }));
     await userEvent.paste("v1/files/{file_id}");
-    expect(screen.getByText("Customized")).toBeTruthy();
     await userEvent.click(saveButton()!);
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
@@ -1111,9 +1146,9 @@ describe("passthrough endpoints on the app page", () => {
     await addEndpoint("POST", "v1/moderations");
     expect(screen.getByText("Only the passthrough endpoints below.")).toBeTruthy();
     // To all and back: the row stays.
-    await userEvent.click(screen.getByRole("switch", { name: "Endpoints this app can call" }));
+    await userEvent.click(screen.getByRole("radio", { name: "All supported endpoints" }));
     expect(pathValue()).toEqual(["v1/moderations"]);
-    await userEvent.click(screen.getByRole("switch", { name: "Endpoints this app can call" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Selected endpoints" }));
     expect(pathValue()).toEqual(["v1/moderations"]);
     // Choosing again starts from every use: untick them for a passthrough-only route.
     for (const box of screen.getAllByRole("checkbox")) if ((box as HTMLButtonElement).getAttribute("aria-checked") === "true") await userEvent.click(box);
@@ -1130,7 +1165,6 @@ describe("passthrough endpoints on the app page", () => {
 
     // An entry left untouched stays, as it adds endpoints.
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai-eu" }));
-    expect(screen.getAllByText("Customized")).toHaveLength(1);
     await addEndpoint("GET", "v1/batches");
     await userEvent.click(saveButton()!);
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
@@ -1226,7 +1260,7 @@ describe("passthrough endpoints on the app page", () => {
     await userEvent.click(await screen.findByRole("switch", { name: "Enable my-llm" }));
     await userEvent.click(screen.getByRole("button", { name: "Limits for my-llm" }));
     expect(screen.getByText("All supported endpoints")).toBeTruthy();
-    await userEvent.click(screen.getByRole("switch", { name: "Endpoints this app can call" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Selected endpoints" }));
     const other = screen.getByText("Other endpoints").closest("label")!;
     expect(other.getAttribute("aria-description")).toBe("GET models/{model_id}");
     expect(screen.getByRole("checkbox", { name: "Chat and text" })).toBeTruthy();

@@ -56,17 +56,17 @@ function namedModels(app: App, providers: readonly ProviderConnection[]): { type
   for (const [slug, entry] of routes) {
     const type = typeOf.get(slug);
     if (type === undefined) continue;
-    for (const model of entry.models ?? []) add(type, model, `allowed on ${slug}`);
+    for (const model of entry.models ?? []) add(type, model, `the ${slug} model list`);
     for (const [from, to] of Object.entries(app.config.routing.model_rewrites ?? {})) {
       // A request naming a model the connection does not allow is refused before any rewrite (the gateway's rule).
       if (entry.models !== undefined && !entry.models.includes(from)) continue;
-      if (rewriteApplies(type, entry, from, to)) add(type, to, `rewrite from ${from}`);
+      if (rewriteApplies(type, entry, from, to)) add(type, to, `the model rewrite from ${from}`);
     }
   }
   for (const [slug, endpoint] of Object.entries(app.config.endpoints ?? {})) {
     for (const target of [endpoint, ...(endpoint.fallback ?? [])]) {
       const type = typeOf.get(target.provider);
-      if (type !== undefined) add(type, target.model, `Custom Endpoint ${slug}`);
+      if (type !== undefined) add(type, target.model, `the custom endpoint ${slug}`);
     }
   }
   return named;

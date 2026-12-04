@@ -150,7 +150,8 @@ export function TagsInput({
           {...(showList ? mergeProps(api.getInputProps(), list.getInputProps()) : api.getInputProps())}
           aria-label={ariaLabel}
           aria-describedby={describedBy}
-          className="h-7 min-w-32 flex-1 bg-transparent px-1.5 font-mono text-xs outline-none placeholder:font-sans placeholder:text-muted-foreground disabled:cursor-not-allowed"
+          // The placeholder matches a plain input's text; what is typed matches the tags.
+          className="h-7 min-w-32 flex-1 bg-transparent px-2 font-mono text-xs outline-none placeholder:font-sans placeholder:text-base placeholder:text-muted-foreground disabled:cursor-not-allowed md:placeholder:text-sm"
         />
       </div>
       {showList ? (

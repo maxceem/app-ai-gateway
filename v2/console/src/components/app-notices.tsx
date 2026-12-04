@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { AlertCircle, KeyRound, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { retiringModels, type RetiringModel } from "@/lib/app-notices";
+import { retiringModels } from "@/lib/app-notices";
 import { providerLabel } from "@/lib/providers";
 import { useAppKeys, usePrices, useProviders } from "@/lib/queries";
 import type { App } from "@/lib/types";
@@ -100,36 +100,23 @@ function RetiringModelsNotice({ app }: { app: App }) {
   if (found.length === 0) return null;
   const retiring = found.filter((entry) => entry.retirementDate !== null);
   const unlisted = found.filter((entry) => entry.retirementDate === null);
-  const where = (entry: RetiringModel) => <span className="text-muted-foreground"> Used in {entry.where.join(", ")}.</span>;
   return (
     <Alert role="status" className="border-amber-500/60">
       <TriangleAlert />
-      <AlertTitle>{found.length === 1 ? "A model this app uses is leaving our price list" : "Models this app uses are leaving our price list"}</AlertTitle>
       <AlertDescription>
-        {retiring.length > 0 ? (
-          <>
-            <p>Retiring: the provider stops serving it on the date shown. Move the app to another model before then.</p>
-            <ul className="space-y-1">
-              {retiring.map((entry) => (
-                <li key={`${entry.type}:${entry.model}`}>
-                  <span className="font-mono">{entry.model}</span> on {providerLabel(entry.type)} retires on {entry.retirementDate}.{where(entry)}
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-        {unlisted.length > 0 ? (
-          <>
-            <p>Unlisted: still priced and served, but no longer offered for new apps.</p>
-            <ul className="space-y-1">
-              {unlisted.map((entry) => (
-                <li key={`${entry.type}:${entry.model}`}>
-                  <span className="font-mono">{entry.model}</span> on {providerLabel(entry.type)} is unlisted since {entry.unlistedSince}, and still priced.{where(entry)}
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
+        <ul className="space-y-1">
+          {retiring.map((entry) => (
+            <li key={`${entry.type}:${entry.model}`}>
+              <span className="font-mono">{entry.model}</span> ({providerLabel(entry.type)}) stops working on {entry.retirementDate}. Switch to another model
+              before then.
+            </li>
+          ))}
+          {unlisted.map((entry) => (
+            <li key={`${entry.type}:${entry.model}`}>
+              <span className="font-mono">{entry.model}</span> ({providerLabel(entry.type)}) is no longer offered for new apps, but it still works.
+            </li>
+          ))}
+        </ul>
       </AlertDescription>
     </Alert>
   );

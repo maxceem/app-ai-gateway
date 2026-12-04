@@ -166,6 +166,26 @@ export function capabilitiesOf(operations: readonly OperationChoice[]): Capabili
   return (Object.keys(CAPABILITIES) as Capability[]).filter((capability) => offered.has(capability));
 }
 
+/**
+ * The use a model of this price-list kind needs, among the uses a provider offers. An image model
+ * is Images where the provider has that use, and otherwise its media models, as a video model is.
+ */
+export function capabilityOfKind(kind: string | undefined, capabilities: readonly Capability[]): Capability | undefined {
+  const byKind: Record<string, Capability> = {
+    text: "text",
+    embedding: "embeddings",
+    speech: "speech",
+    transcription: "transcription",
+    realtime: "live",
+    live: "live",
+    agent: "agents",
+    image: capabilities.includes("images") ? "images" : "media",
+    video: "media",
+  };
+  const capability = kind !== undefined && Object.hasOwn(byKind, kind) ? byKind[kind] : undefined;
+  return capability !== undefined && capabilities.includes(capability) ? capability : undefined;
+}
+
 /** Every operation "everything" allows on a connection now: all of them, but agents only once models are listed (`routeAllows`). */
 export function everythingOf(operations: readonly OperationChoice[], modelsListed: boolean): string[] {
   return operations.filter((operation) => modelsListed || operation.name !== AGENT_OPERATION).map((operation) => operation.name);
