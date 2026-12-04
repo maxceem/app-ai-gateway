@@ -11,6 +11,7 @@ import { BillingPage } from "@/pages/billing";
 import { CheckoutPage } from "@/pages/checkout";
 import { PayPage } from "@/pages/pay";
 import { ProvidersPage } from "@/pages/providers";
+import { DEFAULT_PROVIDER_TAB, ProviderPage } from "@/pages/provider-detail";
 import { ApprovePage } from "@/pages/approve";
 import { DevicePage } from "@/pages/device";
 import { RevealPage } from "@/pages/reveal";
@@ -75,8 +76,9 @@ function AuthenticatedConsole() {
           {/* A part of a section with its own address, as in v1: Auth policy's levels. */}
           <Route path="/apps/:appId/:tab/:section" element={<AppDetailPage />} />
           <Route path="/providers" element={<ProvidersPage />} />
-          {/* v1's sidebar addresses, which people may have bookmarked. */}
-          <Route path="/providers/:section" element={<Navigate to="/providers" replace />} />
+          {/* One provider, as one app. An address that names none, such as v1's /providers/gateways, goes back to the list. */}
+          <Route path="/providers/:providerId" element={<Navigate to={DEFAULT_PROVIDER_TAB} replace />} />
+          <Route path="/providers/:providerId/:tab" element={<ProviderPage />} />
           <Route path="/keys" element={<Navigate to="/access" replace />} />
           <Route path="/access" element={<AccessPage />} />
           {capabilities.data.billing ? <Route path="/billing" element={<BillingPage />} /> : null}

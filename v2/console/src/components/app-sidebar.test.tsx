@@ -55,6 +55,24 @@ describe("the sidebar", () => {
     expect(screen.queryByRole("link", { name: "Providers" })).toBeNull();
   });
 
+  it("turns into the open provider's menu, as an app's: the way back, its name, a disabled mark, and Settings", async () => {
+    stub({ "/v2/admin/providers": { body: { providers: [{ ...OPENAI, status: "disabled" }] } } });
+    renderAuthenticated(<SidebarContent />, { route: "/providers/p1/settings" });
+    expect(screen.getByRole("link", { name: "Providers" }).getAttribute("href")).toBe("/providers");
+    expect(await screen.findByRole("heading", { level: 1, name: "OpenAI main" })).toBeTruthy();
+    expect(screen.getByText("disabled")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "OpenAI main sections" });
+    expect(sectionLinks(nav)).toEqual(["Settings"]);
+    expect(within(nav).getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("keeps the console's places for an address that names no provider, such as v1's /providers/gateways", async () => {
+    stub({ "/v2/admin/providers": { body: { providers: [OPENAI] } } });
+    renderAuthenticated(<SidebarContent />, { route: "/providers/gateways" });
+    expect(await screen.findByRole("link", { name: "Apps" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  });
+
   it("shows the id until the app is read, and lights Auth policy for a link to the keys", () => {
     stub({ "/v2/admin/apps/my-app": { body: { app: testApp() } } });
     renderAuthenticated(<SidebarContent />, { route: "/apps/my-app/keys" });

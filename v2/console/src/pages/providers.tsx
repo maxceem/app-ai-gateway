@@ -1,21 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   AlertCircle,
   ChevronDown,
   ChevronRight,
   CircleCheck,
-  CircleDollarSign,
-  CirclePlay,
-  CircleSlash,
   CircleX,
-  Cloud,
-  Globe,
   Info,
-  ListTree,
-  Pencil,
   Plus,
-  RotateCw,
   Trash2,
+  TriangleAlert,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -23,34 +17,31 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CloudflareGatewayIcon, ProviderIcon, ProviderName } from "@/components/brand-icon";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EmptyState, Field, PageHeader } from "@/components/field";
 import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
 import { Problem, ProblemArea } from "@/components/problem";
-import { RowAction, RowActions } from "@/components/row-actions";
 import { PLAIN_FIELD, SECRET_FIELD } from "@/lib/secret-field";
 import { cloudflareCapable, keyDestinationText, PROVIDER_TYPES, providerLabel, suggestedPath, type ConnectionRoute } from "@/lib/providers";
 import { cloudflareIdProblem, normalizedBaseUrl } from "@providers/destinations";
 import { ApiError } from "@/lib/api";
-import { useApps, useCreateProvider, useDeleteProvider, useFreshProvider, useProviders, useTestProvider, useUpdateProvider } from "@/lib/queries";
-import { emptyRow, formCanShow, hiddenFields, jsonPriceProblem, pricingOf, rowProblems, rowsOf, severalUnits, TOKEN_FIELDS, UNIT_FIELDS, type PriceRow } from "@/lib/pricing-form";
+import { useCreateProvider, useFreshProvider, useProviders, useTestProvider, useUpdateProvider } from "@/lib/queries";
+import { emptyRow, formCanShow, hiddenFields, jsonPriceProblem, pricedBy, pricingOf, rowProblems, rowsOf, TOKEN_FIELDS, UNIT_FIELDS, unitLocked, type PriceRow } from "@/lib/pricing-form";
 import type { App, ProviderConnection, ProviderTestResult } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { emptyPathRow, KIND_LABELS, listedOf, METHODS, pathRowProblems, pathsOfRows, rowsChanged, rowsOfPaths, type Method, type PathKind, type PathProblem, type PathRow } from "@/lib/path-rows";
 
 
-const errorMessage = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+export const errorMessage = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 /** The muted marker a turned-off connection carries in the list. */
-function DisabledBadge() {
+export function DisabledBadge() {
   return (
     <Badge variant="outline" className="border-muted-foreground/30 text-muted-foreground">
       disabled
@@ -72,7 +63,7 @@ function AuthLine({ label, value }: { label: string; value: string }) {
  * sent to when that is not the provider's own, and the gateway it goes
  * through, if any.
  */
-function Auth({ provider }: { provider: ProviderConnection }) {
+export function Auth({ provider }: { provider: ProviderConnection }) {
   const viaGateway = Boolean(provider.cloudflareGateway);
   return (
     <div className="space-y-0.5">
@@ -98,7 +89,7 @@ function Auth({ provider }: { provider: ProviderConnection }) {
  * The apps whose settings name a connection's slug: in their routing, or in a
  * Custom Endpoint or its fallbacks.
  */
-function appsNaming(apps: readonly App[], slug: string): string[] {
+export function appsNaming(apps: readonly App[], slug: string): string[] {
   return apps
     .filter((app) => {
       const config = app.config;
@@ -110,12 +101,16 @@ function appsNaming(apps: readonly App[], slug: string): string[] {
     .map((app) => app.name);
 }
 
-function ReferencingApps({ slug, names }: { slug: string; names: string[] }) {
+/** In a disable or delete confirmation: the apps that use the provider, and what they will notice. */
+export function ReferencingApps({ names }: { names: string[] }) {
   if (names.length === 0) return null;
   return (
-    <p>
-      <span className="font-medium text-foreground">{names.join(", ")}</span> {names.length === 1 ? "names" : "name"}{" "}
-      <span className="font-mono text-foreground">{slug}</span> in its configuration.
+    <p className="flex gap-2 text-amber-800 dark:text-amber-300">
+      <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+      <span>
+        This provider is used by <span className="font-medium">{names.join(", ")}</span>. {names.length === 1 ? "Its" : "Their"} requests to it will
+        stop working within a minute.
+      </span>
     </p>
   );
 }
@@ -123,73 +118,13 @@ function ReferencingApps({ slug, names }: { slug: string; names: string[] }) {
 /**
  * Provider connections: one provider's key, saved once and used by every app
  * that names the connection. The key is write-only: the gateway never sends
- * it back, only its last characters.
+ * it back, only its last characters. As the app list: a row opens the
+ * provider, whose settings page holds everything done to it.
  */
 export function ProvidersPage() {
   const list = useProviders();
-  const update = useUpdateProvider();
-  const remove = useDeleteProvider();
-  // Informational only: the warnings name the apps that will notice.
-  const apps = useApps();
   const [adding, setAdding] = useState(false);
-  // By id, so the dialog always saves at the revision the list last read.
-  const [rotatingId, setRotatingId] = useState<string | null>(null);
-  const rotating = list.data?.providers.find((provider) => provider.id === rotatingId) ?? null;
-  // A connection removed elsewhere ends the replace, so its draft never moves
-  // to the next connection.
-  useEffect(() => {
-    if (rotatingId !== null && list.data && rotating === null) setRotatingId(null);
-  }, [rotatingId, list.data, rotating]);
-  // By id too, for the same reason.
-  const [cloudflareId, setCloudflareId] = useState<string | null>(null);
-  const routing = list.data?.providers.find((provider) => provider.id === cloudflareId) ?? null;
-  useEffect(() => {
-    if (cloudflareId !== null && list.data && routing === null) setCloudflareId(null);
-  }, [cloudflareId, list.data, routing]);
-  const [removing, setRemoving] = useState<ProviderConnection | null>(null);
-  const [disabling, setDisabling] = useState<ProviderConnection | null>(null);
-  // By id too, for the same reason.
-  const [endpointsId, setEndpointsId] = useState<string | null>(null);
-  const listing = list.data?.providers.find((provider) => provider.id === endpointsId) ?? null;
-  const [pricesId, setPricesId] = useState<string | null>(null);
-  const pricing = list.data?.providers.find((provider) => provider.id === pricesId) ?? null;
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const renaming = list.data?.providers.find((provider) => provider.id === renamingId) ?? null;
-  const [hostId, setHostId] = useState<string | null>(null);
-  const hosting = list.data?.providers.find((provider) => provider.id === hostId) ?? null;
-  useEffect(() => {
-    if (endpointsId !== null && list.data && listing === null) setEndpointsId(null);
-  }, [endpointsId, list.data, listing]);
-
   const providers = list.data?.providers ?? [];
-  const referencingApps = (slug: string) => appsNaming(apps.data?.apps ?? [], slug);
-
-  const setStatus = async (provider: ProviderConnection, status: "active" | "disabled") => {
-    try {
-      await update.mutateAsync({ id: provider.id, body: { revision: provider.revision, status } });
-      toast.success(status === "active" ? `Enabled ${provider.name}` : `Disabled ${provider.name}`);
-      return true;
-    } catch (error) {
-      toast.error(errorMessage(error, status === "active" ? "Could not enable the provider" : "Could not disable the provider"));
-      return false;
-    }
-  };
-
-  const confirmDisable = async () => {
-    if (!disabling) return;
-    if (await setStatus(disabling, "disabled")) setDisabling(null);
-  };
-
-  const confirmRemove = async () => {
-    if (!removing) return;
-    try {
-      await remove.mutateAsync(removing.id);
-      toast.success(`Deleted ${removing.name}`);
-      setRemoving(null);
-    } catch (error) {
-      toast.error(errorMessage(error, "Could not delete the provider"));
-    }
-  };
 
   return (
     <div className="space-y-6">
@@ -215,12 +150,12 @@ export function ProvidersPage() {
       <Card className="overflow-hidden py-0">
         <Table>
           <TableHeader>
-            <TableRow>
+            <TableRow className="hover:bg-transparent">
               <TableHead>Name</TableHead>
               <TableHead>Provider</TableHead>
               <TableHead>Slug</TableHead>
               <TableHead>Auth</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead className="w-8" />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -233,19 +168,22 @@ export function ProvidersPage() {
                 </TableRow>
               ))
             ) : providers.length === 0 ? (
-              <TableRow>
+              <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
                   No providers yet. Add a key per provider, or route one through a gateway.
                 </TableCell>
               </TableRow>
             ) : (
               providers.map((provider) => (
-                <TableRow key={provider.id}>
+                <TableRow key={provider.id} className="group relative h-13">
                   <TableCell className="font-medium">
-                    <span className="flex items-center gap-2">
-                      {provider.name}
-                      {provider.status === "disabled" ? <DisabledBadge /> : null}
-                    </span>
+                    {/* The name is the row's only link, stretched over the row so the whole row opens the provider, as an app's does. */}
+                    <Link to={providerPath(provider.id)} className="block after:absolute after:inset-0 after:content-['']">
+                      <span className="flex items-center gap-2">
+                        {provider.name}
+                        {provider.status === "disabled" ? <DisabledBadge /> : null}
+                      </span>
+                    </Link>
                   </TableCell>
                   <TableCell>
                     <Badge variant="secondary">
@@ -258,57 +196,8 @@ export function ProvidersPage() {
                   <TableCell className="text-sm text-muted-foreground">
                     <Auth provider={provider} />
                   </TableCell>
-                  <TableCell className="text-right">
-                    <RowActions label={provider.name}>
-                      {/* Pricing is readable by anyone; its dialog guards the save. */}
-                      <DropdownMenuItem onSelect={() => setPricesId(provider.id)}>
-                        <CircleDollarSign />
-                        Pricing
-                      </DropdownMenuItem>
-                      <RowAction onSelect={() => setRotatingId(provider.id)}>
-                        <RotateCw />
-                        Update key
-                      </RowAction>
-                      <RowAction onSelect={() => setRenamingId(provider.id)}>
-                        <Pencil />
-                        Rename
-                      </RowAction>
-                      {provider.type !== "custom" && !provider.cloudflareGateway ? (
-                        <RowAction onSelect={() => setHostId(provider.id)}>
-                          <Globe />
-                          Base URL
-                        </RowAction>
-                      ) : null}
-                      {cloudflareCapable(provider.type) ? (
-                        <RowAction onSelect={() => setCloudflareId(provider.id)}>
-                          <Cloud />
-                          Cloudflare AI Gateway
-                        </RowAction>
-                      ) : null}
-                      {/* A built-in provider's passthrough endpoints are listed in each app's settings. */}
-                      {provider.type === "custom" ? (
-                        <RowAction onSelect={() => setEndpointsId(provider.id)}>
-                          <ListTree />
-                          Endpoints
-                        </RowAction>
-                      ) : null}
-                      <DropdownMenuSeparator />
-                      {provider.status === "disabled" ? (
-                        <RowAction onSelect={() => void setStatus(provider, "active")}>
-                          <CirclePlay />
-                          Enable provider
-                        </RowAction>
-                      ) : (
-                        <RowAction onSelect={() => setDisabling(provider)}>
-                          <CircleSlash />
-                          Disable provider
-                        </RowAction>
-                      )}
-                      <RowAction destructive onSelect={() => setRemoving(provider)}>
-                        <Trash2 />
-                        Delete provider
-                      </RowAction>
-                    </RowActions>
+                  <TableCell>
+                    <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
                   </TableCell>
                 </TableRow>
               ))
@@ -318,62 +207,12 @@ export function ProvidersPage() {
       </Card>
 
       <AddProviderDialog open={adding} onOpenChange={setAdding} providers={providers} />
-      {/* Keyed by connection, so each replace starts with an empty draft. */}
-      <ReplaceKeyDialog key={rotatingId ?? "none"} provider={rotating} onClose={() => setRotatingId(null)} />
-      <CloudflareDialog key={`cf-${cloudflareId ?? "none"}`} provider={routing} onClose={() => setCloudflareId(null)} />
-      <EndpointsDialog key={`endpoints-${endpointsId ?? "none"}`} provider={listing} onClose={() => setEndpointsId(null)} />
-      <PricesDialog key={`prices-${pricesId ?? "none"}`} provider={pricing} onClose={() => setPricesId(null)} />
-      <RenameDialog key={`rename-${renamingId ?? "none"}`} provider={renaming} onClose={() => setRenamingId(null)} />
-      <HostDialog key={`host-${hostId ?? "none"}`} provider={hosting} onClose={() => setHostId(null)} />
-
-      <ConfirmDialog
-        open={removing !== null}
-        onOpenChange={(open) => {
-          if (!open) setRemoving(null);
-        }}
-        title="Delete provider"
-        description={
-          <>
-            <p>
-              Apps using{" "}
-              <span className="font-medium text-foreground">{removing ? providerLabel(removing.type) : ""}</span> start
-              failing within a minute, and any custom pricing on this provider is deleted with it.
-            </p>
-            {removing ? <ReferencingApps slug={removing.slug} names={referencingApps(removing.slug)} /> : null}
-            <p>
-              This cannot be undone. Update the key instead if you only want to replace it, or disable the provider to
-              pause it and keep the key.
-            </p>
-          </>
-        }
-        confirmLabel="Delete provider"
-        destructive
-        pending={remove.isPending}
-        onConfirm={() => void confirmRemove()}
-      />
-
-      <ConfirmDialog
-        open={disabling !== null}
-        onOpenChange={(open) => {
-          if (!open) setDisabling(null);
-        }}
-        title="Disable provider"
-        description={
-          <>
-            <p>
-              Requests to <span className="font-mono text-foreground">{disabling?.slug ?? ""}</span> start failing within
-              a minute.
-            </p>
-            {disabling ? <ReferencingApps slug={disabling.slug} names={referencingApps(disabling.slug)} /> : null}
-          </>
-        }
-        confirmLabel="Disable provider"
-        pending={update.isPending}
-        onConfirm={() => void confirmDisable()}
-      />
     </div>
   );
 }
+
+/** Where one provider's page is. */
+export const providerPath = (id: string) => `/providers/${encodeURIComponent(id)}`;
 
 type TestStatus = "works" | "unconfirmed" | "failed";
 
@@ -1428,7 +1267,7 @@ export function PathRowFields({
   );
 }
 
-function ReplaceKeyDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
+export function ReplaceKeyDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
   const update = useUpdateProvider();
   const test = useKeyTest();
   const opened = useOpenedRevision(provider, () => test.clear(), onClose);
@@ -1639,7 +1478,7 @@ function ConflictNotice({
 }
 
 /** A new name for a connection. The slug apps use stays as it is. */
-function RenameDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
+export function RenameDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
   const update = useUpdateProvider();
   const [name, setName] = useState(provider?.name ?? "");
   const [stored, setStored] = useState(provider?.name ?? "");
@@ -1695,7 +1534,7 @@ function RenameDialog({ provider, onClose }: { provider: ProviderConnection | nu
  * the person says so, or takes a replacement key. Every confirmation names
  * every host the key would reach.
  */
-function HostDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
+export function HostDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
   const update = useUpdateProvider();
   const test = useKeyTest();
   const [stored, setStored] = useState(provider?.baseUrl ?? "");
@@ -1823,7 +1662,7 @@ function HostDialog({ provider, onClose }: { provider: ProviderConnection | null
  * or stopping. The key's origin moves with it, so a connection that keeps a
  * key needs it again, or uses the keys stored in Cloudflare instead.
  */
-function CloudflareDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
+export function CloudflareDialog({ provider, onClose }: { provider: ProviderConnection | null; onClose: () => void }) {
   const update = useUpdateProvider();
   const [stored, setStored] = useState(provider?.cloudflareGateway ?? null);
   const [draft, setDraft] = useState<CloudflareDraft>(
@@ -2017,21 +1856,17 @@ export function PricesDialog({
   onClose: () => void;
 }) {
   const update = useUpdateProvider();
-  // Prices the form cannot show without losing something open as JSON.
+  // Prices are edited in the form. Only stored prices the form cannot show without losing something, such
+  // as a rate saved as text by an older client, open as JSON, so they can still be fixed or kept.
   const [mode, setMode] = useState<"form" | "json">(() => (formCanShow(provider?.pricing ?? null) ? "form" : "json"));
   const [rows, setRows] = useState<PriceRow[]>(() => (formCanShow(provider?.pricing ?? null) ? withModels(rowsOf(provider?.pricing ?? null), addModels) : []));
   const [saved, setSaved] = useState<ProviderConnection["pricing"]>(provider?.pricing ?? null);
-  const [modeProblem, setModeProblem] = useState<string | null>(null);
   const [text, setText] = useState(() => pricesText(provider?.pricing ?? null));
-  // The JSON text "Edit as JSON" showed: while it is unchanged, going back to the form keeps the rows as they were.
-  const [jsonFrom, setJsonFrom] = useState<string | null>(null);
   const opened = useOpenedRevision(
     provider,
     (latest) => {
       setSaved(latest.pricing);
       setText(pricesText(latest.pricing));
-      setJsonFrom(null);
-      setModeProblem(null);
       if (formCanShow(latest.pricing)) setRows(rowsOf(latest.pricing));
       else {
         setRows([]);
@@ -2045,31 +1880,6 @@ export function PricesDialog({
   const formValid = problems.every((found) => Object.keys(found).length === 0);
   const parsed =
     mode === "json" ? parsePricesText(text, pricesText(saved)) : formValid ? { pricing: pricingOf(rows) } : { problem: "Fix the prices marked below." };
-  const untouchedJson = mode === "json" && text === jsonFrom;
-
-  const switchMode = () => {
-    setModeProblem(null);
-    if (mode === "form") {
-      // The form's prices when they are complete; otherwise the saved prices, as they are.
-      const shown = pricesText("problem" in parsed ? saved : parsed.pricing);
-      setText(shown);
-      setJsonFrom(shown);
-      if ("problem" in parsed) setModeProblem("The form had changes that are not complete, so this shows the saved prices.");
-      setMode("json");
-      return;
-    }
-    if (untouchedJson) {
-      setMode("form");
-      return;
-    }
-    if ("problem" in parsed) return;
-    if (!formCanShow(parsed.pricing)) {
-      setModeProblem("Some entries are not prices the form can show, such as a model whose value is not an object. Keep editing them as JSON.");
-      return;
-    }
-    setRows(rowsOf(parsed.pricing));
-    setMode("form");
-  };
 
   const submit = async () => {
     if (!provider || "problem" in parsed) return;
@@ -2093,7 +1903,7 @@ export function PricesDialog({
         if (!open) onClose();
       }}
       title="Custom model pricing"
-      description="For models the built-in price list does not cover, or prices it in a way you disagree with. Enter $0 for a model that is genuinely free. A cache price left blank bills at the input price."
+      description="Set a price when the gateway does not know a model's price, or when your price is different."
       submitLabel="Save pricing"
       className="sm:max-w-3xl"
       pending={update.isPending}
@@ -2149,10 +1959,6 @@ export function PricesDialog({
           </Field>
         </>
       )}
-      {modeProblem ? <p className="text-sm text-muted-foreground">{modeProblem}</p> : null}
-      <Button type="button" variant="link" size="sm" className="px-0" disabled={mode === "json" && !untouchedJson && "problem" in parsed} onClick={switchMode}>
-        {mode === "form" ? "Edit as JSON" : "Edit as a form"}
-      </Button>
     </FormDialog>
   );
 }
@@ -2177,7 +1983,9 @@ function PriceRowFields({
 }) {
   const id = row.key;
   const kept = hiddenFields(row);
-  const locked = severalUnits(row);
+  const locked = unitLocked(row);
+  const by = pricedBy(row);
+  const unit = UNIT_FIELDS.find((entry) => entry.field === row.unitField);
   return (
     // The row's problems show once the person has left the row (see `Problem`).
     <ProblemArea className="space-y-2 rounded-md border p-3" role="group" aria-label={row.model.trim() === "" ? "New model" : row.model}>
@@ -2191,62 +1999,71 @@ function PriceRowFields({
             onChange={(event) => onChange({ model: event.target.value })}
           />
         </Field>
-        <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${row.model.trim() || "this model"}`} onClick={onRemove}>
-          <Trash2 className="size-4" />
-        </Button>
-      </div>
-      <Problem>{problems.model}</Problem>
-      <div className="grid grid-cols-3 gap-2">
-        {TOKEN_FIELDS.map(({ field, label }) => (
-          <Field key={field} label={`${field === "cached_input" ? "Cached" : label} $/1M`} htmlFor={`${id}-${field}`}>
-            <Input
-              id={`${id}-${field}`}
-              inputMode="decimal"
-              value={row.tokens[field]}
-              autoComplete="off"
-              aria-invalid={problems[field] ? true : undefined}
-              onChange={(event) => onChange({ tokens: { ...row.tokens, [field]: event.target.value } })}
-            />
-          </Field>
-        ))}
-      </div>
-      {TOKEN_FIELDS.map(({ field }) => (
-        <Problem key={field}>{problems[field]}</Problem>
-      ))}
-      <div className="flex items-end gap-2">
-        <Field label="Unit rate $" htmlFor={`${id}-unit-amount`} className="w-32">
-          <Input
-            id={`${id}-unit-amount`}
-            inputMode="decimal"
-            value={row.unitAmount}
-            autoComplete="off"
-            disabled={locked || row.unitField === ""}
-            aria-invalid={problems.unit ? true : undefined}
-            onChange={(event) => onChange({ unitAmount: event.target.value })}
-          />
-        </Field>
-        <Field label="Unit" htmlFor={`${id}-unit`} className="flex-1">
-          <Select disabled={locked} value={row.unitField === "" ? "none" : row.unitField} onValueChange={(value) => onChange({ unitField: value === "none" ? "" : value })}>
+        <Field label="Priced by" htmlFor={`${id}-unit`} className="w-48">
+          <Select
+            disabled={locked}
+            value={by === "kept" ? "kept" : row.unitField === "" ? "tokens" : row.unitField}
+            onValueChange={(value) => onChange({ unitField: value === "tokens" ? "" : value })}
+          >
             <SelectTrigger id={`${id}-unit`} className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="none">No unit rate</SelectItem>
+              <SelectItem value="tokens">Tokens</SelectItem>
               {UNIT_FIELDS.map((entry) => (
                 <SelectItem key={entry.field} value={entry.field}>
                   {entry.label}
                 </SelectItem>
               ))}
+              {by === "kept" ? <SelectItem value="kept">Several units</SelectItem> : null}
             </SelectContent>
           </Select>
         </Field>
+        <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${row.model.trim() || "this model"}`} onClick={onRemove}>
+          <Trash2 className="size-4" />
+        </Button>
       </div>
-      <Problem>{problems.unit}</Problem>
-      {locked ? <p className="text-xs text-muted-foreground">This model has several unit rates. Edit them as JSON.</p> : null}
-      <Problem>{problems.row}</Problem>
-      {kept.length > 0 ? (
-        <p className="text-xs text-muted-foreground">Also kept as saved: {kept.join(", ")}. Edit them as JSON.</p>
+      <Problem>{problems.model}</Problem>
+      {by === "tokens" ? (
+        <>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {TOKEN_FIELDS.map(({ field, label }) => (
+              <Field key={field} label={`${label} $/1M`} htmlFor={`${id}-${field}`}>
+                <Input
+                  id={`${id}-${field}`}
+                  inputMode="decimal"
+                  value={row.tokens[field]}
+                  autoComplete="off"
+                  // A cache rate left blank bills at the input price.
+                  placeholder={field === "cached_input" || field === "cache_write" ? "Same as input" : undefined}
+                  aria-invalid={problems[field] ? true : undefined}
+                  onChange={(event) => onChange({ tokens: { ...row.tokens, [field]: event.target.value } })}
+                />
+              </Field>
+            ))}
+          </div>
+          {TOKEN_FIELDS.map(({ field }) => (
+            <Problem key={field}>{problems[field]}</Problem>
+          ))}
+        </>
       ) : null}
+      {by === "unit" && unit !== undefined ? (
+        <>
+          <Field label={`$ per ${unit.label.toLowerCase()}`} htmlFor={`${id}-unit-amount`} className="w-40">
+            <Input
+              id={`${id}-unit-amount`}
+              inputMode="decimal"
+              value={row.unitAmount}
+              autoComplete="off"
+              aria-invalid={problems.unit ? true : undefined}
+              onChange={(event) => onChange({ unitAmount: event.target.value })}
+            />
+          </Field>
+          <Problem>{problems.unit}</Problem>
+        </>
+      ) : null}
+      <Problem>{problems.row}</Problem>
+      {kept.length > 0 ? <p className="text-xs text-muted-foreground">Also kept as saved: {kept.join(", ")}.</p> : null}
     </ProblemArea>
   );
 }

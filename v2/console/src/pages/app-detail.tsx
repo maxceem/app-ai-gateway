@@ -22,6 +22,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   TriangleAlert,
   Users,
   Waypoints,
@@ -829,6 +830,8 @@ function ProvidersTab({ app }: { app: App }) {
   const storedMode: ProviderMode = app.config.routing.all_providers === true ? "all" : "selected";
   const [drafts, setDrafts] = useState<Record<string, RoutingDraft>>({});
   const [modeDraft, setModeDraft] = useState<ProviderMode | null>(null);
+  // Settings left for deleted providers that the next save drops.
+  const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set());
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   // The provider whose switch says, for a moment, to switch it on: after a click on its locked settings.
   const [nudged, setNudged] = useState<string | null>(null);
@@ -840,11 +843,13 @@ function ProvidersTab({ app }: { app: App }) {
   useEffect(() => {
     setDrafts({});
     setModeDraft(null);
+    setDropped(new Set());
   }, [app.revision]);
 
   const connections = providers.data?.providers ?? [];
   const known = new Set(connections.map((connection) => connection.slug));
   const removed = Object.keys(routing).filter((slug) => !known.has(slug));
+  const leftovers = removed.filter((slug) => !dropped.has(slug));
   const choices = Object.fromEntries(connections.map((connection) => [connection.slug, operationsOf(connection)]));
   const mode = modeDraft ?? storedMode;
   const draftFor = (slug: string) => drafts[slug] ?? draftOf(routing[slug]);
@@ -856,6 +861,7 @@ function ProvidersTab({ app }: { app: App }) {
   // Save is offered only when a draft would save something else than what is stored.
   const dirty =
     mode !== storedMode ||
+    dropped.size > 0 ||
     Object.entries(drafts).some(([slug, draft]) => draftShape(draft, mode === "selected") !== draftShape(draftOf(routing[slug]), mode === "selected"));
 
   const setMode = (next: ProviderMode) => {
@@ -881,8 +887,8 @@ function ProvidersTab({ app }: { app: App }) {
 
   const submit = async () => {
     const next: Record<string, ProviderRouting> = {};
-    // A removed connection's entry stays as it was: the gateway keeps it only unchanged.
-    for (const slug of removed) next[slug] = routing[slug]!;
+    // A deleted provider's entry stays as it was, or goes: the gateway keeps it only unchanged.
+    for (const slug of leftovers) next[slug] = routing[slug]!;
     for (const connection of connections) {
       const draft = drafts[connection.slug];
       // Untouched, an entry stays exactly as stored.
@@ -902,6 +908,7 @@ function ProvidersTab({ app }: { app: App }) {
     if (saved) {
       setDrafts({});
       setModeDraft(null);
+      setDropped(new Set());
       shown.hideAll();
     }
   };
@@ -942,7 +949,7 @@ function ProvidersTab({ app }: { app: App }) {
       </div>
       <Card className="gap-0 py-0">
         <CardContent className="px-0">
-          {connections.length === 0 && removed.length === 0 ? (
+          {connections.length === 0 && leftovers.length === 0 ? (
             <div className="px-6 py-5">
               <EmptyState>
                 {mode === "all"
@@ -1050,24 +1057,59 @@ function ProvidersTab({ app }: { app: App }) {
                   </li>
                 );
               })}
-              {removed.map((slug) => (
-                <li key={slug}>
-                  <div className="flex items-center gap-3 px-6 py-3">
-                    <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                      <CircleSlash className="size-4" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {leftovers.map((slug) => {
+                const open = expanded[slug] ?? false;
+                const panelId = `routing-${slug}`;
+                const toggle = () => setExpanded((current) => ({ ...current, [slug]: !open }));
+                return (
+                  <li key={slug}>
+                    {/* Opens as every other row does: from anywhere on it, or by the chevron. */}
+                    <div
+                      className="flex cursor-pointer items-center gap-3 px-6 py-3 transition-colors hover:bg-muted/50"
+                      onClick={(event) => {
+                        if (!(event.target as HTMLElement).closest("button")) toggle();
+                      }}
+                    >
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                        <CircleSlash className="size-4" />
+                      </span>
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="font-mono text-sm font-medium">{slug}</span>
                         <RowStateBadge state="deleted" />
                       </div>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        No provider has this slug any more. Its settings stay as they were. Add a provider with this slug on the Providers page to bring it back.
-                      </p>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8"
+                        aria-label={`Settings for ${slug}`}
+                        aria-expanded={open}
+                        aria-controls={panelId}
+                        onClick={toggle}
+                      >
+                        <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} />
+                      </Button>
                     </div>
-                  </div>
-                </li>
-              ))}
+                    {open ? (
+                      <div id={panelId} className="space-y-3 border-t bg-muted/30 px-6 py-5">
+                        <p className="text-sm text-muted-foreground">
+                          No provider has this slug any more, but this app still keeps its settings. Add a provider with this slug to bring it back, or
+                          delete its settings from this app.
+                        </p>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          disabled={pending}
+                          onClick={() => setDropped((current) => new Set([...current, slug]))}
+                        >
+                          <Trash2 className="size-4" />
+                          Delete settings for {slug}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </CardContent>
@@ -1082,6 +1124,7 @@ function ProvidersTab({ app }: { app: App }) {
         onDiscard={() => {
           setDrafts({});
           setModeDraft(null);
+          setDropped(new Set());
           shown.hideAll();
         }}
       />

@@ -1050,12 +1050,12 @@ function ClaimsEditor({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="col-start-2 row-start-1 text-muted-foreground @xl:col-start-4 @xl:row-start-1"
+                    className="col-start-2 row-start-1 @xl:col-start-4 @xl:row-start-1"
                     aria-label={`Remove claim ${claim}`}
                     disabled={disabled}
                     onClick={() => onChange(rows.filter((_, position) => position !== index))}
                   >
-                    <X className="size-4" />
+                    <Trash2 className="size-4" />
                   </Button>
                 ) : null}
               </div>
@@ -1065,20 +1065,20 @@ function ClaimsEditor({
               ) : null}
               {row.path.trim() === REVENUECAT_CLAIM_PATH ? (
                 <p className="text-xs text-muted-foreground">
-                  Use the entitlement identifier from RevenueCat (Product catalog → Entitlements). Any one of these values is enough.
+                  Use the entitlement identifier from RevenueCat (Product catalog → Entitlements).
                 </p>
               ) : null}
             </ProblemArea>
           );
         })}
       </div>
-      <div className="-ml-2.5 flex flex-wrap gap-1">
-        <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => onChange([...rows, newClaimRow()])}>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => onChange([...rows, newClaimRow()])}>
           <Plus className="size-3.5" />
-          Add claim
+          Add custom claim
         </Button>
         {/* A helper, not a mode: it adds an entitlement in the shape RevenueCat's Firebase function kit writes. */}
-        <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={addRevenueCat}>
+        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={addRevenueCat}>
           <Plus className="size-3.5" />
           RevenueCat preset
         </Button>

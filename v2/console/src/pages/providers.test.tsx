@@ -3,6 +3,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { parsePricesText, pathKey, pathsToSave, pricesText, ProvidersPage, testResultText } from "./providers";
+import { Link, Navigate, Route, Routes } from "react-router-dom";
+import { ProviderPage } from "./provider-detail";
 import { renderAuthenticated, settled } from "@/test/render";
 import { chooseOption } from "@/test/select";
 import { cloudflareCapable, PROVIDER_TYPES } from "@/lib/providers";
@@ -77,10 +79,52 @@ async function chooseCloudflare(behind: string) {
 }
 
 
+/** The providers list and one provider's page, at their console addresses, starting at the list. */
+function renderProviders(options: Parameters<typeof renderAuthenticated>[1] = {}) {
+  return renderAuthenticated(
+    <Routes>
+      <Route path="/providers" element={<ProvidersPage />} />
+      <Route path="/providers/:providerId" element={<Navigate to="settings" replace />} />
+      <Route
+        path="/providers/:providerId/:tab"
+        element={
+          <>
+            {/* The sidebar's way back, which this test does not draw. */}
+            <Link to="/providers">Back to providers</Link>
+            <ProviderPage />
+          </>
+        }
+      />
+    </Routes>,
+    { route: "/providers", ...options },
+  );
+}
+
+/** The control on a provider's settings page that does what the list's actions menu did. */
+const ACTIONS: [RegExp, () => Promise<HTMLElement>][] = [
+  [/pricing/, () => screen.findByRole("button", { name: "Edit prices" })],
+  [/update key/, () => screen.findByRole("button", { name: "Update key" })],
+  [/rename/, () => screen.findByRole("button", { name: "Rename" })],
+  [/base url/, () => screen.findByRole("button", { name: "Change base URL" })],
+  [/cloudflare/, () => screen.findByRole("button", { name: /cloudflare ai gateway/i })],
+  [/endpoints/, () => screen.findByRole("button", { name: "Edit endpoints" })],
+  [/disable provider/, () => screen.findByRole("switch", { name: "Provider enabled" })],
+  [/delete provider/, () => screen.findByRole("button", { name: "Delete provider" })],
+];
+
+/** Opens a provider from the list, as a person would, and starts one of the changes its settings page offers. */
+async function openAction(name: string, action: RegExp) {
+  const back = screen.queryByRole("link", { name: "Back to providers" });
+  if (back !== null) await userEvent.click(back);
+  await userEvent.click(await screen.findByRole("link", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?: disabled)?$`) }));
+  const found = ACTIONS.find(([words]) => words.test(action.source.toLowerCase().replace(/[\^$]/gu, "")));
+  if (found === undefined) throw new Error(`No control for ${action.source}`);
+  await userEvent.click(await found[1]());
+}
+
 /** Opens a custom provider's Endpoints dialog. */
 async function openEndpoints(name = "My LLM") {
-  await userEvent.click(await screen.findByRole("button", { name: `Actions for ${name}` }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: /^endpoints$/i }));
+  await openAction(`${name}`, /^endpoints$/i);
   await screen.findByRole("dialog", { name: "Endpoints" });
 }
 
@@ -90,9 +134,43 @@ async function openMoreOptions() {
 }
 
 describe("ProvidersPage", () => {
+  it("opens a provider from anywhere on its row, as an app opens, and shows its settings", async () => {
+    stub();
+    const { router } = renderProviders();
+    await userEvent.click(await screen.findByText("OpenAI main"));
+    await waitFor(() => expect(router.location.pathname).toBe("/providers/prov-1/settings"));
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+    // No actions menu: every change is on the settings page.
+    expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
+    for (const name of ["Rename", "Update key", "Change base URL", "Set up Cloudflare AI Gateway", "Edit prices", "Delete provider"]) {
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+    }
+    expect((screen.getByRole("switch", { name: "Provider enabled" }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("goes back to the list once the provider is deleted", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      return new Response(JSON.stringify({ providers: [PROVIDER], apps: [] }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { router } = renderProviders();
+    await openAction("OpenAI main", /delete provider/i);
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /^delete provider$/i }));
+    await waitFor(() => expect(router.location.pathname).toBe("/providers"));
+    expect(fetchMock.mock.calls.some(([input, init]) => String(input) === "/v2/admin/providers/prov-1" && init?.method === "DELETE")).toBe(true);
+  });
+
+  it("sends an address that names no provider, such as v1's /providers/gateways, back to the list", async () => {
+    stub();
+    const { router } = renderProviders({ route: "/providers/gateways" });
+    await waitFor(() => expect(router.location.pathname).toBe("/providers"));
+    expect(await screen.findByText("OpenAI main")).toBeTruthy();
+  });
+
   it("lists connections with the key's last characters, never the key", async () => {
     stub();
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     const row = (await screen.findByText("OpenAI main")).closest("tr")!;
     expect(within(row).getByText("…abcd")).toBeTruthy();
     expect(within(row).getByText("OpenAI")).toBeTruthy();
@@ -100,14 +178,14 @@ describe("ProvidersPage", () => {
 
   it("names the provider with its mark, as v1 did", async () => {
     stub();
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     const row = (await screen.findByText("OpenAI main")).closest("tr")!;
     expect(within(row).getByText("OpenAI").querySelector("svg")).not.toBeNull();
   });
 
   it("tests a key, then adds the connection with it", async () => {
     const fetchMock = stub([]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
 
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     // Pasting, not typing key by key, keeps this test quick.
@@ -128,7 +206,7 @@ describe("ProvidersPage", () => {
 
   it("says so when a key test could not run", async () => {
     stub([], { error: { code: "internal_error", message: "boom" } }, 500);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     await userEvent.type(screen.getByLabelText(/api key/i), SECRET);
     await userEvent.click(screen.getByRole("button", { name: /test provider/i }));
@@ -138,9 +216,8 @@ describe("ProvidersPage", () => {
 
   it("tests a replacement key against the connection's own host", async () => {
     const fetchMock = stub([{ ...PROVIDER, baseUrl: "https://proxy.example.com/v1" }]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /update key/i }));
+    renderProviders();
+    await openAction("OpenAI main", /update key/i);
     await userEvent.type(await screen.findByLabelText(/api key/i), SECRET);
     await userEvent.click(screen.getByRole("button", { name: /test key/i }));
     await waitFor(() =>
@@ -150,9 +227,8 @@ describe("ProvidersPage", () => {
 
   it("disables a connection, once confirmed, at the revision it was read at", async () => {
     const fetchMock = stub();
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /disable provider/i }));
+    renderProviders();
+    await openAction("OpenAI main", /disable provider/i);
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /^disable provider$/i }));
     await waitFor(() => expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({ revision: 3, status: "disabled" }));
   });
@@ -160,15 +236,16 @@ describe("ProvidersPage", () => {
   it("saves the connection's own prices, such as a flat price per job for a model off our list", async () => {
     const fal = { ...PROVIDER, id: "prov-fal", type: "fal", slug: "fal", name: "fal", pricing: { "fal-ai/old": { per_unit: 0.01 } } };
     const fetchMock = stub([fal]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for fal" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^pricing$/i }));
-    await userEvent.click(await screen.findByRole("button", { name: "Edit as JSON" }));
-    const box = await screen.findByLabelText(/prices by model/i);
-    expect((box as HTMLTextAreaElement).value).toContain("fal-ai/old");
-    await userEvent.clear(box);
-    await userEvent.click(box);
-    await userEvent.paste('{"fal-ai/some-model": {"per_request": 0.02}}');
+    renderProviders();
+    await openAction("fal", /^pricing$/i);
+    // The form only: no JSON to switch to.
+    expect(screen.queryByRole("button", { name: "Edit as JSON" })).toBeNull();
+    await userEvent.click(await screen.findByRole("button", { name: "Remove fal-ai/old" }));
+    await userEvent.click(screen.getByRole("button", { name: /^add model$/i }));
+    const row = screen.getByRole("group", { name: "New model" });
+    await userEvent.type(within(row).getByLabelText(/^model$/i), "fal-ai/some-model");
+    await chooseOption(within(screen.getByRole("group", { name: "fal-ai/some-model" })).getByRole("combobox", { name: /^priced by$/i }), "Request or job");
+    await userEvent.type(within(screen.getByRole("group", { name: "fal-ai/some-model" })).getByLabelText(/^\$ per/i), "0.02");
     await userEvent.click(screen.getByRole("button", { name: /save pricing/i }));
     await waitFor(() =>
       expect(bodyOf(fetchMock, "/v2/admin/providers/prov-fal", "PUT")).toEqual({ revision: 3, pricing: { "fal-ai/some-model": { per_request: 0.02 } } }),
@@ -193,9 +270,8 @@ describe("ProvidersPage", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const lists = () => fetchMock.mock.calls.filter(([input, init]) => String(input) === "/v2/admin/providers" && (init?.method ?? "GET") === "GET").length;
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /delete provider/i }));
+    renderProviders();
+    await openAction("OpenAI main", /delete provider/i);
     const before = lists();
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /^delete provider$/i }));
     await waitFor(() => expect(lists()).toBeGreaterThan(before));
@@ -210,7 +286,7 @@ describe("ProvidersPage", () => {
         return new Response(JSON.stringify({ providers: [] }));
       }),
     );
-    const { client } = renderAuthenticated(<ProvidersPage />);
+    const { client } = renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     const key = screen.getByLabelText(/api key/i);
     await userEvent.type(key, SECRET);
@@ -231,9 +307,8 @@ describe("ProvidersPage", () => {
         return new Response(JSON.stringify({ providers: [PROVIDER] }));
       }),
     );
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /update key/i }));
+    renderProviders();
+    await openAction("OpenAI main", /update key/i);
     await userEvent.type(await screen.findByLabelText(/new api key/i), SECRET);
     await userEvent.click(screen.getByRole("button", { name: /^update key$/i }));
     // A disabled fieldset locks every control inside it in a browser; jsdom
@@ -246,7 +321,7 @@ describe("ProvidersPage", () => {
 
   it("shows a provider's own key and base URL, with no Authentication field", async () => {
     stub([]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     await chooseOption(screen.getByRole("combobox", { name: /^provider$/i }), "OpenAI");
     expect(screen.getByLabelText(/^api key$/i)).toBeTruthy();
@@ -259,7 +334,7 @@ describe("ProvidersPage", () => {
 
   it("offers Vercel AI Gateway, Cloudflare AI Gateway and Custom after the providers", async () => {
     stub([]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     const trigger = screen.getByRole("combobox", { name: /^provider$/i });
     trigger.focus();
@@ -271,7 +346,7 @@ describe("ProvidersPage", () => {
 
   it("adds a connection through Cloudflare AI Gateway as the provider behind it, with no provider key", async () => {
     const fetchMock = stub([]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     await userEvent.click(screen.getByLabelText(/^name$/i));
     await userEvent.paste("Via Cloudflare");
@@ -304,7 +379,7 @@ describe("ProvidersPage", () => {
 
   it("asks for a slug through Cloudflare when the provider behind it already has its own", async () => {
     stub([PROVIDER]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     await chooseCloudflare("Anthropic");
     expect(screen.queryByLabelText(/^slug$/i)).toBeNull();
@@ -314,20 +389,18 @@ describe("ProvidersPage", () => {
 
   it("shows a connection that goes through Cloudflare, and offers no key test it could not run", async () => {
     stub([{ ...PROVIDER, cloudflareGateway: { accountId: "acct", gatewayId: "gw", tokenHint: "1234" } }]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     const row = (await screen.findByText("OpenAI main")).closest("tr")!;
     expect(within(row).getByText(/gateway: cloudflare ai gateway/i)).toBeTruthy();
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /update key/i }));
+    await openAction("OpenAI main", /update key/i);
     await screen.findByLabelText(/new api key/i);
     expect(screen.queryByRole("button", { name: /test key/i })).toBeNull();
   });
 
   it("sends no key when Cloudflare's stored keys are chosen, whatever was typed (S8)", async () => {
     const fetchMock = stub();
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /cloudflare ai gateway/i }));
+    renderProviders();
+    await openAction("OpenAI main", /cloudflare ai gateway/i);
     await userEvent.click(await screen.findByLabelText(/cloudflare account id/i));
     await userEvent.paste("acct");
     await userEvent.click(screen.getByLabelText(/cloudflare gateway id/i));
@@ -351,7 +424,7 @@ describe("ProvidersPage", () => {
 
   it("asks for a slug only once the provider's own name is taken, and sends it", async () => {
     const fetchMock = stub([PROVIDER]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     await chooseOption(screen.getByRole("combobox", { name: /provider/i }), "Anthropic");
     expect(screen.queryByLabelText(/^slug$/i)).toBeNull();
@@ -380,16 +453,15 @@ describe("ProvidersPage", () => {
           : new Response(JSON.stringify({ providers: [PROVIDER] })),
       ),
     );
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /delete provider/i }));
+    renderProviders();
+    await openAction("OpenAI main", /delete provider/i);
     const dialog = await screen.findByRole("dialog");
-    await waitFor(() => expect(dialog.textContent).toMatch(/Notes names openai in its configuration/));
+    await waitFor(() => expect(dialog.textContent).toMatch(/This provider is used by Notes\. Its requests to it will stop working/));
   });
 
   it("stops a read-only member adding a provider", async () => {
     stub();
-    renderAuthenticated(<ProvidersPage />, { session: { role: "member" } });
+    renderProviders({ session: { role: "member" } });
     expect((await screen.findByRole("button", { name: /add provider/i })).hasAttribute("disabled")).toBe(true);
   });
 });
@@ -403,7 +475,7 @@ describe("testResultText", () => {
 
   it("adds a custom provider with its base URL and key header, saying what the gateway does for its endpoints", async () => {
     const fetchMock = stub([]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     await userEvent.click(screen.getByRole("combobox", { name: /provider/i }));
     await userEvent.click(await screen.findByRole("option", { name: "Custom provider" }));
@@ -440,16 +512,16 @@ describe("testResultText", () => {
 
   it("offers a built-in provider no endpoints of its own: an app lists its passthrough endpoints", async () => {
     stub([PROVIDER, CUSTOM]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    expect(await screen.findByRole("menuitem", { name: /pricing/i })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: /endpoints|paths/i })).toBeNull();
+    renderProviders();
+    await userEvent.click(await screen.findByRole("link", { name: /^OpenAI main/ }));
+    expect(await screen.findByRole("button", { name: "Edit prices" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /endpoints|paths/i })).toBeNull();
   });
 
   it("edits a custom provider's endpoints with their API styles, the choice made when it was added", async () => {
     const custom = { ...CUSTOM, passthrough: [{ method: "POST", path: "chat/completions", style: "openai-chat" }] };
     const fetchMock = stub([custom]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await openEndpoints();
     expect(screen.getByText("Every endpoint this provider serves.")).toBeTruthy();
     const chat = within(await screen.findByRole("group", { name: "chat/completions" }));
@@ -479,7 +551,7 @@ describe("testResultText", () => {
 describe("EndpointsDialog saving", () => {
   it("offers Save only when the endpoints would change: an empty row lists nothing", async () => {
     stub([{ ...CUSTOM, passthrough: [{ method: "GET", path: "v1/files" }] }]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await openEndpoints();
     await screen.findByRole("group", { name: "v1/files" });
     const save = () => (screen.getByRole("button", { name: /save endpoints/i }) as HTMLButtonElement).disabled;
@@ -514,7 +586,7 @@ describe("EndpointsDialog after a conflict", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const puts_ = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => JSON.parse(String(init!.body)));
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await openEndpoints();
     await screen.findByRole("group", { name: "v1/files" });
     await addPath("POST", "v1/moderations");
@@ -540,10 +612,13 @@ describe("EndpointsDialog after a conflict", () => {
   });
 });
 
+/** Stored prices the form cannot show (a rate saved as text), so the dialog opens them as JSON. */
+const AS_JSON = { "fal-ai/odd": { input: "1", output: 2 } } as never as Record<string, Record<string, number>>;
+
 describe("PricesDialog after a conflict", () => {
   it("keeps the revision it was opened at, shows the conflict, and saves only after a reload", async () => {
-    const opened = { ...PROVIDER, id: "prov-fal", type: "fal", slug: "fal", name: "fal", pricing: { "fal-ai/old": { per_unit: 0.01 } } };
-    const changed = { ...opened, revision: 4, pricing: { "fal-ai/old": { per_unit: 0.01 }, "fal-ai/theirs": { per_request: 0.05 } } };
+    const opened = { ...PROVIDER, id: "prov-fal", type: "fal", slug: "fal", name: "fal", pricing: { ...AS_JSON, "fal-ai/old": { per_unit: 0.01 } } };
+    const changed = { ...opened, revision: 4, pricing: { ...AS_JSON, "fal-ai/old": { per_unit: 0.01 }, "fal-ai/theirs": { per_request: 0.05 } } };
     let puts = 0;
     let lists = 0;
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -557,10 +632,8 @@ describe("PricesDialog after a conflict", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const puts_ = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => JSON.parse(String(init!.body)));
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for fal" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^pricing$/i }));
-    await userEvent.click(await screen.findByRole("button", { name: "Edit as JSON" }));
+    renderProviders();
+    await openAction("fal", /^pricing$/i);
     const box = await screen.findByLabelText(/prices by model/i);
     await userEvent.clear(box);
     await userEvent.click(box);
@@ -579,14 +652,12 @@ describe("PricesDialog after a conflict", () => {
 });
 
 describe("PricesDialog reload after a conflict", () => {
-  const opened = { ...PROVIDER, id: "prov-fal", type: "fal", slug: "fal", name: "fal", pricing: { "fal-ai/old": { per_unit: 0.01 } } };
-  const changed = { ...opened, revision: 4, pricing: { "fal-ai/old": { per_unit: 0.01 }, "fal-ai/theirs": { per_request: 0.05 } } };
+  const opened = { ...PROVIDER, id: "prov-fal", type: "fal", slug: "fal", name: "fal", pricing: { ...AS_JSON, "fal-ai/old": { per_unit: 0.01 } } };
+  const changed = { ...opened, revision: 4, pricing: { ...AS_JSON, "fal-ai/old": { per_unit: 0.01 }, "fal-ai/theirs": { per_request: 0.05 } } };
 
   /** Opens the dialog, types a draft and saves it into a 409. */
   async function intoConflict() {
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for fal" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^pricing$/i }));
-    await userEvent.click(await screen.findByRole("button", { name: "Edit as JSON" }));
+    await openAction("fal", /^pricing$/i);
     const box = await screen.findByLabelText(/prices by model/i);
     await userEvent.clear(box);
     await userEvent.click(box);
@@ -611,7 +682,7 @@ describe("PricesDialog reload after a conflict", () => {
         return new Response(JSON.stringify({ providers: [changed] }));
       }),
     );
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await intoConflict();
     await waitFor(() => expect(release).not.toBeNull());
     await userEvent.click(screen.getByRole("button", { name: /reload prices/i }));
@@ -639,7 +710,7 @@ describe("PricesDialog reload after a conflict", () => {
         return new Response(JSON.stringify({ providers: [changed] }));
       }),
     );
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await intoConflict();
     await waitFor(() => expect(release).not.toBeNull());
     await userEvent.click(screen.getByRole("button", { name: /reload prices/i }));
@@ -664,7 +735,7 @@ describe("PricesDialog reload after a conflict", () => {
         return new Response(JSON.stringify({ error: { code: "unavailable", message: "down" } }), { status: 503 });
       }),
     );
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await intoConflict();
     await userEvent.click(screen.getByRole("button", { name: /reload prices/i }));
     await waitFor(() => expect(lists).toBeGreaterThan(2));
@@ -676,8 +747,8 @@ describe("PricesDialog reload after a conflict", () => {
 
 describe("PricesDialog closed while its save is pending", () => {
   it("lets a late save close nothing, so another provider's open dialog keeps its draft", async () => {
-    const fal = { ...PROVIDER, id: "prov-fal", type: "fal", slug: "fal", name: "fal", pricing: null };
-    const other = { ...PROVIDER, id: "prov-other", type: "fal", slug: "fal-two", name: "fal-two", pricing: null };
+    const fal = { ...PROVIDER, id: "prov-fal", type: "fal", slug: "fal", name: "fal", pricing: AS_JSON };
+    const other = { ...PROVIDER, id: "prov-other", type: "fal", slug: "fal-two", name: "fal-two", pricing: AS_JSON };
     let release: (() => void) | null = null;
     vi.stubGlobal(
       "fetch",
@@ -692,11 +763,10 @@ describe("PricesDialog closed while its save is pending", () => {
         return new Response(JSON.stringify({ providers: [fal, other] }));
       }),
     );
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for fal" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^pricing$/i }));
-    await userEvent.click(await screen.findByRole("button", { name: "Edit as JSON" }));
+    renderProviders();
+    await openAction("fal", /^pricing$/i);
     const first = await screen.findByLabelText(/prices by model/i);
+    await userEvent.clear(first);
     await userEvent.click(first);
     await userEvent.paste('{"fal-ai/a": {"per_request": 0.01}}');
     await userEvent.click(screen.getByRole("button", { name: /save pricing/i }));
@@ -704,10 +774,9 @@ describe("PricesDialog closed while its save is pending", () => {
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByLabelText(/prices by model/i)).toBeNull());
 
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for fal-two" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^pricing$/i }));
-    await userEvent.click(await screen.findByRole("button", { name: "Edit as JSON" }));
+    await openAction("fal-two", /^pricing$/i);
     const second = (await screen.findByLabelText(/prices by model/i)) as HTMLTextAreaElement;
+    await userEvent.clear(second);
     await userEvent.click(second);
     await userEvent.paste('{"fal-ai/b": {"per_request": 0.02}}');
     release!();
@@ -724,7 +793,7 @@ describe("field settings while endpoints are edited", () => {
 
   it("keeps an endpoint's settings when one of its named parts is renamed", async () => {
     const fetchMock = stub([{ ...CUSTOM, passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [LIMIT] }] }]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await open();
     await screen.findByRole("group", { name: "v1/files/{file_id}" });
     const path = pathField("v1/files/{file_id}");
@@ -742,7 +811,7 @@ describe("field settings while endpoints are edited", () => {
 
   it("keeps a value's unfinished text while a path line is briefly wrong, and still will not save it", async () => {
     const fetchMock = stub([{ ...CUSTOM, passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [LIMIT] }] }]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await open();
     const value = await screen.findByRole("textbox", { name: /value of limit/i });
     await userEvent.clear(value);
@@ -762,7 +831,7 @@ describe("field settings while endpoints are edited", () => {
 
   it("saves once a value that does not read as JSON is removed", async () => {
     const fetchMock = stub([{ ...CUSTOM, passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [LIMIT] }] }]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await open();
     await userEvent.clear(await screen.findByRole("textbox", { name: /value of limit/i }));
     await userEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -789,9 +858,8 @@ describe("listed endpoint settings", () => {
 describe("provider gaps from v1", () => {
   it("renames a connection without touching its slug", async () => {
     const fetchMock = stub();
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /rename/i }));
+    renderProviders();
+    await openAction("OpenAI main", /rename/i);
     const box = await screen.findByLabelText(/^name$/i);
     await userEvent.clear(box);
     await userEvent.click(box);
@@ -802,7 +870,7 @@ describe("provider gaps from v1", () => {
 
   it("adds a built-in provider at another host, priced from our list", async () => {
     const fetchMock = stub([]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     await chooseOption(screen.getByRole("combobox", { name: /provider/i }), "OpenAI");
     await userEvent.click(screen.getByLabelText(/^name$/i));
@@ -833,9 +901,8 @@ describe("provider gaps from v1", () => {
   it("moves a connection to another host only with a key typed for it, and back to the provider's own only when told to", async () => {
     const hosted = { ...PROVIDER, baseUrl: "https://my-azure.example.com/openai/v1" };
     const fetchMock = stub([hosted]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^base url$/i }));
+    renderProviders();
+    await openAction("OpenAI main", /^base url$/i);
     const box = await screen.findByRole("textbox", { name: /base url/i });
     await userEvent.clear(box);
     await userEvent.click(box);
@@ -860,9 +927,8 @@ describe("provider gaps from v1", () => {
   it("goes back to the provider's own host with a replacement key instead", async () => {
     const hosted = { ...PROVIDER, baseUrl: "https://my-azure.example.com/openai/v1" };
     const fetchMock = stub([hosted]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^base url$/i }));
+    renderProviders();
+    await openAction("OpenAI main", /^base url$/i);
     await userEvent.clear(await screen.findByRole("textbox", { name: /base url/i }));
     await userEvent.click(screen.getByLabelText(/replacement key/i));
     await userEvent.paste(SECRET);
@@ -872,7 +938,7 @@ describe("provider gaps from v1", () => {
 
   it("clears a typed key in the add form when where it goes changes", async () => {
     stub([]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     await chooseOption(screen.getByRole("combobox", { name: /provider/i }), "OpenAI");
     const key = () => screen.getByLabelText(/api key/i) as HTMLInputElement;
@@ -901,7 +967,7 @@ describe("provider gaps from v1", () => {
 
   it("keeps the base URL in a closed Additional options, and says why a typed key was cleared", async () => {
     stub([]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     await chooseOption(screen.getByRole("combobox", { name: /provider/i }), "OpenAI");
     expect(screen.queryByRole("textbox", { name: /base url/i })).toBeNull();
@@ -931,9 +997,8 @@ describe("provider gaps from v1", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const putBodies = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => JSON.parse(String(init!.body)));
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /rename/i }));
+    renderProviders();
+    await openAction("OpenAI main", /rename/i);
     const box = await screen.findByLabelText(/^name$/i);
     await userEvent.clear(box);
     await userEvent.click(box);
@@ -967,16 +1032,14 @@ describe("provider gaps from v1", () => {
         return new Response(JSON.stringify({ providers: [PROVIDER, other] }));
       }),
     );
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /rename/i }));
+    renderProviders();
+    await openAction("OpenAI main", /rename/i);
     await userEvent.type(await screen.findByLabelText(/^name$/i), " x");
     await userEvent.click(screen.getByRole("button", { name: /^save name$/i }));
     await waitFor(() => expect(release).not.toBeNull());
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByLabelText(/^name$/i)).toBeNull());
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI two" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^base url$/i }));
+    await openAction("OpenAI two", /^base url$/i);
     const box = await screen.findByRole("textbox", { name: /base url/i });
     await userEvent.click(box);
     await userEvent.paste("https://draft.example.com");
@@ -985,15 +1048,14 @@ describe("provider gaps from v1", () => {
     expect((screen.getByRole("textbox", { name: /base url/i }) as HTMLInputElement).value).toBe("https://draft.example.com");
   });
 
-  it("keeps several unit rates as stored: their controls are locked, and a token edit leaves them", async () => {
+  it("keeps unit rates beside token rates as stored: the unit is locked, and a token edit leaves them", async () => {
     const stored = { "m": { input: 1, output: 2, per_image: 0.04, per_megapixel: 0.01 } };
     const fetchMock = stub([{ ...PROVIDER, pricing: stored }]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^pricing$/i }));
+    renderProviders();
+    await openAction("OpenAI main", /^pricing$/i);
     const row = await screen.findByRole("group", { name: "m" });
-    expect(within(row).getByText(/several unit rates/i)).toBeTruthy();
-    expect((within(row).getByRole("combobox", { name: /^unit$/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(row).getByText(/also kept as saved: per_image, per_megapixel/i)).toBeTruthy();
+    expect((within(row).getByRole("combobox", { name: /^priced by$/i }) as HTMLButtonElement).disabled).toBe(true);
     const output = within(row).getByLabelText(/^output/i);
     await userEvent.clear(output);
     await userEvent.click(output);
@@ -1004,39 +1066,27 @@ describe("provider gaps from v1", () => {
     );
   });
 
-  it("opens prices the form cannot show as JSON, and says so rather than switching a JSON it cannot show", async () => {
+  it("shows a tiny stored rate in the form as itself, written with an exponent", async () => {
     stub([{ ...PROVIDER, pricing: { tiny: { per_request: 1e-9 } } }]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^pricing$/i }));
-    // A rate written with an exponent reads back as itself.
+    renderProviders();
+    await openAction("OpenAI main", /^pricing$/i);
     const row = await screen.findByRole("group", { name: "tiny" });
-    expect((within(row).getByLabelText(/unit rate/i) as HTMLInputElement).value).toBe("1e-9");
+    expect((within(row).getByLabelText(/^\$ per/i) as HTMLInputElement).value).toBe("1e-9");
     expect((screen.getByRole("button", { name: /save pricing/i }) as HTMLButtonElement).disabled).toBe(false);
-    await userEvent.click(screen.getByRole("button", { name: "Edit as JSON" }));
-    const box = screen.getByLabelText(/prices by model/i);
-    await userEvent.clear(box);
-    await userEvent.click(box);
-    await userEvent.paste('{"m": null}');
-    await userEvent.click(screen.getByRole("button", { name: "Edit as a form" }));
-    expect(screen.getByText(/not prices the form can show/i)).toBeTruthy();
-    expect(screen.getByLabelText(/prices by model/i)).toBeTruthy();
   });
 
   it("opens stored prices the form cannot represent straight as JSON", async () => {
     stub([{ ...PROVIDER, pricing: { odd: { input: "1", output: 2 } } as never }]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^pricing$/i }));
+    renderProviders();
+    await openAction("OpenAI main", /^pricing$/i);
     expect(((await screen.findByLabelText(/prices by model/i)) as HTMLTextAreaElement).value).toContain('"input": "1"');
   });
 
   it("edits a model's rates in the prices form and keeps what the form does not show", async () => {
     const stored = { "gpt-x": { input: 1, output: 4, modes: { flex: { factor: 0.5 } } } };
     const fetchMock = stub([{ ...PROVIDER, pricing: stored }]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^pricing$/i }));
+    renderProviders();
+    await openAction("OpenAI main", /^pricing$/i);
     const row = await screen.findByRole("group", { name: "gpt-x" });
     expect(within(row).getByText(/also kept as saved: modes/i)).toBeTruthy();
     const output = within(row).getByLabelText(/^output/i);
@@ -1048,8 +1098,8 @@ describe("provider gaps from v1", () => {
     await userEvent.click(within(added).getByLabelText(/^model$/i));
     await userEvent.paste("fal-ai/new");
     expect((screen.getByRole("button", { name: /save pricing/i }) as HTMLButtonElement).disabled).toBe(true);
-    await chooseOption(within(screen.getByRole("group", { name: "fal-ai/new" })).getByRole("combobox", { name: /^unit$/i }), "per request or job");
-    await userEvent.click(within(screen.getByRole("group", { name: "fal-ai/new" })).getByLabelText(/unit rate/i));
+    await chooseOption(within(screen.getByRole("group", { name: "fal-ai/new" })).getByRole("combobox", { name: /^priced by$/i }), "Request or job");
+    await userEvent.click(within(screen.getByRole("group", { name: "fal-ai/new" })).getByLabelText(/^\$ per/i));
     await userEvent.paste("0.02");
     await userEvent.click(screen.getByRole("button", { name: /save pricing/i }));
     await waitFor(() =>
@@ -1083,9 +1133,8 @@ describe("a typed key stays with where it was typed for", () => {
   it("clears a replacement key once another admin moved the host, and saves nothing until a reload", async () => {
     const moved = { ...PROVIDER, revision: 4, baseUrl: "https://elsewhere.example.com/v1/" };
     const { putBodies, lists } = moving(PROVIDER, moved);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /update key/i }));
+    renderProviders();
+    await openAction("OpenAI main", /update key/i);
     await userEvent.click(await screen.findByLabelText(/new api key/i));
     await userEvent.paste(SECRET);
     await userEvent.click(screen.getByRole("button", { name: /^update key$/i }));
@@ -1106,7 +1155,7 @@ describe("a typed key stays with where it was typed for", () => {
 
   it("does not bring a key back when the address returns to where it was typed", async () => {
     stub([]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     await chooseOption(screen.getByRole("combobox", { name: /provider/i }), "OpenAI");
     await openMoreOptions();
@@ -1126,9 +1175,8 @@ describe("a typed key stays with where it was typed for", () => {
   it("names both of fal's hosts before the stored key goes back to them", async () => {
     const fal = { ...PROVIDER, id: "prov-fal", type: "fal", slug: "fal", name: "fal", baseUrl: "https://fal-proxy.example.com/" };
     const fetchMock = stub([fal]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for fal" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^base url$/i }));
+    renderProviders();
+    await openAction("fal", /^base url$/i);
     await userEvent.clear(await screen.findByRole("textbox", { name: /base url/i }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Send the current key to fal.run, queue.fal.run" }));
     await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
@@ -1139,9 +1187,8 @@ describe("a typed key stays with where it was typed for", () => {
     const hosted = { ...PROVIDER, baseUrl: "https://my-azure.example.com/openai/v1" };
     const viaCloudflare = { ...PROVIDER, revision: 4, cloudflareGateway: { accountId: "acct", gatewayId: "gw", tokenHint: "abcd" } };
     moving(hosted, viaCloudflare);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^base url$/i }));
+    renderProviders();
+    await openAction("OpenAI main", /^base url$/i);
     await userEvent.clear(await screen.findByRole("textbox", { name: /base url/i }));
     await userEvent.click(screen.getByRole("checkbox", { name: /send the current key to api\.openai\.com/i }));
     await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
@@ -1152,9 +1199,8 @@ describe("a typed key stays with where it was typed for", () => {
 
   it("clears the provider key and the token when the Cloudflare account or gateway changes", async () => {
     stub([{ ...PROVIDER, cloudflareGateway: { accountId: "acct", gatewayId: "gw", tokenHint: "abcd" } }]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /cloudflare ai gateway/i }));
+    renderProviders();
+    await openAction("OpenAI main", /cloudflare ai gateway/i);
     const key = () => screen.getByLabelText(/^api key$/i) as HTMLInputElement;
     const token = () => screen.getByLabelText(/gateway token/i) as HTMLInputElement;
     await userEvent.click(token());
@@ -1169,9 +1215,8 @@ describe("a typed key stays with where it was typed for", () => {
   it("rotates the Cloudflare token of an older connection whose account id holds a space, keeping its ids as stored", async () => {
     const older = { ...PROVIDER, secretHint: null, cloudflareGateway: { accountId: "acct 1", gatewayId: "gw", tokenHint: "abcd" } };
     const fetchMock = stub([older]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /cloudflare ai gateway/i }));
+    renderProviders();
+    await openAction("OpenAI main", /cloudflare ai gateway/i);
     // The stored id is not judged again: no problem beside it.
     expect(screen.queryByText(/This ID may hold only/u)).toBeNull();
     await userEvent.click(screen.getByLabelText(/gateway token/i));
@@ -1186,9 +1231,8 @@ describe("a typed key stays with where it was typed for", () => {
 
   it("asks for the provider's key, naming where it goes, before going direct again", async () => {
     const fetchMock = stub([{ ...PROVIDER, secretHint: null, cloudflareGateway: { accountId: "acct", gatewayId: "gw", tokenHint: "abcd" } }]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /cloudflare ai gateway/i }));
+    renderProviders();
+    await openAction("OpenAI main", /cloudflare ai gateway/i);
     await userEvent.click(await screen.findByRole("button", { name: /stop using cloudflare ai gateway/i }));
     expect(screen.getByText(/sent only to api\.openai\.com/i)).toBeTruthy();
     const go = screen.getByRole("button", { name: /go direct/i }) as HTMLButtonElement;
@@ -1201,7 +1245,7 @@ describe("a typed key stays with where it was typed for", () => {
 
   it("judges the base URL only on the route that uses it: through Cloudflare it does not block adding", async () => {
     const fetchMock = stub([]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     await chooseOption(screen.getByRole("combobox", { name: /provider/i }), "OpenAI");
     await userEvent.click(screen.getByLabelText(/^name$/i));
@@ -1231,9 +1275,8 @@ describe("a typed key stays with where it was typed for", () => {
   it("turns Cloudflare on for a connection with a base URL only once removing it is confirmed, in the same save", async () => {
     const hosted = { ...PROVIDER, baseUrl: "https://my-azure.example.com/openai/v1/" };
     const fetchMock = stub([hosted]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /cloudflare ai gateway/i }));
+    renderProviders();
+    await openAction("OpenAI main", /cloudflare ai gateway/i);
     await userEvent.click(await screen.findByLabelText(/cloudflare account id/i));
     await userEvent.paste("acct");
     await userEvent.click(screen.getByLabelText(/cloudflare gateway id/i));
@@ -1258,7 +1301,7 @@ describe("a typed key stays with where it was typed for", () => {
 
   it("says beside the field when a Cloudflare id has a character that cannot be sent, and does not break", async () => {
     stub([]);
-    renderAuthenticated(<ProvidersPage />);
+    renderProviders();
     await userEvent.click(await screen.findByRole("button", { name: /add provider/i }));
     await chooseOption(screen.getByRole("combobox", { name: /provider/i }), "OpenAI");
     await userEvent.click(screen.getByLabelText(/^name$/i));
@@ -1279,70 +1322,30 @@ describe("the prices editor", () => {
   /** Opens the prices dialog on a connection with these stored prices. */
   async function openPrices(pricing: unknown) {
     const fetchMock = stub([{ ...PROVIDER, pricing }]);
-    renderAuthenticated(<ProvidersPage />);
-    await userEvent.click(await screen.findByRole("button", { name: "Actions for OpenAI main" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /^pricing$/i }));
+    renderProviders();
+    await openAction("OpenAI main", /^pricing$/i);
     return fetchMock;
   }
 
-  it("refuses a JSON price a float would read as another figure, before switching to the form or saving", async () => {
-    await openPrices(null);
-    await userEvent.click(await screen.findByRole("button", { name: "Edit as JSON" }));
-    const box = screen.getByLabelText(/prices by model/i);
+  it("refuses a JSON price a float would read as another figure, before saving", async () => {
+    // Stored prices the form cannot show open as JSON.
+    await openPrices({ odd: { input: "1", output: 2 } });
+    const box = await screen.findByLabelText(/prices by model/i);
+    await userEvent.clear(box);
     await userEvent.click(box);
     await userEvent.paste('{"m": {"per_request": 1e-400}}');
     await userEvent.tab();
     expect(screen.getByText(/per_request 1e-400: .*stored as 0/i)).toBeTruthy();
     expect((screen.getByRole("button", { name: /save pricing/i }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "Edit as a form" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
 
-  it("keeps a too deeply nested JSON draft and says so, rather than reading it into the form", async () => {
-    await openPrices(null);
-    await userEvent.click(await screen.findByRole("button", { name: "Edit as JSON" }));
-    const deep = `{"m": {"input": 1, "output": 2, "by": ${'{"x":'.repeat(40)}1${"}".repeat(40)}}}`;
-    const box = screen.getByLabelText(/prices by model/i) as HTMLTextAreaElement;
-    await userEvent.click(box);
-    await userEvent.paste(deep);
-    await userEvent.click(screen.getByRole("button", { name: "Edit as a form" }));
-    expect(screen.getByText(/not prices the form can show/i)).toBeTruthy();
-    expect((screen.getByLabelText(/prices by model/i) as HTMLTextAreaElement).value).toBe(deep);
-  });
-
-
-  it("never locks a stored price the text rules would refuse, in the form or as JSON", async () => {
+  it("never locks a stored price the text rules would refuse", async () => {
     const fetchMock = await openPrices({ m: { per_request: 1e-10 } });
     const row = await screen.findByRole("group", { name: "m" });
-    expect((within(row).getByLabelText(/unit rate/i) as HTMLInputElement).value).toBe("1e-10");
-    expect((screen.getByRole("button", { name: /save pricing/i }) as HTMLButtonElement).disabled).toBe(false);
-    await userEvent.click(screen.getByRole("button", { name: "Edit as JSON" }));
-    const box = screen.getByLabelText(/prices by model/i) as HTMLTextAreaElement;
-    expect(box.value).toContain("1e-10");
-    // Another model added beside it: only the new amount is judged.
-    await userEvent.clear(box);
-    await userEvent.click(box);
-    await userEvent.paste('{"m": {"per_request": 1e-10}, "n": {"per_request": 0.02}}');
+    expect((within(row).getByLabelText(/^\$ per/i) as HTMLInputElement).value).toBe("1e-10");
     expect((screen.getByRole("button", { name: /save pricing/i }) as HTMLButtonElement).disabled).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: /save pricing/i }));
-    await waitFor(() =>
-      expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({ revision: 3, pricing: { m: { per_request: 1e-10 }, n: { per_request: 0.02 } } }),
-    );
-  });
-
-  it("keeps the form's rows as they were after a look at the JSON that changed nothing", async () => {
-    await openPrices({ m: { input: 1, output: 2 } });
-    const row = await screen.findByRole("group", { name: "m" });
-    const output = within(row).getByLabelText(/^output/i);
-    await userEvent.clear(output);
-    await userEvent.click(output);
-    await userEvent.paste("3.10");
-    // An unfinished row: the JSON shows the saved prices instead.
-    await userEvent.click(screen.getByRole("button", { name: /^add model$/i }));
-    await userEvent.click(screen.getByRole("button", { name: "Edit as JSON" }));
-    expect((screen.getByLabelText(/prices by model/i) as HTMLTextAreaElement).value).toContain('"output": 2');
-    await userEvent.click(screen.getByRole("button", { name: "Edit as a form" }));
-    expect((within(screen.getByRole("group", { name: "m" })).getByLabelText(/^output/i) as HTMLInputElement).value).toBe("3.10");
-    expect(screen.getByRole("group", { name: "New model" })).toBeTruthy();
+    await waitFor(() => expect(bodyOf(fetchMock, "/v2/admin/providers/prov-1", "PUT")).toEqual({ revision: 3, pricing: { m: { per_request: 1e-10 } } }));
   });
 });

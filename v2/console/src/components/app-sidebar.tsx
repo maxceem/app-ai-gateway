@@ -27,7 +27,9 @@ import { AppStatusBadge } from "@/components/status-badge";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useConsoleSession } from "@/lib/console-session";
 import { READ_ONLY_REASON } from "@/lib/permissions";
-import { useApp, useBillingStatus, useSignOut, useSplitKeys } from "@/lib/queries";
+import { useApp, useBillingStatus, useProviders, useSignOut, useSplitKeys } from "@/lib/queries";
+import { PROVIDER_TABS } from "@/pages/provider-detail";
+import { DisabledBadge } from "@/pages/providers";
 import { useUnsavedDraft } from "@/lib/unsaved-draft";
 import { appTabFor, isAppAttest, visibleAppTabs } from "@/pages/app-detail";
 import { cn } from "@/lib/utils";
@@ -398,6 +400,32 @@ function AppRail({ appId, onNavigate }: { appId: string; onNavigate?: () => void
 }
 
 /**
+ * The rail for one provider, as an app's: its name from the list the page
+ * reads too, and its sections. Until the list is read, the id stands in; an
+ * address that names no provider leaves the rail to the console's own.
+ */
+function ProviderRail({ providerId, onNavigate }: { providerId: string; onNavigate?: () => void }) {
+  const list = useProviders();
+  const provider = list.data?.providers.find((entry) => entry.id === providerId);
+  const tabMatch = useMatch("/providers/:providerId/:tab/*");
+  if (list.isSuccess && provider === undefined) return <RootNav onNavigate={onNavigate} />;
+  return (
+    <DrillInRail
+      back={{ to: "/providers", label: "Providers" }}
+      title={provider?.name ?? providerId}
+      badge={provider?.status === "disabled" ? <DisabledBadge /> : undefined}
+      items={PROVIDER_TABS.map((tab) => ({
+        to: `/providers/${encodeURIComponent(providerId)}/${tab.slug}`,
+        label: tab.label,
+        icon: Settings,
+        current: tab.slug === tabMatch?.params.tab,
+      }))}
+      onNavigate={onNavigate}
+    />
+  );
+}
+
+/**
  * Sidebar body, shared by the fixed desktop rail and the mobile drawer.
  * `onNavigate` lets the drawer close itself once a destination is chosen.
  *
@@ -407,6 +435,7 @@ function AppRail({ appId, onNavigate }: { appId: string; onNavigate?: () => void
 export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { readOnly } = useConsoleSession();
   const appMatch = useMatch("/apps/:appId/*");
+  const providerMatch = useMatch("/providers/:providerId/*");
 
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
@@ -417,7 +446,13 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
       {/* The one region that scrolls, so the account block stays put. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {appMatch?.params.appId ? <AppRail appId={appMatch.params.appId} onNavigate={onNavigate} /> : <RootNav onNavigate={onNavigate} />}
+        {appMatch?.params.appId ? (
+          <AppRail appId={appMatch.params.appId} onNavigate={onNavigate} />
+        ) : providerMatch?.params.providerId ? (
+          <ProviderRail providerId={providerMatch.params.providerId} onNavigate={onNavigate} />
+        ) : (
+          <RootNav onNavigate={onNavigate} />
+        )}
 
         {/* Right under whichever rail is up, where it is seen first: the step
             left after an app is created is finished from inside that app. */}

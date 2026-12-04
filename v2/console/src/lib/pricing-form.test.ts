@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyRow, formCanShow, hiddenFields, jsonPriceProblem, pricingOf, rowProblems, rowsOf, UNIT_FIELDS } from "./pricing-form";
+import { emptyRow, formCanShow, hiddenFields, jsonPriceProblem, pricedBy, pricingOf, rowProblems, rowsOf, UNIT_FIELDS } from "./pricing-form";
 import { readPrice } from "@contracts/price-amount";
 import { UNIT_RATE_FIELDS } from "../../../src/pricing/units.ts";
 
@@ -9,9 +9,26 @@ describe("the prices form", () => {
       "gpt-x": { input: 1, output: 4, cache_write: 2, long_context_threshold: 200000, long_input: 2, long_output: 8, modes: { flex: { factor: 0.5 } } },
     };
     const [row] = rowsOf(stored);
-    expect(hiddenFields(row!)).toEqual(["cache_write", "long_context_threshold", "long_input", "long_output", "modes"]);
-    const edited = { ...row!, tokens: { ...row!.tokens, output: "5" } };
-    expect(pricingOf([edited])).toEqual({ "gpt-x": { ...stored["gpt-x"], output: 5 } });
+    expect(hiddenFields(row!)).toEqual(["long_context_threshold", "long_input", "long_output", "modes"]);
+    const edited = { ...row!, tokens: { ...row!.tokens, output: "5", cache_write: "" } };
+    const { cache_write: _, ...rest } = stored["gpt-x"];
+    expect(pricingOf([edited])).toEqual({ "gpt-x": { ...rest, output: 5 } });
+  });
+
+  it("prices a row by tokens or by one other unit, never both", () => {
+    const [row] = rowsOf({ m: { input: 1, output: 2, cached_input: 0.1, cache_write: 1.25 } });
+    expect(pricedBy(row!)).toBe("tokens");
+    expect(pricingOf([{ ...row!, unitField: "per_image", unitAmount: "0.04" }])).toEqual({ m: { per_image: 0.04 } });
+    const [unit] = rowsOf({ n: { per_image: 0.04 } });
+    expect(pricedBy(unit!)).toBe("unit");
+    expect(pricingOf([{ ...unit!, unitField: "", tokens: { input: "1", output: "2", cached_input: "", cache_write: "" } }])).toEqual({ n: { input: 1, output: 2 } });
+  });
+
+  it("keeps a unit rate stored beside token rates, and locks the unit", () => {
+    const [row] = rowsOf({ m: { input: 1, output: 2, per_image: 0.04 } });
+    expect(pricedBy(row!)).toBe("tokens");
+    expect(hiddenFields(row!)).toEqual(["per_image"]);
+    expect(pricingOf([{ ...row!, unitField: "per_request", unitAmount: "9" }])).toEqual({ m: { input: 1, output: 2, per_image: 0.04 } });
   });
 
   it("reads a single unit rate into the row, and moves it when the unit changes", () => {
@@ -22,7 +39,7 @@ describe("the prices form", () => {
 
   it("keeps several unit rates as stored, shown as kept", () => {
     const [row] = rowsOf({ "m": { per_image: 0.04, per_megapixel: 0.01 } });
-    expect(row!.unitField).toBe("");
+    expect(pricedBy(row!)).toBe("kept");
     expect(hiddenFields(row!)).toEqual(["per_image", "per_megapixel"]);
     expect(pricingOf([row!])).toEqual({ m: { per_image: 0.04, per_megapixel: 0.01 } });
   });
@@ -34,7 +51,7 @@ describe("the prices form", () => {
   });
 
   it("says what is wrong with a row", () => {
-    const row = { ...emptyRow(), model: "m", tokens: { input: "1", output: "", cached_input: "x" } };
+    const row = { ...emptyRow(), model: "m", tokens: { input: "1", output: "", cached_input: "x", cache_write: "" } };
     expect(rowProblems(row, [row])).toMatchObject({ cached_input: expect.any(String), output: "Input and output are priced together." });
     const blank = { ...emptyRow(), model: "n" };
     expect(rowProblems(blank, [blank]).row).toBe("Give this model at least one rate.");
@@ -76,8 +93,11 @@ describe("the prices form", () => {
     expect(rowProblems(row!, [row!])).toEqual({});
     expect(pricingOf([row!])).toEqual({ m: { per_request: 1e-10, input: 0.30000000000000004, output: 1 } });
     // Typed again as other text, the same rule as any new amount applies.
-    const typed = { ...row!, unitAmount: "1e-11" };
-    expect(rowProblems(typed, [typed]).unit).toMatch(/would be stored as/u);
+    const typed = { ...row!, tokens: { ...row!.tokens, input: "1e-11" } };
+    expect(rowProblems(typed, [typed]).input).toMatch(/would be stored as/u);
+    const [unit] = rowsOf({ n: { per_request: 1e-10 } });
+    const retyped = { ...unit!, unitAmount: "1e-11" };
+    expect(rowProblems(retyped, [retyped]).unit).toMatch(/would be stored as/u);
   });
 
   it("refuses __proto__ as a model name, keeps constructor and prototype, and builds the prices without a prototype path", () => {

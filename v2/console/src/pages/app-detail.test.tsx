@@ -162,6 +162,23 @@ describe("AppDetailPage", () => {
     expect(body.config.routing.providers).toEqual({ openai: { operations: ["openai.chat"] }, "openai-eu": {} });
   });
 
+  it("removes the settings a deleted provider left in the app", async () => {
+    const left = testApp({ config: { ...testApp().config, routing: { providers: { openai: {}, gone: { operations: ["openai.chat"] } } } } });
+    const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: left } }, [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Settings for gone" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete settings for gone" }));
+    expect(screen.queryByRole("button", { name: "Settings for gone" })).toBeNull();
+    // Discard brings it back, still open.
+    await userEvent.click(screen.getByRole("button", { name: /discard/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete settings for gone" }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers).toEqual({ openai: {} });
+  });
+
   it("opens and closes a provider's settings from anywhere on its row", async () => {
     stub();
     renderTab("providers");
