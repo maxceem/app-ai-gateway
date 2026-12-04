@@ -387,13 +387,18 @@ describe("ProvidersPage", () => {
     expect((screen.getByLabelText(/^slug$/i) as HTMLInputElement).placeholder).toBe("openai-dev");
   });
 
-  it("shows a connection that goes through Cloudflare, and offers no key test it could not run", async () => {
+  it("shows a connection that goes through Cloudflare, its key set in the gateway's own dialog", async () => {
     stub([{ ...PROVIDER, cloudflareGateway: { accountId: "acct", gatewayId: "gw", tokenHint: "1234" } }]);
     renderProviders();
     const row = (await screen.findByText("OpenAI main")).closest("tr")!;
     expect(within(row).getByText(/gateway: cloudflare ai gateway/i)).toBeTruthy();
-    await openAction("OpenAI main", /update key/i);
-    await screen.findByLabelText(/new api key/i);
+    await userEvent.click(screen.getByRole("link", { name: /^OpenAI main/u }));
+    // No key setting of its own: the Cloudflare row names the key, and its dialog changes it.
+    await screen.findByRole("button", { name: "Change Cloudflare AI Gateway" });
+    expect(screen.queryByRole("button", { name: /update key/i })).toBeNull();
+    expect(screen.getByText(/^API key/u).textContent).toMatch(/…/u);
+    await userEvent.click(screen.getByRole("button", { name: "Change Cloudflare AI Gateway" }));
+    expect(await screen.findByLabelText(/^api key$/i)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /test key/i })).toBeNull();
   });
 

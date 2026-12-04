@@ -1782,6 +1782,8 @@ export function CloudflareDialog({ provider, onClose }: { provider: ProviderConn
         <Input
           id="cloudflare-provider-secret"
           {...SECRET_FIELD}
+          // On the same gateway a blank key keeps the one saved.
+          placeholder={!moving && !storedKeys && provider?.secretHint ? `Leave blank to keep …${provider.secretHint}` : undefined}
           value={secret}
           disabled={storedKeys || blocked}
           onChange={(event) => setSecret(event.target.value)}

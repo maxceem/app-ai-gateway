@@ -155,11 +155,14 @@ function ProviderSettings({ provider }: { provider: ProviderConnection }) {
 
       <Card>
         <CardContent className="space-y-5">
-          <SettingRow
-            label="API key"
-            value={provider.secretHint ? <span className="font-mono text-xs">…{provider.secretHint}</span> : viaGateway ? "Cloudflare's stored keys" : "Saved"}
-            action={change("key", "Update key")}
-          />
+          {/* Through Cloudflare, the key is set in the gateway's own dialog, with the rest of its settings. */}
+          {!viaGateway ? (
+            <SettingRow
+              label="API key"
+              value={provider.secretHint ? <span className="font-mono text-xs">…{provider.secretHint}</span> : "Saved"}
+              action={change("key", "Update key")}
+            />
+          ) : null}
           {!custom && !viaGateway ? (
             <SettingRow
               label="Base URL"
@@ -178,10 +181,21 @@ function ProviderSettings({ provider }: { provider: ProviderConnection }) {
               label="Cloudflare AI Gateway"
               value={
                 provider.cloudflareGateway ? (
-                  <span className="inline-flex items-center gap-1.5">
-                    <CloudflareGatewayIcon />
-                    <span className="font-mono text-xs">{provider.cloudflareGateway.gatewayId}</span>
-                  </span>
+                  <>
+                    <span className="inline-flex items-center gap-1.5">
+                      <CloudflareGatewayIcon />
+                      <span className="font-mono text-xs">{provider.cloudflareGateway.gatewayId}</span>
+                    </span>
+                    <span className="block text-xs">
+                      {provider.secretHint ? (
+                        <>
+                          API key <span className="font-mono">…{provider.secretHint}</span>
+                        </>
+                      ) : (
+                        "Uses the keys stored in Cloudflare"
+                      )}
+                    </span>
+                  </>
                 ) : (
                   "Not used"
                 )
