@@ -12,7 +12,7 @@
  * credential itself.
  */
 import { VaultBlobError, additionalData, open, sealAs, secretContext } from "./seal.js";
-import { checkKeySlotValue, isSplit, openRootWithCredential, openSecretWithRoot, usableX25519Key } from "./split.js";
+import { checkKeySlotValue, isSplit, openRootWithCredential, openSecretWithRoot, usablePublicKey } from "./split.js";
 import { rotationMatches, tagMatches } from "./tag.js";
 
 /** @typedef {import("./seal.js").VaultEnv} VaultEnv */
@@ -167,7 +167,7 @@ export async function sealKeySlot(env, identity, inner, tagged) {
   if (tagged === undefined || tagged === null) throw new VaultBlobError("the tag was not made with the account's root for this credential: there is none");
   // A point X25519 refuses, such as all zeros, would make a keyslot anyone could open.
   try {
-    await usableX25519Key(tagged.publicKey);
+    await usablePublicKey(tagged.publicKey);
   } catch {
     throw new VaultBlobError("not a usable public key");
   }
@@ -229,7 +229,7 @@ export async function rotateKeySlots(env, rotation, slots) {
   if (!(await rotationMatches(signingPublicKey, signature, signed))) throw new VaultBlobError("the rotation request was not signed with the account's root");
   // A new root X25519 can't use would make every key saved to it openable by anyone; the old root is no rotation.
   try {
-    await usableX25519Key(newRootPublicKey);
+    await usablePublicKey(newRootPublicKey);
   } catch {
     throw new VaultBlobError("the new root is not a usable public key");
   }

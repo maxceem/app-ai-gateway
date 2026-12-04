@@ -4,8 +4,8 @@
  * only the vault's own crypto (`vault/src/`), which runs on WebCrypto, so the
  * console can make the same values.
  *
- * - A passkey's key pair comes from its PRF output: HPKE's DeriveKeyPair over
- *   HKDF-SHA256 of the output, empty salt, info `agw passkey key v1`.
+ * - A passkey's X-Wing key pair comes from its PRF output: HKDF-SHA256 of the
+ *   output, empty salt, info `agw passkey key v2`, is its private key.
  * - An app key's or iOS share's key pair comes from the key or share itself,
  *   as the vault derives it on a request (`credentialPublicKey`).
  * - A keyslot is the root sealed to that public key, bound to the account,
@@ -14,7 +14,7 @@
  *   gives, over the account, the credential id and kind, and the public key
  *   (phase 5).
  */
-import { deriveKeyPair, expand, extract, openBase, publicKeyOf } from "../vault/src/hpke.js";
+import { expand, extract, openBase, publicKeyOf } from "../vault/src/hpke.js";
 import { additionalData, secretContext } from "../vault/src/seal.js";
 import { credentialPublicKey, fromBase64Url, sealRootToCredential, toBase64Url } from "../vault/src/split.js";
 import { rootSigningKey, tagCredential } from "../vault/src/tag.js";
@@ -47,7 +47,8 @@ export async function signTag(root: Uint8Array, accountId: string, credentialId:
 
 /** A passkey's key pair from its PRF output. */
 export async function passkeyKeyPair(prf: Uint8Array) {
-  return deriveKeyPair(await expand(await extract(new Uint8Array(0), prf), encoder.encode("agw passkey key v1"), 32));
+  const privateKey = await expand(await extract(new Uint8Array(0), prf), encoder.encode("agw passkey key v2"), 32);
+  return { privateKey, publicKey: await publicKeyOf(privateKey) };
 }
 
 /** A passkey as the browser will register it (phase 4): its PRF output stays in the browser. */
@@ -69,11 +70,11 @@ export async function newPasskey(root: Uint8Array, accountId: string, name = "Te
 
 /** The root a passkey's keyslot holds, opened with the passkey's PRF output, as the console unlocks. */
 export async function unlockWithPasskey(prf: Uint8Array, sealedRoot: string, accountId: string, passkeyId: string): Promise<Uint8Array> {
-  const [enc, ciphertext] = sealedRoot.slice("agwsplit1.".length).split(".");
+  const [enc, ciphertext] = sealedRoot.slice("agwsplit2.".length).split(".");
   return openBase({
     privateKey: (await passkeyKeyPair(prf)).privateKey,
     enc: fromBase64Url(enc!),
-    info: encoder.encode("agw split key v1 keyslot"),
+    info: encoder.encode("agw split key v2 keyslot"),
     aad: slotData(accountId, passkeyId, "passkey"),
     ciphertext: fromBase64Url(ciphertext!),
   });

@@ -129,7 +129,7 @@ export type SealableKind = Extract<SecretKind, "providerKey" | "cloudflareGatewa
 /** A new account root, as the vault gives it back: only its public key in the clear. */
 export interface NewAccountRoot {
   readonly rootPublicKey: string;
-  /** The Ed25519 public key of the signing key the root gives, which checks root-made tags (phase 5). */
+  /** The ML-DSA-44 public key of the signing key the root gives, which checks root-made tags (phase 5). */
   readonly signingPublicKey: string;
   /** The root sealed to the first passkey's public key, inside the KEK. */
   readonly passkeySlot: string;

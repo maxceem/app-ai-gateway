@@ -21,7 +21,7 @@ import { sealedForWrite } from "../src/vault/split-keys.ts";
 import { publicKeyOf } from "../vault/src/hpke.js";
 import { forgetOpenedKeys } from "../vault/src/keys.js";
 import { additionalData, open, secretContext } from "../vault/src/seal.js";
-import { credentialPublicKey, isSplit, openRootWithCredential, openSecretWithRoot, toBase64Url } from "../vault/src/split.js";
+import { credentialPublicKey, isSplit, openRootWithCredential, openSecretWithRoot, publicKeyHash, toBase64Url } from "../vault/src/split.js";
 import { clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, registerTestInstall, seedHuman, seedManagementKey, testAssertion } from "./helpers.ts";
 import { localVault, TEST_VAULT_ENV } from "./local-vault.ts";
 import { newAppKey, newShare, passkeyKeyPair, unlockWithPasskey } from "./split-keys-browser.ts";
@@ -220,7 +220,7 @@ describe("turning split keys on", () => {
 
     expect(state).toMatchObject({
       mode: "migrating",
-      root_public_key: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/u),
+      root_public_key: expect.stringMatching(/^[A-Za-z0-9_-]{1622}$/u),
       passkeys: [{ id: passkeyId, name: "My laptop" }],
       migration: { api_keys: { active: 0, enrolled: 0 }, unenrolled_api_keys: [], ios_apps: [] },
     });
@@ -233,14 +233,14 @@ describe("turning split keys on", () => {
     expect((await connectionRow(connection.id)).secret_blob).toBe(before.secret_blob);
     expect(await open(TEST_VAULT_ENV, "providerKey", keyIdentity(accountId, connection.id), before.secret_blob)).toBe(SECRET);
 
-    // The temporary copy is the root, sealed with the KEK alone and bound to the account and the root's
-    // public key, with the vault's own expiry 30 days ahead sealed in with it.
+    // The temporary copy is the root, sealed with the KEK alone and bound to the account and a hash of the
+    // root's public key, with the vault's own expiry 30 days ahead sealed in with it.
     const stored = await first<{ migration_json: string }>("SELECT migration_json FROM account_key_root WHERE account_id = ?", accountId);
     const copy = JSON.parse(stored!.migration_json).root_copy as string;
-    const [until, copied] = (await open(TEST_VAULT_ENV, "rootCopy", [accountId, state.root_public_key], copy)).split(".");
+    const [until, copied] = (await open(TEST_VAULT_ENV, "rootCopy", [accountId, await publicKeyHash(state.root_public_key)], copy)).split(".");
     expect(copied).toBe(toBase64Url(root));
     expect(Math.abs(Number(until) - (Date.now() + 30 * 24 * 60 * 60_000))).toBeLessThan(60_000);
-    await expect(open(TEST_VAULT_ENV, "rootCopy", ["acct_other", state.root_public_key], copy)).rejects.toThrow();
+    await expect(open(TEST_VAULT_ENV, "rootCopy", ["acct_other", await publicKeyHash(state.root_public_key)], copy)).rejects.toThrow();
   });
 
   it("is refused a second time, and for a passkey key that is not one", async () => {
@@ -253,8 +253,8 @@ describe("turning split keys on", () => {
     const other = await person();
     const bad = await send(other.caller, "POST", "/v2/admin/split-keys/turn-on", { passkey: { ...(await newPasskey()).body, public_key: "x" } });
     expect(bad.status).toBe(400);
-    // All zeros is shaped like a key, but X25519 refuses it: nothing sealed to it could be opened.
-    const zero = await send(other.caller, "POST", "/v2/admin/split-keys/turn-on", { passkey: { ...(await newPasskey()).body, public_key: "A".repeat(43) } });
+    // All zeros is shaped like a key, but X25519 refuses its X25519 half: nothing sealed to it would hold.
+    const zero = await send(other.caller, "POST", "/v2/admin/split-keys/turn-on", { passkey: { ...(await newPasskey()).body, public_key: "A".repeat(1622) } });
     expect(zero).toMatchObject({ status: 400, body: { error: { code: "invalid_request" } } });
     expect(await moveRows(other.accountId)).toMatchObject({ root: 0 });
   });

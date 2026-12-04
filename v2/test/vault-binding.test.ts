@@ -10,7 +10,7 @@ import { GatewayError } from "../src/core/errors.ts";
 import { setVaultForTests, vault, vaultAnswer, type VaultClient } from "../src/vault/client.ts";
 import { localVault, TEST_VAULT_ENV } from "./local-vault.ts";
 import { additionalData, open, sealAs, secretContext } from "../vault/src/seal.js";
-import { credentialPublicKey, newRoot, openRootWithCredential, openSecretWithRoot, readPublicKey, sealRootToCredential, toBase64Url } from "../vault/src/split.js";
+import { credentialPublicKey, newRoot, openRootWithCredential, openSecretWithRoot, publicKeyHash, readPublicKey, sealRootToCredential, toBase64Url } from "../vault/src/split.js";
 import { publicKeyOf } from "../vault/src/hpke.js";
 import { rootSigningKey, signRotation, signingPublicKey, tagCredential, tagMatches } from "../vault/src/tag.js";
 import { passkeyKeyPair, unlockWithPasskey } from "./split-keys-browser.ts";
@@ -74,7 +74,7 @@ describe.each([
     // Only a sealed root of the right size, and only for a credential kind.
     const passkeyTag = await tagFor(passkey);
     await expect(vaultClient.sealKeySlot(passkey, `${inner}A`, passkeyTag)).rejects.toThrow("not a keyslot");
-    await expect(vaultClient.sealKeySlot(passkey, "agwsplit1.AAAA.AAAA", passkeyTag)).rejects.toThrow("not a keyslot");
+    await expect(vaultClient.sealKeySlot(passkey, "agwsplit2.AAAA.AAAA", passkeyTag)).rejects.toThrow("not a keyslot");
     await expect(vaultClient.sealKeySlot(["acct_bind", "x_bind", "session"], inner, passkeyTag)).rejects.toThrow("not a keyslot identity");
 
   });
@@ -104,18 +104,24 @@ describe.each([
     }
     // The tag names its app: once the app is gone, it can't be replayed for a key of another app.
     await expect(vaultClient.sealKeySlot(identity, inner, tagged(tag, "app_other"))).rejects.toThrow("the tag was not made");
-    // A public key X25519 refuses, or one not written canonically (RFC 7748: the top bit set, or a
-    // u-coordinate of 2^255 - 19 or more), is never sealed to, whatever its tag.
-    const topBit = Uint8Array.from(readPublicKey(publicKey));
-    topBit[31] = (topBit[31] ?? 0) | 0x80;
-    const atPrime = new Uint8Array(32).fill(0xff);
-    atPrime[0] = 0xed;
-    atPrime[31] = 0x7f;
-    // Nothing is sealed to a root that isn't canonical either: no provider key, no keyslot.
-    for (const root of [topBit, atPrime].map(toBase64Url)) {
-      await expect(vaultClient.seal("providerKey", IDENTITY, KEY, root)).rejects.toThrow("canonically");
+    // A public key whose X25519 half X25519 refuses, or is not written canonically (RFC 7748: the top
+    // bit set, or a u-coordinate of 2^255 - 19 or more), is never sealed to, whatever its tag; nor
+    // one whose ML-KEM-768 half has a number at or above the modulus (FIPS 203, 7.2).
+    const valid = readPublicKey(publicKey);
+    const topBit = Uint8Array.from(valid);
+    topBit[1215] = (topBit[1215] ?? 0) | 0x80;
+    const atPrime = Uint8Array.from(valid).fill(0xff, 1184);
+    atPrime[1184] = 0xed;
+    atPrime[1215] = 0x7f;
+    const zero = Uint8Array.from(valid).fill(0, 1184);
+    const badMlKem = Uint8Array.from(valid);
+    badMlKem[0] = 0xff;
+    badMlKem[1] = (badMlKem[1] ?? 0) | 0x0f;
+    // Nothing is sealed to a root that isn't usable either: no provider key, no keyslot.
+    for (const root of [topBit, atPrime, badMlKem].map(toBase64Url)) {
+      await expect(vaultClient.seal("providerKey", IDENTITY, KEY, root)).rejects.toThrow("not a usable X-Wing public key");
     }
-    for (const unusable of [new Uint8Array(32), topBit, atPrime]) {
+    for (const unusable of [zero, topBit, atPrime, badMlKem]) {
       const text = toBase64Url(unusable);
       const unusableTag = await tagCredential(signing.privateKey, "acct_bind", "psk_unusable", "passkey", text);
       await expect(
@@ -205,7 +211,7 @@ describe.each([
     await expect(vaultClient.enrollKey(secret, passkeyIdentity, made.rootCopy, made.rootPublicKey, "app_enroll")).rejects.toThrow("only an app key enrolls");
     await expect(vaultClient.enrollKey(secret, ["acct_other", "key_enroll", "api_key"], made.rootCopy, made.rootPublicKey, "app_enroll")).rejects.toThrow();
     // A copy past its own expiry fills no keyslot, and only the vault sets that expiry.
-    const expired = await sealAs(TEST_VAULT_ENV, "rootCopy", ["acct_bind", made.rootPublicKey], `${Date.now() - 1}.${toBase64Url(root)}`);
+    const expired = await sealAs(TEST_VAULT_ENV, "rootCopy", ["acct_bind", await publicKeyHash(made.rootPublicKey)], `${Date.now() - 1}.${toBase64Url(root)}`);
     await expect(vaultClient.enrollKey(secret, slotIdentity, expired, made.rootPublicKey, "app_enroll")).rejects.toThrow("the root copy has expired");
     const other = await vaultClient.newAccountRoot("acct_bind", passkeyId, toBase64Url(passkeyPair.publicKey));
     await expect(vaultClient.enrollKey(secret, slotIdentity, made.rootCopy, other.rootPublicKey, "app_enroll")).rejects.toThrow();

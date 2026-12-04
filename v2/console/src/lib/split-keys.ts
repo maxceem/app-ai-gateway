@@ -24,7 +24,7 @@
  * here, because the vault never does either.
  */
 import type { OperationRequest, OperationResponse } from "@contracts/catalog";
-import { deriveKeyPair, expand, extract, openBase, publicKeyOf } from "@vault/hpke.js";
+import { expand, extract, openBase, publicKeyOf } from "@vault/hpke.js";
 import { additionalData, secretContext } from "@vault/seal.js";
 import { credentialPublicKey, fromBase64Url, newRoot, sealRootToCredential, toBase64Url } from "@vault/split.js";
 import { rootSigningKey, signRotation, tagCredential, tagMatches } from "@vault/tag.js";
@@ -52,10 +52,24 @@ export const UNSUPPORTED_BROWSER =
 
 const encoder = new TextEncoder();
 /** What the vault and the server name these values with (`v2/vault/src/split.js`, the catalog). */
-const PASSKEY_INFO = "agw passkey key v1";
-const KEYSLOT_INFO = "agw split key v1 keyslot";
-const SPLIT_PREFIX = "agwsplit1.";
+const PASSKEY_INFO = "agw passkey key v2";
+const KEYSLOT_INFO = "agw split key v2 keyslot";
+const SPLIT_PREFIX = "agwsplit2.";
 const ROOT_BYTES = 32;
+
+/**
+ * Loads ML-KEM-768 and ML-DSA-44 for the vault's code (`./post-quantum.ts`)
+ * once, the first time split keys seal, open or sign anything here. Never
+ * before a passkey prompt: the prompt must stay inside the click.
+ */
+let postQuantum: Promise<unknown> | null = null;
+function postQuantumReady(): Promise<unknown> {
+  postQuantum ??= import("./post-quantum").catch((error: unknown) => {
+    postQuantum = null;
+    throw new SplitKeyError(`The split keys code could not be loaded. Check your connection and try again. (${error instanceof Error ? error.name : "error"})`);
+  });
+  return postQuantum;
+}
 
 /** A keyslot's additional data, built by the vault's own code: the account, the credential and its kind. */
 function slotData(accountId: string, credentialId: string, kind: SlotKind): Uint8Array {
@@ -75,6 +89,8 @@ const PROMPT_TIMEOUT_MS = 120_000;
  */
 export async function browserSupportsSplitKeys(): Promise<boolean> {
   if (typeof PublicKeyCredential === "undefined" || !navigator.credentials) return false;
+  // Fetched now, so it is here by the time a passkey has answered.
+  void postQuantumReady().catch(() => undefined);
   try {
     await crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]);
   } catch {
@@ -196,13 +212,23 @@ export async function evaluatePasskey(salt: string, credentialIds: readonly stri
 // Keys
 
 /**
- * A passkey's X25519 key pair from its PRF output, as the catalog describes
- * (`turnOnSplitKeys`). A browser without X25519 in WebCrypto gets the plain
- * message, not WebCrypto's own error.
+ * A passkey's X-Wing key pair from its PRF output, as the catalog describes
+ * (`turnOnSplitKeys`): HKDF-SHA256 gives the 32-byte private key. A browser
+ * without X25519 in WebCrypto gets the plain message, not WebCrypto's own
+ * error.
  */
 async function passkeyKeyPair(prf: Uint8Array) {
+  await postQuantumReady();
   try {
-    return await deriveKeyPair(await expand(await extract(new Uint8Array(0), prf), encoder.encode(PASSKEY_INFO), 32));
+    const prk = await extract(new Uint8Array(0), prf);
+    const privateKey = await expand(prk, encoder.encode(PASSKEY_INFO), 32);
+    prk.fill(0);
+    try {
+      return { privateKey, publicKey: await publicKeyOf(privateKey) };
+    } catch (error) {
+      privateKey.fill(0);
+      throw error;
+    }
   } catch (error) {
     if (error instanceof Error && error.name === "NotSupportedError") throw new SplitKeyError(UNSUPPORTED_BROWSER);
     throw error;
@@ -255,6 +281,7 @@ async function openWithPasskeyKey(privateKey: Uint8Array, sealedRoot: string, ac
  * change both; phase 5's root-made tag is the real anchor.
  */
 export async function checkRoot(root: Uint8Array, rootPublicKey: string | null): Promise<void> {
+  await postQuantumReady();
   if (rootPublicKey !== null && toBase64Url(await publicKeyOf(root)) === rootPublicKey) return;
   throw new SplitKeyError(
     "Your passkey opened a root that is not your account's, so it was not used and nothing was made. The gateway's stored data may have been changed. Don't make new keys until this is checked.",
@@ -293,6 +320,7 @@ async function tagWith(root: Uint8Array, accountId: string, credentialId: string
 
 /** A new app key of an app, and what `addSealedAppKey` is sent for it. The key itself stays here. */
 export async function newAppKey(root: Uint8Array, accountId: string, rootPublicKey: string, appId: string, name: string) {
+  await postQuantumReady();
   const key = `agw_${randomString(48, BASE62)}`;
   const id = `key_${randomString(20, BASE36)}`;
   const publicKey = await credentialPublicKey(key);
@@ -311,6 +339,7 @@ export async function newAppKey(root: Uint8Array, accountId: string, rootPublicK
 
 /** A new iOS share of an app, and what `createAppKeyShare` is sent for it. The share itself stays here. */
 export async function newShare(root: Uint8Array, accountId: string, rootPublicKey: string, appId: string, name: string) {
+  await postQuantumReady();
   const id = `shr_${randomString(20, BASE36)}`;
   const share = `${id}.${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
   const publicKey = await credentialPublicKey(share);
@@ -336,6 +365,7 @@ export async function newPasskeySlot(
   rootPublicKey: string,
   passkey: { credentialId: string; name: string; publicKey: string },
 ): Promise<OperationRequest<"addPasskey">> {
+  await postQuantumReady();
   const id = `psk_${randomString(20, BASE36)}`;
   return {
     id,
@@ -374,6 +404,7 @@ export interface RotationPlan {
  * pass, or nothing could unlock the new root.
  */
 export async function planRotation(root: Uint8Array, accountId: string, rootPublicKey: string, credentials: readonly SplitKeyCredential[]): Promise<RotationPlan> {
+  await postQuantumReady();
   const signing = await rootSigningKey(root);
   const kept: SplitKeyCredential[] = [];
   const dropped: SplitKeyCredential[] = [];

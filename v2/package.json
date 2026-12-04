@@ -37,6 +37,7 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.18.7",
+    "@noble/post-quantum": "0.7.1",
     "@types/node": "^24.0.0",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "drizzle-kit": "^0.31.10",

@@ -5,7 +5,6 @@
  * provider keys run again with split keys on (`vitest.config.ts`); this one
  * checks what only split keys do.
  */
-import { Buffer } from "node:buffer";
 import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -14,7 +13,6 @@ import { hashApiKey } from "../src/client-auth/api-keys.ts";
 import { issueGatewayToken } from "../src/client-auth/gateway-token.ts";
 import { KeyShare } from "../src/vault/key-share.ts";
 import { OPEN_WORK_HANDLERS, runSweep } from "../src/ledger/sweep.ts";
-import { AEAD, decap, deriveKeyPair, encap, keySchedule, openBase, sealBase } from "../vault/src/hpke.js";
 import { MAX_STORED_COPY_MS, storeCopy } from "../vault/src/call.js";
 import { forgetOpenedKeys, keyForRequest } from "../vault/src/keys.js";
 import { additionalData, open, reseal, seal, sealAs, secretContext } from "../vault/src/seal.js";
@@ -24,86 +22,8 @@ import { ACCOUNT_ID, attestAuthentication, clearCaches, LOAD_MANAGEMENT_TIMEOUT_
 import { TEST_VAULT_ENV } from "./local-vault.ts";
 import { addIosShare, enableSplitKeys, hasSplitKeys, sealForTest } from "./split-keys.ts";
 
-const hex = (value: string) => Uint8Array.from(Buffer.from(value, "hex"));
-const toHex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
 
-/**
- * RFC 9180's base-mode vectors for DHKEM(X25519, HKDF-SHA256) and
- * HKDF-SHA256: appendix A.1 (AES-128-GCM), and the CFRG set's case for
- * AES-256-GCM, the suite split keys use. Sequence number 0.
- */
-const VECTORS = [
-  {
-    name: "RFC 9180 A.1, AES-128-GCM",
-    aead: AEAD.aes128gcm,
-    info: "4f6465206f6e2061204772656369616e2055726e",
-    ikmE: "7268600d403fce431561aef583ee1613527cff655c1343f29812e66706df3234",
-    pkEm: "37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431",
-    skEm: "52c4a758a802cd8b936eceea314432798d5baf2d7e9235dc084ab1b9cfa2f736",
-    ikmR: "6db9df30aa07dd42ee5e8181afdb977e538f5e1fec8a06223f33f7013e525037",
-    pkRm: "3948cfe0ad1ddb695d780e59077195da6c56506b027329794ab02bca80815c4d",
-    skRm: "4612c550263fc8ad58375df3f557aac531d26850903e55a9f23f21d8534e8ac8",
-    sharedSecret: "fe0e18c9f024ce43799ae393c7e8fe8fce9d218875e8227b0187c04e7d2ea1fc",
-    key: "4531685d41d65f03dc48f6b8302c05b0",
-    baseNonce: "56d890e5accaaf011cff4b7d",
-    aad: "436f756e742d30",
-    pt: "4265617574792069732074727574682c20747275746820626561757479",
-    ct: "f938558b5d72f1a23810b4be2ab4f84331acc02fc97babc53a52ae8218a355a96d8770ac83d07bea87e13c512a",
-  },
-  {
-    name: "CFRG vectors, AES-256-GCM",
-    aead: AEAD.aes256gcm,
-    info: "4f6465206f6e2061204772656369616e2055726e",
-    ikmE: "2cd7c601cefb3d42a62b04b7a9041494c06c7843818e0ce28a8f704ae7ab20f9",
-    pkEm: "6c93e09869df3402d7bf231bf540fadd35cd56be14f97178f0954db94b7fc256",
-    skEm: "179d4b53b6365c45b600c4163b61d95cbc2f4d9e36f1695558dce265ab8bab11",
-    ikmR: "dac33b0e9db1b59dbbea58d59a14e7b5896e9bdf98fad6891e99d1686492b9ee",
-    pkRm: "430f4b9859665145a6b1ba274024487bd66f03a2dd577d7753c68d7d7d00c00c",
-    skRm: "497b4502664cfea5d5af0b39934dac72242a74f8480451e1aee7d6a53320333d",
-    sharedSecret: "3101c54c3a4f87439eaac080699ed9bbcc726ffe44e860c0424ccb7e3e2ead7b",
-    key: "f50b0609186798729ed0564b36ef2ef8044f1f9d05636874d1f46c819c7a669f",
-    baseNonce: "151d9929e2449747889bc923",
-    aad: "436f756e742d30",
-    pt: "4265617574792069732074727574682c20747275746820626561757479",
-    ct: "e5d84cd531cfb583096e7cfa9641bd3079cf3a91cda813c52deb5f512be9931980a41de125a925cdad859d5b7a",
-  },
-];
-
-describe("HPKE (RFC 9180), base mode", () => {
-  it.each(VECTORS)("matches $name", async (vector) => {
-    const sender = await deriveKeyPair(hex(vector.ikmE));
-    expect(toHex(sender.privateKey)).toBe(vector.skEm);
-    expect(toHex(sender.publicKey)).toBe(vector.pkEm);
-    const recipient = await deriveKeyPair(hex(vector.ikmR));
-    expect(toHex(recipient.privateKey)).toBe(vector.skRm);
-    expect(toHex(recipient.publicKey)).toBe(vector.pkRm);
-
-    const { sharedSecret, enc } = await encap(hex(vector.pkRm), hex(vector.ikmE));
-    expect(toHex(enc)).toBe(vector.pkEm);
-    expect(toHex(sharedSecret)).toBe(vector.sharedSecret);
-    expect(toHex(await decap(enc, hex(vector.skRm)))).toBe(vector.sharedSecret);
-    const schedule = await keySchedule(vector.aead, sharedSecret, hex(vector.info));
-    expect(toHex(schedule.key)).toBe(vector.key);
-    expect(toHex(schedule.baseNonce)).toBe(vector.baseNonce);
-
-    const sealed = await sealBase({ publicKey: hex(vector.pkRm), info: hex(vector.info), aad: hex(vector.aad), plaintext: hex(vector.pt), aead: vector.aead, ikmE: hex(vector.ikmE) });
-    expect(toHex(sealed.ciphertext)).toBe(vector.ct);
-    const opened = await openBase({ privateKey: hex(vector.skRm), enc: hex(vector.pkEm), info: hex(vector.info), aad: hex(vector.aad), ciphertext: hex(vector.ct), aead: vector.aead });
-    expect(toHex(opened)).toBe(vector.pt);
-  });
-
-  it("refuses a message under other additional data, other info, or another key", async () => {
-    const recipient = await deriveKeyPair(crypto.getRandomValues(new Uint8Array(32)));
-    const other = await deriveKeyPair(crypto.getRandomValues(new Uint8Array(32)));
-    const info = new TextEncoder().encode("info");
-    const aad = new TextEncoder().encode("aad");
-    const { enc, ciphertext } = await sealBase({ publicKey: recipient.publicKey, info, aad, plaintext: new TextEncoder().encode("hello") });
-    await expect(openBase({ privateKey: recipient.privateKey, enc, info, aad, ciphertext })).resolves.toEqual(new TextEncoder().encode("hello"));
-    await expect(openBase({ privateKey: recipient.privateKey, enc, info, aad: new TextEncoder().encode("aae"), ciphertext })).rejects.toThrow();
-    await expect(openBase({ privateKey: recipient.privateKey, enc, info: new TextEncoder().encode("infp"), aad, ciphertext })).rejects.toThrow();
-    await expect(openBase({ privateKey: other.privateKey, enc, info, aad, ciphertext })).rejects.toThrow();
-  });
-});
+// HPKE with X-Wing, SHA-3 and ML-DSA-44 themselves: `split-keys-pq.test.ts`.
 
 describe("a credential's key pair", () => {
   it("comes from the secret alone, and never from the hash the database keeps", async () => {

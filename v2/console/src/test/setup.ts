@@ -1,6 +1,8 @@
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { resetTabAccountForTests } from "../lib/tab-account";
+// Split keys need ML-KEM-768 and ML-DSA-44, which Node 22 has no WebCrypto for: the console's own, as in a browser.
+import "../lib/post-quantum";
 
 // `testTimeout` in the Vitest config sizes the whole test; this sizes one
 // `findBy*`/`waitFor` inside it, and Testing Library defaults it to one second
