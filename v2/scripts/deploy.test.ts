@@ -306,6 +306,14 @@ test("a prebuilt deploy uploads the vault and the relay from the checkout, unbun
   assert.match(deployProblems(tracked().main, vault, { ...relay, no_bundle: undefined }).join("\n"), /relay config must set no_bundle/u);
 });
 
+test("a vault config without the flag split keys need stops the deploy", () => {
+  const { main, vault, relay } = tracked();
+  assert.deepEqual(deployProblems(main, vault, relay), []);
+  for (const flags of [undefined, ["enable_request_signal"]]) {
+    assert.match(deployProblems(main, { ...vault, compatibility_flags: flags }, relay).join("\n"), /"webcrypto_modern_algorithms" in compatibility_flags/u);
+  }
+});
+
 test("a gateway whose RELAY_URL can't be read stops the deploy before the vault is touched", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "agw-v2-deploy-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

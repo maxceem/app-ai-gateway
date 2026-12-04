@@ -55,6 +55,23 @@ function sized(bytes, length, what) {
 }
 
 /**
+ * Imports a private seed through a copy, which is wiped once imported.
+ * @param {Uint8Array} seed
+ * @param {number} length
+ * @param {string} what
+ * @param {string} name
+ * @param {string[]} usages
+ */
+async function importSeed(seed, length, what, name, usages) {
+  const material = sized(seed, length, what);
+  try {
+    return await subtle.importKey("raw-seed", material, { name }, false, usages);
+  } finally {
+    material.fill(0);
+  }
+}
+
+/**
  * WebCrypto's ML-KEM-768 and ML-DSA-44 (the WICG "Modern Algorithms" draft).
  * The `raw-seed` and `raw-public` formats, `getPublicKey`, `encapsulateBits`
  * and `decapsulateBits` are not in TypeScript's WebCrypto types yet, so the
@@ -65,7 +82,7 @@ const subtle = /** @type {any} */ (globalThis.crypto?.subtle);
 /** @type {MlKem768} */
 const webCryptoMlKem = {
   async publicKey(seed) {
-    const key = await subtle.importKey("raw-seed", sized(seed, ML_KEM_768.seedBytes, "an ML-KEM-768 seed"), { name: "ML-KEM-768" }, false, ["decapsulateBits"]);
+    const key = await importSeed(seed, ML_KEM_768.seedBytes, "an ML-KEM-768 seed", "ML-KEM-768", ["decapsulateBits"]);
     const publicKey = await subtle.getPublicKey(key, ["encapsulateBits"]);
     return new Uint8Array(await subtle.exportKey("raw-public", publicKey));
   },
@@ -75,7 +92,7 @@ const webCryptoMlKem = {
     return { sharedSecret: new Uint8Array(sharedKey), ciphertext: new Uint8Array(ciphertext) };
   },
   async decapsulate(seed, ciphertext) {
-    const key = await subtle.importKey("raw-seed", sized(seed, ML_KEM_768.seedBytes, "an ML-KEM-768 seed"), { name: "ML-KEM-768" }, false, ["decapsulateBits"]);
+    const key = await importSeed(seed, ML_KEM_768.seedBytes, "an ML-KEM-768 seed", "ML-KEM-768", ["decapsulateBits"]);
     return new Uint8Array(await subtle.decapsulateBits({ name: "ML-KEM-768" }, key, sized(ciphertext, ML_KEM_768.ciphertextBytes, "an ML-KEM-768 ciphertext")));
   },
 };
@@ -83,13 +100,13 @@ const webCryptoMlKem = {
 /** @type {MlDsa44} */
 const webCryptoMlDsa = {
   async publicKey(seed) {
-    const key = await subtle.importKey("raw-seed", sized(seed, ML_DSA_44.seedBytes, "an ML-DSA-44 seed"), { name: "ML-DSA-44" }, false, ["sign"]);
+    const key = await importSeed(seed, ML_DSA_44.seedBytes, "an ML-DSA-44 seed", "ML-DSA-44", ["sign"]);
     const publicKey = await subtle.getPublicKey(key, ["verify"]);
     return new Uint8Array(await subtle.exportKey("raw-public", publicKey));
   },
   async signer(seed) {
     // Not extractable: once imported, the key can sign and nothing else.
-    const key = await subtle.importKey("raw-seed", sized(seed, ML_DSA_44.seedBytes, "an ML-DSA-44 seed"), { name: "ML-DSA-44" }, false, ["sign"]);
+    const key = await importSeed(seed, ML_DSA_44.seedBytes, "an ML-DSA-44 seed", "ML-DSA-44", ["sign"]);
     return { sign: async (message) => new Uint8Array(await subtle.sign({ name: "ML-DSA-44" }, key, copy(message))) };
   },
   async verify(publicKey, signature, message) {

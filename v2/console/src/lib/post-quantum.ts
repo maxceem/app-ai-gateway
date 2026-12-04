@@ -15,10 +15,20 @@ import { ml_dsa44 } from "@noble/post-quantum/ml-dsa.js";
 import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 import { usePostQuantum } from "@vault/pq.js";
 
+/** Runs `use` on a copy of a private seed, and wipes the copy after. */
+function withSeed<T>(seed: Uint8Array, use: (copy: Uint8Array) => T): T {
+  const copy = Uint8Array.from(seed);
+  try {
+    return use(copy);
+  } finally {
+    copy.fill(0);
+  }
+}
+
 usePostQuantum({
   mlKem768: {
     publicKey: async (seed) => {
-      const { publicKey, secretKey } = ml_kem768.keygen(Uint8Array.from(seed));
+      const { publicKey, secretKey } = withSeed(seed, (copy) => ml_kem768.keygen(copy));
       secretKey.fill(0);
       return publicKey;
     },
@@ -27,7 +37,7 @@ usePostQuantum({
       return { sharedSecret, ciphertext: cipherText };
     },
     decapsulate: async (seed, ciphertext) => {
-      const { secretKey } = ml_kem768.keygen(Uint8Array.from(seed));
+      const { secretKey } = withSeed(seed, (copy) => ml_kem768.keygen(copy));
       try {
         return ml_kem768.decapsulate(Uint8Array.from(ciphertext), secretKey);
       } finally {
@@ -37,12 +47,12 @@ usePostQuantum({
   },
   mlDsa44: {
     publicKey: async (seed) => {
-      const { publicKey, secretKey } = ml_dsa44.keygen(Uint8Array.from(seed));
+      const { publicKey, secretKey } = withSeed(seed, (copy) => ml_dsa44.keygen(copy));
       secretKey.fill(0);
       return publicKey;
     },
     signer: async (seed) => {
-      const { secretKey } = ml_dsa44.keygen(Uint8Array.from(seed));
+      const { secretKey } = withSeed(seed, (copy) => ml_dsa44.keygen(copy));
       return { sign: async (message) => ml_dsa44.sign(Uint8Array.from(message), secretKey) };
     },
     verify: async (publicKey, signature, message) => {

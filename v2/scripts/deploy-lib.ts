@@ -28,6 +28,9 @@ export const BUILD_KEYS = [
   "jsx_fragment",
 ] as const;
 
+/** The compatibility flag the vault must always be deployed with: split keys need its ML-KEM-768 and ML-DSA-44. */
+const VAULT_FLAG = "webcrypto_modern_algorithms";
+
 /** The setting the relay must always be deployed with (plan section 5.1). */
 export const RELAY_CODE_UPDATE = { mode: "deferred", max_delay: 2400 } as const;
 
@@ -42,6 +45,7 @@ export interface WorkerConfig {
   build?: unknown;
   base_dir?: unknown;
   no_bundle?: unknown;
+  compatibility_flags?: unknown;
   durable_objects?: { code_update_strategy?: { mode?: unknown; max_delay?: unknown } };
   define?: Record<string, unknown>;
 }
@@ -127,6 +131,10 @@ export function deployProblems(main: WorkerConfig, vault: WorkerConfig, relay: W
   }
   for (const [label, config] of [["vault", vault], ["relay", relay]] as const) {
     if (config.no_bundle !== true) problems.push(`The ${label} config must set no_bundle: its plain files are uploaded as they are.`);
+  }
+  // Split keys use WebCrypto's ML-KEM-768 and ML-DSA-44, which Workers has only behind this flag.
+  if (!Array.isArray(vault.compatibility_flags) || !vault.compatibility_flags.includes(VAULT_FLAG)) {
+    problems.push(`The vault config must list "${VAULT_FLAG}" in compatibility_flags, as vault/wrangler.jsonc does: split keys need it.`);
   }
   const vars = vault.vars ?? {};
   if (vars.SECRET_VAULT_MODE === "kms") {
