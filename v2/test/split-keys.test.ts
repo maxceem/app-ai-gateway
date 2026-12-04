@@ -16,7 +16,7 @@ import { OPEN_WORK_HANDLERS, runSweep } from "../src/ledger/sweep.ts";
 import { MAX_STORED_COPY_MS, storeCopy } from "../vault/src/call.js";
 import { forgetOpenedKeys, keyForRequest } from "../vault/src/keys.js";
 import { additionalData, open, reseal, seal, sealAs, secretContext } from "../vault/src/seal.js";
-import { SPLIT_PREFIX, credentialPublicKey, isSplit, newRoot, openRootWithCredential, sealRootToCredential } from "../vault/src/split.js";
+import { SPLIT_PREFIX, checkKeySlotValue, credentialPublicKey, isSplit, newRoot, openRootWithCredential, sealRootToCredential } from "../vault/src/split.js";
 import { assertionClientData, sha256 } from "../src/client-auth/app-assertion.ts";
 import { ACCOUNT_ID, attestAuthentication, clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, ledger, loadManagement, registerTestInstall, seedAccount, seedAppKey, seedManagementKey, seedRoutedApp, testAssertion, type TestInstall } from "./helpers.ts";
 import { TEST_VAULT_ENV } from "./local-vault.ts";
@@ -96,11 +96,19 @@ describe("the vault with split keys", () => {
   });
 
   it("refuses a value in an older split-key format, and never sends it on as a key", async () => {
-    const { credential } = await splitAccount();
+    const { blob, slot, credential } = await splitAccount();
     const older = await sealAs(TEST_VAULT_ENV, "providerKey", IDENTITY, `agwsplit1.${"A".repeat(43)}.${"A".repeat(40)}`);
     await expect(keyForRequest(TEST_VAULT_ENV, "providerKey", IDENTITY, older, { credential })).rejects.toThrow();
     await expect(keyForRequest(TEST_VAULT_ENV, "providerKey", IDENTITY, older)).rejects.toThrow();
     await expect(seal(TEST_VAULT_ENV, "providerKey", IDENTITY, "agwsplit1.value")).rejects.toThrow("not a credential");
+    // Nor does a current value under another prefix open: only agwsplit2. does.
+    const relabel = (text: string) => `agwsplit1.${text.slice(SPLIT_PREFIX.length)}`;
+    const renamed = await sealAs(TEST_VAULT_ENV, "providerKey", IDENTITY, relabel(await open(TEST_VAULT_ENV, "providerKey", IDENTITY, blob)));
+    await expect(keyForRequest(TEST_VAULT_ENV, "providerKey", IDENTITY, blob, { credential })).resolves.toBe(PROVIDER_KEY);
+    await expect(keyForRequest(TEST_VAULT_ENV, "providerKey", IDENTITY, renamed, { credential })).rejects.toThrow();
+    const inner = await open(TEST_VAULT_ENV, "keySlot", credential.slotIdentity, slot);
+    expect(checkKeySlotValue(inner)).toBe(inner);
+    expect(() => checkKeySlotValue(relabel(inner))).toThrow("not a keyslot");
   });
 
   it("opens a key saved without split keys as before, with or without a credential", async () => {

@@ -48,9 +48,14 @@ function concat(...parts) {
 }
 
 /** @param {Uint8Array} privateKey */
-function importX25519Private(privateKey) {
+async function importX25519Private(privateKey) {
   if (privateKey.length !== X25519_BYTES) throw new Error("an X25519 private key is 32 bytes");
-  return crypto.subtle.importKey("pkcs8", concat(PKCS8_PREFIX, privateKey), { name: "X25519" }, false, ["deriveBits"]);
+  const pkcs8 = concat(PKCS8_PREFIX, privateKey);
+  try {
+    return await crypto.subtle.importKey("pkcs8", pkcs8, { name: "X25519" }, false, ["deriveBits"]);
+  } finally {
+    pkcs8.fill(0);
+  }
 }
 
 /** X25519(privateKey, publicKey), refused when it is all zeros. @param {Uint8Array} privateKey @param {Uint8Array} publicKey */

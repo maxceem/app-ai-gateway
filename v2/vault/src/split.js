@@ -207,7 +207,7 @@ async function sealTo(what, publicKey, aad, plaintext) {
  * @param {string} text
  */
 async function openFrom(what, privateKey, aad, text) {
-  if (!isSplit(text)) throw new SplitKeyError("not a split-key value");
+  if (!text.startsWith(SPLIT_PREFIX)) throw new SplitKeyError("not a split-key value");
   const parts = text.slice(SPLIT_PREFIX.length).split(".");
   if (parts.length !== 2) throw new SplitKeyError("not a split-key value");
   const enc = fromBase64Url(parts[0] ?? "");
@@ -249,7 +249,7 @@ const SEALED_ROOT_BYTES = ROOT_BYTES + 16;
  * @returns {string}
  */
 export function checkKeySlotValue(text) {
-  if (typeof text !== "string" || !isSplit(text)) throw new SplitKeyError("not a keyslot");
+  if (typeof text !== "string" || !text.startsWith(SPLIT_PREFIX)) throw new SplitKeyError("not a keyslot");
   const parts = text.slice(SPLIT_PREFIX.length).split(".");
   if (parts.length !== 2) throw new SplitKeyError("not a keyslot");
   if (fromBase64Url(parts[0] ?? "").length !== XWING.ciphertextBytes || fromBase64Url(parts[1] ?? "").length !== SEALED_ROOT_BYTES) {
