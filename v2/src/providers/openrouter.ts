@@ -24,6 +24,8 @@ export const openrouter = defineProvider({
   authorNamespacedModels: true,
   label: "OpenRouter",
   hosts: { main: "openrouter.ai/api" },
+  // Cloudflare AI Gateway: `openrouter/v1/chat/completions`, standing for `https://openrouter.ai/api/`.
+  cloudflareGateway: { slug: "openrouter" },
   // Its in-region hosts (docs: guides/features/in-region-routing).
   otherHosts: ["us.openrouter.ai/api", "eu.openrouter.ai/api"],
   auth: { header: "authorization", format: "Bearer {key}" },

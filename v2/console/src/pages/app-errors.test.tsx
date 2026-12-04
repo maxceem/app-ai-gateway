@@ -118,7 +118,7 @@ describe("Errors tab", () => {
 
   it("shows no App Review alert when Apple's network is not among the failures", async () => {
     renderTab({ data: summary({ failing_networks: [{ network_asn: 7922, network_name: "Comcast", count: 9, last_seen: "2026-08-29T08:00:00.000Z" }] }) });
-    await screen.findByText("No failures in this range.");
+    await screen.findByText("No failed requests in this range.");
     expect(screen.queryByText(/on Apple's network/u)).toBeNull();
   });
 
@@ -195,7 +195,7 @@ describe("Errors tab", () => {
         apple_failures: null,
       }),
     });
-    await screen.findByText("No failures in this range.");
+    await screen.findByText("No failed requests in this range.");
     expect(screen.queryByText(/on Apple's network/u)).toBeNull();
   });
 
@@ -227,7 +227,7 @@ describe("Errors tab", () => {
   it("reads a typed user once it settles, not once per letter", async () => {
     await withFakeDebounce(async (user, settle) => {
       const { fetchMock } = renderTab();
-      await screen.findByText("No refusal samples.");
+      await screen.findByText("No blocked requests.");
       await user.type(screen.getByRole("textbox", { name: "Refusal user ID" }), "user-9");
       await settle();
       await waitFor(() => expect(urls(fetchMock, "/rejection-events").some((url) => url.includes("user=user-9"))).toBe(true));
@@ -277,7 +277,7 @@ describe("Errors tab", () => {
 
   it("offers a retry when the refusal samples cannot be read", async () => {
     renderTab({ refusalStatus: 500 });
-    expect(await screen.findByText(/Could not load refusal samples/u)).toBeTruthy();
+    expect(await screen.findByText(/Could not load blocked requests/u)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 });

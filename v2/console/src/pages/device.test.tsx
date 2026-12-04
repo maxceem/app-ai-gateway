@@ -59,7 +59,7 @@ function bodyOf(fetchMock: ReturnType<typeof stubApi>, url: string) {
 }
 
 async function enterCode(code = CODE) {
-  await userEvent.type(await screen.findByLabelText(/^code$/i), code);
+  await userEvent.type(await screen.findByLabelText(/^pairing code$/i), code);
   await userEvent.click(screen.getByRole("button", { name: /continue/i }));
 }
 
@@ -89,6 +89,7 @@ describe("DevicePage", () => {
     await enterCode("abcd efgh");
     expect(bodyOf(fetchMock, LOOKUP_URL)).toEqual({ userCode: CODE });
     expect(await screen.findByText(CODE)).toBeTruthy();
+    expect(screen.getByText(/check that it matches the code in your terminal/i)).toBeTruthy();
     expect(bodyOf(fetchMock, DETAILS_URL)).toEqual({ userCode: CODE });
 
     // Nothing is allowed until the person says the code matches and picks an account.
@@ -100,7 +101,7 @@ describe("DevicePage", () => {
     await userEvent.click(screen.getByRole("radio", { name: /read only/i }));
     await userEvent.click(allow);
 
-    expect(await screen.findByText(/cli signed in/i)).toBeTruthy();
+    expect(await screen.findByText(/return to your terminal/i)).toBeTruthy();
     expect(bodyOf(fetchMock, APPROVE_URL)).toEqual({ userCode: CODE, accountId: "acct-2", grant: "read" });
   });
 
@@ -108,7 +109,7 @@ describe("DevicePage", () => {
     const fetchMock = stubDevice();
     renderDevice(`/device?user_code=${CODE}`);
 
-    const input = await screen.findByLabelText(/^code$/i);
+    const input = await screen.findByLabelText(/^pairing code$/i);
     expect((input as HTMLInputElement).value).toBe(CODE);
     expect(fetchMock.mock.calls.some(([url]) => String(url) === LOOKUP_URL)).toBe(false);
 
@@ -129,7 +130,7 @@ describe("DevicePage", () => {
     renderDevice();
 
     await enterCode();
-    const input = screen.getByLabelText(/^code$/i) as HTMLInputElement;
+    const input = screen.getByLabelText(/^pairing code$/i) as HTMLInputElement;
     await waitFor(() => expect(input.disabled).toBe(true));
     answer(new Response(JSON.stringify({ id: ID, expiresAt: new Date(Date.now() + 600_000).toISOString() })));
   });
@@ -141,11 +142,11 @@ describe("DevicePage", () => {
     await enterCode();
     await userEvent.click(await screen.findByRole("button", { name: /^deny$/i }));
 
-    expect(await screen.findByText(/sign-in declined/i)).toBeTruthy();
+    expect(await screen.findByText(/request declined/i)).toBeTruthy();
     expect(bodyOf(fetchMock, DENY_URL)).toEqual({ userCode: CODE });
   });
 
-  it("says plainly when no sign-in matches the code", async () => {
+  it("says plainly when no request matches the code", async () => {
     stubApi({
       ...SIGNED_IN,
       [LOOKUP_URL]: { status: 404, body: { error: { code: "not_found", message: "No sign-in is waiting for this code." } } },
@@ -153,7 +154,7 @@ describe("DevicePage", () => {
     renderDevice();
 
     await enterCode();
-    expect((await screen.findByRole("alert")).textContent).toMatch(/no sign-in matches that code/i);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/no request matches that code/i);
   });
 
   it("does not blame the code when the lookup was refused for another reason", async () => {
@@ -165,9 +166,8 @@ describe("DevicePage", () => {
 
     await enterCode();
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toMatch(/could not look up the code/i);
     expect(alert.textContent).toMatch(/too many attempts/i);
-    expect(alert.textContent).not.toMatch(/no sign-in matches/i);
+    expect(alert.textContent).not.toMatch(/no request matches/i);
   });
 
   it("refuses a code of the wrong shape before asking the gateway", async () => {

@@ -160,9 +160,27 @@ describe("where a request goes (route.ts)", () => {
     ).toThrow(/not plain path segments/u);
   });
 
+  it.each([
+    ["cerebras", "v1/chat/completions", "cerebras/chat/completions"],
+    ["deepseek", "chat/completions", "deepseek/chat/completions"],
+    ["groq", "openai/v1/chat/completions", "groq/chat/completions"],
+    ["mistral", "v1/chat/completions", "mistral/v1/chat/completions"],
+    ["baseten", "v1/chat/completions", "baseten/v1/chat/completions"],
+    ["openrouter", "v1/chat/completions", "openrouter/v1/chat/completions"],
+  ])("sends %s's %s through Cloudflare at %s, with the provider's key, as Cloudflare documents", (type, path, through) => {
+    const call = upstreamRequest(record({ type, cloudflareGateway: cloudflare }), BUILT_IN_PROVIDERS[type]!, {
+      ...base,
+      path,
+      credentials: { providerKey: PROVIDER_KEY, cloudflareToken: CF_TOKEN },
+    });
+    expect(call.url).toBe(`https://gateway.ai.cloudflare.com/v1/acct%201/gw-1/${through}?x=1`);
+    expect(call.headers.authorization).toBe(`Bearer ${PROVIDER_KEY}`);
+    expect(call.headers["cf-aig-authorization"]).toBe(`Bearer ${CF_TOKEN}`);
+  });
+
   it("refuses a provider Cloudflare does not serve, and a connection with no key going direct", () => {
     expect(() =>
-      upstreamRequest(record({ type: "groq", cloudflareGateway: cloudflare }), BUILT_IN_PROVIDERS.groq!, {
+      upstreamRequest(record({ type: "together", cloudflareGateway: cloudflare }), BUILT_IN_PROVIDERS.together!, {
         ...base,
         path: "v1/chat/completions",
         credentials: { providerKey: null, cloudflareToken: CF_TOKEN },
@@ -296,7 +314,7 @@ describe("Cloudflare AI Gateway on a connection, through the management API", ()
     const gateway = { accountId: "acct", gatewayId: "gw", token: CF_TOKEN };
     const noKey = await admin(key, "POST", "/v2/admin/providers", { type: "openai", name: "x", slug: slugFor("openai") });
     expect(noKey.status).toBe(400);
-    const unserved = await admin(key, "POST", "/v2/admin/providers", { type: "groq", name: "x", slug: slugFor("groq"), cloudflareGateway: gateway });
+    const unserved = await admin(key, "POST", "/v2/admin/providers", { type: "together", name: "x", slug: slugFor("together"), cloudflareGateway: gateway });
     expect(unserved.status).toBe(400);
     expect(unserved.body.error.message).toMatch(/cannot be reached through Cloudflare AI Gateway/);
     const both = await admin(key, "POST", "/v2/admin/providers", {

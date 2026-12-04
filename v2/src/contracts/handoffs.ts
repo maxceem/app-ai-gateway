@@ -31,8 +31,9 @@ import {
  * A Cloudflare AI Gateway setting comes without its token, a secret this
  * request never carries: the person enters it on the approval page, beside
  * the provider key, which is then optional (Cloudflare can use the keys it
- * stores). Passthrough paths are left out: listing them is a trust choice a
- * person makes in the console.
+ * stores). It has no `passthrough`: a built-in provider has no passthrough
+ * endpoints of its own (each app lists them), and a custom provider's
+ * endpoints are set in the console.
  */
 export const ProviderHandoffRequestSchema = ProviderCreateRequestSchema.omit({ secret: true, cloudflareGateway: true, servingProviders: true, passthrough: true, auth: true })
   .extend({

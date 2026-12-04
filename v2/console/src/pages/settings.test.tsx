@@ -32,11 +32,13 @@ describe("SettingsPage", () => {
     expect(screen.getByText(`v${version}`)).toBeTruthy();
   });
 
-  it("names the account the console acts in, and the operator's role there", () => {
+  it("shows the operator's name and email, as v1 did, and nothing about the account", () => {
     renderSettings();
 
-    expect(screen.getByText("Acme")).toBeTruthy();
-    expect(screen.getByText("Owner")).toBeTruthy();
+    expect(screen.getByText("Name")).toBeTruthy();
+    expect(screen.getByText("Email")).toBeTruthy();
+    expect(screen.queryByText("Acme")).toBeNull();
+    expect(screen.queryByText("Owner")).toBeNull();
   });
 
   it("swaps the panel for the section the operator picks", async () => {

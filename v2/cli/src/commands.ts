@@ -6,7 +6,6 @@
  */
 import { readFile, unlink } from "node:fs/promises";
 import { APP_STATUSES, CUSTOM_PROVIDER_TYPE } from "../../src/contracts/admin.ts";
-import { connectionOperations } from "../../src/contracts/connection-operations.ts";
 import type { OperationResponse } from "../../src/contracts/catalog.ts";
 import { parsePathLines, type ListedPath } from "../../src/contracts/path-lines.ts";
 import { CliError, fail } from "./common.ts";
@@ -179,12 +178,11 @@ export async function providerAdd(ctx: Context, flags: Flags): Promise<ProviderR
 }
 
 /**
- * A custom provider's key header and format, and the paths it serves, each
- * `--path` one line as the console's paths field reads it (`METHOD path`,
- * then `$<dollars>` or an API style, or `websocket $<dollars>/min` for a live
- * WebSocket path). Null for a built-in type, which takes
- * none of them: its listed paths are a trust choice made in the console, or
- * with agw provider update.
+ * A custom provider's key header and format, and the endpoints it serves,
+ * each `--path` one line (`METHOD path`, then `$<dollars>` or an API style,
+ * or `websocket $<dollars>/min` for a live WebSocket endpoint). Null for a
+ * built-in type, which takes none of them: an app lists the passthrough
+ * endpoints it needs in its own config.
  */
 export function customFields(type: string, flags: Flags): { auth: { header: string; format: string }; passthrough?: ListedPath[] } | null {
   const lines = flagList(flags.path);
@@ -195,13 +193,13 @@ export function customFields(type: string, flags: Flags): { auth: { header: stri
       fail(
         "invalid_input",
         `${given.join(", ")} ${given.length === 1 ? "is" : "are"} only for --type custom.`,
-        "List a built-in provider's passthrough paths in the console, or with agw provider update.",
+        "A built-in provider has no endpoints of its own to list. Add passthrough endpoints to each app's config instead, at routing.providers.<slug>.passthrough, in the console or with agw app update --operations.",
       );
     return null;
   }
   // The console's defaults: a bearer token in Authorization.
   const auth = { header: flags["key-header"]?.trim() || "authorization", format: flags["key-format"] ?? "Bearer {key}" };
-  const parsed = parsePathLines(lines.join("\n"), true);
+  const parsed = parsePathLines(lines.join("\n"));
   // Each --path is one line, so a problem names the flag by its place.
   if ("problem" in parsed) fail("invalid_input", `--path: ${parsed.problem.replace(/^Line (\d+)/u, "path $1")}`, "Run agw provider types to see the API styles.");
   return { auth, ...(parsed.paths.length === 0 ? {} : { passthrough: parsed.paths }) };
@@ -254,7 +252,7 @@ type AppDocument = { name: string; config: unknown; status?: (typeof APP_STATUSE
  * flags. A setting is written only when a flag names it, so everything else
  * keeps the gateway's default. The gateway judges every value.
  */
-async function appDocument(ctx: Context, flags: Flags): Promise<AppDocument> {
+async function appDocument(flags: Flags): Promise<AppDocument> {
   if (flags.file !== undefined) {
     const document = await jsonFlag("file", flags.file.startsWith("@") ? flags.file : `@${flags.file}`);
     if (typeof document !== "object" || document === null || Array.isArray(document))
@@ -265,13 +263,12 @@ async function appDocument(ctx: Context, flags: Flags): Promise<AppDocument> {
   if (!name) fail("invalid_input", "--name is required, or --file with a whole app document.");
   if (flags.status !== undefined && !STATUSES.has(flags.status)) fail("invalid_input", `--status must be one of ${APP_STATUSES.join(", ")}.`);
   const status = flags.status === undefined ? {} : { status: flags.status as AppDocument["status"] & string };
-  const routing = await routingOf(ctx, listOf(flags.providers));
+  const routing = routingOf(listOf(flags.providers));
   const type = flags.type ?? "ios";
   if (type === "ios") {
     if (!flags["team-id"] || !flags["bundle-id"])
       fail("invalid_input", "An iOS app needs --team-id and --bundle-id.", "Find them in your Apple developer account and in Xcode.");
     const environments = listOf(flags["attest-environments"]);
-    const verifyOn = flags["verify-on"]?.trim();
     return {
       name,
       config: {
@@ -282,7 +279,6 @@ async function appDocument(ctx: Context, flags: Flags): Promise<AppDocument> {
             team_id: flags["team-id"].trim(),
             bundle_id: flags["bundle-id"].trim(),
             ...(environments.length === 0 ? {} : { environments }),
-            ...(verifyOn ? { verify_on: verifyOn } : {}),
           },
         },
         ...routing,
@@ -292,7 +288,7 @@ async function appDocument(ctx: Context, flags: Flags): Promise<AppDocument> {
   }
   if (type !== "server") fail("invalid_input", "--type must be ios or server.");
   // As before: a server app ignores --team-id and --bundle-id; only this release's iOS flags are refused.
-  const foreign = (["attest-environments", "verify-on"] as const).filter((flag) => flags[flag] !== undefined);
+  const foreign = (["attest-environments"] as const).filter((flag) => flags[flag] !== undefined);
   if (foreign.length > 0) fail("invalid_input", `A server app takes no ${foreign.map((flag) => `--${flag}`).join(", ")}: ${foreign.length === 1 ? "it is" : "they are"} for iOS apps.`);
   const header = flags["user-header"]?.trim();
   return {
@@ -304,15 +300,16 @@ async function appDocument(ctx: Context, flags: Flags): Promise<AppDocument> {
 
 /**
  * `--providers`, as the app's routing: each `slug`, or `slug=operation+operation`.
- * A bare slug allows the connection's first operation, as the console does
- * when a connection is allowed, read from the gateway's own provider types.
- * Nothing when the flag is not given.
+ * A bare slug allows everything the connection offers, as the console does
+ * when a connection is allowed: its entry names no operations. A custom
+ * provider's plain and WebSocket endpoints are the operation `custom.paths`.
+ * An app's own passthrough endpoints are not operations: they go in the app
+ * config (`--file`, or `agw app update --operations`). Nothing when the flag
+ * is not given.
  */
-async function routingOf(ctx: Context, entries: string[]): Promise<{ routing?: { providers: Record<string, { operations: string[] }> } }> {
+function routingOf(entries: string[]): { routing?: { providers: Record<string, { operations?: string[] }> } } {
   if (entries.length === 0) return {};
-  const providers: Record<string, { operations: string[] }> = {};
-  let connections: Provider[] | undefined;
-  let types: OperationResponse<"listProviderTypes">["types"] | null | undefined;
+  const providers: Record<string, { operations?: string[] }> = {};
   for (const entry of entries) {
     const at = entry.indexOf("=");
     const slug = (at < 0 ? entry : entry.slice(0, at)).trim();
@@ -320,40 +317,9 @@ async function routingOf(ctx: Context, entries: string[]): Promise<{ routing?: {
     if (Object.hasOwn(providers, slug)) fail("invalid_input", `--providers names ${slug} twice.`);
     const named = at < 0 ? [] : entry.slice(at + 1).split("+").map((operation) => operation.trim()).filter((operation) => operation !== "");
     if (at >= 0 && named.length === 0) fail("invalid_input", `--providers: ${slug}= names no operation.`, "Write slug=operation+operation, or the slug alone.");
-    if (named.length > 0) {
-      providers[slug] = { operations: named };
-      continue;
-    }
-    connections ??= (await ctx.call("listProviders")).data.providers;
-    const connection = connections.find((candidate) => candidate.slug === slug);
-    if (!connection) fail("provider_not_found", `None of your provider connections has the slug ${slug}.`, "Run agw provider list to see them.", 4);
-    // A built-in connection's first operation is its type's first declared one, from the gateway, never
-    // `passthrough`; a custom provider's comes from its paths.
-    let first: string | undefined;
-    if (connection.type === CUSTOM_PROVIDER_TYPE) first = connectionOperations(connection, [])[0];
-    else {
-      if (types === undefined) types = await providerTypes(ctx);
-      first = types?.find((candidate) => candidate.type === connection.type)?.operations?.[0];
-    }
-    if (first === undefined)
-      fail(
-        "invalid_input",
-        `--providers: agw cannot tell which operation of ${slug} to allow${types === null ? ": this gateway does not list its provider types' operations" : ""}.`,
-        `Name the operations yourself: --providers ${slug}=<operation>+<operation>, such as ${slug}=${connection.type}.chat.`,
-      );
-    providers[slug] = { operations: [first] };
+    providers[slug] = named.length > 0 ? { operations: named } : {};
   }
   return { routing: { providers } };
-}
-
-/** The gateway's provider types, or null from a gateway older than the list, which answers 404. */
-async function providerTypes(ctx: Context): Promise<OperationResponse<"listProviderTypes">["types"] | null> {
-  try {
-    return (await ctx.call("listProviderTypes")).data.types;
-  } catch (error) {
-    if (error instanceof CliError && error.details?.status === 404) return null;
-    throw error;
-  }
 }
 
 /** Writes a new key to its reserved file; a failure says which key was made, so it can be revoked. */
@@ -374,7 +340,7 @@ async function storeKey(output: KeyOutput, minted: CreatedKey, appId: string): P
 
 /** `agw app add`: an iOS or server app; a server app's first key goes to a private file. */
 export async function appAdd(ctx: Context, flags: Flags): Promise<AppAddResult | AppValidateResult> {
-  const document = await appDocument(ctx, flags);
+  const document = await appDocument(flags);
   if (flags["dry-run"]) {
     await ctx.call("validateAppDraft", { body: document as never });
     return { valid: true, dryRun: true };

@@ -10,6 +10,7 @@ import { Route, Routes } from "react-router-dom";
 import { toast } from "sonner";
 import { AppDetailPage } from "./app-detail";
 import { AppsPage } from "./apps";
+import { SidebarContent } from "@/components/app-sidebar";
 import { testApp } from "@/test/fixtures";
 import { fakePasskeys } from "@/test/passkeys";
 import { membership, renderAuthenticated, testSession } from "@/test/render";
@@ -66,6 +67,19 @@ function renderTab(tab: string) {
   );
 }
 
+/** The page beside the sidebar, which lists the app's sections and names it, as in v1. */
+function renderWithRail(tab: string) {
+  return renderAuthenticated(
+    <>
+      <SidebarContent />
+      <Routes>
+        <Route path="/apps/:appId/:tab" element={<AppDetailPage />} />
+      </Routes>
+    </>,
+    { route: `/apps/my-app/${tab}` },
+  );
+}
+
 async function createKey() {
   await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
   await userEvent.type(screen.getByLabelText(/key name/i), "CI");
@@ -85,7 +99,7 @@ describe("app keys", () => {
       renderTab("keys");
       await createKey();
 
-      const key = ((await screen.findByLabelText("App key")) as HTMLInputElement).value;
+      const key = ((await screen.findByLabelText("API key")) as HTMLInputElement).value;
       expect(key).toMatch(/^agw_[0-9A-Za-z]{48}$/u);
       expect(passkeys.get).toHaveBeenCalledOnce();
       const [body] = api.sent(`POST ${APP_URL}/keys/sealed`);
@@ -200,8 +214,8 @@ describe("app keys", () => {
 describe("iOS shares", () => {
   it("have no tab with split keys off, and are never asked for", async () => {
     const api = stub({ "GET /v2/admin/split-keys": { body: SPLIT_OFF } }, ATTEST_APP);
-    renderTab("overview");
-    expect(await screen.findByRole("link", { name: "Providers" })).toBeTruthy();
+    renderWithRail("settings");
+    expect(await screen.findByRole("link", { name: "Provider access" })).toBeTruthy();
     await waitFor(() => expect(api.calls().some((call) => call.route === "GET /v2/admin/split-keys")).toBe(true));
     expect(screen.queryByRole("link", { name: "iOS shares" })).toBeNull();
     expect(api.calls().some((call) => call.route.includes("key-shares"))).toBe(false);
@@ -209,8 +223,8 @@ describe("iOS shares", () => {
 
   it("are not asked about for an app-key app", async () => {
     const api = stub({});
-    renderTab("overview");
-    expect(await screen.findByRole("link", { name: "Keys" })).toBeTruthy();
+    renderWithRail("settings");
+    expect(await screen.findByRole("link", { name: "Auth policy" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "iOS shares" })).toBeNull();
     expect(api.calls().some((call) => call.route.includes("split-keys") || call.route.includes("key-shares"))).toBe(false);
   });
@@ -250,8 +264,8 @@ describe("iOS shares", () => {
     expect(api.leaked(share.slice(body.id.length + 1))).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: /saved this share/i }));
 
-    await userEvent.click(within(screen.getByText("Release 1.0").closest("tr")!).getByRole("button"));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /revoke share/i }));
+    expect((within(screen.getByText("Beta").closest("tr")!).getByRole("button", { name: "Revoke Beta" }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(within(screen.getByText("Release 1.0").closest("tr")!).getByRole("button", { name: "Revoke Release 1.0" }));
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Revoke share" }));
     await waitFor(() => expect(api.calls().some((call) => call.route === `POST ${APP_URL}/key-shares/shr_aaaaaaaaaaaaaaaaaaaa/revoke`)).toBe(true));
   });
@@ -260,11 +274,11 @@ describe("iOS shares", () => {
 describe("creating a server app", () => {
   async function createServerApp() {
     await userEvent.click(await screen.findByRole("button", { name: /new app/i }));
-    await userEvent.click(screen.getByLabelText(/^name$/i));
+    await userEvent.click(screen.getByLabelText("Application name"));
     await userEvent.paste("Backend");
     await userEvent.click(screen.getByRole("radio", { name: /server/i }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    await userEvent.click(screen.getByRole("radio", { name: /No end users/ }));
+    await userEvent.click(screen.getByRole("radio", { name: /Don't identify users/ }));
     await userEvent.click(screen.getByRole("button", { name: /create app/i }));
   }
 
@@ -301,7 +315,11 @@ describe("creating a server app", () => {
     await createServerApp();
     await waitFor(() => expect(router.location.pathname).toBe("/apps/new-app/keys"));
     expect(api.sent("POST /v2/admin/apps")).toEqual([
-      { name: "Backend", config: { authentication: { type: "api_key", end_user: { source: "none" } } }, without_first_key: true },
+      {
+        name: "Backend",
+        config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { all_providers: true, providers: {} } },
+        without_first_key: true,
+      },
     ]);
     expect(passkeys.get).not.toHaveBeenCalled();
   });
@@ -363,9 +381,10 @@ describe("a Keys page link for another account (Sol, #284 rounds 2 and 3)", () =
   });
 
   it("is ignored on every other page of the app", async () => {
-    at("/apps/my-app/overview?account_id=acct-9");
+    at("/apps/my-app/settings?account_id=acct-9");
     stub({ "GET /v2/admin/session": sessionWith([]) });
-    renderTab("overview");
+    renderWithRail("settings");
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: testApp().name })).toBeTruthy();
     expect(screen.queryByText(/This link is for/u)).toBeNull();
   });

@@ -1,7 +1,10 @@
 /**
- * Passthrough paths (plan section 4.5, step 5): paths a connection lists,
- * forwarded as they are to apps that enable `passthrough`, at a flat price per
- * request or `not_priced`. The provider is mocked at `fetch`.
+ * Passthrough endpoints (plan section 4.5, step 5): endpoints an app lists
+ * in its own settings for one provider (`routing.providers.<slug>.passthrough`),
+ * forwarded as they are and charged `not_priced`. A built-in connection lists
+ * none of its own; a custom provider's plain endpoints and their flat price
+ * per request are tested in `custom-providers.test.ts`. The provider is
+ * mocked at `fetch`.
  */
 import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
@@ -128,6 +131,13 @@ describe("judging a listing where the provider reads it", () => {
   it("refuses on fal a listing its priced-models path would also take upstream", () => {
     const fal = new ProviderMatcher(BUILT_IN_PROVIDERS.fal!);
     expect(fal.overlappingOperation(compiled("POST", "fal-ai/{a}/{b}"))).toBe("fal.run");
+  });
+
+  it("judges a listing on the host a base URL sends it to, when that is one of the provider's own", () => {
+    const fal = new ProviderMatcher(BUILT_IN_PROVIDERS.fal!);
+    // Passthrough goes to queue.fal.run, while fal.run's own calls keep their host: only the queue's job overlaps.
+    const route = upstreamRoute(BUILT_IN_PROVIDERS.fal!, { baseUrl: "https://queue.fal.run/", cloudflareGateway: null });
+    expect(fal.overlappingOperations(compiled("POST", "fal-ai/{a}/{b}"), route)).toEqual(["fal.queue"]);
   });
 
   it("routes Cloudflare's prefix: added to a path that does not start with it", () => {
@@ -375,10 +385,14 @@ describe("billing a listed path", () => {
   });
 });
 
-/** A connection with `paths` listed, written as a save would, and an app routed to it. */
+/**
+ * A connection, and an app routed to it that lists `paths` as its own
+ * passthrough endpoints, written in as a save would. With `paths` listed and
+ * no `operations`, the app reaches only those endpoints.
+ */
 async function setup(
-  paths: readonly { method: string; path: string; priceNano?: number }[],
-  operations: readonly string[] = ["passthrough"],
+  paths: readonly { method: string; path: string }[],
+  operations?: readonly string[],
   connection: { type?: string; baseUrl?: string; limits?: Record<string, unknown> } = {},
 ) {
   await seedAccount();
@@ -391,16 +405,18 @@ async function setup(
   await env.DB.prepare(
     `INSERT INTO provider_connection
       (id, account_id, type, slug, name, status, secret_blob, secret_hint, base_url, passthrough_json, revision, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'active', ?, '4321', ?, ?, 1, 'usr_test', ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, 'active', ?, '4321', ?, NULL, 1, 'usr_test', ?, ?)`,
   )
-    .bind(id, ACCOUNT_ID, type, slug, type, blob, baseUrl, storedPassthrough(paths as never), now, now)
+    .bind(id, ACCOUNT_ID, type, slug, type, blob, baseUrl, now, now)
     .run();
-  const appId = await seedRoutedApp(
-    { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-    { providers: { [slug]: { operations } } },
-  );
+  const route = {
+    operations: operations ?? (paths.length > 0 ? [] : undefined),
+    ...(paths.length > 0 ? { passthrough: paths } : {}),
+  };
+  const authentication = { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } };
+  const appId = await seedRoutedApp(authentication, { providers: { [slug]: route } });
   if (connection.limits !== undefined) {
-    const config = { authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, routing: { providers: { [slug]: { operations } } }, limits: connection.limits };
+    const config = { authentication, routing: { providers: { [slug]: route } }, limits: connection.limits };
     await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), appId).run();
   }
   const { key } = await seedAppKey(appId);
@@ -430,7 +446,7 @@ async function chargesOf(appId: string): Promise<Record<string, unknown>[]> {
 
 describe("serving a listed path", () => {
   it("sends a listed path to the base URL the customer set, even when it is one of the provider's own hosts", async () => {
-    const { appId, slug, key } = await setup([{ method: "GET", path: "fal-ai/flux/requests/{id}/status" }], ["passthrough"], {
+    const { appId, slug, key } = await setup([{ method: "GET", path: "fal-ai/flux/requests/{id}/status" }], undefined, {
       type: "fal",
       baseUrl: "https://queue.fal.run/",
     });
@@ -462,8 +478,8 @@ describe("serving a listed path", () => {
     ]);
   });
 
-  it("charges a listed path's flat price per accepted answer, and passes a provider error on as it is", async () => {
-    const { appId, slug, key } = await setup([{ method: "POST", path: "v1/moderations", priceNano: 3_000_000 }]);
+  it("passes a provider error on as it is, with the client's own bytes sent", async () => {
+    const { appId, slug, key } = await setup([{ method: "POST", path: "v1/moderations" }]);
     fetchSpy.mockResolvedValueOnce(Response.json({ results: [] }));
     const body = JSON.stringify({ input: "hello", model: "omni-moderation-latest" });
     expect((await send("POST", `/v2/apps/${appId}/proxy/${slug}/v1/moderations`, key, { body, headers: { "content-type": "application/json" } })).response.status).toBe(200);
@@ -475,7 +491,7 @@ describe("serving a listed path", () => {
     expect(JSON.parse(failed.text)).toEqual({ error: { code: "server_error" } });
     const charges = await chargesOf(appId);
     expect(charges).toEqual([
-      expect.objectContaining({ operation: "passthrough", status: "ok", cost_nano: 3_000_000, price_source: "customer_rate", unit: "requests", units: 1 }),
+      expect.objectContaining({ operation: "passthrough", status: "ok", cost_nano: null, price_source: "not_priced" }),
       expect.objectContaining({ operation: "passthrough", status: "provider_error", cost_nano: null, http_status: 500 }),
     ]);
   });
@@ -498,8 +514,16 @@ describe("serving a listed path", () => {
     expect(await chargesOf(appId)).toEqual([expect.objectContaining({ operation: "passthrough", price_source: "not_priced" })]);
   });
 
-  it("refuses a listed path to an app that does not enable passthrough, and sends nothing", async () => {
-    const { appId, slug, key } = await setup([{ method: "GET", path: "v1/files/{file_id}" }], ["openai.chat"]);
+  it("forwards a path that repeats {id} as the client sent it", async () => {
+    const { appId, slug, key } = await setup([{ method: "GET", path: "v1/threads/{id}/messages/{id}" }]);
+    fetchSpy.mockResolvedValueOnce(Response.json({ id: "m1" }));
+    const { response } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/v1/threads/t1/messages/m1`, key);
+    expect(response.status).toBe(200);
+    expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://api.openai.com/v1/threads/t1/messages/m1");
+  });
+
+  it("refuses an endpoint the app does not list, and sends nothing", async () => {
+    const { appId, slug, key } = await setup([], ["openai.chat"]);
     const { response, text } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/v1/files/file-abc`, key);
     expect(response.status).toBe(403);
     expect(JSON.parse(text)).toMatchObject({ error: { code: "path_not_allowed" } });
@@ -530,21 +554,13 @@ describe("serving a listed path", () => {
     expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://proxy.example/user/42/chat/completions");
   });
 
-  it("lets an unpriced path past the spending limits, but not past the request limits", async () => {
+  it("lets a path past the spending limits, but not past the request limits", async () => {
     const atBudget = { per_app: { spending: { monthly_nano: 0 } }, per_user: { spending: { monthly_nano: 0 } } };
-    const { appId, slug, key } = await setup(
-      [{ method: "GET", path: "v1/files/{file_id}" }, { method: "POST", path: "v1/moderations", priceNano: 1_000 }],
-      ["passthrough"],
-      { limits: atBudget },
-    );
+    const { appId, slug, key } = await setup([{ method: "GET", path: "v1/files/{file_id}" }], undefined, { limits: atBudget });
     fetchSpy.mockImplementation(async () => Response.json({ ok: true }));
     expect((await send("GET", `/v2/apps/${appId}/proxy/${slug}/v1/files/file-abc`, key)).response.status).toBe(200);
-    // A priced one spends, so the budget refuses it.
-    const priced = await send("POST", `/v2/apps/${appId}/proxy/${slug}/v1/moderations`, key, { body: "{}", headers: { "content-type": "application/json" } });
-    expect(priced.response.status).toBe(429);
-    expect(JSON.parse(priced.text)).toMatchObject({ error: { code: "app_budget_exhausted" } });
 
-    const limited = await setup([{ method: "GET", path: "v1/files/{file_id}" }], ["passthrough"], { limits: { per_app: { requests: { per_minute: 1 } } } });
+    const limited = await setup([{ method: "GET", path: "v1/files/{file_id}" }], undefined, { limits: { per_app: { requests: { per_minute: 1 } } } });
     expect((await send("GET", `/v2/apps/${limited.appId}/proxy/${limited.slug}/v1/files/a`, limited.key)).response.status).toBe(200);
     const second = await send("GET", `/v2/apps/${limited.appId}/proxy/${limited.slug}/v1/files/b`, limited.key);
     expect(second.response.status).toBe(429);
@@ -552,7 +568,7 @@ describe("serving a listed path", () => {
   });
 
   it("forwards the upload headers Gemini declares for passthrough, never a credential, and only on a listed path", async () => {
-    const { appId, slug, key } = await setup([{ method: "POST", path: "upload/v1beta/files" }], ["passthrough"], { type: "gemini" });
+    const { appId, slug, key } = await setup([{ method: "POST", path: "upload/v1beta/files" }], undefined, { type: "gemini" });
     fetchSpy.mockResolvedValueOnce(Response.json({}, { headers: { "x-goog-upload-url": "https://example.com/u" } }));
     const { response } = await send("POST", `/v2/apps/${appId}/proxy/${slug}/upload/v1beta/files`, key, {
       body: "{}",
@@ -611,211 +627,301 @@ async function admin(key: string, method: string, path: string, body?: unknown) 
   return { status: response.status, body: (await response.json()) as Record<string, any> };
 }
 
-describe("saving a listed path", () => {
-  const create = (key: string, passthrough: unknown, route: Record<string, unknown> = {}) =>
-    admin(key, "POST", "/v2/admin/providers", {
-      type: "openai",
-      name: "OpenAI",
-      slug: `openai-${crypto.randomUUID().slice(0, 6)}`,
-      secret: "sk-live-secret-abcd",
-      passthrough,
-      ...route,
-    });
+const NO_END_USER = { type: "api_key", end_user: { source: "none" } };
+const PROVIDER_SECRET = "sk-live-secret-abcd";
+const CLOUDFLARE = (gatewayId = "gw") => ({ cloudflareGateway: { accountId: "acct", gatewayId, token: "cf-token-for-tests-1234" } });
 
-  it("stores a list with its prices, and shows it back in dollars", async () => {
+/** A built-in connection made through the API. */
+async function connect(key: string, fields: Record<string, unknown> = {}): Promise<{ id: string; slug: string }> {
+  const type = String(fields.type ?? "openai");
+  const created = await admin(key, "POST", "/v2/admin/providers", { type, name: type, slug: `${type}-${crypto.randomUUID().slice(0, 6)}`, secret: PROVIDER_SECRET, ...fields });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  return created.body.provider as { id: string; slug: string };
+}
+
+/** An app saved through the API that lists `passthrough` on `slug`, and reaches only those endpoints unless `route` says otherwise. */
+const saveApp = (key: string, slug: string, passthrough: unknown, route: Record<string, unknown> = {}) =>
+  admin(key, "POST", "/v2/admin/apps", {
+    name: `App ${crypto.randomUUID().slice(0, 6)}`,
+    config: { authentication: NO_END_USER, routing: { providers: { [slug]: { operations: [], passthrough, ...route } } } },
+  });
+
+/** An app saved again through the API, with its stored route on `slug` replaced. */
+async function resaveApp(key: string, appId: string, slug: string, route: Record<string, unknown>) {
+  const row = (await env.DB.prepare("SELECT name, revision, config_json FROM app WHERE id = ?").bind(appId).first<{ name: string; revision: number; config_json: string }>())!;
+  const config = JSON.parse(row.config_json) as { routing: { providers: Record<string, unknown> } };
+  config.routing.providers[slug] = route;
+  return admin(key, "PUT", `/v2/admin/apps/${appId}`, { revision: row.revision, name: row.name, config });
+}
+
+/** Writes an app's list on `slug` straight into D1, as an earlier release may have saved it. */
+async function storeList(appId: string, slug: string, passthrough: unknown) {
+  const row = (await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(appId).first<{ config_json: string }>())!;
+  const config = JSON.parse(row.config_json) as { routing: { providers: Record<string, Record<string, unknown>> } };
+  config.routing.providers[slug]!.passthrough = passthrough;
+  await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), appId).run();
+}
+
+const listOf = (app: { body: Record<string, any> }, slug: string) => app.body.app.config.routing.providers[slug].passthrough;
+
+/** The app's key. With split keys on the server makes no first key; one made as the browser makes it stands in. */
+const keyOf = async (app: { body: Record<string, any> }) => (app.body.api_key?.key as string | undefined) ?? (await seedAppKey(app.body.app.id as string)).key;
+
+const overlapMessage = (slug: string, endpoint: string, operation: string, index = 0) =>
+  `config.routing.providers.${slug}.passthrough.${index}.path: ${endpoint} is the ${operation} endpoint, which the gateway supports; allow it under supported endpoints instead`;
+
+describe("saving an app's passthrough endpoints", () => {
+  it("stores the list in the app's settings and shows it back, and the built-in connection keeps none", async () => {
     const key = await seedManagementKey();
-    const created = await create(key, [
+    const { slug } = await connect(key);
+    const list = [
       { method: "GET", path: "v1/files/{file_id}" },
-      { method: "POST", path: "v1/moderations", per_request: 0.002 },
-    ]);
-    expect(created.status).toBe(201);
-    expect(created.body.provider.passthrough).toEqual([
-      { method: "GET", path: "v1/files/{file_id}" },
-      { method: "POST", path: "v1/moderations", per_request: 0.002 },
-    ]);
-    const row = await env.DB.prepare("SELECT passthrough_json FROM provider_connection WHERE id = ?").bind(created.body.provider.id).first<{ passthrough_json: string }>();
-    expect(JSON.parse(row!.passthrough_json)).toEqual({ paths: [{ method: "GET", path: "v1/files/{file_id}" }, { method: "POST", path: "v1/moderations", price_nano: 2_000_000 }] });
+      { method: "POST", path: "v1/moderations" },
+    ];
+    const app = await saveApp(key, slug, list);
+    expect(app.status, JSON.stringify(app.body)).toBe(201);
+    expect(listOf(app, slug)).toEqual(list);
+    expect(app.body.app.config.routing.providers[slug].operations).toEqual([]);
+    const row = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(app.body.app.id).first<{ config_json: string }>();
+    expect(JSON.parse(row!.config_json).routing.providers[slug].passthrough).toEqual(list);
+    const connection = await env.DB.prepare("SELECT passthrough_json FROM provider_connection WHERE slug = ?").bind(slug).first<{ passthrough_json: string | null }>();
+    expect(connection!.passthrough_json).toBeNull();
 
-    // Left out, it is kept; null lists none.
-    const renamed = await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, name: "Renamed" });
-    expect(renamed.body.provider.passthrough).toHaveLength(2);
-    const cleared = await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 2, passthrough: null });
-    expect(cleared.status).toBe(200);
-    expect(cleared.body.provider.passthrough).toBeUndefined();
+    // Saved again without it, the app lists none.
+    const cleared = await resaveApp(key, app.body.app.id, slug, { operations: ["openai.chat"] });
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);
+    expect(listOf(cleared, slug)).toBeUndefined();
+  });
+
+  it("refuses an endpoint that overlaps a supported one: the app allows that under supported endpoints instead", async () => {
+    const key = await seedManagementKey();
+    const { slug } = await connect(key);
+    const refused = await saveApp(key, slug, [{ method: "GET", path: "v1/files" }, { method: "POST", path: "v1/chat/completions" }]);
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toBe(overlapMessage(slug, "POST v1/chat/completions", "openai.chat", 1));
   });
 
   it.each([
-    [[{ method: "GET", path: "v1/files", live_token: true }], "live_token"],
-    [[{ method: "POST", path: "v1/chat/completions" }], "is built in as the openai.chat operation; turn it on for the app instead"],
-    [[{ method: "POST", path: "v1/chat/{what}" }], "is built in as the openai.chat operation"],
-    [[{ method: "POST", path: "v1/{endpoint}" }], "only where an id is"],
-    [[{ method: "GET", path: "v1/{rest...}" }], "path"],
-    [[{ method: "GET", path: "v1/files/%2e%2e" }], "path"],
-    [[{ method: "GET", path: "v1/files" }, { method: "GET", path: "v1/files" }], "matches the same requests"],
+    [[{ method: "POST", path: "v1/chat/{what}" }], "is the openai.chat endpoint, which the gateway supports"],
+    [[{ method: "POST", path: "v1/{endpoint}" }], "can only stand for an id"],
+    [[{ method: "GET", path: "v1/{rest...}" }], "passthrough.0.path"],
+    [[{ method: "GET", path: "v1/files/%2e%2e" }], "passthrough.0.path"],
+    [[{ method: "GET", path: "v1/files" }, { method: "GET", path: "v1/files" }], "passthrough.1: GET v1/files matches the same requests as another passthrough endpoint"],
     [[{ method: "GET", path: "v1/files/{id}" }, { method: "GET", path: "/v1/files/{file_id}" }], "matches the same requests"],
-    [[{ method: "GET", path: "v1/files", per_request: -1 }], "per_request"],
+    [[{ method: "GET", path: "v1/files", live_token: true }], "live_token"],
+    // An app's endpoint has no price: the gateway never reads its answer.
+    [[{ method: "POST", path: "v1/moderations", per_request: 0.002 }], "per_request"],
     [[{ method: "HEAD", path: "v1/files" }], "method"],
   ])("refuses %j", async (passthrough, message) => {
     const key = await seedManagementKey();
-    const refused = await create(key, passthrough);
+    const { slug } = await connect(key);
+    const refused = await saveApp(key, slug, passthrough);
     expect(refused.status).toBe(400);
     expect(JSON.stringify(refused.body)).toContain(message);
   });
 
-  it("does not judge again a path listed before, so a later declared operation or a stricter rule never stops a save", async () => {
+  it("saves a path that repeats {id}: a plain path's part names are only labels", async () => {
     const key = await seedManagementKey();
-    const created = await create(key, [{ method: "GET", path: "v1/files" }]);
-    // As if a release had since declared it: the stored list names it already.
-    await env.DB.prepare("UPDATE provider_connection SET passthrough_json = ? WHERE id = ?")
-      .bind(storedPassthrough([{ method: "GET", path: "v1/files" }, { method: "POST", path: "v1/chat/completions" }]), created.body.provider.id)
-      .run();
-    const kept = await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, {
-      revision: 1,
-      passthrough: [
-        { method: "GET", path: "v1/files" },
-        { method: "POST", path: "v1/chat/completions" },
-        { method: "GET", path: "v1/batches/{batch_id}" },
-      ],
-    });
-    expect(kept.status).toBe(200);
-    expect(kept.body.provider.passthrough).toHaveLength(3);
+    const { slug } = await connect(key);
+    const app = await saveApp(key, slug, [{ method: "GET", path: "v1/threads/{id}/messages/{id}" }]);
+    expect(app.status, JSON.stringify(app.body)).toBe(201);
+    expect(listOf(app, slug)).toEqual([{ method: "GET", path: "v1/threads/{id}/messages/{id}" }]);
   });
 
-  it("refuses a broad listing that overlaps a declared operation, and saves a narrow one", async () => {
+  it("does not judge again an endpoint listed before, so a later supported endpoint or a stricter rule never stops a save", async () => {
     const key = await seedManagementKey();
+    const { slug } = await connect(key);
+    const app = await saveApp(key, slug, [{ method: "GET", path: "v1/files" }], { operations: ["openai.chat"], models: ["gpt-4o-mini"] });
+    expect(app.status, JSON.stringify(app.body)).toBe(201);
+    // As if a release had since supported one, and made the named-part rule stricter: the stored list names them already.
+    const stored = [
+      { method: "GET", path: "v1/files" },
+      { method: "POST", path: "v1/chat/completions" },
+      { method: "GET", path: "v1/{a}/{b}" },
+    ];
+    await storeList(app.body.app.id, slug, stored);
+    // Only the models change, and one endpoint is added: only that one is judged.
+    const kept = await resaveApp(key, app.body.app.id, slug, { operations: ["openai.chat"], passthrough: [...stored, { method: "GET", path: "v1/batches/{batch_id}" }] });
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    expect(listOf(kept, slug)).toEqual([...stored, { method: "GET", path: "v1/batches/{batch_id}" }]);
+  });
+
+  it("refuses a broad endpoint that overlaps a supported one, and saves a narrow one", async () => {
+    const key = await seedManagementKey();
+    const { slug } = await connect(key);
     for (const path of ["v1/chat/{what}", "v1/chat/comp{rest}"]) {
-      const refused = await create(key, [{ method: "POST", path }]);
+      const refused = await saveApp(key, slug, [{ method: "POST", path }]);
       expect(refused.status, path).toBe(400);
-      expect(JSON.stringify(refused.body)).toContain("is built in as the openai.chat operation");
+      expect(refused.body.error.message).toBe(overlapMessage(slug, `POST ${path}`, "openai.chat"));
     }
-    const narrow = await create(key, [{ method: "POST", path: "v1/moderations" }, { method: "GET", path: "v1/files/{file_id}" }]);
+    const narrow = await saveApp(key, slug, [{ method: "POST", path: "v1/moderations" }, { method: "GET", path: "v1/files/{file_id}" }]);
     expect(narrow.status).toBe(201);
   });
 
-  it("never lets an app with only passthrough reach a declared operation through a listing", async () => {
+  it("serves an app with only passthrough endpoints those endpoints, and refuses it every supported one", async () => {
     const key = await seedManagementKey();
-    expect((await create(key, [{ method: "POST", path: "v1/{endpoint}" }])).status).toBe(400);
-    const created = await create(key, [{ method: "POST", path: "v1/moderations" }]);
-    const slug = created.body.provider.slug as string;
-    const app = await admin(key, "POST", "/v2/admin/apps", {
-      name: "Only passthrough",
-      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { operations: ["passthrough"] } } } },
-    });
-    expect(app.status).toBe(201);
-    // With split keys on the server makes no first key; one made as the browser makes it stands in.
-    const appKey = (app.body.api_key?.key as string | undefined) ?? (await seedAppKey(app.body.app.id as string)).key;
-    for (const path of ["v1/embeddings", "v1/responses", "v1/chat/completions"]) {
+    const { slug } = await connect(key);
+    expect((await saveApp(key, slug, [{ method: "POST", path: "v1/{endpoint}" }])).status).toBe(400);
+    // No operations and no endpoints would reach nothing: refused on save.
+    const empty = await saveApp(key, slug, []);
+    expect(empty.status).toBe(400);
+    expect(empty.body.error.message).toContain(`config.routing.providers.${slug}.operations: must name at least one operation`);
+    const app = await saveApp(key, slug, [{ method: "POST", path: "v1/moderations" }]);
+    expect(app.status, JSON.stringify(app.body)).toBe(201);
+    const appKey = await keyOf(app);
+    fetchSpy.mockResolvedValueOnce(Response.json({ results: [] }));
+    const served = await send("POST", `/v2/apps/${app.body.app.id}/proxy/${slug}/v1/moderations`, appKey, { body: JSON.stringify({ input: "x" }), headers: { "content-type": "application/json" } });
+    expect(served.response.status, served.text).toBe(200);
+    expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://api.openai.com/v1/moderations");
+    for (const path of ["v1/chat/completions", "v1/embeddings", "v1/responses"]) {
       const { response, text } = await send("POST", `/v2/apps/${app.body.app.id}/proxy/${slug}/${path}`, appKey, {
-        body: JSON.stringify({ model: "text-embedding-3-small", input: "x" }),
+        body: JSON.stringify({ model: "gpt-4o-mini", input: "x", messages: [{ role: "user", content: "hi" }] }),
         headers: { "content-type": "application/json" },
       });
       expect(response.status, path).toBe(403);
       expect(JSON.parse(text)).toMatchObject({ error: { code: "path_not_allowed" } });
     }
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens an endpoint only for the app that lists it: another app on the same connection is refused it", async () => {
+    const key = await seedManagementKey();
+    const { slug } = await connect(key);
+    const listing = await saveApp(key, slug, [{ method: "GET", path: "v1/files/{file_id}" }]);
+    expect(listing.status, JSON.stringify(listing.body)).toBe(201);
+    // One with its operations left out, and one with every provider: neither reaches another app's endpoint.
+    const everyOperation = await admin(key, "POST", "/v2/admin/apps", {
+      name: "Every operation",
+      config: { authentication: NO_END_USER, routing: { providers: { [slug]: {} } } },
+    });
+    expect(everyOperation.status, JSON.stringify(everyOperation.body)).toBe(201);
+    const everyProvider = await admin(key, "POST", "/v2/admin/apps", {
+      name: "Every provider",
+      config: { authentication: NO_END_USER, routing: { all_providers: true } },
+    });
+    expect(everyProvider.status, JSON.stringify(everyProvider.body)).toBe(201);
+    for (const other of [everyOperation, everyProvider]) {
+      const { response, text } = await send("GET", `/v2/apps/${other.body.app.id}/proxy/${slug}/v1/files/file-abc`, await keyOf(other));
+      expect(response.status, text).toBe(403);
+      expect(JSON.parse(text)).toMatchObject({ error: { code: "path_not_allowed" } });
+    }
     expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockResolvedValueOnce(Response.json({ id: "file-abc" }));
+    const served = await send("GET", `/v2/apps/${listing.body.app.id}/proxy/${slug}/v1/files/file-abc`, await keyOf(listing));
+    expect(served.response.status, served.text).toBe(200);
+    expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://api.openai.com/v1/files/file-abc");
   });
 
-  it("judges a listing on the connection's route: through Cloudflare or a base URL ending in /v1/", async () => {
+  it("judges an endpoint on the connection's route: through Cloudflare or a base URL ending in /v1/", async () => {
     const key = await seedManagementKey();
-    const routes = [
-      { cloudflareGateway: { accountId: "acct", gatewayId: "gw", token: "cf-token-for-tests-1234" } },
-      { baseUrl: "https://example.com/v1/" },
-    ];
-    for (const route of routes) {
-      const refused = await create(key, [{ method: "POST", path: "responses" }], route);
+    for (const route of [CLOUDFLARE(), { baseUrl: "https://example.com/v1/" }]) {
+      const { slug } = await connect(key, route);
+      const refused = await saveApp(key, slug, [{ method: "POST", path: "responses" }]);
       expect(refused.status, JSON.stringify(route)).toBe(400);
-      expect(JSON.stringify(refused.body)).toContain("is built in as the openai.responses operation");
-      // There are no refused paths: an admin path or a token mint saves on any route.
-      expect((await create(key, [{ method: "POST", path: "moderations" }, { method: "POST", path: "realtime/client_secrets" }, { method: "GET", path: "organization/users" }], route)).status).toBe(201);
+      expect(refused.body.error.message).toBe(overlapMessage(slug, "POST responses", "openai.responses"));
+      // An admin path or a token mint saves on any route: the customer decides.
+      const saved = await saveApp(key, slug, [
+        { method: "POST", path: "moderations" },
+        { method: "POST", path: "realtime/client_secrets" },
+        { method: "GET", path: "organization/users" },
+      ]);
+      expect(saved.status, JSON.stringify(saved.body)).toBe(201);
     }
   });
 
-  it("judges kept listings again when the connection moves to a new route", async () => {
+  it.each([
+    ["a base URL with a path of its own", {}, "POST embeddings", { baseUrl: "https://example.com/v1/" }],
+    ["Cloudflare AI Gateway turned on", {}, "POST embeddings", CLOUDFLARE()],
+  ])("refuses a provider change that makes an app's endpoint a supported one, naming the app and the endpoint: %s", async (_change, before, endpoint, change) => {
     const key = await seedManagementKey();
-    const created = await create(key, [{ method: "POST", path: "embeddings" }]);
-    expect(created.status).toBe(201);
-    const moved = await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, baseUrl: "https://example.com/v1/", secret: "sk-live-secret-abcd" });
-    expect(moved.status).toBe(400);
-    expect(JSON.stringify(moved.body)).toContain("is built in as the openai.embeddings operation");
+    const { id, slug } = await connect(key, before);
+    const [method, path] = endpoint.split(" ");
+    const app = await saveApp(key, slug, [{ method, path }]);
+    expect(app.status, JSON.stringify(app.body)).toBe(201);
+    const moved = await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, ...change, secret: PROVIDER_SECRET });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(400);
+    expect(moved.body.error.message).toBe(
+      `The app ${app.body.app.name} lists the passthrough endpoint ${endpoint} on ${slug}. After this change it is the openai.embeddings endpoint, which the gateway supports; allow it under supported endpoints instead. Remove it from the app first`,
+    );
+    // Removed from the app, the change saves.
+    expect((await resaveApp(key, app.body.app.id, slug, { operations: ["openai.chat"] })).status).toBe(200);
+    expect((await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, ...change, secret: PROVIDER_SECRET })).status).toBe(200);
   });
 
-  it("keeps listings saved before when the route reads paths the same way, such as another Cloudflare gateway", async () => {
+  it("keeps endpoints saved before when the route reads paths the same way, such as another Cloudflare gateway", async () => {
     const key = await seedManagementKey();
-    const gateway = (gatewayId: string) => ({ cloudflareGateway: { accountId: "acct", gatewayId, token: "cf-token-for-tests-1234" } });
-    const created = await create(key, [{ method: "POST", path: "moderations" }], gateway("gw-a"));
-    expect(created.status).toBe(201);
-    // As if a release had since declared it.
-    await env.DB.prepare("UPDATE provider_connection SET passthrough_json = ? WHERE id = ?")
-      .bind(storedPassthrough([{ method: "POST", path: "responses" }]), created.body.provider.id)
-      .run();
-    const moved = await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, ...gateway("gw-b"), secret: "sk-live-secret-abcd" });
-    expect(moved.status).toBe(200);
-    expect(moved.body.provider.passthrough).toEqual([{ method: "POST", path: "responses" }]);
+    const { id, slug } = await connect(key, CLOUDFLARE("gw-a"));
+    const app = await saveApp(key, slug, [{ method: "POST", path: "moderations" }]);
+    expect(app.status, JSON.stringify(app.body)).toBe(201);
+    // As if a release had since supported it.
+    await storeList(app.body.app.id, slug, [{ method: "POST", path: "responses" }]);
+    const moved = await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, ...CLOUDFLARE("gw-b"), secret: PROVIDER_SECRET });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
   });
 
-  it("refuses a built-in endpoint behind a base URL as it does a listing of it", async () => {
+  it("refuses a supported endpoint behind a base URL however it is spelled", async () => {
     const key = await seedManagementKey();
+    const { slug } = await connect(key, { baseUrl: "https://example.com/v1/" });
     for (const path of ["embeddings", "v1/embeddings"]) {
-      const refused = await create(key, [{ method: "POST", path }], { baseUrl: "https://example.com/v1/" });
+      const refused = await saveApp(key, slug, [{ method: "POST", path }]);
       expect(refused.status, path).toBe(400);
-      expect(JSON.stringify(refused.body)).toContain("is built in as the openai.embeddings operation; turn it on for the app instead");
+      expect(refused.body.error.message).toBe(overlapMessage(slug, `POST ${path}`, "openai.embeddings"));
     }
   });
 
-  it("refuses OpenRouter's own chat as a listing on its plain address, and saves its keys path", async () => {
+  it("refuses OpenRouter's own chat on its plain address, and saves its keys path", async () => {
     const key = await seedManagementKey();
-    const make = (listing: unknown) =>
-      admin(key, "POST", "/v2/admin/providers", {
-        type: "openrouter",
-        name: "OpenRouter",
-        slug: `or-${crypto.randomUUID().slice(0, 6)}`,
-        secret: "sk-or-live-secret-abcd",
-        baseUrl: "https://openrouter.ai/api/",
-        passthrough: [listing],
-      });
-    expect((await make({ method: "POST", path: "v1/chat/completions" })).status).toBe(400);
-    expect((await make({ method: "GET", path: "v1/keys" })).status).toBe(201);
+    const { slug } = await connect(key, { type: "openrouter", baseUrl: "https://openrouter.ai/api/", secret: "sk-or-live-secret-abcd" });
+    expect((await saveApp(key, slug, [{ method: "POST", path: "v1/chat/completions" }])).status).toBe(400);
+    expect((await saveApp(key, slug, [{ method: "GET", path: "v1/keys" }])).status).toBe(201);
   });
 
   it("saves deleting an ElevenLabs voice as it saves reading one: the customer decides", async () => {
     const key = await seedManagementKey();
-    const make = (passthrough: unknown) =>
-      admin(key, "POST", "/v2/admin/providers", { type: "elevenlabs", name: "ElevenLabs", slug: `el-${crypto.randomUUID().slice(0, 6)}`, secret: "el-live-secret-abcd", passthrough });
-    expect((await make([{ method: "DELETE", path: "v1/voices/{voice_id}" }])).status).toBe(201);
-    expect((await make([{ method: "GET", path: "v1/voices/{voice_id}" }])).status).toBe(201);
+    const { slug } = await connect(key, { type: "elevenlabs", secret: "el-live-secret-abcd" });
+    expect((await saveApp(key, slug, [{ method: "DELETE", path: "v1/voices/{voice_id}" }])).status).toBe(201);
+    expect((await saveApp(key, slug, [{ method: "GET", path: "v1/voices/{voice_id}" }])).status).toBe(201);
   });
 
-  it("refuses on fal a listing its model runs would also take", async () => {
+  it("refuses on fal an endpoint its model runs would also take", async () => {
     const key = await seedManagementKey();
-    const refused = await admin(key, "POST", "/v2/admin/providers", {
-      type: "fal",
-      name: "fal",
-      slug: `fal-${crypto.randomUUID().slice(0, 6)}`,
-      secret: "fal-live-secret-abcd",
-      passthrough: [{ method: "POST", path: "run/fal-ai/{model}" }],
-    });
+    const { slug } = await connect(key, { type: "fal", secret: "fal-live-secret-abcd" });
+    const refused = await saveApp(key, slug, [{ method: "POST", path: "run/fal-ai/{model}" }]);
     expect(refused.status).toBe(400);
-    expect(JSON.stringify(refused.body)).toContain("is built in as the fal.run operation");
+    expect(refused.body.error.message).toContain("POST run/fal-ai/{model} is the fal.run endpoint, which the gateway supports");
   });
+});
 
-  it("lets an app enable passthrough on the connection", async () => {
+describe("a built-in connection's own passthrough list", () => {
+  const REFUSED = "passthrough: a built-in provider has no passthrough endpoints of its own; add them in each app's settings for this provider";
+
+  it("is refused on create and update with a plain message; an empty list or null is fine, and the connection never shows one", async () => {
     const key = await seedManagementKey();
-    const created = await create(key, [{ method: "GET", path: "v1/files" }]);
-    const app = await admin(key, "POST", "/v2/admin/apps", {
-      name: "Files",
-      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [created.body.provider.slug]: { operations: ["passthrough"] } } } },
-    });
-    expect(app.status).toBe(201);
+    const make = (passthrough: unknown) =>
+      admin(key, "POST", "/v2/admin/providers", { type: "openai", name: "OpenAI", slug: `openai-${crypto.randomUUID().slice(0, 6)}`, secret: PROVIDER_SECRET, passthrough });
+    const refused = await make([{ method: "GET", path: "v1/files" }]);
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toBe(REFUSED);
+    const empty = await make([]);
+    expect(empty.status, JSON.stringify(empty.body)).toBe(201);
+    expect(empty.body.provider.passthrough).toBeUndefined();
+    const { id } = await connect(key);
+    const updated = await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, passthrough: [{ method: "GET", path: "v1/files" }] });
+    expect(updated.status).toBe(400);
+    expect(updated.body.error.message).toBe(REFUSED);
+    const cleared = await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, passthrough: null });
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);
+    expect(cleared.body.provider.passthrough).toBeUndefined();
   });
 
-  it("is never taken from a handoff: listing paths is a person's choice", async () => {
+  it("is never taken from a handoff", async () => {
     const key = await seedManagementKey();
     const handoff = await admin(key, "POST", "/v2/admin/provider-handoffs", { type: "openai", name: "OpenAI", passthrough: [{ method: "GET", path: "v1/files" }] });
     expect(handoff).toMatchObject({ status: 400, body: { error: { code: "invalid_request" } } });
   });
 });
 
-describe("a listing for OpenAI's observed calls path, POST v1/realtime/calls (step 12)", () => {
+describe("an app's endpoint for OpenAI's observed calls path, POST v1/realtime/calls (step 12)", () => {
   const CALLS = { method: "POST", path: "v1/realtime/calls" } as const;
   const form = () => {
     const body = new FormData();
@@ -824,7 +930,7 @@ describe("a listing for OpenAI's observed calls path, POST v1/realtime/calls (st
     return body;
   };
 
-  it("keeps a listing saved before the operation was built in: it is served as listed, and a save that keeps it succeeds", async () => {
+  it("keeps one saved before the endpoint was supported: it is served as listed, and a save that keeps it succeeds", async () => {
     const { appId, slug, key } = await setup([CALLS]);
     fetchSpy.mockResolvedValue(new Response("v=0 answer", { status: 201, headers: { location: "/v1/realtime/calls/rtc_1" } }));
     const { response } = await send("POST", `/v2/apps/${appId}/proxy/${slug}/v1/realtime/calls`, key, { body: form() });
@@ -832,20 +938,20 @@ describe("a listing for OpenAI's observed calls path, POST v1/realtime/calls (st
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://api.openai.com/v1/realtime/calls");
     const management = await seedManagementKey();
-    const id = (await env.DB.prepare("SELECT id FROM provider_connection WHERE slug = ?").bind(slug).first<{ id: string }>())!.id;
-    const kept = await admin(management, "PUT", `/v2/admin/providers/${id}`, { revision: 1, passthrough: [CALLS, { method: "GET", path: "v1/files" }] });
-    expect(kept.status).toBe(200);
-    expect(kept.body.provider.passthrough).toEqual([CALLS, { method: "GET", path: "v1/files" }]);
+    const kept = await resaveApp(management, appId, slug, { operations: [], passthrough: [CALLS, { method: "GET", path: "v1/files" }] });
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    expect(listOf(kept, slug)).toEqual([CALLS, { method: "GET", path: "v1/files" }]);
   });
 
-  it("refuses a new listing for it at save: the app turns the operation on instead", async () => {
+  it("refuses a new one at save: the app allows the supported endpoint instead", async () => {
     const management = await seedManagementKey();
-    const refused = await admin(management, "POST", "/v2/admin/providers", { type: "openai", name: "OpenAI", slug: `openai-${crypto.randomUUID().slice(0, 6)}`, secret: "sk-live-secret-abcd", passthrough: [CALLS] });
+    const { slug } = await connect(management);
+    const refused = await saveApp(management, slug, [CALLS]);
     expect(refused.status).toBe(400);
-    expect(JSON.stringify(refused.body)).toContain("is built in as the openai.realtime.calls operation; turn it on for the app instead");
+    expect(refused.body.error.message).toBe(overlapMessage(slug, "POST v1/realtime/calls", "openai.realtime.calls"));
   });
 
-  it("never serves the operation as a plain call: an app with it on asks for a session", async () => {
+  it("never serves the supported endpoint as a plain call: an app with it on asks for a session", async () => {
     const { appId, slug, key } = await setup([], ["openai.realtime.calls"]);
     const { response, text } = await send("POST", `/v2/apps/${appId}/proxy/${slug}/v1/realtime/calls`, key, { body: form() });
     expect(response.status).toBe(403);

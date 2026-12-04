@@ -48,7 +48,7 @@ export const commands = {
   "provider rotate-key": { args: 1, flags: secret, summary: "Replace a provider's key, by id or slug" },
   "app add": {
     args: 0,
-    flags: "type name team-id bundle-id attest-environments* verify-on user-header providers* status file key-output dry-run!",
+    flags: "type name team-id bundle-id attest-environments* user-header providers* status file key-output dry-run!",
     summary: "Add an iOS or server app; a server app's key goes to a private file",
   },
   "app key add": { args: 1, flags: "name key-output", summary: "Create a server app key, written to a private file" },
@@ -95,7 +95,6 @@ export interface Flags {
   pricing?: string;
   "team-id"?: string;
   "attest-environments"?: string | string[];
-  "verify-on"?: string;
   providers?: string | string[];
   "key-header"?: string;
   "key-format"?: string;
@@ -222,7 +221,6 @@ export function parse(argv: string[]): ParseResult {
     ["file", "type"],
     // Only the flags this release added: --file has always won over --team-id, --bundle-id and --user-header.
     ["file", "attest-environments"],
-    ["file", "verify-on"],
     ["file", "providers"],
     ["file", "status"],
   ]) {

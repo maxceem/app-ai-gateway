@@ -453,7 +453,7 @@ async function providerAddWrite(
   if (description !== null) checkDestination(description, review.baseUrl ?? null, cloudflare);
   if (description !== null) assertModesSelectable(description, review.baseUrl ?? null, rates, null);
   // Apps may already route to the slug: their calls are judged on the new rates, as a connection save does.
-  await checkNewConnection(env.DB, accountId, { slug: review.slug, type: review.type, baseUrl: review.baseUrl ?? null }, rates);
+  await checkNewConnection(env.DB, accountId, { slug: review.slug, type: review.type, baseUrl: review.baseUrl ?? null, cloudflareGateway: cloudflare }, rates);
   const statement = guardedInsert(
     database(env.DB) as never,
     providerConnection,
@@ -687,11 +687,12 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
   const liveChecks = async () => {
     // A key needs a page to be revealed on, checked before anything is written.
     if (apiKeyApp) consoleAt(c.env);
-    await checkAppConfig(c.env.DB, actor.accountId, request.config);
+    // What is stored is the checked config, with the safe defaults it writes in; the digest stays on the request.
+    const config = await checkAppConfig(c.env.DB, actor.accountId, request.config);
     // As `createApp`: storage needs this deployment's bucket and a plan that includes it.
-    await checkConversations(c.env, actor.accountId, payload.config, null);
+    await checkConversations(c.env, actor.accountId, config, null);
     // As `createApp`: every agent it lists is read from ElevenLabs (Fable, #275 round 1).
-    await checkAgents(c.env, actor.accountId, payload.config, null);
+    await checkAgents(c.env, actor.accountId, config, null);
     // With split keys on, the server never makes the first key (plan step 8j). With `without_first_key`, the
     // app is made with none, and a person makes it on the app's Keys page; without it, the create is refused.
     const keyless = apiKeyApp && (await splitKeyMode(c.env, actor.accountId)) === "on";
@@ -703,7 +704,7 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
         data: { limit: 0, used: 0 },
       });
     }
-    return { cap: await planCap(c.env, c.env.DB, actor.accountId, "app"), serverKey: apiKeyApp && !keyless };
+    return { config, cap: await planCap(c.env, c.env.DB, actor.accountId, "app"), serverKey: apiKeyApp && !keyless };
   };
 
   if (handle === undefined) {
@@ -728,7 +729,7 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
         id,
         revision: 1,
         name: payload.name,
-        config: payload.config,
+        config: checked.config,
         status: payload.status,
         created_at: iso(now),
         updated_at: iso(now),
@@ -737,7 +738,7 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
         guardedInsert(
           db as never,
           appTable,
-          { id, accountId: actor.accountId, name: payload.name, config: payload.config, revision: 1, status: payload.status, createdAt: now, updatedAt: now },
+          { id, accountId: actor.accountId, name: payload.name, config: checked.config, revision: 1, status: payload.status, createdAt: now, updatedAt: now },
           // Never an id an app has had (`freshAppId` checked; checked again in the write). With a first
           // key, only while split keys are not on, so Finish can't land between the check and the write.
           and(guard, capCondition(cap), sql`NOT EXISTS (SELECT 1 FROM retired_app_id WHERE id = ${id})`, checked.serverKey ? serverKeyWriteSql(actor.accountId) : undefined)!,

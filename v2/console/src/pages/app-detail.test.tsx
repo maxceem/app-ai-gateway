@@ -3,9 +3,14 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, Route, Routes } from "react-router-dom";
 import { toast } from "sonner";
-import { AppDetailPage, JOB_CHECK_OVERDUE_MS, jobCheckOverdue, routingOf, scopeOf } from "./app-detail";
+import { AppDetailPage, JOB_CHECK_OVERDUE_MS, draftOf, jobCheckOverdue, routingOf, scopeOf } from "./app-detail";
+import { SidebarContent } from "@/components/app-sidebar";
 import { testApp } from "@/test/fixtures";
 import { renderAuthenticated, settled } from "@/test/render";
+import { chooseOption } from "@/test/select";
+import { emptyPathRow } from "@/lib/path-rows";
+import { pathKey } from "@/pages/providers";
+import { operationsOf, suggestedPath } from "@/lib/providers";
 
 const APP_URL = "/v2/admin/apps/my-app";
 
@@ -68,16 +73,56 @@ function renderTab(tab: string, capabilities: { conversationStorage?: boolean } 
   );
 }
 
+/** The page beside the sidebar, which lists the app's sections while it is open, as in v1. */
+function renderWithRail(tab: string, capabilities: { conversationStorage?: boolean } = {}) {
+  return renderAuthenticated(
+    <>
+      <SidebarContent />
+      <Routes>
+        <Route path="/apps/:appId/:tab" element={<AppDetailPage />} />
+      </Routes>
+    </>,
+    { route: `/apps/my-app/${tab}`, capabilities },
+  );
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe("routingOf and scopeOf", () => {
-  it("saves a connection's draft as its routing entry, or nothing when it is not allowed", () => {
-    expect(routingOf({ allowed: false, operations: ["openai.chat"], models: "", maxOutputTokens: "" })).toBeNull();
-    expect(routingOf({ allowed: true, operations: ["openai.chat"], models: " gpt-a, gpt-b, gpt-a ", maxOutputTokens: "500" })).toEqual({
+  it("saves a connection's draft as its routing entry, naming no operations for everything it offers", () => {
+    const none = { rows: [], fields: {}, texts: {} };
+    expect(routingOf({ allowed: true, everything: false, operations: ["openai.chat"], models: [" gpt-a", "gpt-b", "gpt-a "], maxOutputTokens: "500", ...none })).toEqual({
       operations: ["openai.chat"],
       models: ["gpt-a", "gpt-b"],
       max_output_tokens: 500,
     });
+    expect(routingOf({ allowed: true, everything: true, operations: ["openai.chat"], models: [], maxOutputTokens: "", ...none })).toEqual({});
+  });
+
+  it("saves passthrough endpoints apart from the operations, and none ticked as operations: []", () => {
+    const rows = [
+      { ...emptyPathRow(), method: "GET" as const, path: " v1/files/{file_id} " },
+      // A blank row lists nothing.
+      emptyPathRow(),
+      { ...emptyPathRow(), method: "POST" as const, path: "v1/realtime/client_secrets" },
+    ];
+    const kept = { in: "body" as const, name: "expires_after", value: { anchor: "created_at", seconds: 30 } };
+    expect(
+      routingOf({ allowed: true, everything: false, operations: [], models: [], maxOutputTokens: "", rows, fields: { [pathKey(rows[2]!)]: [kept] }, texts: {} }),
+    ).toEqual({
+      operations: [],
+      passthrough: [
+        // No settings in the draft: sent without any, so a new one gets the provider's safe defaults.
+        { method: "GET", path: "v1/files/{file_id}" },
+        { method: "POST", path: "v1/realtime/client_secrets", set_fields: [kept] },
+      ],
+    });
+  });
+
+  it("reads a passthrough-only route as Selected, even on a provider with no endpoints of its own", () => {
+    const draft = draftOf({ operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] });
+    expect(draft.everything).toBe(false);
+    expect(routingOf(draft)).toEqual({ operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] });
   });
 
   it("turns typed limits into numbers and nano-dollars, refusing what is not a number", () => {
@@ -91,20 +136,274 @@ describe("routingOf and scopeOf", () => {
 });
 
 describe("AppDetailPage", () => {
-  it("allows another connection with its first operation, saving at the read revision", async () => {
+  it("sends a section that has no parts of its own back to its own address", async () => {
+    stub({});
+    const { router } = renderAuthenticated(
+      <Routes>
+        <Route path="/apps/:appId/:tab" element={<AppDetailPage />} />
+        <Route path="/apps/:appId/:tab/:section" element={<AppDetailPage />} />
+      </Routes>,
+      { route: "/apps/my-app/limits/whatever" },
+    );
+    await waitFor(() => expect(router.location.pathname).toBe("/apps/my-app/limits"));
+  });
+
+  it("allows another connection for everything it offers, saving at the read revision", async () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("providers");
 
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Allow openai-eu" }));
-    await userEvent.click(screen.getByRole("button", { name: /save providers/i }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Enable openai-eu" }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
     const body = putBody(fetchMock);
     expect(body.revision).toBe(2);
-    expect(body.config.routing.providers).toEqual({
-      openai: { operations: ["openai.chat"] },
-      "openai-eu": { operations: ["openai.chat"] },
+    expect(body.config.routing.all_providers).toBeUndefined();
+    expect(body.config.routing.providers).toEqual({ openai: { operations: ["openai.chat"] }, "openai-eu": {} });
+  });
+
+  it("removes the settings a deleted provider left in the app", async () => {
+    const left = testApp({ config: { ...testApp().config, routing: { providers: { openai: {}, gone: { operations: ["openai.chat"] } } } } });
+    const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: left } }, [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Settings for gone" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete settings for gone" }));
+    expect(screen.queryByRole("button", { name: "Settings for gone" })).toBeNull();
+    // Discard brings it back, still open.
+    await userEvent.click(screen.getByRole("button", { name: /discard/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete settings for gone" }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers).toEqual({ openai: {} });
+  });
+
+  it("opens and closes a provider's settings from anywhere on its row", async () => {
+    stub();
+    renderTab("providers");
+
+    const chevron = await screen.findByRole("button", { name: "Limits for openai" });
+    // The row shows the slug; the address the app calls it at shows on hover.
+    expect(screen.getByText("openai", { selector: "span" }).getAttribute("aria-description")).toBe(`${window.location.origin}/v2/apps/my-app/proxy/openai/`);
+    await userEvent.click(screen.getByText("OpenAI main"));
+    expect(chevron.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("checkbox", { name: "Chat and text" })).toBeTruthy();
+    await userEvent.click(screen.getByText("OpenAI main"));
+    expect(chevron.getAttribute("aria-expanded")).toBe("false");
+    // The chevron toggles once, not twice through the row as well.
+    await userEvent.click(chevron);
+    expect(chevron.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("names the real endpoints behind each use, on hover", async () => {
+    stub();
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    // openai allows chat only, so its uses are listed one by one.
+    const chat = screen.getByText("Chat and text").closest("label")!;
+    expect(chat.getAttribute("aria-description")).toContain("POST v1/chat/completions");
+    expect(chat.getAttribute("aria-description")).toContain("POST v1/responses");
+    // Older path forms kept for v1 apps are not listed.
+    expect(chat.getAttribute("aria-description")).not.toContain("openai/v1/chat/completions");
+    await userEvent.hover(chat);
+    expect((await screen.findByRole("tooltip")).textContent).toContain("POST v1/chat/completions");
+  });
+
+  it("opens a provider that is off, with its settings read-only until it is switched on", async () => {
+    stub();
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByText("OpenAI EU"));
+    expect(screen.getByRole("button", { name: "Limits for openai-eu" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Switch openai-eu on to change these settings.")).toBeTruthy();
+    const endpoints = () => screen.getByRole("radio", { name: "Selected endpoints" }) as HTMLButtonElement;
+    expect(endpoints().disabled).toBe(true);
+    // A click on the locked settings points at the switch.
+    await userEvent.click(document.querySelector("#routing-openai-eu > .cursor-not-allowed")!);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Switch openai-eu on to change these settings.");
+    await userEvent.click(screen.getByRole("switch", { name: "Enable openai-eu" }));
+    expect(endpoints().disabled).toBe(false);
+    // The switch keeps its own state, which its colors follow.
+    expect(screen.getByRole("switch", { name: "Enable openai-eu" }).getAttribute("data-state")).toBe("checked");
+    expect(screen.queryByText("Switch openai-eu on to change these settings.")).toBeNull();
+  });
+
+  it("takes a provider's models as tags, ended by Enter, a space or a comma", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Selected models" }));
+    const models = screen.getByRole("textbox", { name: "Models" }) as HTMLInputElement;
+    // The field clears itself through the input's native value setter, which userEvent's typing does not track, so
+    // each step sets the text as the browser has it after a key: a word, then the key that ends it.
+    const typed = (text: string) => fireEvent.input(models, { target: { value: text } });
+    const tags = () => [...document.querySelectorAll("[data-part=item-text]")].map((tag) => tag.textContent);
+    await userEvent.click(models);
+    typed("gpt-a");
+    typed("gpt-a ");
+    await waitFor(() => expect(tags()).toEqual(["gpt-a"]));
+    expect(models.value).toBe("");
+    typed("gpt-b");
+    typed("gpt-b,");
+    await waitFor(() => expect(tags()).toEqual(["gpt-a", "gpt-b"]));
+    typed("gpt-c");
+    fireEvent.keyDown(models, { key: "Enter" });
+    await waitFor(() => expect(tags()).toEqual(["gpt-a", "gpt-b", "gpt-c"]));
+    // A model already there is not added twice.
+    typed("gpt-a");
+    fireEvent.keyDown(models, { key: "Enter" });
+    expect(screen.getByRole("button", { name: "Delete tag gpt-c" })).toBeTruthy();
+    // Text that arrives whole, as a paste or an autofill does, adds each model in it.
+    fireEvent.input(models, { target: { value: "gpt-d, gpt-e" }, inputType: "insertFromPaste" });
+    fireEvent.keyDown(models, { key: "Enter" });
+    await waitFor(() => expect(tags()).toEqual(["gpt-a", "gpt-b", "gpt-c", "gpt-d", "gpt-e"]));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers.openai.models).toEqual(["gpt-a", "gpt-b", "gpt-c", "gpt-d", "gpt-e"]);
+  });
+
+  it("warns when a listed model needs a use that isn't selected, and selects it", async () => {
+    stub({ "GET /v2/admin/prices": { body: { prices: { openai: { "gpt-a": { kind: "text", input: 1, output: 2 }, "voice-a": { kind: "speech", input: 1, output: 2 } } } } } });
+    renderTab("providers");
+
+    // openai allows chat only.
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Selected models" }));
+    const models = (await screen.findByRole("combobox", { name: "Models" })) as HTMLInputElement;
+    const tags = () => [...document.querySelectorAll("[data-part=item-text]")].map((tag) => tag.textContent);
+    await userEvent.click(models);
+    for (const model of ["gpt-a", "voice-a"]) {
+      fireEvent.input(models, { target: { value: model } });
+      await waitFor(() => expect(models.value).toBe(model));
+      fireEvent.keyDown(models, { key: "Enter" });
+      await waitFor(() => expect(tags()).toContain(model));
+    }
+    expect(await screen.findByText('"voice-a" needs "Text to speech" endpoint selected.')).toBeTruthy();
+    expect(screen.queryByText(/"gpt-a" needs/)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: 'Select "Text to speech"' }));
+    expect(screen.getByRole("checkbox", { name: "Text to speech" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByText(/needs "Text to speech"/)).toBeNull();
+  });
+
+  it("flags a model with no price, suggests the priced ones, and opens the provider's pricing to add one", async () => {
+    stub({
+      "GET /v2/admin/prices": {
+        body: { prices: { openai: { "gpt-a": { input: 1, output: 2 }, "gpt-old": { input: 1, output: 2, unlisted_since: "2026-01-01" } } } },
+      },
     });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Selected models" }));
+    // With suggestions, the field is a combobox: it offers a list, and still takes any name typed.
+    const models = (await screen.findByRole("combobox", { name: "Models" })) as HTMLInputElement;
+    // Only the models still offered are suggested, in a list under the field.
+    await userEvent.click(models);
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["gpt-a"]);
+
+    const tags = () => [...document.querySelectorAll("[data-part=item-text]")].map((tag) => tag.textContent);
+    await userEvent.click(models);
+    for (const model of ["gpt-a", "gpt-x"]) {
+      fireEvent.input(models, { target: { value: model } });
+      await waitFor(() => expect(models.value).toBe(model));
+      fireEvent.keyDown(models, { key: "Enter" });
+      await waitFor(() => expect(tags()).toContain(model));
+    }
+
+    const warning = await screen.findByText(/gpt-x has no price yet/);
+    expect(warning.textContent).not.toContain("gpt-a");
+    expect(screen.getByText("gpt-x").closest("[data-flagged]")).toBeTruthy();
+    expect(screen.getByText("gpt-a").closest("[data-flagged]")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add a price" }));
+    const dialog = await screen.findByRole("dialog", { name: "Custom model pricing" });
+    expect(within(dialog).getByRole("group", { name: "gpt-x" })).toBeTruthy();
+  });
+
+  it("adds a suggested model picked from the list, without the text typed to find it", async () => {
+    stub({ "GET /v2/admin/prices": { body: { prices: { openai: { "gpt-a": { input: 1, output: 2 }, "gpt-b": { input: 1, output: 2 } } } } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Selected models" }));
+    const models = (await screen.findByRole("combobox", { name: "Models" })) as HTMLInputElement;
+    const tags = () => [...document.querySelectorAll("[data-part=item-text]")].map((tag) => tag.textContent);
+    await userEvent.click(models);
+    fireEvent.input(models, { target: { value: "b" } });
+    // The list narrows to what is typed.
+    await waitFor(() => expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["gpt-b"]));
+    await userEvent.click(screen.getByRole("option", { name: "gpt-b" }));
+
+    await waitFor(() => expect(tags()).toEqual(["gpt-b"]));
+    expect(models.value).toBe("");
+  });
+
+  it("narrows a provider to the uses ticked, in plain words, without v1's other paths", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    expect(screen.getByRole("checkbox", { name: "Chat and text" })).toBeTruthy();
+    expect(screen.queryByText("openai.chat.bare")).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Images" }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers.openai.operations).toEqual(["openai.chat", "openai.images", "openai.images.edits"]);
+  });
+
+  it("reaches every provider with All providers, keeping only the entries that limit one", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    fireEvent.click(await screen.findByRole("switch", { name: "All providers" }));
+    // Every provider is on, so no row has a switch.
+    expect(screen.queryByRole("switch", { name: "Enable openai-eu" })).toBeNull();
+    // openai allows chat only: settings of its own, marked with a dot on its row.
+    expect(screen.getAllByRole("img", { name: "Custom settings" })).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing).toEqual({ all_providers: true, providers: { openai: { operations: ["openai.chat"] } } });
+  });
+
+  it("shows a saved list naming every endpoint as Selected, so endpoints added later stay off", async () => {
+    const every = operationsOf(PROVIDERS.providers[0]!).map((operation) => operation.name);
+    const listed = testApp({ config: { ...testApp().config, routing: { providers: { openai: { operations: every } } } } });
+    stub({ [`GET ${APP_URL}`]: { body: { app: listed } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    expect(screen.getByRole("radio", { name: "Selected endpoints" }).getAttribute("aria-checked")).toBe("true");
+    for (const box of screen.getAllByRole("checkbox")) expect(box.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("adds a provider from the app's provider list", async () => {
+    stub();
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Add provider" }));
+    expect(await screen.findByRole("dialog", { name: "Add a provider" })).toBeTruthy();
+  });
+
+  it("drops a provider's entry under All providers once its limits are removed", async () => {
+    const all = testApp({ config: { ...testApp().config, routing: { all_providers: true, providers: { openai: { operations: ["openai.chat"], max_output_tokens: 100 } } } } });
+    const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: all } }, [`PUT ${APP_URL}`]: { body: { app: all } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await userEvent.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    expect(screen.queryByRole("button", { name: "Reset to defaults" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Custom settings" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing).toEqual({ all_providers: true, providers: {} });
   });
 
   it("keeps the app's model rewrites when the providers are saved", async () => {
@@ -112,8 +411,8 @@ describe("AppDetailPage", () => {
     const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: withRewrites } }, [`PUT ${APP_URL}`]: { body: { app: withRewrites } } });
     renderTab("providers");
 
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Allow openai-eu" }));
-    await userEvent.click(screen.getByRole("button", { name: /save providers/i }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Enable openai-eu" }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
     expect(putBody(fetchMock).config.routing.model_rewrites).toEqual({ house: "gpt-a" });
@@ -123,10 +422,10 @@ describe("AppDetailPage", () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("limits");
 
-    const budgets = await screen.findAllByLabelText(/monthly budget/i);
+    const budgets = await screen.findAllByLabelText(/monthly spending budget/i);
     await userEvent.type(budgets[0]!, "1.25");
     await userEvent.type(screen.getAllByLabelText(/requests per minute/i)[1]!, "600");
-    await userEvent.click(screen.getByRole("button", { name: /save limits/i }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
     const { limits } = putBody(fetchMock).config;
@@ -143,7 +442,7 @@ describe("AppDetailPage", () => {
     renderTab("limits");
 
     await userEvent.type((await screen.findAllByLabelText(/requests per minute/i))[1]!, "600");
-    await userEvent.click(screen.getByRole("button", { name: /save limits/i }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
     const { limits } = putBody(fetchMock).config;
@@ -156,7 +455,7 @@ describe("AppDetailPage", () => {
     const error = vi.spyOn(toast, "error");
     renderTab("limits");
     await userEvent.type((await screen.findAllByLabelText(/requests per day/i))[1]!, "5");
-    await userEvent.click(screen.getByRole("button", { name: /save limits/i }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/changed since you opened it/i)));
   });
 
@@ -169,10 +468,11 @@ describe("AppDetailPage", () => {
 
     const row = (await screen.findByText("user-a")).closest("tr")!;
     expect(within(row).getByText("$1.50")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Actions for header-only" })).toBeNull();
+    // A user only usage names has no record to block.
+    expect((within(screen.getByText("header-only").closest("tr")!).getByRole("button", { name: /block/i }) as HTMLButtonElement).disabled).toBe(true);
 
-    await userEvent.click(within(row).getByRole("button", { name: "Actions for user-a" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /block/i }));
+    await userEvent.click(within(row).getByRole("button", { name: /block/i }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Block user" }));
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([input, init]) => String(input) === "/v2/admin/apps/my-app/users/user-a/block" && init?.method === "POST")).toBe(true),
     );
@@ -393,99 +693,25 @@ describe("AppDetailPage", () => {
         },
       },
     });
-    renderTab("overview");
-    expect(await screen.findByRole("link", { name: "Providers" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Keys" })).toBeNull();
+    renderTab("keys");
+    // Keys are part of Auth policy, and a server app's: an iOS app's link to them opens Auth policy without them.
+    expect(await screen.findByRole("heading", { name: "Auth policy" })).toBeTruthy();
+    expect(await screen.findByLabelText("Apple Team ID")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /new key/i })).toBeNull();
   });
 
-  const CHECK = { [`GET ${APP_URL}/check`]: { body: { app_id: "my-app", ready: true, providers: [], limitations: [] } } };
 
-  it("says on the overview when the app has made no call yet", async () => {
-    stub(CHECK);
-    renderTab("overview");
-    expect(await screen.findByText(/No calls yet/u)).toBeTruthy();
-  });
-
-  it("says on the overview when the app has made calls, from its usage totals, linking to its usage", async () => {
-    stub({
-      ...CHECK,
-      [`GET ${APP_URL}/usage`]: { body: { app_id: "my-app", month: "2026-11", ...NO_USAGE, first_usage_day: "2026-08-02" } },
-    });
-    renderTab("overview");
-    expect(await screen.findByText(/This app has made calls, the first on 2026-08-02/u)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "See usage" }).getAttribute("href")).toBe("/apps/my-app/usage");
-  });
-
-  it("asks an older gateway, whose usage has no first day, for its newest charge instead", async () => {
-    stub({
-      ...CHECK,
-      [`GET ${APP_URL}/usage`]: { body: { app_id: "my-app", month: "2026-11", ...NO_USAGE } },
-      [`GET ${APP_URL}/charges?limit=1`]: {
-        body: { app_id: "my-app", limit: 1, next_before: null, charges: [{ id: "c1", used_at: "2026-11-02T10:00:00.000Z", usage_day: "2026-11-02" }] },
-      },
-    });
-    renderTab("overview");
-    expect(await screen.findByText(/This app has made calls, one on 2026-11-02/u)).toBeTruthy();
-  });
-
-  it("shows the first requests the gateway builds for the app, each ready to copy, with its notes", async () => {
-    const curl = "curl 'https://gateway.test/v2/apps/my-app/proxy/openai/v1/chat/completions' \\\n  -H \"Authorization: Bearer $APP_AI_GATEWAY_KEY\"";
-    const described = 'POST https://gateway.test/v2/apps/my-app/endpoints/support\nContent-Type: application/json\n(The Swift SDK adds the gateway token and the App Attest proof.)\n\n{\n  "messages": []\n}';
-    stub({
-      ...CHECK,
-      [`GET ${APP_URL}/snippet`]: {
-        body: {
-          app_id: "my-app",
-          base_url: "https://gateway.test",
-          examples: [
-            {
-              provider: "openai",
-              operation: "openai.chat",
-              style: "openai-chat",
-              method: "POST",
-              url: "https://gateway.test/v2/apps/my-app/proxy/openai/v1/chat/completions",
-              model: "gpt-4o-mini",
-              caveat: "Uses this app's configured model gpt-4o-mini: it works if gpt-4o-mini supports this provider endpoint.",
-              headers: {},
-              text: curl,
-            },
-            {
-              endpoint: "support",
-              operation: "openai.chat",
-              style: "openai-chat",
-              method: "POST",
-              url: "https://gateway.test/v2/apps/my-app/endpoints/support",
-              model: null,
-              headers: { "Content-Type": "application/json" },
-              body: { messages: [] },
-              text: described,
-            },
-          ],
-          notes: ["Set APP_AI_GATEWAY_KEY to one of this app's keys."],
-        },
-      },
-    });
-    const writeText = vi.fn(async () => undefined);
-    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
-    renderTab("overview");
-    const chat = await screen.findByRole("region", { name: "openai openai-chat" });
-    expect(within(chat).getByText("gpt-4o-mini")).toBeTruthy();
-    expect(chat.querySelector("pre")!.textContent).toBe(curl);
-    // The caveat is text beside the command, never in what is copied.
-    expect(within(chat).getByText(/it works if gpt-4o-mini supports this provider endpoint/u).tagName).toBe("P");
-    // Without curl, the whole request as the gateway described it.
-    const endpoint = screen.getByRole("region", { name: "Custom Endpoint support openai-chat" });
-    expect(endpoint.querySelector("pre")!.textContent).toBe(described);
-    expect(screen.getByText("Set APP_AI_GATEWAY_KEY to one of this app's keys.")).toBeTruthy();
-    await userEvent.click(within(chat).getByRole("button", { name: "Copy: openai openai-chat" }));
-    expect(writeText).toHaveBeenCalledWith(curl);
-  });
-
-  it("offers the Usage and Errors tabs beside the others", async () => {
-    stub(CHECK);
-    renderTab("overview");
-    expect((await screen.findByRole("link", { name: "Usage" })).getAttribute("href")).toBe("/apps/my-app/usage");
-    expect(screen.getByRole("link", { name: "Errors" }).getAttribute("href")).toBe("/apps/my-app/errors");
+  it("lists its sections in the sidebar, not in a row of its own (v1)", async () => {
+    stub({});
+    renderWithRail("settings");
+    const sections = await screen.findByRole("navigation", { name: "My app sections" });
+    expect(within(sections).getByRole("link", { name: "Usage" }).getAttribute("href")).toBe("/apps/my-app/usage");
+    expect(within(sections).getByRole("link", { name: "Errors" }).getAttribute("href")).toBe("/apps/my-app/errors");
+    expect(within(sections).getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
+    expect(within(sections).queryByRole("link", { name: "Overview" })).toBeNull();
+    // Once: the page itself lists none.
+    expect(screen.getAllByRole("navigation")).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Usage" })).toHaveLength(1);
   });
 
   it("starts an app's tabs afresh when moving straight from one app to another (Neon 7b-6)", async () => {
@@ -520,6 +746,7 @@ describe("AppDetailPage", () => {
     const user = userEvent.setup({ delay: null });
     const { client } = renderAuthenticated(
       <>
+        <SidebarContent />
         <Link to="/apps/app-one/errors">To app one</Link>
         <Link to="/apps/app-two/errors">To app two</Link>
         <Routes>
@@ -529,9 +756,9 @@ describe("AppDetailPage", () => {
       { route: "/apps/app-two/errors" },
     );
     // App two is read once, so it is cached when the person comes back to it.
-    await screen.findByRole("heading", { name: "app-two" });
+    await screen.findByText("app-two");
     await user.click(screen.getByRole("link", { name: "To app one" }));
-    await screen.findByRole("heading", { name: "app-one" });
+    await screen.findByText("app-one");
     await settled(client);
     const listUrls = () =>
       fetchMock.mock.calls.map(([input]) => String(input)).filter((url) => /\/(auth|rejection)-events\?/u.test(url));
@@ -539,21 +766,11 @@ describe("AppDetailPage", () => {
     await waitFor(() => expect(listUrls().some((url) => url.includes("cursor-of-app-one"))).toBe(true));
     const before = listUrls().length;
     await user.click(screen.getByRole("link", { name: "To app two" }));
-    await screen.findByRole("heading", { name: "app-two" });
+    await screen.findByText("app-two");
     await settled(client);
     // Back on app two, straight from the cache: its own first pages, never app one's cursors.
     expect(listUrls().slice(before).every((url) => !url.includes("before="))).toBe(true);
     for (const newer of screen.getAllByRole("button", { name: "Newer" })) expect(newer.hasAttribute("disabled")).toBe(true);
-  });
-
-  it("sends an explicit null configuration as typed, for the gateway to refuse", async () => {
-    const fetchMock = stub({ [`PUT ${APP_URL}`]: { status: 400, body: { error: { code: "invalid_request", message: "config: required" } } } });
-    renderTab("settings");
-    const editor = await screen.findByLabelText("Configuration");
-    await userEvent.clear(editor);
-    await userEvent.type(editor, "null");
-    await userEvent.click(screen.getByRole("button", { name: /save configuration/i }));
-    await waitFor(() => expect(putBody(fetchMock)).toMatchObject({ config: null }));
   });
 
   it("deletes the app only with the typed id, which the request repeats", async () => {
@@ -570,8 +787,8 @@ describe("AppDetailPage", () => {
 
   it("asks before leaving Settings with an unsaved conversation-history change, once for the whole tab", async () => {
     stub();
-    const { router } = renderTab("settings", { conversationStorage: true });
-    await userEvent.click(await screen.findByRole("switch", { name: "Store conversations" }));
+    const { router } = renderWithRail("settings", { conversationStorage: true });
+    await userEvent.click(await screen.findByRole("switch", { name: "Conversation history" }));
     await userEvent.click(screen.getByRole("link", { name: "Limits" }));
     expect(await screen.findAllByText(/leave without saving/i)).toHaveLength(1);
     expect(router.location.pathname).toBe("/apps/my-app/settings");
@@ -579,11 +796,10 @@ describe("AppDetailPage", () => {
     await waitFor(() => expect(router.location.pathname).toBe("/apps/my-app/limits"));
   });
 
-  it("asks before leaving Settings with an unsaved configuration", async () => {
+  it("asks before leaving Settings with an unsaved name", async () => {
     stub();
-    const { router } = renderTab("settings");
-    const box = await screen.findByRole("textbox", { name: "Configuration" });
-    fireEvent.change(box, { target: { value: "{}" } });
+    const { router } = renderWithRail("settings");
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Renamed" } });
     await userEvent.click(screen.getByRole("link", { name: "Limits" }));
     expect(await screen.findByText(/leave without saving/i)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: /cancel/i }));
@@ -594,8 +810,7 @@ describe("AppDetailPage", () => {
   it("leaves without asking once the app it edits is deleted", async () => {
     stub({ [`DELETE ${APP_URL}?confirm=my-app`]: { body: { deleted: true } } });
     const { router } = renderTab("settings");
-    const box = await screen.findByRole("textbox", { name: "Configuration" });
-    fireEvent.change(box, { target: { value: "{}" } });
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Renamed" } });
     await userEvent.click(screen.getByRole("button", { name: /^delete app$/i }));
     await userEvent.type(await screen.findByLabelText(/to continue/i), "my-app");
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^delete app$/i }));
@@ -603,73 +818,27 @@ describe("AppDetailPage", () => {
     expect(screen.queryByText(/leave without saving/i)).toBeNull();
   });
 
-  it("keeps an unsaved configuration when the app changed meanwhile, and says so", async () => {
-    // Someone else changed the configuration; the rename's answer and every
-    // later read carry that change.
-    const changed = testApp({ name: "Renamed", revision: 3, config: { ...testApp().config, routing: { providers: {} } } });
-    let renamed = false;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === APP_URL && init?.method === "PUT") renamed = true;
-        if (url === "/v2/admin/providers") return new Response(JSON.stringify(PROVIDERS));
-        return new Response(JSON.stringify({ app: renamed ? changed : testApp() }));
-      }),
-    );
-    renderTab("settings");
-    const editor = await screen.findByLabelText("Configuration");
-    await userEvent.clear(editor);
-    await userEvent.type(editor, '{{"mine":true}');
-    const rename = screen.getByLabelText("Name");
-    await userEvent.clear(rename);
-    await userEvent.type(rename, "Renamed");
-    await userEvent.click(screen.getByRole("button", { name: /^rename$/i }));
-    expect(await screen.findByText(/changed since you started editing/i)).toBeTruthy();
-    expect((screen.getByLabelText("Configuration") as HTMLTextAreaElement).value).toBe('{"mine":true}');
-    await userEvent.click(screen.getByRole("button", { name: /discard my edits/i }));
-    expect((screen.getByLabelText("Configuration") as HTMLTextAreaElement).value).toBe(JSON.stringify(changed.config, null, 2));
-  });
-
-  it("ends the conflict notice once the kept draft is saved, so a fresh edit does not bring it back", async () => {
-    const changed = testApp({ name: "Renamed", revision: 3, config: { ...testApp().config, routing: { providers: {} } } });
+  it("keeps a name being typed when the app is renamed elsewhere, and says so", async () => {
     let current = testApp();
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === "/v2/admin/providers") return new Response(JSON.stringify(PROVIDERS));
-        if (url === APP_URL && init?.method === "PUT") {
-          const body = JSON.parse(String(init.body));
-          // The rename lands on top of someone else's change; a later save
-          // stores what it sent.
-          // Like the gateway, the stored config gets its omitted defaults.
-          const withDefaults = (config: Record<string, unknown>) => ({ ...config, limits: testApp().config.limits });
-          current = current.revision === 2 ? changed : testApp({ ...body, config: withDefaults(body.config), revision: current.revision + 1 });
-        }
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/v2/admin/providers") return new Response(JSON.stringify(PROVIDERS));
         return new Response(JSON.stringify({ app: current }));
       }),
     );
     const { client } = renderTab("settings");
-    // The draft leaves out `limits`, which the gateway fills in on save.
-    const { limits: _omitted, ...withoutLimits } = testApp().config;
-    const mine = { ...withoutLimits, routing: { providers: { openai: { operations: ["openai.chat"], models: ["gpt-a"] } } } };
-    fireEvent.change(await screen.findByLabelText("Configuration"), { target: { value: JSON.stringify(mine) } });
-    const rename = screen.getByLabelText("Name");
-    await userEvent.clear(rename);
-    await userEvent.type(rename, "Renamed");
-    await userEvent.click(screen.getByRole("button", { name: /^rename$/i }));
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Mine" } });
+    current = testApp({ name: "Theirs", revision: 3 });
+    await client.invalidateQueries();
     expect(await screen.findByText(/changed since you started editing/i)).toBeTruthy();
-
-    await userEvent.click(screen.getByRole("button", { name: /save configuration/i }));
-    await waitFor(() => expect(screen.queryByText(/changed since you started editing/i)).toBeNull());
-    const next = { ...mine, routing: { providers: { openai: { operations: ["openai.chat"], models: ["gpt-b"] } } } };
-    fireEvent.change(screen.getByLabelText("Configuration"), { target: { value: JSON.stringify(next) } });
-    await settled(client);
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Mine");
+    await userEvent.click(screen.getByRole("button", { name: /discard my edits/i }));
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Theirs");
     expect(screen.queryByText(/changed since you started editing/i)).toBeNull();
   });
 
-  it("locks the name and configuration while a save runs", async () => {
+  it("locks the name while a save runs", async () => {
     let answer: (response: Response) => void = () => undefined;
     vi.stubGlobal(
       "fetch",
@@ -686,9 +855,6 @@ describe("AppDetailPage", () => {
     await userEvent.type(rename, "Renamed");
     await userEvent.click(screen.getByRole("button", { name: /^rename$/i }));
     await waitFor(() => expect((screen.getByLabelText("Name") as HTMLInputElement).disabled).toBe(true));
-    expect((screen.getByLabelText("Configuration") as HTMLTextAreaElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: /^check$/i }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: /save configuration/i }) as HTMLButtonElement).disabled).toBe(true);
     answer(new Response(JSON.stringify({ app: testApp({ name: "Renamed", revision: 3 }) })));
     await waitFor(() => expect((screen.getByLabelText("Name") as HTMLInputElement).disabled).toBe(false));
   });
@@ -706,49 +872,16 @@ describe("AppDetailPage", () => {
     );
     const view = renderTab("limits");
     await userEvent.type((await screen.findAllByLabelText(/requests per minute/i))[1]!, "600");
-    await userEvent.click(screen.getByRole("button", { name: /save limits/i }));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect((screen.getAllByLabelText(/requests per minute/i)[1] as HTMLInputElement).disabled).toBe(true));
     answer(new Response(JSON.stringify({ app: testApp({ revision: 3 }) })));
     view.unmount();
 
     renderTab("providers");
-    await userEvent.click(await screen.findByLabelText("Allow openai-eu"));
-    await userEvent.click(screen.getByRole("button", { name: /save providers/i }));
-    await waitFor(() => expect((screen.getByLabelText("Allow openai") as HTMLButtonElement).disabled).toBe(true));
+    await userEvent.click(await screen.findByLabelText("Enable openai-eu"));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect((screen.getByLabelText("Enable openai") as HTMLButtonElement).disabled).toBe(true));
     answer(new Response(JSON.stringify({ app: testApp({ revision: 3 }) })));
-  });
-
-  it("keeps the conflict notice after a rename while the configuration draft is still unsaved", async () => {
-    const changed = testApp({ name: "Renamed", revision: 3, config: { ...testApp().config, routing: { providers: {} } } });
-    let current = testApp();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === "/v2/admin/providers") return new Response(JSON.stringify(PROVIDERS));
-        if (url === APP_URL && init?.method === "PUT") {
-          const body = JSON.parse(String(init.body));
-          current = current.revision === 2 ? changed : testApp({ ...current, name: body.name, revision: current.revision + 1 });
-        }
-        return new Response(JSON.stringify({ app: current }));
-      }),
-    );
-    const { client } = renderTab("settings");
-    const editor = await screen.findByLabelText("Configuration");
-    await userEvent.clear(editor);
-    await userEvent.type(editor, '{{"mine":true}');
-    const rename = screen.getByLabelText("Name");
-    await userEvent.clear(rename);
-    await userEvent.type(rename, "Renamed");
-    await userEvent.click(screen.getByRole("button", { name: /^rename$/i }));
-    expect(await screen.findByText(/changed since you started editing/i)).toBeTruthy();
-
-    await userEvent.clear(screen.getByLabelText("Name"));
-    await userEvent.type(screen.getByLabelText("Name"), "Renamed again");
-    await userEvent.click(screen.getByRole("button", { name: /^rename$/i }));
-    await waitFor(() => expect((screen.getByLabelText("Name") as HTMLInputElement).disabled).toBe(false));
-    await settled(client);
-    expect(screen.getByText(/changed since you started editing/i)).toBeTruthy();
   });
 
   it("says the providers could not load, rather than that every connection was removed", async () => {
@@ -765,44 +898,6 @@ describe("AppDetailPage", () => {
     expect(screen.queryByText(/was removed/i)).toBeNull();
   });
 
-  it("keeps the conflict notice after a configuration save while the name draft is still unresolved", async () => {
-    let current = testApp();
-    let puts = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === "/v2/admin/providers") return new Response(JSON.stringify(PROVIDERS));
-        if (url === APP_URL && init?.method === "PUT") {
-          puts += 1;
-          if (puts === 1) {
-            current = testApp({ name: "Production", revision: 3 });
-            return new Response(JSON.stringify({ error: { code: "app_revision_conflict", message: "stale" } }), { status: 409 });
-          }
-          const body = JSON.parse(String(init.body));
-          current = testApp({ ...current, config: body.config, revision: current.revision + 1 });
-        }
-        return new Response(JSON.stringify({ app: current }));
-      }),
-    );
-    const { client } = renderTab("settings");
-    const rename = await screen.findByLabelText("Name");
-    await userEvent.clear(rename);
-    await userEvent.type(rename, "Mobile");
-    fireEvent.change(screen.getByLabelText("Configuration"), {
-      target: { value: JSON.stringify({ ...testApp().config, routing: { providers: {} } }) },
-    });
-    await userEvent.click(screen.getByRole("button", { name: /save configuration/i }));
-    expect(await screen.findByText(/changed since you started editing/i)).toBeTruthy();
-
-    await userEvent.click(screen.getByRole("button", { name: /save configuration/i }));
-    await waitFor(() => expect(puts).toBe(2));
-    await waitFor(() => expect((screen.getByLabelText("Configuration") as HTMLTextAreaElement).disabled).toBe(false));
-    await settled(client);
-    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Mobile");
-    expect(screen.getByText(/changed since you started editing/i)).toBeTruthy();
-  });
-
   it("says the keys or users could not load, rather than that there are none", async () => {
     stub({
       "GET /v2/admin/apps/my-app/keys": { status: 503, body: { error: { code: "internal_error", message: "boom" } } },
@@ -810,29 +905,18 @@ describe("AppDetailPage", () => {
     });
     const view = renderTab("keys");
     expect(await screen.findByText(/could not load the keys/i)).toBeTruthy();
-    expect(screen.queryByText("No keys.")).toBeNull();
+    expect(screen.queryByText("No API keys yet.")).toBeNull();
     view.unmount();
     renderTab("users");
     expect(await screen.findByText(/could not load the users/i)).toBeTruthy();
     expect(screen.queryByText(/no users yet/i)).toBeNull();
   });
 
-  it("saves the whole configuration as typed", async () => {
-    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
-    renderTab("settings");
-    const editor = await screen.findByLabelText("Configuration");
-    await userEvent.clear(editor);
-    // The editor takes braces literally only when escaped for userEvent.
-    await userEvent.type(editor, '{{"authentication":{{"type":"api_key","end_user":{{"source":"none"}}}');
-    await userEvent.click(screen.getByRole("button", { name: /save configuration/i }));
-    await waitFor(() => expect(putBody(fetchMock)?.config).toEqual({ authentication: { type: "api_key", end_user: { source: "none" } } }));
-  });
-
   it("turns conversation history on with the kept media and days, keeping the rest of the configuration", async () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("settings", { conversationStorage: true });
 
-    await userEvent.click(await screen.findByRole("switch", { name: "Store conversations" }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Conversation history" }));
     await userEvent.click(screen.getByRole("switch", { name: "Audio" }));
     const days = screen.getByLabelText("Keep for (days)");
     await userEvent.clear(days);
@@ -848,10 +932,13 @@ describe("AppDetailPage", () => {
   it("refuses days out of range before saving", async () => {
     stub();
     renderTab("settings", { conversationStorage: true });
-    await userEvent.click(await screen.findByRole("switch", { name: "Store conversations" }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Conversation history" }));
     const days = screen.getByLabelText("Keep for (days)");
     await userEvent.clear(days);
     await userEvent.type(days, "401");
+    // Said once the person leaves the field.
+    expect(screen.queryByText(/whole number from 1 to 400/i)).toBeNull();
+    await userEvent.click(document.body);
     expect(screen.getByText(/whole number from 1 to 400/i)).toBeTruthy();
     expect((screen.getByRole("button", { name: /save conversation history/i }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -859,7 +946,7 @@ describe("AppDetailPage", () => {
   it("cannot turn conversation history on where the deployment has no bucket", async () => {
     stub();
     renderTab("settings");
-    expect(((await screen.findByRole("switch", { name: "Store conversations" })) as HTMLButtonElement).disabled).toBe(true);
+    expect(((await screen.findByRole("switch", { name: "Conversation history" })) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/not set up on this deployment/i)).toBeTruthy();
   });
 
@@ -867,8 +954,218 @@ describe("AppDetailPage", () => {
     const storing = testApp({ config: { ...testApp().config, conversations: { store: true, keep: { images: true, audio: true, files: true }, retention_days: 180 } } });
     const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: storing } }, [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("settings");
-    await userEvent.click(await screen.findByRole("switch", { name: "Store conversations" }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Conversation history" }));
     await userEvent.click(screen.getByRole("button", { name: /save conversation history/i }));
     await waitFor(() => expect(putBody(fetchMock)?.config.conversations).toEqual({ store: false, keep: { images: true, audio: true, files: true }, retention_days: 180 }));
   });
 });
+
+describe("passthrough endpoints on the app page", () => {
+  const CUSTOM = {
+    ...PROVIDERS.providers[0],
+    id: "p3",
+    type: "custom",
+    slug: "my-llm",
+    name: "My LLM",
+    baseUrl: "https://llm.example.test/v1/",
+    passthrough: [
+      { method: "POST", path: "chat/completions", style: "openai-chat" },
+      { method: "GET", path: "models/{model_id}" },
+    ],
+  };
+  const appWith = (routing: object) => testApp({ config: { ...testApp().config, routing } });
+  const saveButton = () => screen.queryByRole("button", { name: /save changes/i });
+
+  /** Lists one more passthrough endpoint in the open provider's settings. */
+  async function addEndpoint(method: string, path: string) {
+    await userEvent.click(screen.getByRole("button", { name: "Add endpoint" }));
+    const row = within(screen.getByRole("group", { name: "New endpoint" }));
+    if (method !== "GET") await chooseOption(row.getByRole("combobox", { name: "Method" }), method);
+    await userEvent.click(row.getByRole("textbox", { name: "Path" }));
+    await userEvent.paste(path);
+  }
+
+  it("lists a passthrough endpoint for this app only, saved with the app", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    expect(screen.getByText("All supported endpoints")).toBeTruthy();
+    // Passthrough is no longer a use: it is listed on its own, and starts empty.
+    expect(screen.queryByRole("checkbox", { name: /passthrough/i })).toBeNull();
+    expect(screen.getByText("Passthrough endpoints")).toBeTruthy();
+    expect(screen.getByText("Endpoints the gateway doesn't support. Sent to the provider as they are.")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Path" })).toBeNull();
+    // A blank row lists nothing, so there is nothing to save.
+    await userEvent.click(screen.getByRole("button", { name: "Add endpoint" }));
+    expect(saveButton()).toBeNull();
+    expect((screen.getByRole("textbox", { name: "Path" }) as HTMLInputElement).placeholder).toBe("v1/files/{file_id}");
+    expect(screen.getByText(/requests are not counted in usage cost/i)).toBeTruthy();
+    expect(screen.getByText(/budget limit is not applied/i)).toBeTruthy();
+    await userEvent.click(screen.getByRole("textbox", { name: "Path" }));
+    await userEvent.paste("v1/files/{file_id}");
+    await userEvent.click(saveButton()!);
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers.openai).toEqual({
+      operations: ["openai.chat"],
+      passthrough: [{ method: "GET", path: "v1/files/{file_id}" }],
+    });
+    // Nothing is saved on the provider.
+    expect(fetchMock.mock.calls.some(([input, init]) => String(input).startsWith("/v2/admin/providers/") && init?.method === "PUT")).toBe(false);
+  });
+
+  it("checks each row before saving: a path with a space, or one listed twice", async () => {
+    stub();
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await addEndpoint("GET", "v1/files/{file_id}");
+    await addEndpoint("GET", "v1/files/{id}");
+    await userEvent.click(document.body);
+    expect(screen.getByText("This endpoint is listed twice.")).toBeTruthy();
+    // Save says what is wrong instead of saving.
+    const error = vi.spyOn(toast, "error");
+    await userEvent.click(saveButton()!);
+    expect(error).toHaveBeenCalledWith("Check the settings of openai: fix the passthrough endpoints.");
+  });
+
+  it("keeps the rows when switching between all and selected endpoints, and saves none ticked as operations: []", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Chat and text" }));
+    await userEvent.click(document.body);
+    expect(screen.getByText("Choose at least one, or add a passthrough endpoint.")).toBeTruthy();
+    await addEndpoint("POST", "v1/moderations");
+    expect(screen.getByText("Only the passthrough endpoints below.")).toBeTruthy();
+    // To all and back: the row stays.
+    await userEvent.click(screen.getByRole("radio", { name: "All supported endpoints" }));
+    expect(pathValue()).toEqual(["v1/moderations"]);
+    await userEvent.click(screen.getByRole("radio", { name: "Selected endpoints" }));
+    expect(pathValue()).toEqual(["v1/moderations"]);
+    // Choosing again starts from every use: untick them for a passthrough-only route.
+    for (const box of screen.getAllByRole("checkbox")) if ((box as HTMLButtonElement).getAttribute("aria-checked") === "true") await userEvent.click(box);
+    await userEvent.click(saveButton()!);
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers.openai).toEqual({ operations: [], passthrough: [{ method: "POST", path: "v1/moderations" }] });
+  });
+
+  it("keeps a provider with passthrough endpoints as an entry under All providers, and Reset clears them", async () => {
+    const stored = appWith({ all_providers: true, providers: { openai: { passthrough: [{ method: "GET", path: "v1/files" }] } } });
+    const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: stored } }, [`PUT ${APP_URL}`]: { body: { app: stored } } });
+    renderTab("providers");
+
+    // An entry left untouched stays, as it adds endpoints.
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai-eu" }));
+    await addEndpoint("GET", "v1/batches");
+    await userEvent.click(saveButton()!);
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing).toEqual({
+      all_providers: true,
+      providers: { openai: { passthrough: [{ method: "GET", path: "v1/files" }] }, "openai-eu": { passthrough: [{ method: "GET", path: "v1/batches" }] } },
+    });
+  });
+
+  it("drops the entry under All providers once Reset clears its passthrough endpoints", async () => {
+    const stored = appWith({ all_providers: true, providers: { openai: { passthrough: [{ method: "GET", path: "v1/files" }] } } });
+    const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: stored } }, [`PUT ${APP_URL}`]: { body: { app: stored } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    expect(pathValue()).toEqual(["v1/files"]);
+    await userEvent.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    expect(screen.queryByRole("textbox", { name: "Path" })).toBeNull();
+    await userEvent.click(saveButton()!);
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing).toEqual({ all_providers: true, providers: {} });
+  });
+
+  it("shows a new suggested endpoint's safe defaults and the live-token warning, and lets the server write them in", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    expect(screen.queryByText(/not metered, not capped/i)).toBeNull();
+    await addEndpoint("POST", "v1/realtime/client_secrets");
+    expect(await screen.findByText(/^live-session tokens are not metered, not capped$/i)).toBeTruthy();
+    expect(screen.getByText("Token expiry")).toBeTruthy();
+    expect(screen.getByText(/set when you save/i)).toBeTruthy();
+    await userEvent.click(saveButton()!);
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers.openai.passthrough).toEqual([{ method: "POST", path: "v1/realtime/client_secrets" }]);
+  });
+
+  it("removes a suggested default before it is ever set: the endpoint is sent with none", async () => {
+    const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    await addEndpoint("POST", "v1/realtime/client_secrets");
+    await userEvent.click(await screen.findByRole("button", { name: /^remove$/i }));
+    await userEvent.click(saveButton()!);
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    expect(putBody(fetchMock).config.routing.providers.openai.passthrough).toEqual([{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [] }]);
+  });
+
+  it("shows a saved endpoint's settings with the provider's label and reason, and changes a value", async () => {
+    const suggested = suggestedPath("openai", "POST", "v1/realtime/client_secrets")!.fields[0]!;
+    const saved = { in: suggested.in, name: suggested.name, value: 120 };
+    const stored = appWith({ providers: { openai: { operations: ["openai.chat"], passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [saved] }] } } });
+    const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: stored } }, [`PUT ${APP_URL}`]: { body: { app: stored } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    expect(screen.getByText(suggested.reason)).toBeTruthy();
+    expect(screen.getByText(/suggested:/i)).toBeTruthy();
+    expect(screen.queryByText(/set when you save/i)).toBeNull();
+    const value = screen.getByRole("textbox", { name: "Value of Token expiry" });
+    await userEvent.clear(value);
+    await userEvent.click(value);
+    await userEvent.paste("30");
+    await userEvent.click(saveButton()!);
+
+    await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
+    // Only the setting is sent: the label and reason are shown, never saved.
+    expect(putBody(fetchMock).config.routing.providers.openai.passthrough).toEqual([
+      { method: "POST", path: "v1/realtime/client_secrets", set_fields: [{ ...saved, value: 30 }] },
+    ]);
+  });
+
+  it("does not save while a value shown is not JSON", async () => {
+    const stored = appWith({ providers: { openai: { operations: ["openai.chat"], passthrough: [{ method: "GET", path: "v1/files", set_fields: [{ in: "query", name: "limit", value: 10 }] }] } } });
+    stub({ [`GET ${APP_URL}`]: { body: { app: stored } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
+    const value = screen.getByRole("textbox", { name: "Value of limit" });
+    await userEvent.clear(value);
+    await userEvent.type(value, "[[1,");
+    // Save says what is wrong instead of saving.
+    const error = vi.spyOn(toast, "error");
+    await userEvent.click(saveButton()!);
+    expect(error).toHaveBeenCalledWith('Check the settings of openai: write each value as JSON, such as 60 or "true".');
+  });
+
+  it("shows a custom provider's plain endpoints as Other endpoints, with their requests on hover", async () => {
+    stub({ "GET /v2/admin/providers": { body: { providers: [...PROVIDERS.providers, CUSTOM] } } });
+    renderTab("providers");
+
+    await userEvent.click(await screen.findByRole("switch", { name: "Enable my-llm" }));
+    await userEvent.click(screen.getByRole("button", { name: "Limits for my-llm" }));
+    expect(screen.getByText("All supported endpoints")).toBeTruthy();
+    await userEvent.click(screen.getByRole("radio", { name: "Selected endpoints" }));
+    const other = screen.getByText("Other endpoints").closest("label")!;
+    expect(other.getAttribute("aria-description")).toBe("GET models/{model_id}");
+    expect(screen.getByRole("checkbox", { name: "Chat and text" })).toBeTruthy();
+    // A custom provider takes the app's own passthrough endpoints too.
+    expect(screen.getByText("Passthrough endpoints")).toBeTruthy();
+  });
+});
+
+/** The paths of the open provider's passthrough endpoints, in order. */
+const pathValue = () => screen.queryAllByRole("textbox", { name: "Path" }).map((field) => (field as HTMLInputElement).value);

@@ -9,7 +9,10 @@ const PADDLE_JS_URL = "https://cdn.paddle.com/paddle/v2/paddle.js";
 export interface PaddleJs {
   Environment: { set(environment: "sandbox"): void };
   Initialize(options: { token: string; eventCallback: (event: { name?: string }) => void }): void;
-  Checkout: { close(): void };
+  Checkout: {
+    open(options: { transactionId: string; customer?: { email: string } }): void;
+    close(): void;
+  };
 }
 
 /** Adds Paddle.js to the page, and answers it when it has loaded. */

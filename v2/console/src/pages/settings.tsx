@@ -13,9 +13,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/field";
+import { Problem, ProblemArea } from "@/components/problem";
 import { useConsoleSession } from "@/lib/console-session";
 import { authErrorMessage } from "@/lib/auth-errors";
-import { ROLE_LABELS } from "@/lib/permissions";
 import { useChangePassword } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { CONSOLE_VERSION } from "@/lib/version";
@@ -92,7 +92,7 @@ export function SettingsPage() {
 }
 
 function AccountSection() {
-  const { session, account, role } = useConsoleSession();
+  const { session } = useConsoleSession();
   const user = session.user;
 
   return (
@@ -103,8 +103,6 @@ function AccountSection() {
       <CardContent className="space-y-3 text-sm">
         <Row label="Name" value={user.name || "—"} />
         <Row label="Email" value={user.email ?? "—"} />
-        <Row label="Account" value={account.name} />
-        <Row label="Role" value={ROLE_LABELS[role]} />
       </CardContent>
     </Card>
   );
@@ -182,7 +180,7 @@ function ChangePasswordSection() {
               At least {MIN_PASSWORD_LENGTH} characters.
             </p>
           </div>
-          <div className="space-y-2">
+          <ProblemArea className="space-y-2">
             <Label htmlFor="confirm-password">Confirm new password</Label>
             <Input
               id="confirm-password"
@@ -191,8 +189,8 @@ function ChangePasswordSection() {
               autoComplete="new-password"
               onChange={(event) => setConfirmPassword(event.target.value)}
             />
-          </div>
-          {mismatch ? <p className="text-sm text-destructive">Passwords do not match.</p> : null}
+            <Problem>{mismatch ? "Passwords do not match." : undefined}</Problem>
+          </ProblemArea>
           <Button type="submit" disabled={!ready || changePassword.isPending}>
             {changePassword.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
             Change password

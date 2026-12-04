@@ -163,16 +163,16 @@ const NoEndUserSchema = z.object({ source: z.literal("none") }).strict();
  * trust the device to name itself.
  */
 const ApiKeyEndUserSchema = z.discriminatedUnion("source", [NoEndUserSchema, HeaderEndUserSchema, IssuerEndUserSchema], {
-  error: "authentication.end_user.source must be one of none, header, issuer",
+  error: "must be one of none, header, issuer",
 });
 const AppAttestEndUserSchema = z.discriminatedUnion("source", [IssuerEndUserSchema, AppInstallEndUserSchema], {
-  error: "authentication.end_user.source must be one of issuer, app_install",
+  error: "must be one of issuer, app_install",
 });
 
 /** An iOS app's Apple team id. Shared with `patch_app`'s shortcut (`../mcp/shortcuts.ts`). */
-export const AppleTeamIdSchema = z.string().trim().regex(APPLE_TEAM_ID, { error: "team_id must contain ten uppercase letters or digits" });
+export const AppleTeamIdSchema = z.string().trim().regex(APPLE_TEAM_ID, { error: "must be 10 uppercase letters or digits, like ABCDE12345" });
 /** An iOS app's bundle id. Shared with `patch_app`'s shortcut. */
-export const AppleBundleIdSchema = z.string().trim().regex(APPLE_BUNDLE_ID, { error: "bundle_id must be a reverse DNS identifier" });
+export const AppleBundleIdSchema = z.string().trim().regex(APPLE_BUNDLE_ID, { error: "must be a reverse DNS identifier, like com.example.app" });
 /** The App Attest environments an iOS app accepts, at least one and none twice. Shared with `patch_app`'s shortcut. */
 export const AppAttestEnvironmentsSchema = z
   .array(z.enum(APP_ATTEST_ENVIRONMENTS))
@@ -200,7 +200,7 @@ const AppleAppAttestAuthenticationSchema = z
          * gateway token is exchanged.
          */
         verify_on: z
-          .enum(APP_ATTEST_VERIFY_ON, { error: "verify_on must be one of every_request, token_exchange" })
+          .enum(APP_ATTEST_VERIFY_ON, { error: "must be one of every_request, token_exchange" })
           .default("every_request"),
       })
       .strict(),
@@ -257,36 +257,115 @@ export const PROVIDER_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const ModelNameSchema = z.string().trim().min(1).max(200);
 
 /**
+ * One request field a passthrough endpoint sets, over whatever the app sends
+ * (plan section 4.5, "Safe defaults"). For an endpoint the provider knows,
+ * the gateway suggests values and writes them in when the endpoint is first
+ * listed; the customer may change or remove them.
+ */
+export const FieldSettingSchema = z
+  .object({
+    /** A JSON body field, or a query parameter. */
+    in: z.enum(["body", "query"]),
+    /** The field's name. A body name with dots is a nested field, such as `client_secret.expires_after`. */
+    name: z.string().trim().min(1).max(200),
+    /** The value set. A query parameter's is a string. With `as: "time_from_now"`, a whole number of seconds. */
+    value: z.unknown().nonoptional({ error: "value is required" }),
+    /** `time_from_now`: the gateway writes the time `value` seconds after it sends the request, in RFC 3339. */
+    as: z.enum(["time_from_now"]).optional(),
+    /** Other spellings the provider reads for the same field, removed so it reads only this one. */
+    aliases: z.array(z.string().trim().min(1).max(200)).max(10).optional(),
+  })
+  .strict()
+  .meta({ id: "FieldSetting" });
+
+/** The methods a passthrough endpoint may have. */
+export const PASSTHROUGH_ENDPOINT_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+
+/**
+ * An endpoint the gateway does not support, which an app sends to one
+ * provider as it is (plan section 4.5): a method and a path relative to the
+ * provider's base. Parts in braces, such as `{file_id}`, are labels for an
+ * id, each matching one segment. Loose on purpose: where a part may stand,
+ * and whether it overlaps a supported endpoint, are judged when the app is
+ * saved (`../admin/app-passthrough.ts`), so a later, stricter rule never
+ * makes a stored app unreadable.
+ */
+export const PassthroughEndpointSchema = z
+  .object({
+    method: z.enum(PASSTHROUGH_ENDPOINT_METHODS),
+    path: z.string().trim().min(1).max(500),
+    /**
+     * Request fields set on every request to the endpoint, over what the app
+     * sends. Left out on an endpoint the provider suggests values for, the
+     * suggested ones are written in when it is first listed; an empty list
+     * sets none.
+     */
+    set_fields: z.array(FieldSettingSchema).max(20).optional(),
+  })
+  .strict()
+  .meta({ id: "PassthroughEndpoint" });
+
+export type PassthroughEndpoint = z.output<typeof PassthroughEndpointSchema>;
+
+/**
  * What an app may call on one provider connection. Closed by default: only the
  * operations named here, and, where `models` is set, only those models.
  */
 export const ProviderRoutingSchema = z
   .object({
     /**
-     * Declared operation names, such as `openai.chat`. At least one.
-     * `passthrough` lets the app reach the paths the connection lists for
-     * passthrough, forwarded as they are.
+     * Supported operation names, such as `openai.chat`. A custom provider's
+     * plain and WebSocket endpoints are `custom.paths`. At least one, or none
+     * when `passthrough` lists some: the app then reaches only those. Left
+     * out: everything the connection supports, now and as it grows
+     * (`routeAllows`). Passthrough endpoints are never part of that.
      */
     operations: z
       .array(z.string().trim().min(1).max(100))
-      .min(1, { error: "operations must name at least one operation" })
-      .refine((values) => new Set(values).size === values.length, { error: "operations cannot repeat a value" }),
+      .refine((values) => new Set(values).size === values.length, { error: "cannot repeat a value" })
+      .optional(),
     /** Allowed models. Without it, any model with a price. */
     models: z
       .array(ModelNameSchema)
-      .min(1, { error: "models must name at least one model, or be left out" })
-      .refine((values) => new Set(values).size === values.length, { error: "models cannot repeat a value" })
+      .min(1, { error: "must name at least one model, or be left out" })
+      .refine((values) => new Set(values).size === values.length, { error: "cannot repeat a value" })
       .optional(),
     /** The most output tokens a request may ask for. Written into the request when it asks for none. */
     max_output_tokens: z.number().int().positive().optional(),
+    /**
+     * Endpoints the gateway does not support, sent to this provider as they
+     * are, for this app only. Never reached through `operations` being left
+     * out, nor through `all_providers`. Written only when it lists some.
+     */
+    passthrough: z.array(PassthroughEndpointSchema).max(100, { error: "may list at most 100 endpoints" }).optional(),
   })
   .strict();
+
+/**
+ * What is wrong with a route that names no operations and lists no passthrough endpoints, or null. No
+ * operations means "only the passthrough endpoints", so without any the route reaches nothing. Judged on
+ * save only: when serving, a stored endpoint that no longer reads is left out, and the route then reaches
+ * nothing rather than failing the app.
+ */
+export function emptyRouteProblem(route: ProviderRouting): string | null {
+  return route.operations !== undefined && route.operations.length === 0 && (route.passthrough ?? []).length === 0
+    ? "must name at least one operation, or be left out, unless passthrough lists endpoints"
+    : null;
+}
 
 /** A model name used as a record key. `__proto__` is refused: as a key it would not be stored. */
 const ModelKeySchema = ModelNameSchema.refine((value) => value !== "__proto__", { error: "is not a model name" });
 
 export const RoutingConfigSchema = z
   .object({
+    /**
+     * Every provider connection of the account, now and later: one with no
+     * entry in `providers` is allowed for everything it offers, with any model
+     * that has a price. An entry there narrows that one. Written only when true
+     * (`AGENTS.md`); left out, the app reaches only the connections `providers`
+     * names.
+     */
+    all_providers: z.boolean().optional(),
     providers: z
       .record(z.string().regex(PROVIDER_SLUG_PATTERN, { error: "must be a provider connection slug" }), ProviderRoutingSchema)
       .default({}),
@@ -303,6 +382,19 @@ export const RoutingConfigSchema = z
   .strict();
 
 export type ProviderRouting = z.output<typeof ProviderRoutingSchema>;
+
+/**
+ * ElevenLabs agents: a route that allows them must list which, by id. A route
+ * that names no operations allows them only once it lists models, so "every
+ * operation" never lets any agent of the key through unchecked.
+ */
+export const AGENT_OPERATION = "elevenlabs.agent";
+
+/** Whether a route allows an operation: one it names, or, naming none, every one but agents without a model list. */
+export function routeAllows(route: { readonly operations?: readonly string[] | undefined; readonly models?: readonly string[] | undefined }, operation: string): boolean {
+  if (route.operations !== undefined) return route.operations.includes(operation);
+  return operation !== AGENT_OPERATION || route.models !== undefined;
+}
 export type RoutingConfig = z.output<typeof RoutingConfigSchema>;
 
 /** An endpoint's slug, as in `/v2/apps/{app}/endpoints/{slug}`. */
@@ -556,29 +648,56 @@ export function parseAppConfig(config: unknown): AppConfig {
   throw new ConfigError(`${where}: ${issue?.message ?? "is invalid"}`);
 }
 
+/** Removes the keys `unrecognized_keys` issues name from `value`, each named in `ignoredKeys` under `at`. */
+function dropUnknownKeys(value: unknown, issues: readonly z.core.$ZodIssue[], at: readonly string[], ignoredKeys: string[]): void {
+  for (const issue of issues) {
+    let target: unknown = value;
+    for (const part of issue.path) target = (target as Record<PropertyKey, unknown> | undefined)?.[part];
+    if (typeof target !== "object" || target === null) continue;
+    for (const key of (issue as { keys: string[] }).keys) {
+      delete (target as Record<string, unknown>)[key];
+      ignoredKeys.push([...at, ...issue.path.map(String), key].join("."));
+    }
+  }
+}
+
 /**
  * A stored `config_json` as the request path reads it: forgiving where saving
  * is strict (`AGENTS.md`). Keys this version does not know, such as ones a
  * later version wrote before a rollback, are dropped and named in
- * `ignoredKeys`; anything else wrong still throws `ConfigError`.
+ * `ignoredKeys`. A passthrough endpoint that still does not read is left
+ * out alone, and named there too. Anything else wrong still throws
+ * `ConfigError`.
  */
 export function parseServedAppConfig(config: unknown): { config: AppConfig; ignoredKeys: string[] } {
   let value: unknown = structuredClone(config);
   const ignoredKeys: string[] = [];
+  // A passthrough endpoint that no longer reads is left out, alone: the app's other requests still work.
+  const providers = (value as { routing?: { providers?: unknown } } | null)?.routing?.providers;
+  if (typeof providers === "object" && providers !== null) {
+    for (const [slug, route] of Object.entries(providers as Record<string, unknown>)) {
+      const listed = (route as { passthrough?: unknown } | null)?.passthrough;
+      if (!Array.isArray(listed)) continue;
+      (route as { passthrough: unknown[] }).passthrough = listed.filter((entry, index) => {
+        const at = ["routing", "providers", slug, "passthrough", String(index)];
+        // Keys a later version wrote are dropped, as anywhere else; an endpoint that still does not read is left out.
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          const parsed = PassthroughEndpointSchema.safeParse(entry);
+          if (parsed.success) return true;
+          if (!parsed.error.issues.every((issue) => issue.code === "unrecognized_keys")) break;
+          dropUnknownKeys(entry, parsed.error.issues, at, ignoredKeys);
+        }
+        ignoredKeys.push(at.join("."));
+        return false;
+      });
+    }
+  }
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const parsed = AppConfigSchema.safeParse(value);
     if (parsed.success) return { config: parsed.data, ignoredKeys };
     const issues = parsed.error.issues;
     if (!issues.every((issue) => issue.code === "unrecognized_keys")) break;
-    for (const issue of issues) {
-      let target: unknown = value;
-      for (const part of issue.path) target = (target as Record<PropertyKey, unknown> | undefined)?.[part];
-      if (typeof target !== "object" || target === null) continue;
-      for (const key of (issue as { keys: string[] }).keys) {
-        delete (target as Record<string, unknown>)[key];
-        ignoredKeys.push([...issue.path.map(String), key].join("."));
-      }
-    }
+    dropUnknownKeys(value, issues, [], ignoredKeys);
   }
   return { config: parseAppConfig(value), ignoredKeys };
 }

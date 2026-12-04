@@ -771,3 +771,51 @@ describe("the gateway's own error code header", () => {
     await waitOnExecutionContext(ctx);
   });
 });
+
+describe("an app that reaches every provider (all_providers)", () => {
+  async function allApp(providers: Record<string, unknown> = {}) {
+    const appId = await seedRoutedApp({ type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, { all_providers: true, providers });
+    return { appId, key: (await seedAppKey(appId)).key };
+  }
+
+  it("serves a connection it has no entry for, for any operation, and one added after the app was saved", async () => {
+    const { appId, key } = await allApp();
+    const { slug } = await seedConnection();
+    fetchSpy.mockImplementation(async () => Response.json({ id: "chatcmpl-1", choices: [], usage: USAGE }));
+    const chat = await call(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, chatRequest(key, { model: "gpt-4o-mini", messages: [] }));
+    expect(chat.response.status).toBe(200);
+    await chat.response.text();
+    await waitOnExecutionContext(chat.ctx);
+    const responses = await call(`/v2/apps/${appId}/proxy/${slug}/v1/responses`, chatRequest(key, { model: "gpt-4o-mini", input: "hi" }));
+    expect(responses.response.status).toBe(200);
+    await responses.response.text();
+    await waitOnExecutionContext(responses.ctx);
+  });
+
+  it("follows a connection's own entry, which limits that one only", async () => {
+    const { slug } = await seedConnection();
+    const other = await seedConnection();
+    const { appId, key } = await allApp({ [slug]: { operations: ["openai.responses"], models: ["gpt-4o"] } });
+    const refused = await call(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, chatRequest(key, { model: "gpt-4o-mini", messages: [] }));
+    expect(refused.response.status).toBe(403);
+    expect(await refused.response.json()).toMatchObject({ error: { code: "path_not_allowed" } });
+    fetchSpy.mockImplementation(async () => Response.json({ id: "chatcmpl-1", choices: [], usage: USAGE }));
+    const served = await call(`/v2/apps/${appId}/proxy/${other.slug}/v1/chat/completions`, chatRequest(key, { model: "gpt-4o-mini", messages: [] }));
+    expect(served.response.status).toBe(200);
+    await served.response.text();
+    await waitOnExecutionContext(served.ctx);
+  });
+
+  it("refuses a slug the account has none of, reading the account's slugs once for any number of made-up ones", async () => {
+    const { appId, key } = await allApp();
+    await seedConnection();
+    const reads = vi.spyOn(env.DB, "prepare");
+    for (const slug of ["made-up-1", "made-up-2", "made-up-3"]) {
+      const { response } = await call(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, chatRequest(key, { model: "gpt-4o-mini" }));
+      expect(response.status).toBe(502);
+      expect(await response.json()).toMatchObject({ error: { code: "provider_not_configured" } });
+    }
+    expect(reads.mock.calls.filter(([sql]) => String(sql).startsWith("SELECT slug FROM provider_connection"))).toHaveLength(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});

@@ -11,6 +11,7 @@ import { BillingPage } from "@/pages/billing";
 import { CheckoutPage } from "@/pages/checkout";
 import { PayPage } from "@/pages/pay";
 import { ProvidersPage } from "@/pages/providers";
+import { DEFAULT_PROVIDER_TAB, ProviderPage } from "@/pages/provider-detail";
 import { ApprovePage } from "@/pages/approve";
 import { DevicePage } from "@/pages/device";
 import { RevealPage } from "@/pages/reveal";
@@ -19,7 +20,6 @@ import { OAuthConsentPage } from "@/pages/oauth-consent";
 import { DEFAULT_SETTINGS_SECTION, SettingsPage } from "@/pages/settings";
 import { SignupPage } from "@/pages/signup";
 import { VerifyEmailPage } from "@/pages/verify-email";
-import { VerifyEmailBanner } from "@/components/verify-email-banner";
 import { ConsoleSessionProvider } from "@/lib/console-session";
 import { DEFAULT_LANDING, loginUrlFor, postAuthPath } from "@/lib/auth-redirect";
 import { useCapabilities, useSession } from "@/lib/queries";
@@ -68,15 +68,17 @@ function AuthenticatedConsole() {
   return (
     <ConsoleSessionProvider session={session.data} capabilities={capabilities.data}>
       <AppShell>
-        <VerifyEmailBanner />
         <Routes>
           <Route path="/" element={<Navigate to={DEFAULT_LANDING} replace />} />
           <Route path="/apps" element={<AppsPage />} />
           <Route path="/apps/:appId" element={<Navigate to={DEFAULT_APP_TAB} replace />} />
           <Route path="/apps/:appId/:tab" element={<AppDetailPage />} />
+          {/* A part of a section with its own address, as in v1: Auth policy's levels. */}
+          <Route path="/apps/:appId/:tab/:section" element={<AppDetailPage />} />
           <Route path="/providers" element={<ProvidersPage />} />
-          {/* v1's sidebar addresses, which people may have bookmarked. */}
-          <Route path="/providers/:section" element={<Navigate to="/providers" replace />} />
+          {/* One provider, as one app. An address that names none, such as v1's /providers/gateways, goes back to the list. */}
+          <Route path="/providers/:providerId" element={<Navigate to={DEFAULT_PROVIDER_TAB} replace />} />
+          <Route path="/providers/:providerId/:tab" element={<ProviderPage />} />
           <Route path="/keys" element={<Navigate to="/access" replace />} />
           <Route path="/access" element={<AccessPage />} />
           {capabilities.data.billing ? <Route path="/billing" element={<BillingPage />} /> : null}

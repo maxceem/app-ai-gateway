@@ -38,6 +38,7 @@ import { DateWindowNav, KEPT_DAYS } from "@/components/date-window";
 import { usePagedList } from "@/lib/paged-list";
 import { RangePicker } from "@/components/pickers";
 import { AuthOutcomeBadge } from "@/components/status-badge";
+import { ProviderIcon, ProviderName } from "@/components/brand-icon";
 import {
   cachedInputRate,
   daysAgo,
@@ -72,7 +73,7 @@ const BREAKDOWNS: { value: UsageDimension; label: string }[] = [
   { value: "price_source", label: "By price source" },
   { value: "measured", label: "By measurement" },
   { value: "operation", label: "By operation" },
-  { value: "endpoint", label: "By Custom Endpoint" },
+  { value: "endpoint", label: "By endpoint" },
   { value: "unit", label: "By unit" },
   { value: "app_version", label: "By app version" },
 ];
@@ -86,7 +87,7 @@ const PRICE_SOURCE_TEXT: Record<Charge["price_source"], string> = {
   list_rate: "Priced from the price list.",
   customer_rate: "Priced from your own rate for this model.",
   unresolved: "Not priced yet: the usage is kept, and a correction prices it once a price exists.",
-  not_priced: "A passthrough path with no price: counted, not charged.",
+  not_priced: "A passthrough endpoint with no price: counted, not charged.",
 };
 
 /** Whether the app's traffic names installs: App Attest apps only. */
@@ -133,7 +134,8 @@ export function UsageTab({ app }: { app: App }) {
   const config: ChartConfig = Object.fromEntries(
     chart.series.map(({ key, provider }, index) => [
       key,
-      { label: provider === OTHER ? `Other (${chart.foldedCount})` : provider, color: colorOf(provider, index) },
+      // A provider type is named with its mark, as v1 did.
+      { label: provider === OTHER ? `Other (${chart.foldedCount})` : <ProviderName type={provider} />, color: colorOf(provider, index) },
     ]),
   );
   const formatMetric = (value: number) => (metric === "cost_nano" ? formatCost(value / 1e9) : formatCompact(value));
@@ -205,10 +207,9 @@ export function UsageTab({ app }: { app: App }) {
         <CardHeader className="pt-6">
           <SectionHeader
             title="Breakdown"
+            // Said only when this breakdown reads fewer days than the chart: one from the charges reads at most 31.
             description={
-              FROM_CHARGES.has(dimension)
-                ? `${breakdownFrom} to ${to}. Read from the charges themselves, kept 90 days, at most ${USAGE_CHARGE_RANGE_MAX_DAYS} days at a time.`
-                : `${breakdownFrom} to ${to}.`
+              breakdownFrom === from ? undefined : `${breakdownFrom} to ${to}: this breakdown reads at most ${USAGE_CHARGE_RANGE_MAX_DAYS} days.`
             }
             action={
               <Select value={dimension} onValueChange={(next) => setDimension(next as UsageDimension)}>
@@ -263,7 +264,15 @@ export function UsageTab({ app }: { app: App }) {
                 breakdown.data?.rows.map((row) => (
                   <TableRow key={row.key === null ? "none:" : `key:${row.key}`}>
                     <TableCell className="font-mono text-xs">
-                      {row.key === null ? <span className="font-sans text-muted-foreground">none</span> : (row.label ?? row.key)}
+                      {row.key === null ? (
+                        <span className="font-sans text-muted-foreground">none</span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5">
+                          {/* By provider, each key is a provider type: led by its mark, as v1 did. */}
+                          {dimension === "provider" ? <ProviderIcon type={row.key} /> : null}
+                          {row.label ?? row.key}
+                        </span>
+                      )}
                     </TableCell>
                     <TableCell className="tabular text-right">
                       {formatNumber(row.charges)}
@@ -443,7 +452,10 @@ function ChargeRow({ charge, installs }: { charge: Charge; installs: boolean }) 
       </TableCell>
       <TableCell className="font-mono text-xs">
         <span className="block">{charge.model ?? <span className="font-sans text-muted-foreground">none</span>}</span>
-        <span className="block text-muted-foreground">{charge.provider_type}</span>
+        <span className="flex items-center gap-1.5 text-muted-foreground">
+          <ProviderIcon type={charge.provider_type} />
+          {charge.provider_type}
+        </span>
       </TableCell>
       <TableCell className="max-w-56 font-mono text-xs whitespace-normal text-muted-foreground">
         {charge.endpoint ? <span className="block">{charge.endpoint} →</span> : null}

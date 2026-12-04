@@ -131,14 +131,13 @@ test("agw 2 lists provider types, adds an iOS app with the settings its flags na
 
     const added = await agw(
       home, "app", "add", "--type", "ios", "--name", "agw smoke flags", "--team-id", "ABCDE12345", "--bundle-id", "com.example.agwsmokeflags",
-      "--attest-environments", "production,development", "--verify-on", "token_exchange", "--status", "disabled",
+      "--attest-environments", "production,development", "--status", "disabled",
     );
     expectCli(added, "agw added with flags");
     created = checkId(added.json.result?.app?.id, "the app agw added with flags");
     same(added.json.result.app.status, "disabled", "the app agw added is not disabled");
     const attest = added.json.result.app.config.authentication.app_attest;
     same(attest.environments, ["production", "development"], "the app's environments are not the ones named");
-    same(attest.verify_on, "token_exchange", "the app's verify_on is not token_exchange");
 
     const snippet = await agw(home, "app", "snippet", created);
     expectCli(snippet, "agw app snippet");
@@ -207,7 +206,19 @@ function everyOption(slug: string, mock: string, storage: Storage): Record<strin
     entitlement: "custom",
   };
   const routing = {
-    providers: { [slug]: { operations: ["openai.chat", "openai.responses"], models: ["gpt-4o-mini"], max_output_tokens: 512 } },
+    all_providers: true,
+    providers: {
+      [slug]: {
+        operations: ["openai.chat", "openai.responses"],
+        models: ["gpt-4o-mini"],
+        max_output_tokens: 512,
+        // The app's own passthrough endpoints, one with a field setting.
+        passthrough: [
+          { method: "GET", path: "v1/files/{file_id}" },
+          { method: "GET", path: "v1/batches", set_fields: [{ in: "query", name: "limit", value: "5" }] },
+        ],
+      },
+    },
     model_rewrites: { "smoke-alias": "gpt-4o-mini" },
   };
   const endpoints = {

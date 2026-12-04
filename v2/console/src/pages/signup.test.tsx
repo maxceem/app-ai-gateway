@@ -71,6 +71,9 @@ describe("SignupPage", () => {
     await userEvent.type(screen.getByLabelText(/^password$/i), "short");
 
     expect(screen.getByRole("button", { name: /create account/i })).toHaveProperty("disabled", true);
+    // Said once the person leaves the field.
+    expect(screen.queryByText(/use at least 8 characters/i)).toBeNull();
+    await userEvent.tab();
     expect(screen.getByText(/use at least 8 characters/i)).toBeTruthy();
   });
 

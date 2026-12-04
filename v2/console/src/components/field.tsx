@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ProblemArea } from "@/components/problem";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
@@ -15,14 +16,15 @@ export function Field({
   className?: string;
   children: ReactNode;
 }) {
+  // Its problems show once the person has left it (see `Problem`).
   return (
-    <div className={cn("space-y-2", className)}>
+    <ProblemArea className={cn("space-y-2", className)}>
       <Label htmlFor={htmlFor} className="text-sm">
         {label}
       </Label>
       {children}
       {hint ? <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
-    </div>
+    </ProblemArea>
   );
 }
 

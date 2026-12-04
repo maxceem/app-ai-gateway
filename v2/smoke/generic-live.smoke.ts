@@ -2,7 +2,7 @@
  * A live provider the gateway does not know, on a live v2 deployment (step 10b; plan D4, D10), against the
  * mock's plain echo WebSocket in `smoke/mock/`, so nothing is billed:
  *
- * - a custom provider lists one WebSocket path with a price a minute; an app that allows passthrough starts
+ * - a custom provider lists one WebSocket path with a price a minute; an app that allows `custom.paths` starts
  *   a session on it through the session endpoint;
  * - the relay sends the key only in the connection's own header, the app's query goes on without its
  *   credential fields, and frames go both ways as they are;
@@ -64,7 +64,7 @@ test("a custom provider's WebSocket path is relayed as it is and billed by its c
     name: `Smoke ${slug}`,
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: ["passthrough"] } } },
+      routing: { providers: { [slug]: { operations: ["custom.paths"] } } },
     },
   });
   same(app.status, 201, "the app could not be made");

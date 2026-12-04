@@ -472,3 +472,37 @@ describe("second review fixes", () => {
     });
   });
 });
+
+describe("an app that reaches every provider (all_providers)", () => {
+  it("saves with no entries, or with entries that limit one connection, naming no operations for everything", async () => {
+    const key = await seedManagementKey();
+    const provider = await createProvider(key);
+    const slug = provider.body.provider.slug as string;
+    const empty = await request(key, "POST", "/v2/admin/apps", { name: "All", config: { ...apiKeyConfig(), routing: { all_providers: true, providers: {} } } });
+    expect(empty.status).toBe(201);
+    expect(empty.body.app.config.routing).toMatchObject({ all_providers: true, providers: {} });
+    const check = await request(key, "GET", `/v2/admin/apps/${empty.body.app.id}/check`);
+    // Every connection of the account is listed, this one among them.
+    expect(check.body.ready).toBe(true);
+    expect(check.body.providers).toContainEqual(expect.objectContaining({ slug, status: "active" }));
+
+    const limited = await request(key, "POST", "/v2/admin/apps", {
+      name: "All but limited",
+      config: { ...apiKeyConfig(), routing: { all_providers: true, providers: { [slug]: { models: ["gpt-4o-mini"], max_output_tokens: 500 } } } },
+    });
+    expect(limited.status).toBe(201);
+    expect(limited.body.app.config.routing.providers[slug]).toEqual({ models: ["gpt-4o-mini"], max_output_tokens: 500 });
+  });
+
+  it("still refuses an entry for a connection the account does not have, and an empty operation list", async () => {
+    const key = await seedManagementKey();
+    const missing = await request(key, "POST", "/v2/admin/apps", { name: "Missing", config: { ...apiKeyConfig(), routing: { all_providers: true, providers: { "no-such": {} } } } });
+    expect(missing.status).toBe(400);
+    const provider = await createProvider(key);
+    const none = await request(key, "POST", "/v2/admin/apps", {
+      name: "None",
+      config: { ...apiKeyConfig(), routing: { providers: { [provider.body.provider.slug]: { operations: [] } } } },
+    });
+    expect(none.status).toBe(400);
+  });
+});

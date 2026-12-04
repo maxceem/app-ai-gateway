@@ -1,30 +1,36 @@
 /**
- * Passthrough paths (plan section 4.5): paths of a built-in provider that the
- * gateway does not declare, which a customer lists on a provider connection.
+ * Passthrough endpoints (plan section 4.5): endpoints the gateway does not
+ * support, sent to the provider as they are.
  *
- * - The connection lists each method and path, and optionally a flat price
- *   per request. Stored in `provider_connection.passthrough_json` as
- *   `{ "paths": [{ "method", "path", "price_nano"?, "style"?, "set_fields"?, "websocket"?, "per_minute_nano"? }], "auth"? }`.
- *   A custom provider (`./custom.ts`) stores how its key is sent in `auth`
- *   (`{ "header", "format" }`), and may name an API style per path, or list
- *   one WebSocket path, a live session with its price per minute (`WEBSOCKET_OPERATION`).
- * - An app reaches them only when its route for that connection enables the
- *   `passthrough` operation. A path a connection lists later is never added
- *   to an app that did not ask for passthrough.
+ * - An app lists its own, per provider (`routing.providers.<slug>.passthrough`,
+ *   checked when saved in `../admin/app-passthrough.ts`). They have no price:
+ *   their requests are charged `not_priced`. Leaving `operations` out, or
+ *   `all_providers`, never reaches them.
+ * - A custom provider (`./custom.ts`) lists its own plain endpoints on the
+ *   connection, stored in `provider_connection.passthrough_json` as
+ *   `{ "paths": [{ "method", "path", "price_nano"?, "style"?, "set_fields"?, "websocket"?, "per_minute_nano"? }], "auth"? }`,
+ *   with how its key is sent in `auth` (`{ "header", "format" }`). A plain
+ *   endpoint may have a flat price per request; an endpoint may name an API
+ *   style, or be its one WebSocket endpoint, a live session with its price
+ *   per minute (`WEBSOCKET_OPERATION`). An app reaches its plain and
+ *   WebSocket endpoints through the operation `custom.paths`. A built-in
+ *   connection lists none: any it stored before is ignored.
  * - A request is forwarded as it is, with the provider's key in its header,
- *   and charged as one call of the `passthrough` operation: the flat price
- *   for each answer the provider accepts, or `not_priced` without a price.
- * - A listing may set request fields over what the app sends
- *   (`set_fields`, plan section 4.5, "Safe defaults"). For a path the
+ *   and charged as one call of the `passthrough` operation: a custom
+ *   provider's flat price for each answer the provider accepts, or
+ *   `not_priced` without one. A `not_priced` call counts toward request
+ *   limits and the plan allowance, never toward spending limits.
+ * - An endpoint may set request fields over what the app sends
+ *   (`set_fields`, plan section 4.5, "Safe defaults"). For an endpoint the
  *   provider suggests values for (`suggestedPaths`), saving writes them in
- *   when the path is first listed; the customer may change or remove them.
- * - A path that mints a secret for a live session (a suggested path marked
- *   `liveToken`, plan D4) is charged as a `live_token` call, so it can be
- *   shown as not metered and not capped. Its request and answer are never
+ *   when it is first listed; the customer may change or remove them.
+ * - An endpoint that mints a secret for a live session (a suggested path
+ *   marked `liveToken`, plan D4) is charged as a `live_token` call, so it can
+ *   be shown as not metered and not capped. Its request and answer are never
  *   cached (`../proxy/serve.ts`).
  *
- * Migration (plan section 9.1): a v1 listing of a suggested path gets its
- * suggested fields, as a new listing would.
+ * Migration (plan section 9.1): a v1 app's listed path moves to that app's
+ * own list, with the safe defaults a new listing gets.
  */
 import { errorFacts } from "../core/error-facts.ts";
 import { log } from "../core/log.ts";
@@ -32,7 +38,7 @@ import { compilePassthrough, type CompiledPassthrough, type PassthroughPath } fr
 import { deleteAt, writeAt } from "../proxy/request-fields.ts";
 import type { FieldSetting, HttpMethod, OperationDescription, ProviderAuth } from "./operation.ts";
 
-/** The operation name an app's route enables passthrough with, and the one its charges carry. */
+/** The operation name every passthrough request's charge carries. */
 export const PASSTHROUGH = "passthrough";
 
 /**
@@ -63,7 +69,7 @@ export const WEBSOCKET = "websocket";
  * The operation a session on a custom provider's listed WebSocket path is (plan D4, D10): the generic
  * adapter. The relay forwards its frames as they are and reads none of them, so it is billed by its
  * connection time alone, at the listing's per-minute rate (`resolveWebsocket`, `../pricing/billability.ts`).
- * Like any listed path it has no model, and an app reaches it by allowing passthrough. Its query is the
+ * Like any listed path it has no model, and an app reaches it by allowing `custom.paths`. Its query is the
  * session's options, sent on without credential fields.
  */
 export const WEBSOCKET_OPERATION: OperationDescription = {
@@ -221,6 +227,42 @@ function compiledOnce(
  */
 export function compiledPassthrough(paths: readonly PassthroughPath[]): readonly CompiledPassthrough[] {
   return compiledOnce(COMPILED, paths, (listed) => listed.style === undefined && listed.websocket !== true);
+}
+
+const COMPILED_APP = new WeakMap<readonly AppPassthroughEntry[], readonly CompiledPassthrough[]>();
+
+/** One passthrough endpoint as an app's stored configuration lists it (`PassthroughEndpointSchema`). */
+export interface AppPassthroughEntry {
+  readonly method: HttpMethod;
+  readonly path: string;
+  readonly set_fields?: readonly FieldSetting[] | undefined;
+}
+
+/**
+ * An app's own passthrough endpoints on one connection, compiled once per
+ * loaded app record: the list is the one the record holds, so the cache key
+ * lives as long as the record. An endpoint that no longer compiles is left out
+ * and logged, never failing the app.
+ */
+export function compiledAppPassthrough(entries: readonly AppPassthroughEntry[] | undefined): readonly CompiledPassthrough[] {
+  if (entries === undefined || entries.length === 0) return [];
+  const cached = COMPILED_APP.get(entries);
+  if (cached !== undefined) return cached;
+  const compiled = entries.flatMap((entry) => {
+    const listed: PassthroughPath = {
+      method: entry.method,
+      path: entry.path,
+      ...(entry.set_fields !== undefined && entry.set_fields.length > 0 ? { setFields: entry.set_fields } : {}),
+    };
+    try {
+      return compilePassthrough([listed]);
+    } catch (error) {
+      log("error", "passthrough_path_unusable", { error: errorFacts(error) });
+      return [];
+    }
+  });
+  COMPILED_APP.set(entries, compiled);
+  return compiled;
 }
 
 /** A custom provider's listed WebSocket path, the one a live session reaches (`WEBSOCKET_OPERATION`). */

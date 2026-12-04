@@ -2,11 +2,11 @@ import { PRICE_WALK_DEPTH, RESERVED_PRICE_KEY } from "@contracts/admin";
 import { readPrice, readsAsWritten } from "@contracts/price-amount";
 
 /**
- * A connection's own prices as a form edits them: one row per model, with the
- * token rates most prices use and one unit rate. Anything else a stored price
- * carries (cache-write and modality rates, long-context rates, service modes,
- * rates by a request field) is kept exactly as stored and never shown as a
- * field, so editing a row changes only the fields its inputs name.
+ * A connection's own prices as a form edits them: one row per model, priced
+ * either by tokens or by one other unit. Anything else a stored price carries
+ * (modality rates, long-context rates, service modes, rates by a request
+ * field) is kept exactly as stored and never shown as a field, so editing a
+ * row changes only the fields its inputs name.
  */
 
 /** The token rates a row shows, in dollars per million tokens. */
@@ -14,21 +14,22 @@ export const TOKEN_FIELDS = [
   { field: "input", label: "Input" },
   { field: "output", label: "Output" },
   { field: "cached_input", label: "Cached input" },
+  { field: "cache_write", label: "Cache write" },
 ] as const;
 
-/** The unit rates a row may set, in dollars per unit. */
+/** The other units a row may be priced by, in dollars per unit. */
 export const UNIT_FIELDS = [
-  { field: "per_request", label: "per request or job" },
-  { field: "per_image", label: "per image" },
-  { field: "per_video", label: "per video" },
-  { field: "per_second", label: "per second" },
-  { field: "per_minute", label: "per minute" },
-  { field: "per_hour", label: "per hour" },
-  { field: "per_megapixel", label: "per megapixel" },
-  { field: "per_million_characters", label: "per million characters" },
-  { field: "per_credit", label: "per credit" },
-  { field: "per_unit", label: "per billed unit" },
-  { field: "per_text_message", label: "per text message" },
+  { field: "per_request", label: "Request or job" },
+  { field: "per_image", label: "Image" },
+  { field: "per_video", label: "Video" },
+  { field: "per_second", label: "Second" },
+  { field: "per_minute", label: "Minute" },
+  { field: "per_hour", label: "Hour" },
+  { field: "per_megapixel", label: "Megapixel" },
+  { field: "per_million_characters", label: "Million characters" },
+  { field: "per_credit", label: "Credit" },
+  { field: "per_unit", label: "Billed unit" },
+  { field: "per_text_message", label: "Text message" },
 ] as const;
 
 const UNIT_NAMES: readonly string[] = UNIT_FIELDS.map((entry) => entry.field);
@@ -40,9 +41,9 @@ export interface PriceRow {
   /** A key for React, stable while the row lives. */
   key: string;
   model: string;
-  /** The typed text of each token rate, "" for none. */
+  /** The typed text of each token rate, "" for none. Saved only while the row is priced by tokens. */
   tokens: Record<(typeof TOKEN_FIELDS)[number]["field"], string>;
-  /** The unit rate's field, or "" for none, and its typed amount. */
+  /** The unit the row is priced by: "" for tokens, else a unit rate's field, and its typed amount. */
   unitField: string;
   unitAmount: string;
   /** The model's price as stored, or null for a new row. Fields the row does not show come from here. */
@@ -58,16 +59,30 @@ let rowCount = 0;
 const nextKey = () => `price-${++rowCount}`;
 
 const unitsOf = (price: StoredPrice): string[] => UNIT_NAMES.filter((field) => Object.hasOwn(price, field));
+const hasTokens = (price: StoredPrice): boolean => TOKEN_FIELDS.some(({ field }) => Object.hasOwn(price, field));
 
-/** The unit rate a stored price shows: its only one, or none when it has several (they stay as stored). */
+/**
+ * The unit rate a stored price shows: its only one, when it has no token
+ * rates. Several unit rates, or a unit rate beside token rates, stay as stored.
+ */
 function shownUnit(price: StoredPrice): string {
   const units = unitsOf(price);
-  return units.length === 1 ? units[0]! : "";
+  return units.length === 1 && !hasTokens(price) ? units[0]! : "";
 }
 
-/** A stored price with several unit rates: its unit fields are kept as stored and edited as JSON only. */
-export function severalUnits(row: PriceRow): boolean {
-  return row.original !== null && unitsOf(row.original).length > 1;
+/**
+ * How a row is priced, as the form shows it: by tokens, by one other unit,
+ * or by unit rates it keeps as stored and cannot change (several of them,
+ * with no token rates). A row that keeps any unit rate cannot change its unit.
+ */
+export function pricedBy(row: PriceRow): "tokens" | "unit" | "kept" {
+  if (unitLocked(row)) return hasTokens(row.original!) ? "tokens" : "kept";
+  return row.unitField === "" ? "tokens" : "unit";
+}
+
+/** Whether the row's unit is fixed, because it keeps unit rates the form does not show. */
+export function unitLocked(row: PriceRow): boolean {
+  return row.original !== null && unitsOf(row.original).length > 0 && shownUnit(row.original) === "";
 }
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -88,7 +103,7 @@ function nestsTooDeep(value: unknown): boolean {
 /**
  * Whether the form can show these prices without losing anything: each entry
  * is a price object, and every rate the form shows is a number. Anything else
- * is edited as JSON only.
+ * opens as JSON.
  */
 export function formCanShow(pricing: unknown): pricing is StoredPricing | null {
   if (pricing === null) return true;
@@ -106,7 +121,7 @@ export function rowsOf(pricing: StoredPricing | null): PriceRow[] {
     return {
       key: nextKey(),
       model,
-      tokens: { input: textOf(price.input), output: textOf(price.output), cached_input: textOf(price.cached_input) },
+      tokens: { input: textOf(price.input), output: textOf(price.output), cached_input: textOf(price.cached_input), cache_write: textOf(price.cache_write) },
       unitField,
       unitAmount: unitField === "" ? "" : textOf(price[unitField]),
       original: price,
@@ -116,13 +131,13 @@ export function rowsOf(pricing: StoredPricing | null): PriceRow[] {
 }
 
 export function emptyRow(): PriceRow {
-  return { key: nextKey(), model: "", tokens: { input: "", output: "", cached_input: "" }, unitField: "", unitAmount: "", original: null, originalModel: null };
+  return { key: nextKey(), model: "", tokens: { input: "", output: "", cached_input: "", cache_write: "" }, unitField: "", unitAmount: "", original: null, originalModel: null };
 }
 
 /** The stored fields a row keeps without showing them. */
 export function hiddenFields(row: PriceRow): string[] {
   if (row.original === null) return [];
-  // A stored price with several unit rates shows none of them, and keeps them all.
+  // A unit rate the row does not show (several, or one beside token rates) is kept.
   const shown = new Set<string>([...TOKEN_FIELDS.map((entry) => entry.field), shownUnit(row.original)]);
   return Object.keys(row.original).filter((field) => !shown.has(field));
 }
@@ -144,11 +159,20 @@ const valueOf = (amount: ReturnType<typeof amountOf>): number | null => ("value"
 /** The one model name the prices cannot hold: the gateway's own rule. */
 const RESERVED_MODEL = RESERVED_PRICE_KEY;
 
-/** The row's unit rate as typed, or null when it shows none (or keeps several as stored). */
+/** The row's unit rate as typed, or null when it is not priced by one unit. */
 function unitAmountOf(row: PriceRow): ReturnType<typeof amountOf> | null {
-  if (row.unitField === "" || severalUnits(row)) return null;
+  if (pricedBy(row) !== "unit") return null;
   const stored = row.original !== null && shownUnit(row.original) === row.unitField ? row.original[row.unitField] : undefined;
   return amountOf(row.unitAmount, stored, "0.04");
+}
+
+/** The row's token rates as typed: all none unless it is priced by tokens. */
+function tokenAmountsOf(row: PriceRow): Record<(typeof TOKEN_FIELDS)[number]["field"], ReturnType<typeof amountOf>> {
+  const byTokens = pricedBy(row) === "tokens";
+  return Object.fromEntries(TOKEN_FIELDS.map(({ field }) => [field, byTokens ? amountOf(row.tokens[field], row.original?.[field]) : { value: null }])) as Record<
+    (typeof TOKEN_FIELDS)[number]["field"],
+    ReturnType<typeof amountOf>
+  >;
 }
 
 /** What is wrong with a row, field by field, in words. */
@@ -158,10 +182,7 @@ export function rowProblems(row: PriceRow, rows: readonly PriceRow[]): Record<st
   if (model === "") problems.model = "Name the model.";
   else if (model === RESERVED_MODEL) problems.model = "This is not a model name.";
   else if (rows.some((other) => other !== row && other.model.trim() === model)) problems.model = "This model is listed twice.";
-  const tokens = Object.fromEntries(TOKEN_FIELDS.map(({ field }) => [field, amountOf(row.tokens[field], row.original?.[field])])) as Record<
-    (typeof TOKEN_FIELDS)[number]["field"],
-    ReturnType<typeof amountOf>
-  >;
+  const tokens = tokenAmountsOf(row);
   for (const { field } of TOKEN_FIELDS) {
     const amount = tokens[field];
     if ("problem" in amount) problems[field] = amount.problem;
@@ -181,12 +202,14 @@ export function rowProblems(row: PriceRow, rows: readonly PriceRow[]): Record<st
 /** One row's price: the stored price, with only the fields its inputs show changed. */
 function priceOf(row: PriceRow): StoredPrice {
   const price: StoredPrice = row.original === null ? {} : structuredClone(row.original);
+  // A row priced by another unit drops its token rates.
+  const tokens = tokenAmountsOf(row);
   for (const { field } of TOKEN_FIELDS) {
-    const value = valueOf(amountOf(row.tokens[field], row.original?.[field]));
+    const value = valueOf(tokens[field]);
     if (value === null) delete price[field];
     else price[field] = value;
   }
-  // Several stored unit rates stay exactly as stored.
+  // Unit rates the row does not show stay exactly as stored.
   const storedUnit = row.original === null ? "" : shownUnit(row.original);
   if (storedUnit !== "" && storedUnit !== row.unitField) delete price[storedUnit];
   const unit = unitAmountOf(row);

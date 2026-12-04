@@ -6,7 +6,7 @@
  * Plain `zod`, so the console and the CLI can import it.
  */
 import { z } from "zod";
-import { AppConfigSchema, PROVIDER_SLUG_PATTERN } from "./app-config.ts";
+import { AppConfigSchema, FieldSettingSchema, PROVIDER_SLUG_PATTERN } from "./app-config.ts";
 import { RATE_FIELDS } from "../usage/token-rates.ts";
 import { cloudflareIdUsable } from "../core/cloudflare-id.ts";
 import { parseServiceModeName } from "../usage/service-modes.ts";
@@ -253,67 +253,40 @@ export const CUSTOM_PATH_STYLES = [
 /** The provider type of a custom provider: one the gateway does not know, at the base URL the connection names. */
 export { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
 
-/**
- * One request field a listed path sets, over whatever the app sends (plan
- * section 4.5, "Safe defaults"). For a path the provider knows, the gateway
- * suggests values and writes them in when the path is first listed; the
- * customer may change or remove them. An answer adds `label`, `reason` and
- * `suggested_value` to a field the provider suggests, so a person or an
- * agent sees why it is there. A request may send them back: they are ignored.
- */
-export const FieldSettingSchema = z
-  .object({
-    /** A JSON body field, or a query parameter. */
-    in: z.enum(["body", "query"]),
-    /** The field's name. A body name with dots is a nested field, such as `client_secret.expires_after`. */
-    name: z.string().trim().min(1).max(200),
-    /** The value set. A query parameter's is a string. With `as: "time_from_now"`, a whole number of seconds. */
-    value: z.unknown().nonoptional({ error: "value is required" }),
-    /** `time_from_now`: the gateway writes the time `value` seconds after it sends the request, in RFC 3339. */
-    as: z.enum(["time_from_now"]).optional(),
-    /** Other spellings the provider reads for the same field, removed so it reads only this one. */
-    aliases: z.array(z.string().trim().min(1).max(200)).max(10).optional(),
-    /** In an answer, for a field the provider suggests: a short name for it. */
-    label: z.string().optional(),
-    /** In an answer, for a field the provider suggests: why. */
-    reason: z.string().optional(),
-    /** In an answer, for a field the provider suggests: the value it suggests, which `value` may differ from. */
-    suggested_value: z.unknown().optional(),
-  })
-  .strict()
-  .meta({ id: "FieldSetting" });
+export { FieldSettingSchema };
 
 /**
- * A path a provider connection lists for passthrough (plan section 4.5): a
- * path of the provider the gateway does not declare, forwarded as it is to
- * apps that enable `passthrough`. `{name}` parts match exactly one segment,
- * and stand only where an id is: after the provider's API prefix (such as
- * `v1`) one fixed segment comes before the first, and no two stand next to
- * each other.
+ * One endpoint of a custom provider (plan section 4.5): a method and a path
+ * relative to its base URL. A plain endpoint is forwarded as it is to apps
+ * that allow `custom.paths`; one that names an API style is served as that
+ * style. Parts in braces, such as `{file_id}`, are filled in by the app's
+ * request: each matches exactly one segment, and stands only where an id is:
+ * one fixed segment comes before the first, and no two stand next to each
+ * other. A built-in provider has none: each app lists the passthrough
+ * endpoints it needs in its own settings.
  */
 export const PassthroughPathSchema = z
   .object({
     method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
     path: z.string().trim().min(1).max(500),
-    /** A flat price per request, in dollars, charged for each answer the provider accepts. Without it, its calls are not priced and budgets are not enforced on them. */
+    /**
+     * A plain endpoint only: a flat price per request, in dollars, charged
+     * for each answer the provider accepts. Without it, its calls are not
+     * priced and spending limits do not apply to them.
+     */
     per_request: z.number().finite().nonnegative().optional(),
     /**
-     * A custom provider's path only: the built-in API style it speaks. It is
-     * then served as the operation `custom.<style>`, metered by that style and
-     * priced at the connection's rates for its models, not passed through.
+     * The built-in API style the endpoint speaks. It is then served as the
+     * operation `custom.<style>`, metered by that style and priced at the
+     * connection's rates for its models, not passed through.
      */
     style: z.enum(CUSTOM_PATH_STYLES).optional(),
-    /**
-     * Request fields set on every request to the path, over what the app
-     * sends. Left out on a path the provider suggests values for, the
-     * suggested ones are written in when the path is first listed; an empty
-     * list sets none. Shown only when it sets some.
-     */
+    /** Request fields set on every request to the endpoint, over what the app sends. Shown only when it sets some. */
     set_fields: z.array(FieldSettingSchema).max(20).optional(),
     /**
-     * A custom provider's path only, a `GET`: a live WebSocket session, not an HTTP path. An app that
-     * allows passthrough starts it through the session endpoint, and the relay forwards its frames as
-     * they are. It needs `per_minute`. One per provider.
+     * A `GET`: a live WebSocket session, not an HTTP endpoint. An app that allows `custom.paths` starts
+     * it through the session endpoint, and the relay forwards its frames as they are. It needs
+     * `per_minute`. One per provider.
      */
     websocket: z.literal(true).optional(),
     /** A WebSocket path's price per minute of connection, in dollars. Needed with `websocket`, and only there. */
@@ -334,7 +307,7 @@ export const CustomAuthSchema = z
   .strict()
   .meta({ id: "CustomProviderAuth" });
 
-const PassthroughListSchema = z.array(PassthroughPathSchema).max(100, { error: "passthrough may list at most 100 paths" });
+const PassthroughListSchema = z.array(PassthroughPathSchema).max(100, { error: "passthrough may list at most 100 endpoints" });
 
 export const ProviderSchema = z
   .object({
@@ -357,7 +330,7 @@ export const ProviderSchema = z
       .optional(),
     /** For Vercel AI Gateway: the serving providers pinned on every request (`providerOptions.gateway.only`). */
     servingProviders: z.array(z.string()).nullable().optional(),
-    /** The paths it lists for passthrough. Left out when it lists none. */
+    /** A custom provider's endpoints. Left out when it lists none, and always for a built-in provider. */
     passthrough: z.array(PassthroughPathSchema).optional(),
     /** A custom provider's key header and format. Left out for a built-in provider. */
     auth: CustomAuthSchema.optional(),
@@ -431,13 +404,16 @@ export const ProviderCreateRequestSchema = z
   .object({
     type: z.string().trim().min(1),
     name: z.string().trim().min(1).max(100),
-    slug: z.string().regex(PROVIDER_SLUG_PATTERN, { error: "slug must be lowercase letters, digits and dashes" }).optional(),
+    slug: z.string().regex(PROVIDER_SLUG_PATTERN, { error: "must be lowercase letters, digits and dashes" }).optional(),
     /** The provider's key. Optional only through Cloudflare AI Gateway, which can use the keys it stores. */
     secret: ProviderSecretSchema.optional(),
     baseUrl: z.string().optional(),
     cloudflareGateway: CloudflareGatewayInputSchema.optional(),
     servingProviders: ServingProvidersSchema.optional(),
-    /** Paths to forward as they are, to apps that enable `passthrough` on this connection. */
+    /**
+     * A custom provider's endpoints. A built-in provider takes none: each app
+     * lists its passthrough endpoints in its own settings.
+     */
     passthrough: PassthroughListSchema.optional(),
     /** For type `custom` only, and needed there with `baseUrl`: how its key is sent. */
     auth: CustomAuthSchema.optional(),
@@ -460,7 +436,7 @@ export const ProviderUpdateRequestSchema = z
     cloudflareGateway: CloudflareGatewayInputSchema.partial({ token: true }).nullable().optional(),
     /** The serving providers to pin, or null to stop pinning. */
     servingProviders: ServingProvidersSchema.nullable().optional(),
-    /** The whole new list of passthrough paths, or null to list none. */
+    /** A custom provider's whole new list of endpoints, or null to list none. A built-in provider takes none. */
     passthrough: PassthroughListSchema.nullable().optional(),
     /** A custom provider's new key header and format. */
     auth: CustomAuthSchema.optional(),
@@ -520,8 +496,8 @@ export const AppPatchRequestSchema = z
     revision: z.number().int().positive().optional(),
     operations: z
       .array(AppPatchOperationSchema)
-      .min(1, { error: "operations must name at least one change" })
-      .max(APP_PATCH_MAX_OPERATIONS, { error: `operations can name at most ${APP_PATCH_MAX_OPERATIONS} changes` }),
+      .min(1, { error: "must name at least one change" })
+      .max(APP_PATCH_MAX_OPERATIONS, { error: `can name at most ${APP_PATCH_MAX_OPERATIONS} changes` }),
   })
   .strict()
   .meta({ id: "AppPatchRequest" });

@@ -12,10 +12,12 @@ import { describe, expect, it } from "vitest";
 import {
   AppConfigSchema,
   ConfigError,
+  emptyRouteProblem,
   parseAppConfig,
   parseAuthentication,
   parseServedAppConfig,
   providerKeyHeaderProblem,
+  routeAllows,
 } from "../src/contracts/app-config.ts";
 
 const ISSUER = {
@@ -178,13 +180,13 @@ describe("issuer settings", () => {
 
 describe("App Attest settings", () => {
   it.each([
-    ["a short team id", { team_id: "AAAA" }, "team_id must contain ten uppercase letters or digits"],
-    ["a lowercase team id", { team_id: "aaaaaaaaaa" }, "team_id must contain ten uppercase letters or digits"],
-    ["a bundle id with no dot", { bundle_id: "app" }, "bundle_id must be a reverse DNS identifier"],
+    ["a short team id", { team_id: "AAAA" }, "team_id: must be 10 uppercase letters or digits"],
+    ["a lowercase team id", { team_id: "aaaaaaaaaa" }, "team_id: must be 10 uppercase letters or digits"],
+    ["a bundle id with no dot", { bundle_id: "app" }, "bundle_id: must be a reverse DNS identifier"],
     ["no environments", { environments: [] }, "environments must name at least one environment"],
     ["a repeated environment", { environments: ["production", "production"] }, "environments cannot repeat a value"],
     ["an unknown environment", { environments: ["staging"] }, "environments"],
-    ["an unknown verify_on", { verify_on: "sometimes" }, "verify_on must be one of every_request, token_exchange"],
+    ["an unknown verify_on", { verify_on: "sometimes" }, "verify_on: must be one of every_request, token_exchange"],
   ])("refuses %s", (_label, change, message) => {
     expect(problem(attestApp(change))).toContain(message);
   });
@@ -222,5 +224,64 @@ describe("rules across sections", () => {
     expect(() =>
       AppConfigSchema.parse({ ...attestApp({}, { source: "issuer", issuer: ISSUER }), limits: { per_user: { spending: { scope: "user" } } } }),
     ).not.toThrow();
+  });
+});
+
+describe("routeAllows", () => {
+  it("allows the operations a route names, or every one when it names none, agents only with a model list", () => {
+    expect(routeAllows({ operations: ["openai.chat"] }, "openai.chat")).toBe(true);
+    expect(routeAllows({ operations: ["openai.chat"] }, "openai.responses")).toBe(false);
+    expect(routeAllows({}, "openai.responses")).toBe(true);
+    expect(routeAllows({}, "custom.paths")).toBe(true);
+    // No operations: only the route's own passthrough endpoints, which are no operation.
+    expect(routeAllows({ operations: [] }, "openai.chat")).toBe(false);
+    expect(routeAllows({}, "elevenlabs.agent")).toBe(false);
+    expect(routeAllows({ models: ["agent_1"] }, "elevenlabs.agent")).toBe(true);
+  });
+
+  it("reads all_providers, and refuses an empty operation list", () => {
+    expect(AppConfigSchema.parse({ authentication: { type: "api_key", end_user: { source: "none" } }, routing: { all_providers: true, providers: { a: {} } } }).routing).toEqual({
+      all_providers: true,
+      providers: { a: {} },
+    });
+    // Refused on save (`checkAppConfig`), not by the schema, so serving never fails over it.
+    expect(emptyRouteProblem({ operations: [] })).toContain("must name at least one operation");
+    expect(emptyRouteProblem({ operations: [], passthrough: [] })).toContain("must name at least one operation");
+    expect(emptyRouteProblem({ operations: [], passthrough: [{ method: "GET", path: "v1/files" }] })).toBeNull();
+    expect(emptyRouteProblem({})).toBeNull();
+  });
+
+  it("takes an empty operation list beside passthrough endpoints: those endpoints only", () => {
+    const routing = { providers: { a: { operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [{ in: "query", name: "limit", value: "5" }] }] } } };
+    expect(AppConfigSchema.parse({ authentication: { type: "api_key", end_user: { source: "none" } }, routing }).routing).toEqual(routing);
+  });
+
+  it("reads a stored passthrough endpoint loosely when serving: where a part stands is judged on save only", () => {
+    const { config } = parseServedAppConfig({
+      authentication: { type: "api_key", end_user: { source: "none" } },
+      routing: { providers: { a: { operations: [], passthrough: [{ method: "GET", path: "v1/{a}/{b}" }] } } },
+    });
+    expect(config.routing.providers.a?.passthrough).toEqual([{ method: "GET", path: "v1/{a}/{b}" }]);
+  });
+
+  it("leaves out a stored passthrough endpoint that no longer reads, alone, and keeps the route reaching nothing else", () => {
+    const { config, ignoredKeys } = parseServedAppConfig({
+      authentication: { type: "api_key", end_user: { source: "none" } },
+      routing: { providers: { a: { operations: [], passthrough: [{ method: "TRACE", path: "v1/files" }, { method: "GET", path: "v1/files" }] }, b: { operations: [], passthrough: [{ path: "" }] } } },
+    });
+    expect(config.routing.providers.a).toEqual({ operations: [], passthrough: [{ method: "GET", path: "v1/files" }] });
+    // None left: the route stays, with no operations, so it reaches nothing.
+    expect(config.routing.providers.b?.operations).toEqual([]);
+    expect(config.routing.providers.b?.passthrough ?? []).toEqual([]);
+    expect(ignoredKeys).toEqual(["routing.providers.a.passthrough.0", "routing.providers.b.passthrough.0"]);
+  });
+
+  it("drops only the keys a later version wrote on a stored passthrough endpoint, and keeps the endpoint", () => {
+    const { config, ignoredKeys } = parseServedAppConfig({
+      authentication: { type: "api_key", end_user: { source: "none" } },
+      routing: { providers: { a: { operations: [], passthrough: [{ method: "GET", path: "v1/files", later: 1, set_fields: [{ in: "query", name: "limit", value: 5, also: true }] }] } } },
+    });
+    expect(config.routing.providers.a?.passthrough).toEqual([{ method: "GET", path: "v1/files", set_fields: [{ in: "query", name: "limit", value: 5 }] }]);
+    expect(ignoredKeys.sort()).toEqual(["routing.providers.a.passthrough.0.later", "routing.providers.a.passthrough.0.set_fields.0.also"]);
   });
 });

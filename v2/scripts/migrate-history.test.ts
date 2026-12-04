@@ -502,19 +502,24 @@ test("each passthrough case of plan 9.1 has its outcome, with its code in the re
   const report = run1.result.report;
   const config = (id: string) => run1.result.apps.get(id)!.config;
   const codes = (subject: string) => report.filter((line) => line.subject.startsWith(subject)).map((line) => line.code);
-  // 1. Two apps on one connection list different paths: the connection lists one set, the other app's paths are reported, and so is any widening.
+  // 1. Two apps on one connection list different paths: each keeps its own passthrough endpoints, and the connection lists none.
   const openai = run1.result.rows.provider_connection.find((row) => row.id === "p1_openai")!;
-  const listed = JSON.parse(openai.passthrough_json as string) as { paths: { method: string; path: string }[] };
-  assert.deepEqual(listed.paths.map((path) => `${path.method} ${path.path}`).sort(), ["GET v1/files", "POST v1/files", "POST v1/realtime/client_secrets", "POST v1/uploads"]);
-  assert.ok(codes("app app3").includes("passthrough_set_other"));
-  assert.ok(config("app2").routing.providers.openai!.operations.includes("passthrough"));
-  assert.ok(!config("app3").routing.providers.openai, "app3 had passthrough paths only on openai, now listed for app2's set");
-  // app1 allows every connection: passthrough on it widens to app1 only if app1 allows passthrough, which its defaults never did.
-  assert.ok(!config("app1").routing.providers.openai!.operations.includes("passthrough"));
-  // 2. A live-session token path gets the safe defaults a new listing gets.
-  assert.ok(codes("connection openai (p1_openai)").includes("safe_defaults"));
+  assert.equal(openai.passthrough_json, null);
+  const endpoints = (id: string) => (config(id).routing.providers.openai!.passthrough ?? []).map((one) => `${one.method} ${one.path}`);
+  assert.deepEqual(endpoints("app2"), ["GET v1/files", "POST v1/files", "POST v1/uploads", "POST v1/realtime/client_secrets"]);
+  assert.ok(!config("app2").routing.providers.openai!.operations!.includes("passthrough"));
+  // app3 had passthrough paths only: it gets no operation, only its own endpoints.
+  assert.deepEqual(config("app3").routing.providers.openai!.operations, []);
+  assert.deepEqual(endpoints("app3"), ["POST v1/batches", "POST v1/batches/cancel"]);
+  // app1 allows every connection, which v2 keeps (all_providers): it reaches everything each one offers, but never another app's passthrough endpoints.
+  assert.equal(config("app1").routing.all_providers, true);
+  assert.deepEqual(config("app1").routing.providers, {});
+  assert.ok(report.some((line) => line.subject.startsWith("app app1") && line.code === "all_mode" && /never includes passthrough endpoints/u.test(line.what)));
+  // 2. A live-session token path gets the safe defaults a new endpoint gets, in the app's own settings.
+  assert.ok(codes("app app2").includes("safe_defaults"));
+  assert.ok(config("app2").routing.providers.openai!.passthrough!.find((one) => one.path === "v1/realtime/client_secrets")!.set_fields!.length > 0);
   // 4. A listed path a declared operation serves becomes that operation, with its clamp and fixed model reported.
-  assert.ok(config("app2").routing.providers.openai!.operations.some((name) => name.startsWith("openai.chat")));
+  assert.ok(config("app2").routing.providers.openai!.operations!.some((name) => name.startsWith("openai.chat")));
   assert.ok(codes("app app2").includes("fixed_model"));
 
   // 3, 5 and 6 are shapes production does not have (production-shapes: all paths plain, no custom base URLs). They are left out and reported, never moved silently.
@@ -574,8 +579,8 @@ test("a dry run writes nothing and prints counts, reasons and ids only: no key, 
   assert.match(run.stdout, /charge\s+17\n/u);
   assert.match(run.stdout, /provider_connection\s+6\n/u);
   assert.match(run.stdout, /Needs your attention \(\d+\):/u);
-  assert.match(run.stdout, /\[passthrough_set_other\]\n\s+app app3/u);
-  assert.match(run.stdout, /connection p1_openai of account org_1/u);
+  assert.match(run.stdout, /\[fixed_model\]\n\s+app app2/u);
+  assert.match(run.stdout, /connection p4_vercel of account org_4/u);
   const customerData = [
     ...Object.values(KEY), CF_TOKEN, CF_TOKEN_3, VERCEL_TOKEN, LOCAL_V1.SECRET_VAULT_LOCAL_KEK_V1, LOCAL_V2.SECRET_VAULT_LOCAL_KEK_V3,
     "example.test", "Account org", "openai-edge", "gpt-6.2-sol", "gpt-tuned", "v1/files", "v1/batches", "gateway.ai.cloudflare.com", "cfacc1", "gw1", "end-a", "install-1", "sk-pasted", "my-secret-name",

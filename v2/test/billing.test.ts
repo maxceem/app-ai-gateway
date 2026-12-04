@@ -233,7 +233,7 @@ describe("billing operations", () => {
     expect(status.body).toMatchObject({ allowance: null, features: { conversationStorage: true }, actions: { cancel: false, resume: true } });
   });
 
-  it("offer actions only on a Paddle subscription, and read a source it does not know without failing", async () => {
+  it("offer actions on any provider's subscription, never on a grant made by hand", async () => {
     const { caller } = await person();
     const actionsFor = async (subscription: Record<string, unknown>) => {
       const { env: hosted } = billingFake({ ...growth(), subscription: { ...SUBSCRIPTION, ...subscription } });
@@ -253,8 +253,13 @@ describe("billing operations", () => {
     expect(await actionsFor({ status: "cancelled", endsAt: new Date(Date.now() + 86_400_000).toISOString() })).toEqual({ ...none, resume: true });
     // A no-card trial names its provider but has no subscription to change yet.
     expect(await actionsFor({ status: "on_trial", subscriptionId: null })).toEqual(none);
-    // Any other source, one this gateway does not know included, is read and offers nothing.
-    expect(await actionsFor({ source: "some_new_provider" })).toEqual(none);
+    // Lemon Squeezy's are the same as Paddle's: the billing service acts on either.
+    expect(await actionsFor({ source: "lemon_squeezy" })).toEqual({ ...none, cancel: true });
+    expect(await actionsFor({ source: "lemon_squeezy", status: "cancelled" })).toEqual({ ...none, resume: true });
+    // A provider this gateway does not know yet is the same: the billing service acts on it.
+    expect(await actionsFor({ source: "some_new_provider" })).toEqual({ ...none, cancel: true });
+    // A grant made by hand offers no self-service action.
+    expect(await actionsFor({ source: "manual" })).toEqual({ ...none, manual: true });
   });
 
   it("always allow Paddle's customer portal, and add the hosts BILLING_PAYMENT_HOSTS names", () => {

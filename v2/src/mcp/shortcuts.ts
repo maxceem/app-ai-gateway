@@ -7,14 +7,14 @@
  * Shortcuts are sent alone, never beside operations: `patch_app` reads the
  * app, turns the shortcuts into operations against it, and saves them at the
  * caller's revision, or the one it read. v1's `providers` and
- * `all_providers` are not here: a v2 route names its operations and models,
- * so a list of provider slugs alone cannot say what each one may do. Those go
- * through operations.
+ * `all_providers` are not here: `config.routing.all_providers` and the
+ * entries of `config.routing.providers`, their passthrough endpoints
+ * included, are set through operations.
  */
 import { z } from "zod";
 import type { AppPatchOperation } from "../contracts/admin.ts";
 import { APP_STATUSES, AppNameSchema } from "../contracts/admin.ts";
-import { APP_ATTEST_VERIFY_ON, AppAttestEnvironmentsSchema, AppleBundleIdSchema, AppleTeamIdSchema } from "../contracts/app-config.ts";
+import { AppAttestEnvironmentsSchema, AppleBundleIdSchema, AppleTeamIdSchema } from "../contracts/app-config.ts";
 import { GatewayError } from "../core/errors.ts";
 
 /** The app document as `get_app` answers it: only what the shortcuts read. */
@@ -62,12 +62,6 @@ export const APP_SHORTCUTS: Readonly<Record<string, Shortcut>> = {
       description: "The App Attest environments an iOS app accepts. A release build should accept production only.",
     }),
     operations: appAttest("attest_environments", "environments"),
-  },
-  verify_on: {
-    schema: z.enum(APP_ATTEST_VERIFY_ON).meta({
-      description: "When an iOS app's App Attest assertion is checked: every_request, or once per hourly token at token_exchange.",
-    }),
-    operations: appAttest("verify_on", "verify_on"),
   },
 };
 

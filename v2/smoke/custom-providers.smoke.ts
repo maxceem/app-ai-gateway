@@ -1,10 +1,12 @@
 /**
  * Custom providers through a live v2 deployment (plan step 5b, section 4.5):
  * a provider the gateway does not know, at a base URL with the key in the
- * header its connection names. A path with an API style is metered by that
- * style at the connection's rates; a plain path is passed through. Saving
- * refuses a `{name}` part where a provider endpoint's name is, and an address the
- * origin guard does not allow. Everything is made through the management API and removed
+ * header its connection names. An endpoint with an API style is metered by
+ * that style at the connection's rates; a plain endpoint is passed through
+ * to an app that allows `custom.paths`. An app may list extra passthrough
+ * endpoints of its own, which never take the provider's own endpoints'
+ * requests. Saving refuses a `{name}` part where a provider endpoint's name
+ * is, and an address the origin guard does not allow. Everything is made through the management API and removed
  * afterwards.
  *
  *   V2_BASE_URL=https://gateway.example.com \
@@ -34,6 +36,8 @@ const AUTH = { header: "x-api-key", format: "{key}" };
 const PATHS = [
   { method: "POST", path: "v1/chat/completions", style: "openai-chat" },
   { method: "GET", path: "v1/echo/{id}" },
+  // A flat price per request, as a search API charges.
+  { method: "POST", path: "v1/echo/priced", per_request: 0.002 },
 ];
 
 before(async () => {
@@ -58,7 +62,15 @@ before(async () => {
     name: "Smoke custom",
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: ["custom.openai-chat", "passthrough"] } } },
+      routing: {
+        providers: {
+          [slug]: {
+            operations: ["custom.openai-chat", "custom.paths"],
+            // An extra endpoint for this app only: sent as it is, with no price.
+            passthrough: [{ method: "DELETE", path: "v1/echo/{id}" }],
+          },
+        },
+      },
     },
   });
   expectStatus(app, 201, "app");
@@ -90,7 +102,7 @@ async function usageOf(user: string, count = 1): Promise<{ charges: number; cost
   }, "no charge was written within a minute");
 }
 
-test("a custom provider shows its base URL, key header and paths back, never its key", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+test("a custom provider shows its base URL, key header and endpoints back, never its key", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const read = await admin("GET", `/v2/admin/providers/${providerIds[0]}`);
   expectStatus(read, 200, "read");
   same(read.body.provider.type, "custom", "read.body.provider.type is not \"custom\"");
@@ -122,12 +134,44 @@ test("a plain path is passed through with the key in the named header, and charg
   same(charged.cost_nano, 0, "charged.cost_nano is not 0");
 });
 
+test("a plain path with a flat price is charged that price per request", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const user = `smoke-custom-priced-${run}`;
+  for (let index = 0; index < 2; index += 1) {
+    const response = await call("POST", "v1/echo/priced", user, { body: JSON.stringify({ n: index }), headers: { "content-type": "application/json" } });
+    await expectResponse(response, 200, "response");
+  }
+  const charged = await usageOf(user, 2);
+  same(charged.charges, 2, "charged.charges is not 2");
+  // $0.002 a request, twice.
+  same(charged.cost_nano, 4_000_000, "charged.cost_nano is not 4_000_000");
+});
+
+test("an app's own passthrough endpoint on a custom provider is sent as it is, and charged unpriced", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const user = `smoke-custom-extra-${run}`;
+  const response = await call("DELETE", "v1/echo/abc", user);
+  await expectResponse(response, 200, "response");
+  same(((await readJson(response)) as { method: string }).method, "DELETE", "the provider was sent another method");
+  const charged = await usageOf(user);
+  same(charged.cost_nano, 0, "charged.cost_nano is not 0");
+});
+
+test("an app's passthrough endpoint may not take the requests of the provider's own endpoint", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const read = await admin("GET", `/v2/admin/apps/${appId}`);
+  expectStatus(read, 200, "read");
+  const config = read.body.app.config;
+  // It would match `POST v1/echo/priced`, which has a price.
+  config.routing.providers[slug].passthrough = [{ method: "POST", path: "v1/echo/{name}" }];
+  const refused = await admin("PUT", `/v2/admin/apps/${appId}`, { name: read.body.app.name, config, revision: read.body.app.revision });
+  expectStatus(refused, 400, "an app endpoint over the provider's own");
+  check(JSON.stringify(refused.body).includes("POST v1/echo/priced"), "the refusal does not name the provider's endpoint");
+});
+
 test("a path the custom provider does not list is refused, and nothing is sent", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const response = await call("POST", "v1/responses", `smoke-custom-closed-${run}`, { body: "{}", headers: { "content-type": "application/json" } });
   await expectResponse(response, 403, "response");
 });
 
-test("saving refuses a {name} part where a provider endpoint's name is, and addresses the origin guard does not allow", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+test("saving refuses a part in braces where a provider endpoint's name is, and addresses the origin guard does not allow", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const attempt = (fields: Record<string, unknown>) =>
     admin("POST", "/v2/admin/providers", { type: "custom", name: "Smoke refused", slug: uniqueSlug("smoke-custom-no"), secret: "sk-mock-smoke-custom-key", auth: AUTH, ...fields });
   for (const fields of [

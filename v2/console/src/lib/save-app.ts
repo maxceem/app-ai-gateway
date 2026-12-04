@@ -4,6 +4,7 @@ import { ApiError } from "@/lib/api";
 import { diffOperations, type PatchOperation } from "@/lib/json-patch";
 import { canonicalJson } from "@contracts/canonical-json";
 import { usePatchApp, useUpdateApp } from "@/lib/queries";
+import { useShowAllProblems } from "@/components/problem";
 import type { App, AppConfig } from "@/lib/types";
 
 /**
@@ -94,6 +95,8 @@ export function usePatchForm<T, D = T>(
   const [draft, setDraft] = useState<D>(() => convert.toDraft(base.stored));
   // The gateway's refusal of the last save, until the draft changes or starts again.
   const [refused, setRefused] = useState<{ path: string; message: string } | null>(null);
+  // Every problem shows once a save is tried, until the draft starts again (see `Problem`).
+  const problems = useShowAllProblems();
   const dirty = canonicalJson(edits(draft)) !== base.initial;
 
   const restart = (from: App) => {
@@ -101,6 +104,7 @@ export function usePatchForm<T, D = T>(
     setBase(next);
     setDraft(convert.toDraft(next.stored));
     setRefused(null);
+    problems.hideAll();
   };
 
   // An unedited draft follows a newer version of the app; an edited one keeps its own.
@@ -131,6 +135,8 @@ export function usePatchForm<T, D = T>(
           : saveError(error, "Could not save the app", true),
       );
       setRefused(configIssue(error));
+      // The save was tried, so whatever the gateway refused shows, wherever it is.
+      problems.showAll();
       return null;
     }
   };
@@ -152,6 +158,10 @@ export function usePatchForm<T, D = T>(
     /** Throws the edits away and starts again from the app as it is now. */
     discard: () => restart(app),
     save,
+    /** Whether every problem of the draft shows: after a try to save. For `ProblemsShown`. */
+    problemsShown: problems.all,
+    /** Shows every problem of the draft, as a try to save one with problems does. */
+    showProblems: problems.showAll,
     pending: patch.isPending,
   };
 }

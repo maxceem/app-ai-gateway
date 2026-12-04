@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { AuthLayout } from "@/pages/auth-shell";
 import { ApiError, call } from "@/lib/api";
 import { clearStoredProof, readStoredProof, writeStoredProof } from "@/lib/stored-proof";
+import { SECRET_FIELD } from "@/lib/secret-field";
 
 /**
  * Where a person enters a provider key an agent or the CLI asked for (v1's
@@ -36,9 +37,10 @@ function storageKeyFor(id: string): string {
   return `app-ai-gateway:approve:${id}`;
 }
 
+/** v1's headings for the same two steps. */
 const HEADINGS = {
-  "provider.add": "Add a provider connection",
-  "provider.rotate-key": "Replace a provider key",
+  "provider.add": "Add a provider",
+  "provider.rotate-key": "Rotate the provider credential",
 } as const;
 
 /** What a refusal means to the person, by the gateway's code. */
@@ -121,7 +123,7 @@ export function ApprovePage() {
       <ApproveShell id={id} title="Approve a request">
         <Alert variant="destructive" role="alert">
           <AlertTitle>This link is missing its proof</AlertTitle>
-          <AlertDescription>Open the whole link you were given, or ask for a new one.</AlertDescription>
+          <AlertDescription>Open the full link your CLI or agent gave you.</AlertDescription>
         </Alert>
       </ApproveShell>
     );
@@ -141,7 +143,7 @@ export function ApprovePage() {
     return (
       <ApproveShell id={id} title="Approve a request">
         <Alert variant="destructive" role="alert">
-          <AlertTitle>This request cannot be answered</AlertTitle>
+          <AlertTitle>This request can no longer be approved</AlertTitle>
           <AlertDescription>{refusal(details.error)}</AlertDescription>
         </Alert>
       </ApproveShell>
@@ -153,10 +155,10 @@ export function ApprovePage() {
 
   if (state === "completed") {
     return (
-      <ApproveShell id={id} title={title}>
+      <ApproveShell id={id} title={title} expiresAt={data.expiresAt}>
         <Alert role="status">
           <CheckCircle2 className="size-4" />
-          <AlertTitle>{data.kind === "provider.add" ? "Provider connection added" : "Key replaced"}</AlertTitle>
+          <AlertTitle>Approved</AlertTitle>
           <AlertDescription>You can close this tab and return to the agent or CLI that asked.</AlertDescription>
         </Alert>
       </ApproveShell>
@@ -164,10 +166,10 @@ export function ApprovePage() {
   }
   if (state === "denied") {
     return (
-      <ApproveShell id={id} title={title}>
+      <ApproveShell id={id} title={title} expiresAt={data.expiresAt}>
         <Alert role="status">
           <XCircle className="size-4" />
-          <AlertTitle>Declined</AlertTitle>
+          <AlertTitle>Request declined</AlertTitle>
           <AlertDescription>Nothing was changed. The agent or CLI that asked will be told.</AlertDescription>
         </Alert>
       </ApproveShell>
@@ -175,9 +177,9 @@ export function ApprovePage() {
   }
   if (state !== "pending") {
     return (
-      <ApproveShell id={id} title={title}>
+      <ApproveShell id={id} title={title} expiresAt={data.expiresAt}>
         <Alert variant="destructive" role="alert">
-          <AlertTitle>This link has expired</AlertTitle>
+          <AlertTitle>This request can no longer be approved</AlertTitle>
           <AlertDescription>Nothing was changed. Ask for a new link.</AlertDescription>
         </Alert>
       </ApproveShell>
@@ -197,19 +199,7 @@ export function ApprovePage() {
   };
 
   return (
-    <ApproveShell id={id} title={title}>
-      <p className="text-sm text-muted-foreground">
-        {cloudflare
-          ? "An agent or the CLI asked to add this provider connection through your Cloudflare AI Gateway. Enter a Cloudflare token for it to approve."
-          : data.kind === "provider.add"
-            ? "An agent or the CLI asked to add this provider connection. Enter its key to approve."
-            : "An agent or the CLI asked to replace this connection's key. Enter the new key to approve."}
-        {custom
-          ? null
-          : cloudflare
-            ? " The gateway keeps what you enter and sends it only to your Cloudflare AI Gateway, never to whoever asked."
-            : " The gateway keeps the key and sends it only to the provider, never to whoever asked."}
-      </p>
+    <ApproveShell id={id} title={title} expiresAt={data.expiresAt}>
       {custom ? (
         <Alert role="note">
           <AlertTitle>This request names its own address</AlertTitle>
@@ -219,11 +209,13 @@ export function ApprovePage() {
           </AlertDescription>
         </Alert>
       ) : null}
+      {/* v1's account box; what v2 reviews (name, provider, where the key goes) follows it. */}
+      <div className="rounded-md border bg-muted/40 px-3 py-2">
+        <p className="text-[11px] tracking-wide text-muted-foreground uppercase">Account</p>
+        <p className="text-sm font-medium">{data.account.name}</p>
+        <p className="font-mono text-xs text-muted-foreground break-all">{data.account.id}</p>
+      </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">Account</dt>
-        <dd className="break-all">
-          {data.account.name} <span className="font-mono text-xs text-muted-foreground">{data.account.id}</span>
-        </dd>
         <dt className="text-muted-foreground">Name</dt>
         <dd className="break-all">{review.name}</dd>
         <dt className="text-muted-foreground">Provider</dt>
@@ -258,42 +250,41 @@ export function ApprovePage() {
               <Label htmlFor="handoff-cloudflare-token">Cloudflare token</Label>
               <Input
                 id="handoff-cloudflare-token"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
+                {...SECRET_FIELD}
                 value={cloudflareToken}
                 onChange={(event) => setCloudflareToken(event.target.value)}
               />
             </>
           ) : null}
-          <Label htmlFor="handoff-secret">
-            {cloudflare ? "Provider key (optional)" : data.kind === "provider.add" ? "Provider key" : "New provider key"}
-          </Label>
+          <Label htmlFor="handoff-secret">{cloudflare ? "Provider credential (optional)" : "Provider credential"}</Label>
           <Input
             id="handoff-secret"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
+            {...SECRET_FIELD}
             value={secret}
             onChange={(event) => setSecret(event.target.value)}
           />
           {cloudflare ? (
             <p className="text-xs text-muted-foreground">Leave it empty to use the keys stored in your Cloudflare AI Gateway.</p>
           ) : null}
+          <p className="text-xs text-muted-foreground">
+            Submitted directly to your gateway and stored encrypted. Only a hint of it is
+            ever shown again.
+          </p>
         </fieldset>
         {submit.isError || deny.isError ? (
-          <Alert variant="destructive" role="alert">
-            <AlertTitle>{submit.isError ? "Not approved" : "Not declined"}</AlertTitle>
-            <AlertDescription>{refusal(submit.error ?? deny.error)}</AlertDescription>
-          </Alert>
+          <p role="alert" className="text-sm text-destructive">
+            {refusal(submit.error ?? deny.error)}
+          </p>
         ) : null}
-        <div className="flex gap-2">
-          <Button type="submit" className="flex-1" disabled={busy || !ready}>
-            {submit.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
-            Approve
+        {/* v1's pair: Deny beside Approve. */}
+        <div className="grid grid-cols-2 gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => deny.mutate()}>
+            {deny.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
+            Deny
           </Button>
-          <Button type="button" variant="outline" className="flex-1" disabled={busy} onClick={() => deny.mutate()}>
-            Decline
+          <Button type="submit" disabled={busy || !ready}>
+            {submit.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
+            Approve request
           </Button>
         </div>
       </form>
@@ -301,7 +292,17 @@ export function ApprovePage() {
   );
 }
 
-function ApproveShell({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
+function ApproveShell({
+  id,
+  title,
+  expiresAt,
+  children,
+}: {
+  id: string;
+  title: string;
+  expiresAt?: string;
+  children: React.ReactNode;
+}) {
   return (
     <AuthLayout>
       <div className="w-full max-w-sm space-y-3">
@@ -311,7 +312,10 @@ function ApproveShell({ id, title, children }: { id: string; title: string; chil
           </CardHeader>
           <CardContent className="space-y-4">{children}</CardContent>
         </Card>
-        <p className="px-1 font-mono text-xs break-all text-muted-foreground">{id}</p>
+        <div className="space-y-0.5 px-1 text-xs text-muted-foreground">
+          <p className="font-mono break-all">{id}</p>
+          {expiresAt ? <p>Expires {new Date(expiresAt).toLocaleString()}.</p> : null}
+        </div>
       </div>
     </AuthLayout>
   );

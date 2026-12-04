@@ -26,8 +26,6 @@ export interface IssuerPreset {
   label: string;
   description: string;
   inputs: PresetInput[];
-  /** Shown above the form: what the preset protects against. */
-  warning?: string;
   build: (values: Record<string, string>) => IssuerFields;
   read: (stored: IssuerFields) => Record<string, string>;
 }
@@ -40,8 +38,6 @@ export const ISSUER_PRESETS: IssuerPreset[] = [
     label: "Firebase Authentication",
     description: "Google-signed ID tokens, scoped to your project.",
     inputs: [{ key: "project_id", label: "Firebase project id", placeholder: "my-app-1a2b3", hint: "In Project settings. Not the project number." }],
-    warning:
-      "Firebase signs every project's tokens with one shared key set. The issuer and audience are what limit this app to your project.",
     build: ({ project_id = "" }) => ({
       jwks_url: "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
       issuer: `https://securetoken.google.com/${project_id}`,
@@ -54,7 +50,6 @@ export const ISSUER_PRESETS: IssuerPreset[] = [
     label: "Supabase Auth",
     description: "Per-project keys. Needs asymmetric signing keys.",
     inputs: [{ key: "project_ref", label: "Project ref", placeholder: "abcdefghijklmnop", hint: "The subdomain of your project URL: https://<ref>.supabase.co" }],
-    warning: "Only projects that sign with asymmetric keys can be verified. A project still on the legacy HS256 secret publishes no public keys, so every token is refused.",
     build: ({ project_ref = "" }) => {
       const reference = trimHost(project_ref).replace(/\.supabase\.co$/u, "");
       return {
@@ -73,7 +68,6 @@ export const ISSUER_PRESETS: IssuerPreset[] = [
       { key: "domain", label: "Tenant domain", placeholder: "my-tenant.us.auth0.com", hint: "Your Auth0 domain or custom domain, without https://" },
       { key: "audience", label: "API identifier", placeholder: "https://api.my-app.com", hint: "The Identifier of the API you registered in Auth0." },
     ],
-    warning: "Auth0 puts a trailing slash in the issuer. It is written for you; removing it refuses every token.",
     build: ({ domain = "", audience = "" }) => {
       const host = trimHost(domain);
       return { jwks_url: `https://${host}/.well-known/jwks.json`, issuer: `https://${host}/`, audience };
@@ -88,8 +82,6 @@ export const ISSUER_PRESETS: IssuerPreset[] = [
       { key: "frontend_api", label: "Frontend API host", placeholder: "clean-mayfly-62.clerk.accounts.dev", hint: "Your Clerk Frontend API host or custom domain, without https://" },
       { key: "audience", label: "Audience", placeholder: "my-app", hint: "The aud your Clerk JWT template sets. The default session token has none, so add one." },
     ],
-    warning:
-      "Clerk's own guidance also checks the azp claim against your allowed origins. A native app has no origin to check, so this preset leaves it out. If your tokens carry azp, add a claim requirement for it in the configuration on the Settings tab.",
     build: ({ frontend_api = "", audience = "" }) => {
       const host = trimHost(frontend_api);
       return { jwks_url: `https://${host}/.well-known/jwks.json`, issuer: `https://${host}`, audience };

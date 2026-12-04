@@ -175,6 +175,24 @@
   .tabular {
     font-variant-numeric: tabular-nums;
   }
+  /*
+   * Every field's placeholder looks the same, set here once: a field for code
+   * values types in a small mono font, and its placeholder must not follow it.
+   * The size matches a plain input's text.
+   */
+  input::placeholder,
+  textarea::placeholder {
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    letter-spacing: normal;
+    color: var(--muted-foreground);
+  }
+  @media (width >= 48rem) {
+    input::placeholder,
+    textarea::placeholder {
+      font-size: 0.875rem;
+    }
+  }
 }
 
 .cm-editor {

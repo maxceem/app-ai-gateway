@@ -27,7 +27,7 @@
  *   request described in full: the Swift SDK sends it.
  */
 import type { Context } from "hono";
-import { parseServedAppConfig, type AppConfig, type ProviderRouting } from "../contracts/app-config.ts";
+import { parseServedAppConfig, routeAllows, type AppConfig, type ProviderRouting } from "../contracts/app-config.ts";
 import type { OperationResponse } from "../contracts/catalog.ts";
 import { UNSAFE_COMMAND_TEXT } from "../contracts/cli.ts";
 import { describeConnection } from "../providers/connections.ts";
@@ -351,14 +351,23 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
     return null;
   };
 
-  for (const [slug, route] of Object.entries(config.routing.providers)) {
+  // With `all_providers`, every active connection the routing leaves out, for everything it offers.
+  const routes: [string, ProviderRouting][] = [
+    ...Object.entries(config.routing.providers),
+    ...(config.routing.all_providers === true
+      ? [...connections.values()].filter((one) => one.status === "active" && !Object.hasOwn(config.routing.providers, one.slug)).map((one): [string, ProviderRouting] => [one.slug, {}])
+      : []),
+  ];
+  for (const [slug, route] of routes) {
     const connection = usable(slug, `The route ${slug}`);
     const description = connection === null ? null : describe(connection);
     if (connection === null || description === null) continue;
     const seen = new Set<ApiStyle>();
     const elsewhere: string[] = [];
     const unpicked: string[] = [];
-    for (const name of route.operations) {
+    // Naming none, every operation it allows, but not v1's other paths to the same ones.
+    const allowed = route.operations ?? description.operations.filter((one) => one.v1Layout !== true && routeAllows(route, one.name)).map((one) => one.name);
+    for (const name of allowed) {
       const operation = description.operations.find((candidate) => candidate.name === name);
       if (operation === undefined || !covered(description, operation)) {
         elsewhere.push(name);
@@ -383,6 +392,19 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
         },
         requestFor(`${origin}/v2/apps/${row.id}/proxy/${slug}/${filledPath(operation, model)}`, operation, model, route.max_output_tokens),
       );
+    }
+    // Passthrough endpoints are sent as they are: there is no request to show, only where it goes.
+    const passthrough = route.passthrough ?? [];
+    if (passthrough.length > 0) {
+      const listed = names(passthrough.map((entry) => `${entry.method} ${entry.path}`));
+      notes.push(
+        `${slug}: the passthrough ${passthrough.length === 1 ? "endpoint" : "endpoints"} ${listed} ${passthrough.length === 1 ? "has" : "have"} no example here. Send ${passthrough.length === 1 ? "it" : "them"} as the provider's own API reference describes, to ${origin}/v2/apps/${row.id}/proxy/${slug}/ followed by the path.`,
+      );
+    }
+    // A route naming no operations allows everything: one line, not one per operation it has no example for.
+    if (route.operations === undefined) {
+      if (seen.size === 0) notes.push(`${slug} has no example here: it allows any model, so none is picked. List a model for it in the app's provider settings to get one.`);
+      continue;
     }
     if (unpicked.length > 0) {
       notes.push(`${slug}: ${names(unpicked)} ${unpicked.length === 1 ? "has" : "have"} no example: pick a model for ${unpicked.length === 1 ? "it" : "them"} and list it in the route.`);
@@ -418,7 +440,7 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
     );
   }
 
-  if (Object.keys(config.routing.providers).length === 0 && Object.keys(config.endpoints ?? {}).length === 0) {
+  if (routes.length === 0 && Object.keys(config.endpoints ?? {}).length === 0) {
     notes.push("This app has no provider routes yet. Add one in the console, or with agw app update, to get an example.");
   }
   return answer(examples, notes);

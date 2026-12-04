@@ -504,15 +504,16 @@ describe("tools", () => {
       app: id,
       bundle_id: "com.example.other",
       attest_environments: ["production", "development"],
-      verify_on: "token_exchange",
     });
     expect(patched.isError ?? false, JSON.stringify(patched.structuredContent)).toBe(false);
     expect(patched.structuredContent.app.config.authentication.app_attest).toMatchObject({
       team_id: "ABCDE12345",
       bundle_id: "com.example.other",
       environments: ["production", "development"],
-      verify_on: "token_exchange",
     });
+    // When App Attest is checked is not a shortcut: it is set only through the app's full settings.
+    const listed = (await rpc(key, "tools/list")).message.result.tools as { name: string; inputSchema: { properties: Record<string, unknown> } }[];
+    expect(Object.keys(listed.find((tool) => tool.name === "patch_app")!.inputSchema.properties)).not.toContain("verify_on");
   });
 
   it("validate a new app's document, and a refusal names what is wrong", async () => {

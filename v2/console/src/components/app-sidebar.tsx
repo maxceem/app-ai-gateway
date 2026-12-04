@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Bug, ChevronsUpDown, CreditCard, Eye, Headset, KeyRound, LayoutGrid, LifeBuoy, LogOut, MessageSquareHeart, Plug, Settings } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { Link, useLocation, useMatch, useNavigate } from "react-router-dom";
+import { ArrowLeft, Bug, ChevronsUpDown, CreditCard, Eye, Headset, KeyRound, LayoutGrid, LifeBuoy, LogOut, MessageSquareHeart, Plug, Settings } from "lucide-react";
 import type { SupportMessageKind } from "@contracts/support";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -21,11 +21,17 @@ import { entitledPlan } from "@/lib/billing";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AccountMenuItems } from "@/components/account-switcher";
 import { Brand } from "@/components/brand";
+import { GettingStarted } from "@/components/getting-started";
 import { PlanSummary } from "@/components/plan-summary";
+import { AppStatusBadge } from "@/components/status-badge";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useConsoleSession } from "@/lib/console-session";
 import { READ_ONLY_REASON } from "@/lib/permissions";
-import { useBillingStatus, useSignOut } from "@/lib/queries";
+import { useApp, useBillingStatus, useProviders, useSignOut, useSplitKeys } from "@/lib/queries";
+import { PROVIDER_TABS } from "@/pages/provider-detail";
+import { DisabledBadge } from "@/pages/providers";
+import { useUnsavedDraft } from "@/lib/unsaved-draft";
+import { appTabFor, isAppAttest, visibleAppTabs } from "@/pages/app-detail";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -301,11 +307,135 @@ function RootNav({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 /**
+ * The rail one record takes over while it is open (v1's): the way back out,
+ * the record's name, then its sections. The name is the page's heading: the
+ * content beside the rail does not repeat it. `badge` sits under the name for
+ * a state worth seeing from every section, such as disabled; `mark` sits
+ * across from the way out, for a state of the visit, such as unsaved changes.
+ */
+function DrillInRail({
+  back,
+  mark,
+  title,
+  badge,
+  items,
+  onNavigate,
+}: {
+  back: { to: string; label: string };
+  mark?: ReactNode;
+  title: string;
+  badge?: ReactNode;
+  items: { to: string; label: string; icon?: typeof LayoutGrid; current: boolean }[];
+  onNavigate?: () => void;
+}) {
+  return (
+    <div className="flex flex-col">
+      <div className="flex flex-col gap-2 border-b border-sidebar-border px-3 pb-3">
+        <div className="flex items-center justify-between gap-2 pr-2">
+          <Link
+            to={back.to}
+            onClick={onNavigate}
+            className={cn(
+              "flex h-8 w-fit items-center gap-1.5 rounded-lg px-2 text-sm text-muted-foreground transition-colors",
+              "hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
+              "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+            )}
+          >
+            <ArrowLeft className="size-3.5 shrink-0" />
+            {back.label}
+          </Link>
+          {mark}
+        </div>
+
+        <div className="min-w-0 space-y-1.5 px-2 pt-1 pb-1">
+          <h1 className="line-clamp-2 text-lg leading-snug font-semibold tracking-tight break-words">{title}</h1>
+          {badge}
+        </div>
+      </div>
+
+      <nav aria-label={`${title} sections`} className="flex flex-col gap-1 p-3">
+        {items.map((item) => (
+          <RailLink key={item.to} to={item.to} label={item.label} icon={item.icon} current={item.current} onNavigate={onNavigate} />
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+/**
+ * The rail for one app. The name is read from the same query the app's page
+ * uses, so opening an app costs no extra request; until it is read, the id
+ * stands in. The sections are the page's own (`APP_TABS`), in its order, with
+ * iOS shares only where the page has them.
+ */
+function AppRail({ appId, onNavigate }: { appId: string; onNavigate?: () => void }) {
+  const app = useApp(appId);
+  const data = app.data?.app;
+  // The page asks the same, for the same reason: iOS shares exist only with split keys.
+  const split = useSplitKeys(data !== undefined && isAppAttest(data));
+  const unsaved = useUnsavedDraft();
+  // Any address under a section, such as one of Auth policy's levels, keeps that section marked.
+  const tabMatch = useMatch("/apps/:appId/:tab/*");
+  const open = tabMatch?.params.tab === undefined ? undefined : appTabFor(tabMatch.params.tab);
+
+  return (
+    <DrillInRail
+      back={{ to: "/apps", label: "Apps" }}
+      mark={
+        unsaved ? (
+          <Badge className="border-transparent bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">Unsaved</Badge>
+        ) : undefined
+      }
+      title={data?.name ?? appId}
+      badge={data ? <AppStatusBadge status={data.status} /> : undefined}
+      items={visibleAppTabs(data, split.data).map((tab) => ({
+        to: `/apps/${encodeURIComponent(appId)}/${tab.slug}`,
+        label: tab.label,
+        icon: tab.icon,
+        current: tab.slug === open,
+      }))}
+      onNavigate={onNavigate}
+    />
+  );
+}
+
+/**
+ * The rail for one provider, as an app's: its name from the list the page
+ * reads too, and its sections. Until the list is read, the id stands in; an
+ * address that names no provider leaves the rail to the console's own.
+ */
+function ProviderRail({ providerId, onNavigate }: { providerId: string; onNavigate?: () => void }) {
+  const list = useProviders();
+  const provider = list.data?.providers.find((entry) => entry.id === providerId);
+  const tabMatch = useMatch("/providers/:providerId/:tab/*");
+  if (list.isSuccess && provider === undefined) return <RootNav onNavigate={onNavigate} />;
+  return (
+    <DrillInRail
+      back={{ to: "/providers", label: "Providers" }}
+      title={provider?.name ?? providerId}
+      badge={provider?.status === "disabled" ? <DisabledBadge /> : undefined}
+      items={PROVIDER_TABS.map((tab) => ({
+        to: `/providers/${encodeURIComponent(providerId)}/${tab.slug}`,
+        label: tab.label,
+        icon: Settings,
+        current: tab.slug === tabMatch?.params.tab,
+      }))}
+      onNavigate={onNavigate}
+    />
+  );
+}
+
+/**
  * Sidebar body, shared by the fixed desktop rail and the mobile drawer.
  * `onNavigate` lets the drawer close itself once a destination is chosen.
+ *
+ * Opening an app hands the rail to that app, as in v1, rather than nesting
+ * its sections under Apps.
  */
 export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { readOnly } = useConsoleSession();
+  const appMatch = useMatch("/apps/:appId/*");
+  const providerMatch = useMatch("/providers/:providerId/*");
 
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
@@ -316,7 +446,17 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
       {/* The one region that scrolls, so the account block stays put. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <RootNav onNavigate={onNavigate} />
+        {appMatch?.params.appId ? (
+          <AppRail appId={appMatch.params.appId} onNavigate={onNavigate} />
+        ) : providerMatch?.params.providerId ? (
+          <ProviderRail providerId={providerMatch.params.providerId} onNavigate={onNavigate} />
+        ) : (
+          <RootNav onNavigate={onNavigate} />
+        )}
+
+        {/* Right under whichever rail is up, where it is seen first: the step
+            left after an app is created is finished from inside that app. */}
+        <GettingStarted />
       </div>
 
       <div className="flex flex-col gap-1 border-t border-sidebar-border p-3">

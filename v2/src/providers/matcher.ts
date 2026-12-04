@@ -40,7 +40,7 @@ export interface PassthroughPath {
   readonly method: HttpMethod;
   /** A template with `{name}` parts only. A part never spans a `/`. */
   readonly path: string;
-  /** A flat price per request, in nano-dollars. Without it, the charge is `not_priced`. */
+  /** A custom provider's flat price per request, in nano-dollars. Without it, the charge is `not_priced`. */
   readonly priceNano?: number;
   /**
    * On a custom provider only: the built-in API style the path speaks
@@ -130,9 +130,11 @@ export function compilePassthrough(paths: readonly PassthroughPath[]): readonly 
     // Only characters a path segment may hold as they are: a literal is
     // compared with the decoded request, so an encoded one could never match.
     if (!LISTED_PATH.test(listed.path)) {
-      throw new TemplateError(listed.path, "may hold only letters, digits, {name} parts and - . _ ~ : @ ! $ & ' ( ) + , ; = /");
+      throw new TemplateError(listed.path, "may hold only letters, digits, parts in braces and - . _ ~ : @ ! $ & ' ( ) + , ; = /");
     }
-    return { listed, template: parseTemplate(listed.path) };
+    // A plain path is forwarded as the client sent it, so its part names are only labels. A custom provider's
+    // API-style path becomes an operation (`../providers/custom.ts`), whose parts are read by name: each is named once.
+    return { listed, template: parseTemplate(listed.path, { labels: listed.style === undefined }) };
   });
 }
 
@@ -174,6 +176,12 @@ export interface UpstreamRoute {
    * back on; any other path is read with it added. Null when direct.
    */
   readonly cloudflarePrefix: readonly string[] | null;
+  /**
+   * The host a passthrough request reaches, when the base URL is exactly one of the provider's own hosts:
+   * its key. Declared operations then keep their own hosts, but passthrough goes to the base URL
+   * (`directOrigin`). Left out: the main host.
+   */
+  readonly passthroughHost?: string;
 }
 
 /** The provider's own hosts, with no base URL or Cloudflare. */
@@ -208,9 +216,19 @@ export function upstreamRoute(
     } catch {
       // A stored base URL passed the origin guard; one that does not read sends nothing anyway.
     }
-    return { basePath: pathSegments(pathname), cloudflarePrefix: null };
+    const declared = Object.entries(description.hosts).find(([, host]) => sameHref(`https://${host}/`, connection.baseUrl!))?.[0];
+    return { basePath: pathSegments(pathname), cloudflarePrefix: null, ...(declared !== undefined && declared !== "main" ? { passthroughHost: declared } : {}) };
   }
   return DIRECT_ROUTE;
+}
+
+/** Whether two URLs read as the same address. False when either does not read. */
+function sameHref(a: string, b: string): boolean {
+  try {
+    return new URL(a).href === new URL(b).href;
+  } catch {
+    return false;
+  }
 }
 
 /** Where a path sent on a host reaches: the host, and each path the provider may read it as. */
@@ -426,7 +444,8 @@ export class ProviderMatcher {
   /** Every declared operation a listed path could also take on `route`, in declared order (`overlappingOperation`). */
   overlappingOperations(listed: CompiledPassthrough, route: UpstreamRoute = DIRECT_ROUTE): readonly string[] {
     const mine = listed.template.segments as readonly SegmentPattern[];
-    const sent = upstreamTargets(route, "main", mine);
+    // A base URL that is one of the provider's own hosts takes passthrough there, as `directOrigin` sends it.
+    const sent = upstreamTargets(route, route.passthroughHost ?? "main", mine);
     const found: string[] = [];
     for (const compiled of this.operations) {
       if (compiled.operation.match.method !== listed.listed.method) continue;
@@ -562,11 +581,11 @@ export function namedPartProblem(template: Template, prefixes: readonly (readonl
   if (first < prefixLength + 1) {
     const prefix = segments.slice(0, prefixLength).map((segment) => (segment as Extract<TemplateSegment, { kind: "literal" }>).value);
     const example = [...prefix, "files", "{file_id}"].join("/");
-    return `a {name} part may stand only where an id is, after the API version and a provider endpoint's fixed name; list the exact provider endpoint, such as ${example}`;
+    return `a part in braces can only stand for an id, after the API version and an endpoint's name, such as ${example}`;
   }
   for (let index = first; index < segments.length - 1; index++) {
     if (segments[index]!.kind !== "literal" && segments[index + 1]!.kind !== "literal") {
-      return "two {name} parts may not stand next to each other; list the exact provider endpoint, such as v1/threads/{thread_id}/messages/{message_id}";
+      return "two parts in braces need an endpoint's name between them, such as v1/threads/{thread_id}/messages/{message_id}";
     }
   }
   return null;
@@ -595,6 +614,15 @@ function moreSpecific(a: Template, b: Template): boolean {
   const difference = fixedText(a) - fixedText(b);
   if (difference !== 0) return difference > 0;
   return a.source < b.source;
+}
+
+/**
+ * Whether two listed paths of one method can match the same request. Saving
+ * uses it so an app's passthrough endpoint never takes the requests of a
+ * custom provider's own endpoint (`../admin/app-passthrough.ts`).
+ */
+export function listingsMeet(a: CompiledPassthrough, b: CompiledPassthrough): boolean {
+  return a.listed.method === b.listed.method && templatesMeet(a.template.segments as readonly SegmentPattern[], b.template.segments, {});
 }
 
 /** Whether some path matches both a listed path (no `{name...}` part) and an operation's path, read with its closed lists. */
