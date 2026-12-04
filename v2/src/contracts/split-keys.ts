@@ -23,35 +23,50 @@ const APP_KEY_ID = idOf("key");
 const KEY_SHARE_ID = idOf("shr");
 const PASSKEY_ID = idOf("psk");
 
-/** An X25519 public key: 32 bytes, base64url without padding. */
+/**
+ * An X-Wing public key (draft-connolly-cfrg-xwing-kem: X25519 joined with
+ * ML-KEM-768, so what is sealed to it stays sealed against a quantum
+ * computer): 1216 bytes, base64url without padding.
+ */
 export const PublicKeySchema = z
   .string()
-  .regex(/^[A-Za-z0-9_-]{43}$/u, { error: "must be an X25519 public key, 32 bytes in base64url" })
-  .meta({ description: "An X25519 public key, 32 bytes in base64url without padding." });
+  .regex(/^[A-Za-z0-9_-]{1622}$/u, { error: "must be an X-Wing public key, 1216 bytes in base64url" })
+  .meta({
+    description:
+      "An X-Wing public key (X25519 joined with ML-KEM-768, draft-connolly-cfrg-xwing-kem), 1216 bytes in base64url without padding: the ML-KEM-768 encapsulation key, then the X25519 public key.",
+  });
+
+/** The public key of the signing key an account's root gives: ML-DSA-44 (FIPS 204), 1312 bytes, base64url. */
+export const SigningPublicKeySchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{1750}$/u, { error: "must be an ML-DSA-44 public key, 1312 bytes in base64url" });
+
+/** An ML-DSA-44 signature (FIPS 204, pure, empty context): 2420 bytes, base64url. */
+const SignatureSchema = z.string().regex(/^[A-Za-z0-9_-]{3227}$/u, { error: "must be an ML-DSA-44 signature, 2420 bytes in base64url" });
 
 /**
  * A keyslot as the browser seals it: the account's root (32 bytes) sealed
- * with HPKE to the credential's public key, `agwsplit1.<enc>.<ciphertext>`.
+ * with HPKE to the credential's public key, `agwsplit2.<enc>.<ciphertext>`.
  */
 export const SealedRootSchema = z
   .string()
-  .regex(/^agwsplit1\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{64}$/u, { error: "must be the account's root sealed to the credential's public key" })
+  .regex(/^agwsplit2\.[A-Za-z0-9_-]{1494}\.[A-Za-z0-9_-]{64}$/u, { error: "must be the account's root sealed to the credential's public key" })
   .meta({
     description:
-      "The account's root key sealed to the credential's public key with HPKE (RFC 9180: X25519, HKDF-SHA256, AES-256-GCM, base mode), as `agwsplit1.<enc>.<ciphertext>` in base64url. Its HPKE info is `agw split key v1 keyslot`, and its additional data is the keyslot's context: the account id, the credential id and the credential kind (`api_key`, `ios_share` or `passkey`).",
+      "The account's root key sealed to the credential's public key with HPKE (RFC 9180, base mode) using the KEM `MLKEM768-X25519` (X-Wing, 0x647a, draft-ietf-hpke-pq), HKDF-SHA256 and AES-256-GCM, as `agwsplit2.<enc>.<ciphertext>` in base64url: a 1120-byte enc, then 48 bytes. Its HPKE info is `agw split key v2 keyslot`, and its additional data is the keyslot's context: the account id, the credential id and the credential kind (`api_key`, `ios_share` or `passkey`).",
   });
 
 /**
- * A root-made tag (phase 5): an Ed25519 signature, 64 bytes in base64url,
- * with the signing key the account's root gives.
+ * A root-made tag (phase 5): an ML-DSA-44 signature, 2420 bytes in
+ * base64url, with the signing key the account's root gives.
  */
 export const TagSchema = z
   // A console page loaded before tags were needed sends none: it only has to be loaded again.
   .string({ error: (issue) => (issue.input === undefined ? "missing: this console page is older than the gateway; reload it and try again" : "must be a string") })
-  .regex(/^[A-Za-z0-9_-]{86}$/u, { error: "must be an Ed25519 signature, 64 bytes in base64url" })
+  .regex(/^[A-Za-z0-9_-]{3227}$/u, { error: "must be an ML-DSA-44 signature, 2420 bytes in base64url" })
   .meta({
     description:
-      "The credential's root-made tag: an Ed25519 signature with the signing key the account's root gives, over the credential's account, id, kind and public key. The signing key's seed is HKDF-SHA256 of the root, with an empty salt and the info `agw root signing key v1`; its public key is `signing_public_key` (`getSplitKeys`). The signed message is JSON with sorted keys and no spaces: `accountId`, `credentialId`, `credentialKind`, `publicKey`, `purpose` set to `agw credential tag v1`, and for an app key or iOS share `appId`, its app's id. The server checks it before it stores the keyslot. Rotating the root re-seals the new root only to credentials whose tag checks out.",
+      "The credential's root-made tag: an ML-DSA-44 signature (FIPS 204, pure, empty context) with the signing key the account's root gives, over the credential's account, id, kind and public key. The signing key's 32-byte seed is HKDF-SHA256 of the root, with an empty salt and the info `agw root signing key v2`; its public key is `signing_public_key` (`getSplitKeys`). The signed message is JSON with sorted keys and no spaces: `accountId`, `credentialId`, `credentialKind`, `publicKey`, `purpose` set to `agw credential tag v2`, and for an app key or iOS share `appId`, its app's id. The server checks it before it stores the keyslot. Rotating the root re-seals the new root only to credentials whose tag checks out.",
   });
 
 /** The root the browser sealed into a new keyslot, so the keyslot is never stored once the account has another root, or none. */
@@ -123,7 +138,7 @@ export const SplitKeysResponseSchema = z
     passkeys: z.array(PasskeySchema),
     signing_public_key: z.string().nullable().optional().meta({
       description:
-        "The Ed25519 public key of the signing key the account's root gives, base64url, which every root-made tag checks out with. Null while split keys are off, or for a root made before tags existed.",
+        "The ML-DSA-44 public key (1312 bytes) of the signing key the account's root gives, base64url, which every root-made tag checks out with. Null while split keys are off, or for a root made before tags existed.",
     }),
     migration: SplitKeyMoveSchema.nullable()
       .optional()
@@ -141,7 +156,7 @@ export const PasskeyRegistrationSchema = z
     name: AppNameSchema,
     public_key: PublicKeySchema.meta({
       description:
-        "The passkey's X25519 public key: HPKE's DeriveKeyPair over HKDF-SHA256 of the passkey's PRF output (evaluated with `prf_salt`), with an empty salt and the info `agw passkey key v1`.",
+        "The passkey's X-Wing public key. Its 32-byte X-Wing private key is HKDF-SHA256 of the passkey's PRF output (evaluated with `prf_salt`), with an empty salt and the info `agw passkey key v2`.",
     }),
   })
   .strict()
@@ -282,17 +297,14 @@ const DroppedCredentialSchema = z
 export const SplitKeysRotateRequestSchema = z
   .object({
     root_public_key: RootPublicKeySchema.meta({ description: "The account's current root, which the browser unlocked and this rotation replaces." }),
-    new_root_public_key: PublicKeySchema.meta({ description: "The new root's X25519 public key. The browser made the new root; it never reaches the server." }),
-    new_signing_public_key: PublicKeySchema.meta({
-      description: "The Ed25519 public key of the signing key the new root gives (as `TagSchema` describes), which the new tags check out with.",
+    new_root_public_key: PublicKeySchema.meta({ description: "The new root's X-Wing public key. The browser made the new root; it never reaches the server." }),
+    new_signing_public_key: SigningPublicKeySchema.meta({
+      description: "The ML-DSA-44 public key of the signing key the new root gives (as `TagSchema` describes), which the new tags check out with.",
     }),
-    signature: z
-      .string()
-      .regex(/^[A-Za-z0-9_-]{86}$/u, { error: "must be an Ed25519 signature, 64 bytes in base64url" })
-      .meta({
-        description:
-          "An Ed25519 signature with the current root's signing key over JSON with sorted keys and no spaces: `accountId`, `rootPublicKey`, `newRootPublicKey`, `newSigningPublicKey`, and `purpose` set to `agw root rotation v1`. Only a holder of the current root can make it, and once the rotation has run it can't be used again, since its root is gone.",
-      }),
+    signature: SignatureSchema.meta({
+      description:
+        "An ML-DSA-44 signature with the current root's signing key over JSON with sorted keys and no spaces: `accountId`, `rootPublicKey`, `newRootPublicKey`, `newSigningPublicKey`, and `purpose` set to `agw root rotation v2`. Only a holder of the current root can make it, and once the rotation has run it can't be used again, since its root is gone.",
+    }),
     keyslots: z
       .array(
         z

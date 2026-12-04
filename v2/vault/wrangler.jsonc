@@ -8,7 +8,8 @@
   "main": "src/index.js",
   // Keep this the same as the gateway's `wrangler.jsonc`.
   "compatibility_date": "2026-07-24",
-  "compatibility_flags": ["enable_request_signal"],
+  // `webcrypto_modern_algorithms`: ML-KEM-768 and ML-DSA-44 in WebCrypto, for split keys (`src/pq.js`).
+  "compatibility_flags": ["enable_request_signal", "webcrypto_modern_algorithms"],
   "no_bundle": true,
   "rules": [{ "type": "ESModule", "globs": ["**/*.js"] }],
   "workers_dev": false,

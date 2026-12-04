@@ -105,6 +105,13 @@ uploaded as it is. The gateway reaches it only through
 `v2/src/vault/client.ts`. A new built-in provider host must be added to
 `v2/vault/src/hosts.js` too; a test fails until it is.
 
+Split keys use ML-KEM-768 and ML-DSA-44 from WebCrypto, which Workers has
+only behind the `webcrypto_modern_algorithms` flag. The vault's config sets
+that flag; the gateway Worker never runs that code and doesn't need it.
+Browsers don't have these yet, so the console swaps in `@noble/post-quantum`
+through `usePostQuantum` in `v2/vault/src/pq.js`, loaded only when split
+keys need it.
+
 ## Docs deployment
 
 - Keep docs out of the gateway Worker, and keep their deployment

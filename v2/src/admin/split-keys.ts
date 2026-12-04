@@ -811,7 +811,7 @@ export async function turnOnSplitKeys(c: AdminContext): Promise<Response> {
     .catch((error: unknown) => {
       // The vault's own refusal of the key, as it names it (`vault/src/move.js`); anything else is not the caller's.
       if (error instanceof Error && error.message.includes("not a usable public key")) {
-        throw new GatewayError(400, "invalid_request", "passkey.public_key: not a usable X25519 public key");
+        throw new GatewayError(400, "invalid_request", "passkey.public_key: not a usable X-Wing public key");
       }
       throw error;
     });

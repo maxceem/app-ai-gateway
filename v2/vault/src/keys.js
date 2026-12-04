@@ -12,7 +12,7 @@
  * credential itself.
  */
 import { VaultBlobError, additionalData, open, sealAs, secretContext } from "./seal.js";
-import { checkKeySlotValue, isSplit, openRootWithCredential, openSecretWithRoot, usableX25519Key } from "./split.js";
+import { checkKeySlotValue, isSplit, openRootWithCredential, openSecretWithRoot, usablePublicKey } from "./split.js";
 import { rotationMatches, tagMatches } from "./tag.js";
 
 /** @typedef {import("./seal.js").VaultEnv} VaultEnv */
@@ -110,7 +110,8 @@ export async function keyForRequest(env, kind, identity, blob, options = {}) {
   if (stored && !(storedUntil(identity) > Date.now())) throw new VaultBlobError("the stored copy has expired");
   const credential = options.credential ?? null;
   const tag = credential === null ? "" : `${credential.slotIdentity.join("\u0001")}\u0001${await sha256(credential.secret)}`;
-  const cacheKey = [kind, ...identity, blob, tag].join("\u0000");
+  // The blob's hash, not the blob: one sealed to a root is over 2 KB.
+  const cacheKey = [kind, ...identity, await sha256(blob), tag].join("\u0000");
   const cached = openedCache.get(cacheKey);
   if (cached !== undefined && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
 
@@ -167,7 +168,7 @@ export async function sealKeySlot(env, identity, inner, tagged) {
   if (tagged === undefined || tagged === null) throw new VaultBlobError("the tag was not made with the account's root for this credential: there is none");
   // A point X25519 refuses, such as all zeros, would make a keyslot anyone could open.
   try {
-    await usableX25519Key(tagged.publicKey);
+    await usablePublicKey(tagged.publicKey);
   } catch {
     throw new VaultBlobError("not a usable public key");
   }
@@ -229,7 +230,7 @@ export async function rotateKeySlots(env, rotation, slots) {
   if (!(await rotationMatches(signingPublicKey, signature, signed))) throw new VaultBlobError("the rotation request was not signed with the account's root");
   // A new root X25519 can't use would make every key saved to it openable by anyone; the old root is no rotation.
   try {
-    await usableX25519Key(newRootPublicKey);
+    await usablePublicKey(newRootPublicKey);
   } catch {
     throw new VaultBlobError("the new root is not a usable public key");
   }

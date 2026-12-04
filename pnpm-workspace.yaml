@@ -27,3 +27,10 @@ minimumReleaseAgeExclude:
   - '@next/swc-win32-x64-msvc@16.3.0'
   - fumadocs-openapi@11.2.3
   - next@16.3.0
+
+overrides:
+  # The Workers test pool's miniflare runs a workerd from July 2026, older than
+  # the `webcrypto_modern_algorithms` flag (ML-KEM-768 and ML-DSA-44) that v2's
+  # split keys need. The workerd that wrangler already uses has it. Remove this
+  # once a release of @cloudflare/vitest-pool-workers ships a newer workerd.
+  "miniflare@4.20260721.0>workerd": 1.20261102.1

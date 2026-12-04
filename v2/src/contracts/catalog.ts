@@ -378,7 +378,7 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Add an app key the browser made",
     description:
-      "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X25519 key pair from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key, that keyslot and the key's root-made tag (`tag`, which names the key's app): the key itself and the root never reach the server. The key pair is HPKE's DeriveKeyPair over HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v1`. The server stores the key only if its tag checks out.",
+      "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X-Wing key pair (X25519 joined with ML-KEM-768) from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key, that keyslot and the key's root-made tag (`tag`, which names the key's app): the key itself and the root never reach the server. The key pair's 32-byte X-Wing private key is HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v2`. The server stores the key only if its tag checks out.",
     security: "session",
     request: SealedAppKeyCreateRequestSchema,
     status: 201,
@@ -419,7 +419,7 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Add an iOS share the browser made",
     description:
-      "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X25519 key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key, that keyslot and the share's root-made tag (`tag`, which names the share's app), and shows the share once, to put in the app's configuration. To rotate one, ship an app version with a new share, then revoke the old one. The server stores the share only if its tag checks out.",
+      "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X-Wing key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key, that keyslot and the share's root-made tag (`tag`, which names the share's app), and shows the share once, to put in the app's configuration. To rotate one, ship an app version with a new share, then revoke the old one. The server stores the share only if its tag checks out.",
     security: "session",
     request: KeyShareCreateRequestSchema,
     status: 201,
@@ -462,7 +462,7 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Get a passkey's keyslot, to unlock the account's root in the browser",
     description:
-      "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X25519 key pair from the output: HPKE's DeriveKeyPair over HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v1`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. The first passkey is added when split keys are turned on (`turnOnSplitKeys`); more with `addPasskey`.",
+      "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X-Wing key pair from the output: its 32-byte X-Wing private key is HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v2`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. The first passkey is added when split keys are turned on (`turnOnSplitKeys`); more with `addPasskey`.",
     security: "session",
     response: PasskeyUnlockResponseSchema,
     responseDescription: "The passkey's keyslot, still sealed to the passkey.",
@@ -475,7 +475,7 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Add a passkey, with the account's root",
     description:
-      "For another device, or another person of the account, added by someone who can already unlock. In the same browser, the new passkey is made with the PRF extension and evaluated with the account's `prf_salt`; the browser derives its X25519 public key from the PRF output, which never reaches the server. It unlocks the account's root with an existing passkey, seals the root to the new public key (bound to the account, the new passkey's id and `passkey`), and signs the passkey's root-made tag. The server stores it only if the tag checks out with the account's `signing_public_key`, so a console sign-in without the root can't add a passkey that unlocks. The browser picks the id (`psk_` and 20 lower-case letters or digits), since the keyslot is bound to it.",
+      "For another device, or another person of the account, added by someone who can already unlock. In the same browser, the new passkey is made with the PRF extension and evaluated with the account's `prf_salt`; the browser derives its X-Wing public key from the PRF output, which never reaches the server. It unlocks the account's root with an existing passkey, seals the root to the new public key (bound to the account, the new passkey's id and `passkey`), and signs the passkey's root-made tag. The server stores it only if the tag checks out with the account's `signing_public_key`, so a console sign-in without the root can't add a passkey that unlocks. The browser picks the id (`psk_` and 20 lower-case letters or digits), since the keyslot is bound to it.",
     security: "session",
     request: PasskeyAddRequestSchema,
     status: 201,
@@ -525,7 +525,7 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Turn split keys on, with the first passkey",
     description:
-      "Starts the move to split keys (`mode` becomes `migrating`). The console registers a passkey with the PRF extension, evaluates it with the account's `prf_salt` (`getSplitKeys`), and sends the passkey's credential id, a name, and the X25519 public key it derives from the PRF output, which never reaches the server. The vault makes the account's root and seals it to that public key as the passkey's keyslot. While the account moves, the provider keys stay sealed as with split keys off, and every app key, iOS app and stored key keeps working as before: an app key gets its keyslot the first time a request brings it, and iOS apps need a version that sends a share. A temporary copy of the root, which the vault's key alone opens, is kept until Finish or turning off, and fills keyslots for 30 days at most. A passkey belongs to the console's address: moving the console to another domain loses the unlock.",
+      "Starts the move to split keys (`mode` becomes `migrating`). The console registers a passkey with the PRF extension, evaluates it with the account's `prf_salt` (`getSplitKeys`), and sends the passkey's credential id, a name, and the X-Wing public key it derives from the PRF output, which never reaches the server. The vault makes the account's root and seals it to that public key as the passkey's keyslot. While the account moves, the provider keys stay sealed as with split keys off, and every app key, iOS app and stored key keeps working as before: an app key gets its keyslot the first time a request brings it, and iOS apps need a version that sends a share. A temporary copy of the root, which the vault's key alone opens, is kept until Finish or turning off, and fills keyslots for 30 days at most. A passkey belongs to the console's address: moving the console to another domain loses the unlock.",
     security: "session",
     request: SplitKeysTurnOnRequestSchema,
     response: SplitKeysResponseSchema,

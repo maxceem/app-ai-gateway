@@ -25,6 +25,12 @@ Split keys are off until you turn them on. You find them under
   of your credentials, for example by taking an app key from your server or
   pulling an iOS share out of your published app. That is work against you
   alone, not a way to collect everyone's keys.
+- **Copies kept to open later with a quantum computer.** Keys are locked with
+  X-Wing, which joins the post-quantum ML-KEM-768 with X25519. A copy of the
+  gateway's data taken today stays locked even if someone later has a quantum
+  computer, and it stays locked as long as either of the two holds. The marks
+  that prove a credential was added with your passkey are ML-DSA-44
+  signatures, which a quantum computer can't forge either.
 
 ## What they don't protect against
 
