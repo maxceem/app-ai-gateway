@@ -314,9 +314,9 @@ describe.each(["migrating", "on"] as const)("passkeys, with split keys %s", (mod
     });
   });
 
-  it("never seals the root to a public key X25519 refuses, even with a valid tag", async () => {
+  it("never seals the root to a public key whose X25519 half X25519 refuses, even with a valid tag", async () => {
     const { accountId, caller, root } = await splitAccount(mode);
-    const zero = toBase64Url(new Uint8Array(32));
+    const zero = toBase64Url(new Uint8Array(1216));
     const made = await passkeyAdd(root, accountId);
     // A browser can't seal to it, so the root is sealed to a usable key here and only the tag names the zero key.
     const body = { ...made.body, public_key: zero, tag: await signTag(root, accountId, made.id, "passkey", zero) };
@@ -571,13 +571,13 @@ describe("rotating the root", () => {
     const { remove_provider_keys: _confirm, ...unconfirmed } = (await rotation(caller, accountId, root)).body;
     expect(await send(caller, "POST", "/v2/admin/split-keys/rotate", unconfirmed)).toMatchObject({ status: 400 });
 
-    // A new root X25519 can't use, or the old one written another way, even signed by the old root.
+    // A new root whose X25519 half X25519 can't use, or the old one written another way, even signed by the old root.
     const oldSigning = await rootSigningKey(root);
     const rootPublicKey = toBase64Url(await publicKeyOf(root));
-    // The last of 43 characters carries two bits no byte uses: setting one spells the same key another way.
+    // The last of 1622 characters carries four bits no byte uses: setting one spells the same key another way.
     const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     const respelled = `${rootPublicKey.slice(0, -1)}${ALPHABET[ALPHABET.indexOf(rootPublicKey.at(-1)!) + 1]}`;
-    for (const newRootPublicKey of [toBase64Url(new Uint8Array(32)), respelled]) {
+    for (const newRootPublicKey of [toBase64Url(new Uint8Array(1216)), respelled]) {
       const base = (await rotation(caller, accountId, root)).body;
       // Signed over the key as the vault used to read it: the respelled root read back as the old one.
       const signed = { accountId, rootPublicKey, newRootPublicKey: newRootPublicKey === respelled ? rootPublicKey : newRootPublicKey, newSigningPublicKey: base.new_signing_public_key };

@@ -3,31 +3,35 @@
  * Split keys (plan step 8j): what a stolen copy of the data and the KEK
  * cannot open.
  *
- * - An account has one **root key**, an X25519 private key that exists only
- *   inside keyslots. The database keeps its public key.
+ * - An account has one **root key**, an X-Wing private key (X25519 joined
+ *   with ML-KEM-768, `./xwing.js`) that exists only inside keyslots. The
+ *   database keeps its public key.
  * - Its provider keys and Cloudflare tokens are sealed to the root's public
  *   key with HPKE (`./hpke.js`), and that is sealed with the KEK as before.
+ *   X-Wing keeps them sealed against a future quantum computer too: a stolen
+ *   copy of the data and the KEK, kept until then, still opens nothing.
  * - Each credential (an app key now; iOS shares and passkeys later) has a
  *   **keyslot**: the root key sealed to the credential's public key, again
  *   inside the KEK. The credential's key pair comes from its secret, which
  *   only the customer holds, so the server can open a keyslot only while a
  *   request brings that secret.
  *
- * A sealed value is self-describing: `agwsplit1.<enc>.<ciphertext>`, base64url,
+ * A sealed value is self-describing: `agwsplit2.<enc>.<ciphertext>`, base64url,
  * inside the KEK layer. A key saved before split keys were on has no prefix
  * and opens as it always did.
  */
-import { deriveKeyPair, encap, expand, extract, openBase, publicKeyOf, sealBase } from "./hpke.js";
+import { encap, expand, extract, openBase, publicKeyOf, sealBase } from "./hpke.js";
+import { XWING, checkPublicKey } from "./xwing.js";
 
-export const SPLIT_PREFIX = "agwsplit1.";
+export const SPLIT_PREFIX = "agwsplit2.";
 
 /** The HPKE `info` for each thing sealed, so a value sealed as one is never opened as the other. */
 const INFO = /** @type {const} */ ({
-  secret: "agw split key v1 secret",
-  keySlot: "agw split key v1 keyslot",
+  secret: "agw split key v2 secret",
+  keySlot: "agw split key v2 keyslot",
 });
 
-const CREDENTIAL_INFO = "agw credential key v1";
+const CREDENTIAL_INFO = "agw credential key v2";
 const ROOT_BYTES = 32;
 
 const encoder = new TextEncoder();
@@ -64,66 +68,90 @@ export function fromBase64Url(value) {
   return bytes;
 }
 
-/** Whether an opened KEK layer holds a split-key value. @param {string} text */
+/**
+ * Whether an opened KEK layer holds a split-key value. Any `agwsplit` value
+ * counts, an older format's too, so one is refused rather than taken for a
+ * plain key; only `agwsplit2.` opens.
+ * @param {string} text
+ */
 export function isSplit(text) {
-  return text.startsWith(SPLIT_PREFIX);
+  return text.startsWith("agwsplit");
 }
 
 /**
- * A public key as stored: base64url of 32 bytes, written the one way that
- * encodes them, so two spellings of one key never compare as different keys.
+ * Bytes as stored: base64url of exactly `length` bytes, written the one way
+ * that encodes them, so two spellings of one key never compare as different
+ * keys.
  * @param {unknown} value
+ * @param {number} length
+ * @param {string} what
  */
-export function readPublicKey(value) {
-  if (typeof value !== "string") throw new SplitKeyError("a public key is a string");
+export function readBase64UrlBytes(value, length, what) {
+  if (typeof value !== "string") throw new SplitKeyError(`${what} is a string`);
   const bytes = fromBase64Url(value);
-  if (bytes.length !== 32) throw new SplitKeyError("a public key is 32 bytes");
-  if (toBase64Url(bytes) !== value) throw new SplitKeyError("a public key is base64url without padding, written the one way");
+  if (bytes.length !== length) throw new SplitKeyError(`${what} is ${length} bytes`);
+  if (toBase64Url(bytes) !== value) throw new SplitKeyError(`${what} is base64url without padding, written the one way`);
   return bytes;
 }
 
 /**
- * An X25519 public key the vault will seal to (RFC 7748): canonical, so its
- * u-coordinate is below 2^255 - 19 with the top bit clear, and one X25519
- * accepts, not a point of small order that gives an all-zero result. A key
- * that fails either is refused, never sealed to.
+ * An X-Wing public key as stored: base64url of its 1216 bytes, written the
+ * one way. Only the shape is checked here; {@link readXWingKey} checks that
+ * it can be sealed to.
+ * @param {unknown} value
+ */
+export function readPublicKey(value) {
+  return readBase64UrlBytes(value, XWING.publicKeyBytes, "a public key");
+}
+
+/**
+ * An X-Wing public key the vault will seal to: {@link readXWingKey}, and
+ * X25519 accepts its X25519 half, so it is not a point of small order that
+ * gives an all-zero result. A key that fails is refused, never sealed to.
  * @param {unknown} value base64url
  */
-export async function usableX25519Key(value) {
-  const bytes = readX25519Key(value);
+export async function usablePublicKey(value) {
+  const bytes = readXWingKey(value);
   await encap(bytes);
   return bytes;
 }
 
 /**
- * An X25519 public key's bytes, refused unless canonical (RFC 7748): the top
- * bit clear, and a u-coordinate below 2^255 - 19. Every seal to a public key
- * goes through it, provider keys and keyslots alike.
+ * An X-Wing public key's bytes, refused unless its ML-KEM-768 half passes
+ * FIPS 203's check and its X25519 half is written canonically (RFC 7748).
+ * Every seal to a public key goes through it, provider keys and keyslots
+ * alike.
  * @param {unknown} value base64url
  */
-export function readX25519Key(value) {
+export function readXWingKey(value) {
   const bytes = readPublicKey(value);
-  // Little-endian: the top byte holds the top bit; below p = 2^255 - 19 unless every byte is at its largest.
-  const tooLarge = bytes[31] === 0x7f && bytes.subarray(1, 31).every((byte) => byte === 0xff) && (bytes[0] ?? 0) >= 0xed;
-  if (((bytes[31] ?? 0) & 0x80) !== 0 || tooLarge) throw new SplitKeyError("an X25519 public key is written canonically");
-  return bytes;
+  try {
+    return checkPublicKey(bytes);
+  } catch {
+    throw new SplitKeyError("not a usable X-Wing public key");
+  }
 }
 
 /**
  * A credential's key pair, from its secret: an app key as the app sends it,
- * or (later) an iOS share. It is not the auth hash: HKDF with its own label,
- * then HPKE's DeriveKeyPair, so the hash the database keeps leads nowhere.
+ * or an iOS share. It is not the auth hash: HKDF-SHA256 with its own label
+ * gives the 32-byte X-Wing private key, so the hash the database keeps leads
+ * nowhere.
  * @param {string} secret
  */
 export async function credentialKeyPair(secret) {
   if (typeof secret !== "string" || secret === "") throw new SplitKeyError("no credential secret");
   const prk = await extract(new Uint8Array(0), encoder.encode(secret));
-  return deriveKeyPair(await expand(prk, encoder.encode(CREDENTIAL_INFO), 32));
+  const privateKey = await expand(prk, encoder.encode(CREDENTIAL_INFO), XWING.seedBytes);
+  prk.fill(0);
+  return { privateKey, publicKey: await publicKeyOf(privateKey) };
 }
 
 /** A credential's public key, as stored with its keyslot. @param {string} secret */
 export async function credentialPublicKey(secret) {
-  return toBase64Url((await credentialKeyPair(secret)).publicKey);
+  const { privateKey, publicKey } = await credentialKeyPair(secret);
+  privateKey.fill(0);
+  return toBase64Url(publicKey);
 }
 
 /**
@@ -141,6 +169,16 @@ export async function credentialMatches(secret, publicKey) {
   } catch {
     return false;
   }
+}
+
+/**
+ * A short, fixed-length name for a public key: SHA-256 of its bytes, base64url.
+ * For a context that names a root, where the key itself (1622 characters) is
+ * longer than a context value may be.
+ * @param {string} publicKey base64url
+ */
+export async function publicKeyHash(publicKey) {
+  return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", readPublicKey(publicKey))));
 }
 
 /** A new root key and its public key. Only ever kept inside keyslots. */
@@ -169,12 +207,12 @@ async function sealTo(what, publicKey, aad, plaintext) {
  * @param {string} text
  */
 async function openFrom(what, privateKey, aad, text) {
-  if (!isSplit(text)) throw new SplitKeyError("not a split-key value");
+  if (!text.startsWith(SPLIT_PREFIX)) throw new SplitKeyError("not a split-key value");
   const parts = text.slice(SPLIT_PREFIX.length).split(".");
   if (parts.length !== 2) throw new SplitKeyError("not a split-key value");
   const enc = fromBase64Url(parts[0] ?? "");
   const ciphertext = fromBase64Url(parts[1] ?? "");
-  if (enc.length !== 32 || ciphertext.length < 16) throw new SplitKeyError("not a split-key value");
+  if (enc.length !== XWING.ciphertextBytes || ciphertext.length < 16) throw new SplitKeyError("not a split-key value");
   try {
     return await openBase({ privateKey, enc, info: encoder.encode(INFO[what]), aad, ciphertext });
   } catch {
@@ -190,7 +228,7 @@ async function openFrom(what, privateKey, aad, text) {
  * @param {string} plaintext
  */
 export async function sealSecretToRoot(rootPublicKey, aad, plaintext) {
-  return sealTo("secret", readX25519Key(rootPublicKey), aad, encoder.encode(plaintext));
+  return sealTo("secret", readXWingKey(rootPublicKey), aad, encoder.encode(plaintext));
 }
 
 /** @param {Uint8Array} rootPrivateKey @param {Uint8Array} aad @param {string} text */
@@ -211,10 +249,10 @@ const SEALED_ROOT_BYTES = ROOT_BYTES + 16;
  * @returns {string}
  */
 export function checkKeySlotValue(text) {
-  if (typeof text !== "string" || !isSplit(text)) throw new SplitKeyError("not a keyslot");
+  if (typeof text !== "string" || !text.startsWith(SPLIT_PREFIX)) throw new SplitKeyError("not a keyslot");
   const parts = text.slice(SPLIT_PREFIX.length).split(".");
   if (parts.length !== 2) throw new SplitKeyError("not a keyslot");
-  if (fromBase64Url(parts[0] ?? "").length !== 32 || fromBase64Url(parts[1] ?? "").length !== SEALED_ROOT_BYTES) {
+  if (fromBase64Url(parts[0] ?? "").length !== XWING.ciphertextBytes || fromBase64Url(parts[1] ?? "").length !== SEALED_ROOT_BYTES) {
     throw new SplitKeyError("not a keyslot");
   }
   return text;
@@ -228,7 +266,7 @@ export function checkKeySlotValue(text) {
  */
 export function sealRootToCredential(rootPrivateKey, credentialPublicKey, aad) {
   if (rootPrivateKey.length !== ROOT_BYTES) throw new SplitKeyError("a root key is 32 bytes");
-  return sealTo("keySlot", readX25519Key(credentialPublicKey), aad, rootPrivateKey);
+  return sealTo("keySlot", readXWingKey(credentialPublicKey), aad, rootPrivateKey);
 }
 
 /**
@@ -239,7 +277,13 @@ export function sealRootToCredential(rootPrivateKey, credentialPublicKey, aad) {
  */
 export async function openRootWithCredential(secret, aad, text) {
   const { privateKey } = await credentialKeyPair(secret);
-  const root = await openFrom("keySlot", privateKey, aad, text);
+  /** @type {Uint8Array} */
+  let root;
+  try {
+    root = await openFrom("keySlot", privateKey, aad, text);
+  } finally {
+    privateKey.fill(0);
+  }
   if (root.length !== ROOT_BYTES) throw new SplitKeyError("a root key is 32 bytes");
   return root;
 }

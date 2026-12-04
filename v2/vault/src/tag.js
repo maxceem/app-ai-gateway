@@ -3,8 +3,10 @@
  * Root-made tags (split keys, plan step 8j, phase 5): proof that a credential
  * was made by someone who held the account's root.
  *
- * An account's root gives a second key pair, for signing: Ed25519, from
- * HKDF-SHA256 of the root with its own label. Its public key is stored next
+ * An account's root gives a second key pair, for signing: ML-DSA-44
+ * (FIPS 204, `./pq.js`), whose 32-byte seed is HKDF-SHA256 of the root with
+ * its own label. A post-quantum signature, so that a future quantum computer
+ * can't forge a tag and plant a credential that a rotation would trust. Its public key is stored next
  * to the root's (`account_key_root.signing_public_key`). Whoever makes a
  * keyslot with the root also signs a **tag** over what the keyslot is for:
  * the account, the credential's id and kind, its public key, and for an app
@@ -24,43 +26,43 @@
  *
  * Every signed message names its purpose, so a tag is never read as another
  * kind of signature, nor a rotation request as a tag. Plain WebCrypto, so the
- * console runs the same code.
+ * console runs the same code (with its own ML-DSA-44, `./pq.js`).
  */
 import { expand, extract } from "./hpke.js";
-import { SplitKeyError, fromBase64Url, readPublicKey, toBase64Url } from "./split.js";
+import { ML_DSA_44, mlDsa44 } from "./pq.js";
+import { SplitKeyError, fromBase64Url, readBase64UrlBytes, readPublicKey, toBase64Url } from "./split.js";
 
-const SIGNING_INFO = "agw root signing key v1";
-const TAG_PURPOSE = "agw credential tag v1";
-const ROTATION_PURPOSE = "agw root rotation v1";
-const SIGNATURE_BYTES = 64;
-
-/** An Ed25519 private key's PKCS #8 wrapping, before its 32-byte seed (RFC 8410). */
-const PKCS8_PREFIX = Uint8Array.from([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20]);
+const SIGNING_INFO = "agw root signing key v2";
+const TAG_PURPOSE = "agw credential tag v2";
+const ROTATION_PURPOSE = "agw root rotation v2";
 
 const encoder = new TextEncoder();
 
 /**
- * The root's signing key pair. The private key stays a WebCrypto key that
- * can only sign; its seed is wiped once imported.
+ * A signing public key as stored: base64url of an ML-DSA-44 public key
+ * (1312 bytes), written the one way.
+ * @param {unknown} value
+ */
+export function readSigningPublicKey(value) {
+  return readBase64UrlBytes(value, ML_DSA_44.publicKeyBytes, "a signing public key");
+}
+
+/**
+ * The root's signing key pair. The private key can only sign; its seed is
+ * wiped once imported.
  * @param {Uint8Array} root
- * @returns {Promise<{ privateKey: CryptoKey, publicKey: string }>}
+ * @returns {Promise<{ privateKey: import("./pq.js").Signer, publicKey: string }>}
  */
 export async function rootSigningKey(root) {
   if (root.length !== 32) throw new SplitKeyError("a root key is 32 bytes");
-  const seed = await expand(await extract(new Uint8Array(0), root), encoder.encode(SIGNING_INFO), 32);
-  const pkcs8 = new Uint8Array(PKCS8_PREFIX.length + seed.length);
-  pkcs8.set(PKCS8_PREFIX);
-  pkcs8.set(seed, PKCS8_PREFIX.length);
+  const prk = await extract(new Uint8Array(0), root);
+  const seed = await expand(prk, encoder.encode(SIGNING_INFO), ML_DSA_44.seedBytes);
+  prk.fill(0);
   try {
-    const extractable = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
-    const jwk = await crypto.subtle.exportKey("jwk", extractable);
-    if (typeof jwk.x !== "string" || typeof jwk.d !== "string") throw new SplitKeyError("no signing key");
-    const privateKey = await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "Ed25519", x: jwk.x, d: jwk.d }, { name: "Ed25519" }, false, ["sign"]);
-    jwk.d = "";
-    return { privateKey, publicKey: jwk.x };
+    const [privateKey, publicKey] = await Promise.all([mlDsa44.signer(seed), mlDsa44.publicKey(seed)]);
+    return { privateKey, publicKey: toBase64Url(publicKey) };
   } finally {
     seed.fill(0);
-    pkcs8.fill(0);
   }
 }
 
@@ -100,7 +102,7 @@ function tagFields(accountId, credentialId, credentialKind, publicKey, appId) {
 
 /**
  * A credential's tag, signed with the root's signing key.
- * @param {CryptoKey} signingKey from {@link rootSigningKey}
+ * @param {import("./pq.js").Signer} signingKey from {@link rootSigningKey}
  * @param {string} accountId
  * @param {string} credentialId
  * @param {string} credentialKind
@@ -110,7 +112,25 @@ function tagFields(accountId, credentialId, credentialKind, publicKey, appId) {
  */
 export async function tagCredential(signingKey, accountId, credentialId, credentialKind, publicKey, appId = null) {
   const fields = tagFields(accountId, credentialId, credentialKind, publicKey, appId);
-  return toBase64Url(new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, signingKey, message(fields))));
+  return toBase64Url(await signingKey.sign(message(fields)));
+}
+
+/**
+ * Whether a signature is a valid ML-DSA-44 signature over `fields` by the
+ * signing public key given. Anything malformed is simply not a match.
+ * @param {unknown} signingPublic base64url
+ * @param {unknown} signature base64url
+ * @param {() => Record<string, string>} fields what was signed; a throw is not a match
+ */
+async function signatureMatches(signingPublic, signature, fields) {
+  if (typeof signingPublic !== "string" || typeof signature !== "string") return false;
+  try {
+    const bytes = fromBase64Url(signature);
+    if (bytes.length !== ML_DSA_44.signatureBytes) return false;
+    return await mlDsa44.verify(readSigningPublicKey(signingPublic), bytes, message(fields()));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -126,15 +146,8 @@ export async function tagCredential(signingKey, accountId, credentialId, credent
  * @returns {Promise<boolean>}
  */
 export async function tagMatches(signingPublic, tag, accountId, credentialId, credentialKind, publicKey, appId = null) {
-  if (typeof signingPublic !== "string" || typeof tag !== "string" || typeof publicKey !== "string") return false;
-  try {
-    const signature = fromBase64Url(tag);
-    if (signature.length !== SIGNATURE_BYTES) return false;
-    const key = await crypto.subtle.importKey("raw", readPublicKey(signingPublic), { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify({ name: "Ed25519" }, key, signature, message(tagFields(accountId, credentialId, credentialKind, publicKey, typeof appId === "string" ? appId : null)));
-  } catch {
-    return false;
-  }
+  if (typeof publicKey !== "string") return false;
+  return signatureMatches(signingPublic, tag, () => tagFields(accountId, credentialId, credentialKind, publicKey, typeof appId === "string" ? appId : null));
 }
 
 /**
@@ -152,17 +165,17 @@ function rotationFields(rotation) {
     accountId: rotation.accountId,
     rootPublicKey: toBase64Url(readPublicKey(rotation.rootPublicKey)),
     newRootPublicKey: toBase64Url(readPublicKey(rotation.newRootPublicKey)),
-    newSigningPublicKey: toBase64Url(readPublicKey(rotation.newSigningPublicKey)),
+    newSigningPublicKey: toBase64Url(readSigningPublicKey(rotation.newSigningPublicKey)),
   };
 }
 
 /**
  * A rotation request's signature, with the old root's signing key.
- * @param {CryptoKey} signingKey the old root's, from {@link rootSigningKey}
+ * @param {import("./pq.js").Signer} signingKey the old root's, from {@link rootSigningKey}
  * @param {Rotation} rotation
  */
 export async function signRotation(signingKey, rotation) {
-  return toBase64Url(new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, signingKey, message(rotationFields(rotation)))));
+  return toBase64Url(await signingKey.sign(message(rotationFields(rotation))));
 }
 
 /**
@@ -174,13 +187,5 @@ export async function signRotation(signingKey, rotation) {
  * @returns {Promise<boolean>}
  */
 export async function rotationMatches(signingPublic, signature, rotation) {
-  if (typeof signingPublic !== "string" || typeof signature !== "string") return false;
-  try {
-    const bytes = fromBase64Url(signature);
-    if (bytes.length !== SIGNATURE_BYTES) return false;
-    const key = await crypto.subtle.importKey("raw", readPublicKey(signingPublic), { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify({ name: "Ed25519" }, key, bytes, message(rotationFields(rotation)));
-  } catch {
-    return false;
-  }
+  return signatureMatches(signingPublic, signature, () => rotationFields(rotation));
 }

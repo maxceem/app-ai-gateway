@@ -1,28 +1,32 @@
 // @ts-check
 /**
  * HPKE (RFC 9180) in its base mode, written on WebCrypto with no npm
- * packages: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, and AES-GCM. Split keys
- * (plan step 8j) use AES-256-GCM; AES-128-GCM is here only so the RFC's own
- * test vectors (appendix A.1) can check the rest. Each message is sealed on
- * its own, so only sequence number 0 is ever used.
+ * packages, for split keys (plan step 8j):
  *
- * X25519 keys are raw 32-byte strings, as the RFC writes them.
+ * - KEM: `MLKEM768-X25519` (0x647a), X-Wing (`./xwing.js`), from
+ *   draft-ietf-hpke-pq. It joins ML-KEM-768 and X25519, so a value sealed
+ *   today stays sealed against a future quantum computer, and against
+ *   ordinary attacks even if ML-KEM were broken.
+ * - KDF: HKDF-SHA256 (0x0001).
+ * - AEAD: AES-256-GCM (0x0002).
+ *
+ * Each message is sealed on its own, so only sequence number 0 is ever used.
+ * ChaCha20-Poly1305 (0x0003) is named here only so the draft's own test
+ * vector (appendix A.5) can check the key schedule; nothing seals with it.
+ *
+ * Keys are raw byte strings, as the drafts write them: a 32-byte private key
+ * (X-Wing's seed) and a 1216-byte public key.
  */
+import { XWING, decapsulate, encapsulate, publicKeyOf as xwingPublicKeyOf } from "./xwing.js";
 
-const KEM_ID = 0x0020;
+const KEM_ID = 0x647a;
 const KDF_ID = 0x0001;
-/** AEAD ids and their key lengths. */
-export const AEAD = /** @type {const} */ ({ aes128gcm: 0x0001, aes256gcm: 0x0002 });
+/** AEAD ids. */
+export const AEAD = /** @type {const} */ ({ aes256gcm: 0x0002, chacha20poly1305: 0x0003 });
 /** @type {Record<number, number>} */
-const KEY_LENGTH = { [AEAD.aes128gcm]: 16, [AEAD.aes256gcm]: 32 };
+const KEY_LENGTH = { [AEAD.aes256gcm]: 32, [AEAD.chacha20poly1305]: 32 };
 const NONCE_LENGTH = 12;
 const HASH_LENGTH = 32;
-const KEY_BYTES = 32;
-/** The X25519 base point, u = 9: multiplying it by a private key gives the public key. */
-const BASE_POINT = new Uint8Array(32);
-BASE_POINT[0] = 9;
-/** The fixed DER prefix of an X25519 private key in PKCS #8 (RFC 8410), before its 32 bytes. */
-const PKCS8_PREFIX = Uint8Array.from([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20]);
 
 const encoder = new TextEncoder();
 
@@ -84,49 +88,17 @@ function labeledExpand(suite, prk, label, info, length) {
   return expand(prk, concat(i2osp(length, 2), encoder.encode("HPKE-v1"), suite, encoder.encode(label), info), length);
 }
 
-const KEM_SUITE = concat(encoder.encode("KEM"), i2osp(KEM_ID, 2));
-
 /** @param {number} aead */
 function hpkeSuite(aead) {
   return concat(encoder.encode("HPKE"), i2osp(KEM_ID, 2), i2osp(KDF_ID, 2), i2osp(aead, 2));
 }
 
-/** @param {Uint8Array} privateKey */
-function importPrivate(privateKey) {
-  if (privateKey.length !== KEY_BYTES) throw new Error("an X25519 private key is 32 bytes");
-  return crypto.subtle.importKey("pkcs8", concat(PKCS8_PREFIX, privateKey), { name: "X25519" }, false, ["deriveBits"]);
-}
-
-/** X25519(privateKey, publicKey): the shared point, refused when it is all zeros. @param {Uint8Array} privateKey @param {Uint8Array} publicKey */
-async function x25519(privateKey, publicKey) {
-  if (publicKey.length !== KEY_BYTES) throw new Error("an X25519 public key is 32 bytes");
-  const peer = await crypto.subtle.importKey("raw", copy(publicKey), { name: "X25519" }, false, []);
-  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "X25519", public: peer }, await importPrivate(privateKey), 256));
-  if (shared.every((byte) => byte === 0)) throw new Error("X25519 gave an all-zero result");
-  return shared;
-}
-
-/** The public key of an X25519 private key. @param {Uint8Array} privateKey */
-export function publicKeyOf(privateKey) {
-  return x25519(privateKey, BASE_POINT);
-}
-
 /**
- * DeriveKeyPair (RFC 9180, 7.1.3) for X25519: the same input always gives
- * the same key pair.
- * @param {Uint8Array} ikm at least 32 bytes
+ * The public key of a private key: X-Wing's, from its 32-byte seed.
+ * @param {Uint8Array} privateKey
  */
-export async function deriveKeyPair(ikm) {
-  if (ikm.length < KEY_BYTES) throw new Error("DeriveKeyPair needs at least 32 bytes");
-  const prk = await labeledExtract(KEM_SUITE, new Uint8Array(0), "dkp_prk", ikm);
-  const privateKey = await labeledExpand(KEM_SUITE, prk, "sk", new Uint8Array(0), KEY_BYTES);
-  return { privateKey, publicKey: await publicKeyOf(privateKey) };
-}
-
-/** @param {Uint8Array} dh @param {Uint8Array} kemContext */
-async function extractAndExpand(dh, kemContext) {
-  const prk = await labeledExtract(KEM_SUITE, new Uint8Array(0), "eae_prk", dh);
-  return labeledExpand(KEM_SUITE, prk, "shared_secret", kemContext, HASH_LENGTH);
+export function publicKeyOf(privateKey) {
+  return xwingPublicKeyOf(privateKey);
 }
 
 /**
@@ -151,59 +123,51 @@ export async function keySchedule(aead, sharedSecret, info) {
 }
 
 /**
- * Encap: a shared secret for `publicKey`, and `enc` to send with it. The
- * ephemeral key is random unless `ikmE` is given (the RFC's test vectors).
+ * Encap: a shared secret for `publicKey`, and `enc` to send with it.
  * @param {Uint8Array} publicKey
- * @param {Uint8Array} [ikmE]
  */
-export async function encap(publicKey, ikmE) {
-  const ephemeral = await deriveKeyPair(ikmE ?? crypto.getRandomValues(new Uint8Array(KEY_BYTES)));
-  const dh = await x25519(ephemeral.privateKey, publicKey);
-  const enc = ephemeral.publicKey;
-  return { sharedSecret: await extractAndExpand(dh, concat(enc, publicKey)), enc };
+export function encap(publicKey) {
+  return encapsulate(publicKey);
 }
 
 /** Decap: the shared secret `enc` carries for this private key. @param {Uint8Array} enc @param {Uint8Array} privateKey */
-export async function decap(enc, privateKey) {
-  const dh = await x25519(privateKey, enc);
-  return extractAndExpand(dh, concat(enc, await publicKeyOf(privateKey)));
+export function decap(enc, privateKey) {
+  if (enc.length !== XWING.ciphertextBytes) throw new Error("an enc is 1120 bytes");
+  return decapsulate(enc, privateKey);
 }
 
-/** @param {Uint8Array} key @param {number} aead */
-function aesKey(key, aead) {
-  if (key.length !== KEY_LENGTH[aead]) throw new Error("wrong AEAD key length");
+/** @param {Uint8Array} key */
+function aesKey(key) {
+  if (key.length !== KEY_LENGTH[AEAD.aes256gcm]) throw new Error("wrong AEAD key length");
   return crypto.subtle.importKey("raw", copy(key), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
 /**
- * SealBase: one message to `publicKey`, bound to `info` and `aad`.
- * @param {{ publicKey: Uint8Array, info: Uint8Array, aad: Uint8Array, plaintext: Uint8Array, aead?: number, ikmE?: Uint8Array }} input
+ * SealBase: one message to `publicKey`, bound to `info` and `aad`, with AES-256-GCM.
+ * @param {{ publicKey: Uint8Array, info: Uint8Array, aad: Uint8Array, plaintext: Uint8Array }} input
  */
 export async function sealBase(input) {
-  const aead = input.aead ?? AEAD.aes256gcm;
-  const { sharedSecret, enc } = await encap(input.publicKey, input.ikmE);
-  const { key, baseNonce } = await keySchedule(aead, sharedSecret, input.info);
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: baseNonce, additionalData: copy(input.aad) },
-    await aesKey(key, aead),
-    copy(input.plaintext),
-  );
+  const { sharedSecret, enc } = await encap(input.publicKey);
+  const { key, baseNonce } = await keySchedule(AEAD.aes256gcm, sharedSecret, input.info);
+  sharedSecret.fill(0);
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv: baseNonce, additionalData: copy(input.aad) }, await aesKey(key), copy(input.plaintext));
+  key.fill(0);
   return { enc, ciphertext: new Uint8Array(ciphertext) };
 }
 
 /**
  * OpenBase: the message `enc` and `ciphertext` carry, or a throw when it does
  * not open with this key, `info` and `aad`.
- * @param {{ privateKey: Uint8Array, enc: Uint8Array, info: Uint8Array, aad: Uint8Array, ciphertext: Uint8Array, aead?: number }} input
+ * @param {{ privateKey: Uint8Array, enc: Uint8Array, info: Uint8Array, aad: Uint8Array, ciphertext: Uint8Array }} input
  */
 export async function openBase(input) {
-  const aead = input.aead ?? AEAD.aes256gcm;
   const sharedSecret = await decap(input.enc, input.privateKey);
-  const { key, baseNonce } = await keySchedule(aead, sharedSecret, input.info);
-  const plaintext = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: baseNonce, additionalData: copy(input.aad) },
-    await aesKey(key, aead),
-    copy(input.ciphertext),
-  );
-  return new Uint8Array(plaintext);
+  const { key, baseNonce } = await keySchedule(AEAD.aes256gcm, sharedSecret, input.info);
+  sharedSecret.fill(0);
+  try {
+    const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: baseNonce, additionalData: copy(input.aad) }, await aesKey(key), copy(input.ciphertext));
+    return new Uint8Array(plaintext);
+  } finally {
+    key.fill(0);
+  }
 }

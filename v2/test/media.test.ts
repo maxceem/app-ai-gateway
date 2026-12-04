@@ -181,8 +181,9 @@ describe("transcription", () => {
     const parsedWhole = vi.spyOn(Request.prototype, "formData");
     const boundary = "fallbackB";
     const forms = [
-      // A folded Content-Disposition header.
-      `--${boundary}\r\nContent-Disposition: form-data;\r\n name="model"\r\n\r\nwhisper-1\r\n`,
+      // A repeated Content-Disposition header: the platform reads the first. (The platform
+      // refuses a folded header too, so that form is not served either way.)
+      `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\nContent-Disposition: form-data; name="other"\r\n\r\nwhisper-1\r\n`,
       // A filename in Latin-1, which is not UTF-8.
       `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-1\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="caf\u00e9.mp3"\r\n\r\naudio\r\n`,
     ];

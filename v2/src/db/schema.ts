@@ -248,10 +248,10 @@ export const accountKeyRoot = sqliteTable(
     accountId: text("account_id")
       .primaryKey()
       .references(() => mgmtOrganization.id),
-    /** X25519, base64url. New provider keys of the account are sealed to it. */
+    /** X-Wing (X25519 joined with ML-KEM-768), base64url. New provider keys of the account are sealed to it. */
     publicKey: text("public_key").notNull(),
     /**
-     * Ed25519, base64url: the signing key the root gives (phase 5,
+     * ML-DSA-44, base64url: the signing key the root gives (phase 5,
      * `vault/src/tag.js`). Every keyslot's root-made tag checks out with it.
      * Null only for a root made before phase 5.
      */
@@ -313,12 +313,12 @@ export const keySlot = sqliteTable(
     credentialKind: text("credential_kind").$type<KeySlotCredentialKind>().notNull(),
     /** The app key's id for `api_key`, the share's id for `ios_share`, the passkey's id for `passkey`. */
     credentialId: text("credential_id").notNull(),
-    /** The credential's X25519 public key, base64url. */
+    /** The credential's X-Wing public key, base64url. */
     publicKey: text("public_key").notNull(),
     /** The root key, sealed to the public key and then with the KEK (vault kind `keySlot`). */
     sealedRoot: text("sealed_root").notNull(),
     /**
-     * The root-made tag (phase 5, `vault/src/tag.js`): an Ed25519 signature
+     * The root-made tag (phase 5, `vault/src/tag.js`): an ML-DSA-44 signature
      * with the root's signing key over the account, the credential id and
      * kind, the public key, and for an app key or iOS share its app. Root
      * rotation re-seals only to credentials

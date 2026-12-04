@@ -43,6 +43,10 @@ const workers = (splitKeys: boolean) =>
       return {
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
+          // Added to the gateway's own flags: the tests run the vault's modules in this
+          // Worker (`test/local-vault.ts`), and split keys need ML-KEM-768 and ML-DSA-44
+          // in WebCrypto (`vault/src/pq.js`). The gateway itself never runs them.
+          compatibilityFlags: ["webcrypto_modern_algorithms"],
           // The vault Worker (`vault/`), uploaded as it is, behind the VAULT binding.
           // Most tests run its modules in this Worker instead (`test/local-vault.ts`);
           // `vault-binding.test.ts` goes through the binding. Its provider is a stand-in
@@ -54,7 +58,7 @@ const workers = (splitKeys: boolean) =>
               modulesRules: [{ type: "ESModule", include: ["**/*.js"] }],
               scriptPath: path.join(import.meta.dirname, "vault/src/index.js"),
               compatibilityDate: "2026-07-24",
-              compatibilityFlags: ["enable_request_signal"],
+              compatibilityFlags: ["enable_request_signal", "webcrypto_modern_algorithms"],
               bindings: {
                 SECRET_VAULT_MODE: "local",
                 SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION: "1",
@@ -80,7 +84,7 @@ const workers = (splitKeys: boolean) =>
               modulesRules: [{ type: "ESModule", include: ["**/*.js"] }],
               scriptPath: path.join(import.meta.dirname, "vault/src/index.js"),
               compatibilityDate: "2026-07-24",
-              compatibilityFlags: ["enable_request_signal"],
+              compatibilityFlags: ["enable_request_signal", "webcrypto_modern_algorithms"],
               bindings: {
                 SECRET_VAULT_MODE: "kms",
                 SECRET_VAULT_KMS_URL: "https://kms.example.test",

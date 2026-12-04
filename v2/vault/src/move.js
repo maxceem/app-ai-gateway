@@ -20,7 +20,7 @@
  */
 import { publicKeyOf } from "./hpke.js";
 import { VaultBlobError, additionalData, open, seal, sealAs, secretContext } from "./seal.js";
-import { credentialPublicKey, fromBase64Url, isSplit, newRoot, readPublicKey, sealRootToCredential, toBase64Url, usableX25519Key } from "./split.js";
+import { credentialPublicKey, fromBase64Url, isSplit, newRoot, publicKeyHash, readPublicKey, sealRootToCredential, toBase64Url, usablePublicKey } from "./split.js";
 import { rootSigningKey, tagCredential } from "./tag.js";
 
 /** @typedef {import("./seal.js").VaultEnv} VaultEnv */
@@ -54,7 +54,7 @@ export async function newAccountRoot(env, accountId, passkeyId, passkeyPublicKey
   }
   const passkey = publicKeyText(passkeyPublicKey);
   try {
-    await usableX25519Key(passkey);
+    await usablePublicKey(passkey);
   } catch {
     throw new VaultBlobError("not a usable public key");
   }
@@ -75,7 +75,7 @@ export async function newAccountRoot(env, accountId, passkeyId, passkeyPublicKey
       signingPublicKey: signing.publicKey,
       passkeySlot: await sealAs(env, "keySlot", slotIdentity, inner),
       passkeyTag: await tagCredential(signing.privateKey, accountId, passkeyId, "passkey", passkey),
-      rootCopy: await sealAs(env, "rootCopy", [accountId, root.publicKey], `${Date.now() + ROOT_COPY_TTL_MS}.${toBase64Url(root.privateKey)}`),
+      rootCopy: await sealAs(env, "rootCopy", [accountId, await publicKeyHash(root.publicKey)], `${Date.now() + ROOT_COPY_TTL_MS}.${toBase64Url(root.privateKey)}`),
     };
   } finally {
     root.privateKey.fill(0);
@@ -120,7 +120,7 @@ export async function enrollKey(env, secret, slotIdentity, rootCopy, rootPublicK
   if (typeof secret !== "string" || secret === "") throw new VaultBlobError("no credential secret");
   if (typeof appId !== "string" || appId === "") throw new VaultBlobError("an app key enrolls with its app");
   const rootKey = publicKeyText(rootPublicKey);
-  const [until = "", copy = ""] = (await open(env, "rootCopy", [context.accountId, rootKey], rootCopy)).split(".");
+  const [until = "", copy = ""] = (await open(env, "rootCopy", [context.accountId, await publicKeyHash(rootKey)], rootCopy)).split(".");
   if (!/^[1-9][0-9]{0,15}$/u.test(until) || Number(until) <= Date.now()) throw new VaultBlobError("the root copy has expired");
   const root = fromBase64Url(copy);
   try {

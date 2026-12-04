@@ -185,7 +185,7 @@ describe("split keys on", () => {
       expect(state.body).toMatchObject({ mode: "on", root_public_key: expect.any(String), passkeys: [{ id: passkey.id, name: "My laptop", credential_id: passkey.credentialId }] });
 
       const unlocked = await send(caller, "POST", `/v2/admin/split-keys/passkeys/${passkey.id}/unlock`);
-      expect(unlocked).toMatchObject({ status: 200, body: { sealed_root: expect.stringMatching(/^agwsplit1\./u) } });
+      expect(unlocked).toMatchObject({ status: 200, body: { sealed_root: expect.stringMatching(/^agwsplit2\./u) } });
       expect(Object.keys(unlocked.body)).toEqual(["sealed_root"]);
       expect(await unlockWithPasskey(passkey.prf, unlocked.body.sealed_root, accountId, passkey.id)).toEqual(root);
       // Another passkey's output opens nothing.
