@@ -350,15 +350,16 @@ const CANCELLABLE_STATUSES: ReadonlySet<string> = new Set(["on_trial", "active",
 /**
  * What a person may do about the subscription from the console.
  * Keyed off the subscription, not the plan: an account on the free default
- * plan can still hold a cancelled subscription to resume. Only a Paddle
- * subscription is self-service. A grant made by hand is the billing
- * operator's to change, so it offers nothing.
+ * plan can still hold a cancelled subscription to resume. Every subscription
+ * a billing provider bills is self-service, whichever provider it is: the
+ * billing service carries out each action with it. A grant made by hand is
+ * the billing operator's to change, so it offers nothing.
  */
 export function subscriptionActions(access: GatewayBillingAccess): SubscriptionActions {
   const subscription = access.state === "billed" ? access.subscription : null;
   if (!subscription) return { cancel: false, resume: false, manual: false };
   // A no-card trial names its provider but has no subscription id, so there is nothing to change yet.
-  const selfService = Boolean(subscription.subscriptionId) && subscription.source === "paddle";
+  const selfService = Boolean(subscription.subscriptionId) && subscription.source !== "manual";
   return {
     cancel: selfService && CANCELLABLE_STATUSES.has(subscription.status),
     // A resume keeps the subscription's own period, so one without a period has nothing to resume on.

@@ -24,11 +24,11 @@ export const BillingSubscriptionStatusSchema = z.enum([
 /**
  * Who bills the subscription. A plain string, not an enum: the billing service
  * may add a provider, and an account must never stop being read because of a
- * word this gateway does not know yet. Only `paddle` offers self-service
- * actions; any other value offers none.
+ * word this gateway does not know yet. Every source but `manual` offers
+ * self-service actions.
  */
 export const BillingSourceSchema = z.string().meta({
-  description: "Who bills the subscription: `paddle`, `lemon_squeezy` or `manual` today. Others may be added; treat one you do not know as not self-service.",
+  description: "Who bills the subscription: `paddle`, `lemon_squeezy` or `manual` today. Others may be added. `manual` is a grant made by hand.",
 });
 
 export const BillingPeriodSchema = z.enum(["month", "year"]);
