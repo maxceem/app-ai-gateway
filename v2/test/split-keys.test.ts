@@ -95,6 +95,14 @@ describe("the vault with split keys", () => {
     await expect(keyForRequest(TEST_VAULT_ENV, "providerKey", elsewhere, blob, { credential })).rejects.toThrow();
   });
 
+  it("refuses a value in an older split-key format, and never sends it on as a key", async () => {
+    const { credential } = await splitAccount();
+    const older = await sealAs(TEST_VAULT_ENV, "providerKey", IDENTITY, `agwsplit1.${"A".repeat(43)}.${"A".repeat(40)}`);
+    await expect(keyForRequest(TEST_VAULT_ENV, "providerKey", IDENTITY, older, { credential })).rejects.toThrow();
+    await expect(keyForRequest(TEST_VAULT_ENV, "providerKey", IDENTITY, older)).rejects.toThrow();
+    await expect(seal(TEST_VAULT_ENV, "providerKey", IDENTITY, "agwsplit1.value")).rejects.toThrow("not a credential");
+  });
+
   it("opens a key saved without split keys as before, with or without a credential", async () => {
     const { credential } = await splitAccount();
     const plain = await seal(TEST_VAULT_ENV, "providerKey", IDENTITY, PROVIDER_KEY);

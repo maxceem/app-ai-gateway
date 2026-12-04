@@ -23,7 +23,9 @@
  */
 
 /**
- * A signing key that can only sign: the seed it came from is not kept.
+ * A key that signs. WebCrypto's keeps the key where JavaScript can't read it;
+ * the console's (noble) holds the expanded secret key in memory until the
+ * signer is dropped.
  * @typedef {{ sign(message: Uint8Array): Promise<Uint8Array> }} Signer
  */
 

@@ -16,7 +16,7 @@
  * envelope (`./kms.js`), with the same context as additional data.
  */
 import { ENVELOPE_PREFIX, KmsError, createKmsClient, secureKmsUrl } from "./kms.js";
-import { SPLIT_PREFIX, isSplit, sealSecretToRoot } from "./split.js";
+import { isSplit, sealSecretToRoot } from "./split.js";
 
 /** @typedef {{ readonly [name: string]: unknown }} VaultEnv */
 
@@ -293,7 +293,7 @@ export async function seal(env, kind, identity, plaintext, rootPublicKey) {
   if (kind !== "providerKey" && kind !== "cloudflareGatewayToken") throw new VaultBlobError("only a provider key or a Cloudflare token is sealed here");
   if (typeof plaintext !== "string" || plaintext === "") throw new VaultBlobError("nothing to seal");
   // A key that looks like a split-key value would be read as one when opened.
-  if (plaintext.startsWith(SPLIT_PREFIX)) throw new VaultBlobError("not a credential");
+  if (isSplit(plaintext)) throw new VaultBlobError("not a credential");
   const context = secretContext(kind, identity);
   if (rootPublicKey === undefined || rootPublicKey === null) return sealKek(env, context, plaintext);
   if (typeof rootPublicKey !== "string") throw new VaultBlobError("invalid root public key");

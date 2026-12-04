@@ -68,9 +68,14 @@ export function fromBase64Url(value) {
   return bytes;
 }
 
-/** Whether an opened KEK layer holds a split-key value. @param {string} text */
+/**
+ * Whether an opened KEK layer holds a split-key value. Any `agwsplit` value
+ * counts, an older format's too, so one is refused rather than taken for a
+ * plain key; only `agwsplit2.` opens.
+ * @param {string} text
+ */
 export function isSplit(text) {
-  return text.startsWith(SPLIT_PREFIX);
+  return text.startsWith("agwsplit");
 }
 
 /**

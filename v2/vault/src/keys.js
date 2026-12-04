@@ -110,7 +110,8 @@ export async function keyForRequest(env, kind, identity, blob, options = {}) {
   if (stored && !(storedUntil(identity) > Date.now())) throw new VaultBlobError("the stored copy has expired");
   const credential = options.credential ?? null;
   const tag = credential === null ? "" : `${credential.slotIdentity.join("\u0001")}\u0001${await sha256(credential.secret)}`;
-  const cacheKey = [kind, ...identity, blob, tag].join("\u0000");
+  // The blob's hash, not the blob: one sealed to a root is over 2 KB.
+  const cacheKey = [kind, ...identity, await sha256(blob), tag].join("\u0000");
   const cached = openedCache.get(cacheKey);
   if (cached !== undefined && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
 
