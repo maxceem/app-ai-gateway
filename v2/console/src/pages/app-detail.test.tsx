@@ -344,7 +344,7 @@ describe("AppDetailPage", () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("providers");
 
-    fireEvent.click(await screen.findByRole("radio", { name: "All providers" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "All providers" }));
     // Every provider is on, so no row has a switch.
     expect(screen.queryByRole("switch", { name: "Enable openai-eu" })).toBeNull();
     // openai allows chat only: settings of its own, marked with a dot on its row.

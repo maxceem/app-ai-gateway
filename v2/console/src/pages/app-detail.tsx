@@ -51,6 +51,7 @@ import { MonthPicker } from "@/components/pickers";
 import { RelativeTime } from "@/components/relative-time";
 import { SaveBar } from "@/components/save-bar";
 import { AllOrSelected } from "@/components/all-or-selected";
+import { ScopeSwitch } from "@/components/scope-switch";
 import { TagsInput } from "@/components/tags-input";
 import {
   AddProviderButton,
@@ -122,7 +123,7 @@ interface Tab {
  * the closest one: iOS shares after Auth policy, and Jobs after Usage.
  */
 export const APP_TABS: Tab[] = [
-  { slug: "sign-in", label: "Auth policy", icon: ShieldCheck },
+  { slug: "sign-in", label: "Auth policy", icon: ShieldCheck, description: "What the gateway checks before this app's users can call your providers." },
   {
     slug: "ios-shares",
     label: "iOS shares",
@@ -130,7 +131,7 @@ export const APP_TABS: Tab[] = [
     description: "Your app sends an iOS share when it gets a token, so the gateway can open your provider keys for its requests. To rotate a share, ship a version with a new one, then revoke the old one.",
     shown: (app, split) => isAppAttest(app) && splitKeysActive(split),
   },
-  { slug: "providers", label: "Provider access", icon: Waypoints },
+  { slug: "providers", label: "Provider access", icon: Waypoints, description: "The providers this app can call." },
   { slug: "rewrites", label: "Model rewrites", icon: ArrowLeftRight, description: "When the app asks for one model, use another instead." },
   { slug: "endpoints", label: "Custom endpoints", icon: Route, description: "Your custom endpoints that call real provider endpoints underneath." },
   { slug: "limits", label: "Limits", icon: Gauge },
@@ -926,11 +927,12 @@ function ProvidersTab({ app }: { app: App }) {
       <PageAction>
         <AddProviderButton plus />
       </PageAction>
-      <div className="space-y-3 pb-2">
-        <Label id="provider-access-mode-label" className="w-fit">Providers this app can call</Label>
-        <AllOrSelected
+      {/* The section's subtitle asks the question, so the switch needs no label of its own. */}
+      <div className="flex justify-center pb-2">
+        <ScopeSwitch
           id="provider-access-mode"
-          labelledBy="provider-access-mode-label"
+          size="lg"
+          aria-label="All providers"
           allLabel="All providers"
           someLabel="Selected providers"
           all={mode === "all"}
@@ -1150,6 +1152,7 @@ function ScopeFields({
   draft,
   disabled,
   per,
+  requestsHint,
   onChange,
   children,
 }: {
@@ -1158,6 +1161,8 @@ function ScopeFields({
   disabled?: boolean;
   /** Who one budget belongs to, for the hint under it. */
   per: string;
+  /** What one count of requests belongs to, said under the request fields. */
+  requestsHint?: string;
   onChange: (next: Partial<ScopeDraft>) => void;
   children?: React.ReactNode;
 }) {
@@ -1170,6 +1175,7 @@ function ScopeFields({
         <Field label="Requests per day" htmlFor={`${id}-day`}>
           <Input id={`${id}-day`} inputMode="numeric" placeholder="Unlimited" disabled={disabled} value={draft.perDay} onChange={(event) => onChange({ perDay: event.target.value })} />
         </Field>
+        {requestsHint ? <p className="text-xs text-muted-foreground sm:col-span-2">{requestsHint}</p> : null}
       </div>
       <div className="space-y-4 border-t pt-4">
         <Field label="Monthly spending budget (USD)" htmlFor={`${id}-budget`} hint={budgetHint(draft.monthlyDollars, per)}>
@@ -1238,11 +1244,6 @@ function LimitsTab({ app }: { app: App }) {
           <CardHeader>
             {/* Not "per-install" on an iOS app: only its request limits are, and its budget follows the scope chosen below. */}
             <CardTitle className="text-sm">{perInstall ? "End-user limits" : "Per-user limits"}</CardTitle>
-            {perInstall ? (
-              <p className="text-xs text-muted-foreground">
-                Requests are counted per install: one copy of the app on one device. The budget is measured as chosen below.
-              </p>
-            ) : null}
           </CardHeader>
           <CardContent className="space-y-4">
             {/* The card's fields share one message, shown once the person has left them (see `Problem`). */}
@@ -1251,6 +1252,7 @@ function LimitsTab({ app }: { app: App }) {
               id="per-user"
               draft={perUser}
               per={perInstall ? BUDGET_SCOPE_NOUNS[shownScope] : "user"}
+              requestsHint={perInstall ? "Requests are counted per install: one copy of the app on one device." : undefined}
               disabled={!identifiesUsers || pending}
               onChange={(next) => setPerUser({ ...perUser, ...next })}
             >
