@@ -5,6 +5,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AuthLayout } from "@/pages/auth-shell";
+import { signedInEmail } from "@/lib/auth";
 import { loadPaddleJs, type PaddleJs } from "@/lib/paddle";
 import { useCapabilities } from "@/lib/queries";
 
@@ -36,14 +37,21 @@ export function sameOriginUrl(url: string | null, origin: string): string | null
  * hold Paddle's public client token. Paddle checks the transaction itself.
  *
  * Paddle.js opens the checkout for `_ptxn` by itself during `Initialize`, as
- * Paddle documents for a default payment link page. The page leaves with a
- * full page load, which also takes Paddle's overlay away.
+ * Paddle documents for a default payment link page. A checkout started from
+ * Billing (its link carries `success_url`) is opened by the page instead, with
+ * the signed-in person's email filled in, when there is one. Paddle lets the
+ * person change it, and still asks for the country. A link from one of
+ * Paddle's emails is left to Paddle: it already knows that customer.
+ *
+ * The page leaves with a full page load, which also takes Paddle's overlay away.
  */
 export function PayPage({
   loadPaddle = loadPaddleJs,
+  readEmail = signedInEmail,
   leave = (url: string) => window.location.replace(url),
 }: {
   loadPaddle?: () => Promise<PaddleJs>;
+  readEmail?: () => Promise<string | null>;
   leave?: (url: string) => void;
 }) {
   const location = useLocation();
@@ -69,8 +77,10 @@ export function PayPage({
       done = true;
       leave(url);
     };
-    loadPaddle()
-      .then((paddle) => {
+    // Only a checkout started from Billing: the billing service always adds its return address.
+    const email = params.get("success_url") ? readEmail().catch(() => null) : Promise.resolve(null);
+    Promise.all([loadPaddle(), email])
+      .then(([paddle, customerEmail]) => {
         if (token.startsWith("test_")) paddle.Environment.set("sandbox");
         paddle.Initialize({
           token,
@@ -87,6 +97,8 @@ export function PayPage({
             }
           },
         });
+        // Opening it here takes priority over Paddle's own opening for `_ptxn`.
+        if (customerEmail) paddle.Checkout.open({ transactionId, customer: { email: customerEmail } });
       })
       .catch(() => setFailed("load"));
     // Run once: the page opens one checkout, for the link it was loaded with.

@@ -40,6 +40,21 @@ export async function plainlySignedOut(): Promise<boolean> {
   }
 }
 
+/**
+ * The signed-in person's email, from Better Auth's `get-session`, or null when
+ * the browser is signed out or the answer is anything else. It has no side
+ * effects, so a page outside the console's shell can ask it.
+ */
+export async function signedInEmail(): Promise<string | null> {
+  try {
+    const session = await request<{ user?: { email?: unknown } } | null>(`${AUTH_BASE}/get-session`);
+    const email = session?.user?.email;
+    return typeof email === "string" && email.length > 0 ? email : null;
+  } catch {
+    return null;
+  }
+}
+
 export function signInWithPassword(input: SignInInput): Promise<unknown> {
   return post(`${AUTH_BASE}/sign-in/email`, { ...input, rememberMe: true });
 }
