@@ -199,6 +199,8 @@ describe("custom endpoints", () => {
       body: JSON.stringify(body),
     });
     await response.text();
+    // The mode is billed, and logged, after the response is sent.
+    await settleUsage();
 
     expect(response.status).toBe(200);
     expect(captured).toHaveLength(1);
@@ -233,6 +235,8 @@ describe("custom endpoints", () => {
       body: JSON.stringify({ input: "hello", service_tier: "priority" }),
     });
     await response.text();
+    // The mode is billed, and logged, after the response is sent.
+    await settleUsage();
 
     expect(response.status).toBe(500);
     expect(captured.map((request) => request.url))
