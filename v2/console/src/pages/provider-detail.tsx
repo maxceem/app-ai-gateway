@@ -148,14 +148,7 @@ function ProviderSettings({ provider }: { provider: ProviderConnection }) {
           />
           <SettingRow
             label="Slug"
-            value={
-              <>
-                <span className="font-mono text-xs text-foreground">{provider.slug}</span>
-                <span className="block text-xs">
-                  Apps call it at <span className="font-mono">/v2/apps/&lt;app&gt;/proxy/{provider.slug}/</span>. It cannot be changed.
-                </span>
-              </>
-            }
+            value={<span className="font-mono text-xs text-foreground">{provider.slug}</span>}
           />
         </CardContent>
       </Card>
