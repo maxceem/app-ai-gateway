@@ -1517,7 +1517,7 @@
       "long_context_threshold": 272000,
       "author": "OpenAI",
       "modes": {
-        "flex": { "factor": 0.5 },
+        "flex": { "factor": 0.5, "input": 4.0, "cached_input": 0.2, "cache_write": 5.0, "output": 20.0, "long_input": 8.0, "long_cached_input": 0.4, "long_cache_write": 10.0, "long_output": 30.0, "unlisted_since": "2026-12-05" },
         "priority": { "factor": 2.0 }
       },
       "release_date": "2026-11-19"
@@ -1535,7 +1535,7 @@
       "long_context_threshold": 272000,
       "author": "OpenAI",
       "modes": {
-        "flex": { "factor": 0.5 },
+        "flex": { "factor": 0.5, "input": 1.0, "cached_input": 0.05, "cache_write": 1.25, "output": 5.0, "long_input": 2.0, "long_cached_input": 0.1, "long_cache_write": 2.5, "long_output": 7.5, "unlisted_since": "2026-12-05" },
         "priority": { "factor": 2.0 }
       },
       "release_date": "2026-11-19"
@@ -2364,7 +2364,8 @@
       "cached_input": 0.04,
       "output": 1.2,
       "author": "Reflection",
-      "release_date": "2026-10-05"
+      "release_date": "2026-10-05",
+      "retirement_date": "2026-12-18"
     },
     "nvidia/NVIDIA-Nemotron-3.5-Super-VL": {
       "kind": "text",
@@ -2585,7 +2586,7 @@
     "zai-org/GLM-5.4": {
       "kind": "text",
       "input": 1.4,
-      "cached_input": 0.14,
+      "cached_input": 0.18,
       "output": 4.4,
       "author": "Z.ai",
       "release_date": "2026-12-03"
