@@ -97,46 +97,53 @@ test("the relay imports nothing from the gateway (plan section 5.2)", () => {
   }
 });
 
-/** A stand-in for Wrangler: logs each call, prints a workers.dev address for the relay, and knows no deployment. */
+/**
+ * A stand-in for Wrangler: logs each call, prints a workers.dev address for the relay, and knows no deployment.
+ * A shell script, since a deploy starts it many times and a shell starts far faster than Node.
+ */
 function fakeWrangler(dir: string): { bin: string; calls: () => string[][] } {
-  const log = join(dir, "calls.jsonl");
+  const log = join(dir, "calls.log");
   const bin = join(dir, "wrangler");
-  writeFileSync(
-    bin,
-    `#!/usr/bin/env node
-const { appendFileSync } = require("node:fs");
-const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
-const config = args[args.indexOf("--config") + 1] || "";
-const worker = config.includes("/vault/") ? "vault" : config.includes("/relay/") ? "relay" : "gateway";
-if (args[0] === "deployments") {
-  // FAKE_GATEWAY: "missing" (a first install), "offline" (the lookup fails), or a deployed RELAY_URL.
-  const gateway = process.env.FAKE_GATEWAY || "missing";
-  if (gateway === "missing") { console.error("This Worker does not exist on your account. [code: 10007]"); process.exit(1); }
-  if (gateway === "offline") { console.error("fetch failed"); process.exit(1); }
-  process.stdout.write(JSON.stringify([{ created_on: "2026-11-20T00:00:00Z", versions: [{ version_id: "v1" }] }]));
-  process.exit(0);
-}
-if (args[0] === "versions" && args[1] === "view") {
-  const gateway = process.env.FAKE_GATEWAY;
-  if (gateway === "view-fails") { console.error("Authentication error [code: 10000]"); process.exit(1); }
-  const bindings = gateway === "secrets-only" ? [] : [{ name: "RELAY_URL", type: "plain_text", text: gateway }];
-  process.stdout.write(JSON.stringify({ resources: { bindings } }));
-  process.exit(0);
-}
-if (args[0] === "secret" && args[1] === "list") {
-  // FAKE_SECRETS: the secret names each Worker holds, as JSON by worker; none by default.
-  const held = JSON.parse(process.env.FAKE_SECRETS || "{}")[worker];
-  if (held === "missing") { console.error('Worker "x" not found.'); process.exit(1); }
-  if (held === "offline") { console.error("fetch failed"); process.exit(1); }
-  process.stdout.write(JSON.stringify((held || []).map((name) => ({ name, type: "secret_text" }))));
-  process.exit(0);
-}
-if (args[0] === "deploy" && worker === "relay" && !process.env.FAKE_NO_RELAY_URL) console.log("  https://app-ai-gateway-v2-relay.team-1.workers.dev");
-`,
-  );
+  const script = [
+    "#!/bin/sh",
+    // Each call on one line, its arguments ended by the unit separator, so an empty one is kept.
+    `printf '%s\\037' "$@" >> '${log}'`,
+    `printf '\\n' >> '${log}'`,
+    'config=""; previous=""',
+    'for arg in "$@"; do [ "$previous" = "--config" ] && config=$arg; previous=$arg; done',
+    'case "$config" in */vault/*) worker=vault ;; */relay/*) worker=relay ;; *) worker=gateway ;; esac',
+    'if [ "$1" = deployments ]; then',
+    // FAKE_GATEWAY: "missing" (a first install), "offline" (the lookup fails), or a deployed RELAY_URL.
+    '  case "${FAKE_GATEWAY:-missing}" in',
+    '    missing) echo "This Worker does not exist on your account. [code: 10007]" >&2; exit 1 ;;',
+    '    offline) echo "fetch failed" >&2; exit 1 ;;',
+    "  esac",
+    `  printf '%s' '[{"created_on":"2026-11-20T00:00:00Z","versions":[{"version_id":"v1"}]}]'; exit 0`,
+    "fi",
+    'if [ "$1 $2" = "versions view" ]; then',
+    '  case "$FAKE_GATEWAY" in',
+    '    view-fails) echo "Authentication error [code: 10000]" >&2; exit 1 ;;',
+    `    secrets-only) printf '%s' '{"resources":{"bindings":[]}}' ;;`,
+    `    *) printf '{"resources":{"bindings":[{"name":"RELAY_URL","type":"plain_text","text":"%s"}]}}' "$FAKE_GATEWAY" ;;`,
+    "  esac",
+    "  exit 0",
+    "fi",
+    'if [ "$1 $2" = "secret list" ]; then',
+    // FAKE_SECRETS_<worker>: the secret names that Worker holds, separated by spaces, or "missing" or "offline"; none by default.
+    '  eval "held=\\${FAKE_SECRETS_$worker:-}"',
+    '  case "$held" in',
+    `    missing) echo 'Worker "x" not found.' >&2; exit 1 ;;`,
+    '    offline) echo "fetch failed" >&2; exit 1 ;;',
+    "  esac",
+    '  list=""; for name in $held; do list="$list${list:+,}{\\"name\\":\\"$name\\",\\"type\\":\\"secret_text\\"}"; done',
+    `  printf '[%s]' "$list"; exit 0`,
+    "fi",
+    'if [ "$1" = deploy ] && [ "$worker" = relay ] && [ -z "$FAKE_NO_RELAY_URL" ]; then echo "  https://app-ai-gateway-v2-relay.team-1.workers.dev"; fi',
+    "",
+  ].join("\n");
+  writeFileSync(bin, script);
   chmodSync(bin, 0o755);
-  return { bin, calls: () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]) };
+  return { bin, calls: () => readFileSync(log, "utf8").trim().split("\n").map((line) => line.split("\u001f").slice(0, -1)) };
 }
 
 /** A prebuilt folder: the gateway's bundle and the console. The vault and the relay come from the checkout. */
@@ -186,8 +193,9 @@ test("a deploy goes vault, migrations, gateway, relay, and gives the gateway the
   const dir = mkdtempSync(join(tmpdir(), "agw-v2-deploy-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const fake = fakeWrangler(dir);
-  // Prebuilt, so the test doesn't build the console.
-  const run = deploy(["--profile", profileCopies(t).profile, "--prebuilt", prebuiltDir(dir)], fake.bin);
+  const { profile } = profileCopies(t);
+  // Prebuilt, so the test doesn't build the console. A first install: the vault and the relay don't exist yet, so they hold no secrets.
+  const run = deploy(["--profile", profile, "--prebuilt", prebuiltDir(dir)], fake.bin, { FAKE_SECRETS_vault: "missing", FAKE_SECRETS_relay: "missing" });
   assert.equal(run.status, 0, run.stderr);
   const deploys = fake.calls().filter((call) => !["deployments", "versions", "secret"].includes(call[0]!));
   assert.deepEqual(deploys.map(kind), ["deploy vault", "d1 migrations apply gateway", "deploy gateway", "deploy relay", "deploy gateway"]);
@@ -199,21 +207,19 @@ test("a deploy goes vault, migrations, gateway, relay, and gives the gateway the
     const at = call.indexOf("--env");
     assert.ok(at !== -1 && call[at + 1] === "", call.join(" "));
   }
+  // A prebuilt deploy uploads the vault and the relay from the profile's own configs, whose main is the checkout's file.
+  const configOf = (call: string[]) => call[call.indexOf("--config") + 1];
+  assert.equal(configOf(deploys[0]!), join(V2_DIR, "vault", `wrangler.${profile}.jsonc`));
+  assert.equal(configOf(deploys[3]!), join(V2_DIR, "relay", `wrangler.${profile}.jsonc`));
 });
 
 test("a profile whose relay drops its code-update setting deploys nothing", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "agw-v2-deploy-"));
-  const profile = `t${process.pid}`;
-  const files = ["wrangler.jsonc", "vault/wrangler.jsonc", "relay/wrangler.jsonc"].map((file) => [join(V2_DIR, file), join(V2_DIR, file.replace("wrangler.jsonc", `wrangler.${profile}.jsonc`))] as const);
-  t.after(() => {
-    rmSync(dir, { recursive: true, force: true });
-    for (const [, copy] of files) rmSync(copy, { force: true });
-  });
-  for (const [original, copy] of files) cpSync(original, copy);
-  const relayCopy = files[2]![1];
-  writeFileSync(relayCopy, readFileSync(relayCopy, "utf8").replace(/"code_update_strategy"[^}]*\},?/u, ""));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const copies = profileCopies(t);
+  copies.edit("relay", (text) => text.replace(/"code_update_strategy"[^}]*\},?/u, ""));
   const fake = fakeWrangler(dir);
-  const run = deploy(["--profile", profile, "--dry-run"], fake.bin);
+  const run = deploy(["--profile", copies.profile, "--dry-run"], fake.bin);
   assert.equal(run.status, 2);
   assert.match(run.stderr, /Nothing was deployed/u);
   assert.match(run.stderr, /code_update_strategy/u);
@@ -255,14 +261,17 @@ test("a prebuilt deploy refuses a build command or base_dir in any of the three 
   const dir = mkdtempSync(join(tmpdir(), "agw-v2-deploy-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const fake = fakeWrangler(dir);
-  const out = prebuiltDir(dir);
+  // One profile with all three: each config is checked, and the deploy names every problem.
+  const copies = profileCopies(t);
   for (const [worker, setting] of [["relay", '"build": { "command": "echo hi" },'], ["vault", '"base_dir": "..",'], ["main", '"build": { "command": "echo hi" },']] as const) {
-    const copies = profileCopies(t);
     copies.edit(worker, (text) => text.replace('"main":', `${setting} "main":`));
-    const run = deploy(["--profile", copies.profile, "--prebuilt", out, "--dry-run"], fake.bin);
-    assert.equal(run.status, 2, worker);
-    assert.match(run.stderr, /build command|base_dir/u);
   }
+  const run = deploy(["--profile", copies.profile, "--prebuilt", prebuiltDir(dir), "--dry-run"], fake.bin);
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /The relay config has a build command/u);
+  assert.match(run.stderr, /The vault config sets base_dir/u);
+  assert.match(run.stderr, /The gateway config has a build command/u);
+  assert.ok(!existsSync(join(dir, "calls.log")));
 });
 
 test("a deploy fails when the relay's address can't be found", (t) => {
@@ -281,7 +290,8 @@ test("the three Workers need three different names", () => {
 });
 
 test("the prebuilt build deletes and writes only inside v2/dist", () => {
-  for (const out of [".", "src", "..", "dist", "/tmp/elsewhere"]) {
+  // A folder of v2's own, the parent, and dist itself.
+  for (const out of ["src", "..", "dist"]) {
     const run = spawnSync(process.execPath, ["--experimental-strip-types", join(V2_DIR, "scripts", "build-prebuilt.ts"), out], { cwd: V2_DIR, encoding: "utf8" });
     assert.equal(run.status, 2, out);
     assert.match(run.stderr, /must be inside/u);
@@ -289,18 +299,7 @@ test("the prebuilt build deletes and writes only inside v2/dist", () => {
   assert.ok(readdirSync(join(V2_DIR, "src")).length > 0);
 });
 
-test("a prebuilt deploy uploads the vault and the relay from the checkout, unbundled", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "agw-v2-deploy-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const fake = fakeWrangler(dir);
-  const { profile } = profileCopies(t);
-  const run = deploy(["--profile", profile, "--prebuilt", prebuiltDir(dir)], fake.bin);
-  assert.equal(run.status, 0, run.stderr);
-  const configOf = (call: string[]) => call[call.indexOf("--config") + 1];
-  const deploys = fake.calls().filter((call) => call[0] === "deploy");
-  // The profile's own configs, whose main is the checkout's file.
-  assert.equal(configOf(deploys.find((call) => configOf(call)?.includes("/vault/"))!), join(V2_DIR, "vault", `wrangler.${profile}.jsonc`));
-  assert.equal(configOf(deploys.find((call) => configOf(call)?.includes("/relay/"))!), join(V2_DIR, "relay", `wrangler.${profile}.jsonc`));
+test("the vault and the relay are uploaded unbundled", () => {
   const { vault, relay } = tracked();
   assert.match(deployProblems(tracked().main, { ...vault, no_bundle: false }, relay).join("\n"), /vault config must set no_bundle/u);
   assert.match(deployProblems(tracked().main, vault, { ...relay, no_bundle: undefined }).join("\n"), /relay config must set no_bundle/u);
@@ -308,7 +307,6 @@ test("a prebuilt deploy uploads the vault and the relay from the checkout, unbun
 
 test("a vault config without the flag split keys need stops the deploy", () => {
   const { main, vault, relay } = tracked();
-  assert.deepEqual(deployProblems(main, vault, relay), []);
   for (const flags of [undefined, ["enable_request_signal"]]) {
     assert.match(deployProblems(main, { ...vault, compatibility_flags: flags }, relay).join("\n"), /"webcrypto_modern_algorithms" in compatibility_flags/u);
   }
@@ -444,7 +442,7 @@ test("a prebuilt deploy refuses a gateway profile that builds it differently fro
   const run = deploy(["--profile", copies.profile, "--prebuilt", prebuiltDir(dir), "--dry-run"], fake.bin);
   assert.equal(run.status, 2);
   assert.match(run.stderr, /changes "define"/u);
-  assert.ok(!existsSync(join(dir, "calls.jsonl")));
+  assert.ok(!existsSync(join(dir, "calls.log")));
 });
 
 test("the vault takes a stand-in for Cloudflare AI Gateway only with the gateway's own, at the same address, and never in a prebuilt deploy", () => {
@@ -489,17 +487,13 @@ test("a deploy reads only the names of the Workers' secrets, and deploys nothing
   const dir = mkdtempSync(join(tmpdir(), "agw-v2-deploy-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const fake = fakeWrangler(dir);
-  const refused = deploy(["--profile", profileCopies(t).profile, "--prebuilt", prebuiltDir(dir)], fake.bin, {
-    FAKE_SECRETS: JSON.stringify({ gateway: ["JWT_SECRET", "SECRET_VAULT_LOCAL_KEK_V1"] }),
-  });
+  const refused = deploy(["--profile", profileCopies(t).profile, "--prebuilt", prebuiltDir(dir)], fake.bin, { FAKE_SECRETS_gateway: "JWT_SECRET SECRET_VAULT_LOCAL_KEK_V1" });
   assert.equal(refused.status, 2);
   assert.match(refused.stderr, /Nothing was deployed:[\s\S]*SECRET_VAULT_LOCAL_KEK_V1/u);
   assert.ok(fake.calls().every((call) => call[0] === "deployments" || call[0] === "secret"));
   assert.ok(fake.calls().filter((call) => call[0] === "secret").every((call) => call[1] === "list"));
-  // Workers that don't exist yet hold nothing; a failed read stops the deploy.
-  const first = deploy(["--profile", profileCopies(t).profile, "--prebuilt", prebuiltDir(dir)], fake.bin, { FAKE_SECRETS: JSON.stringify({ vault: "missing", relay: "missing" }) });
-  assert.equal(first.status, 0, first.stderr);
-  const offline = deploy(["--profile", profileCopies(t).profile, "--prebuilt", prebuiltDir(dir)], fake.bin, { FAKE_SECRETS: JSON.stringify({ vault: "offline" }) });
+  // A failed read stops the deploy. (Workers that don't exist yet hold nothing: the first test's install.)
+  const offline = deploy(["--profile", profileCopies(t).profile, "--prebuilt", prebuiltDir(dir)], fake.bin, { FAKE_SECRETS_vault: "offline" });
   assert.equal(offline.status, 1);
   assert.match(offline.stderr, /Could not read the names of the Workers' secrets; nothing was deployed/u);
 });

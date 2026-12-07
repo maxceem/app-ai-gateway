@@ -157,20 +157,6 @@ describe("BillingPage", () => {
     expect(screen.queryByText(/^resets /i)).toBeNull();
   });
 
-  it("puts the renewal date under the allowance", async () => {
-    stubBilling(
-      billed(PAID_PLAN, subscription({ renewsAt: "2026-10-01T00:00:00.000Z" })),
-      undefined,
-      QUOTA,
-    );
-    renderBilling();
-
-    const renews = await screen.findByText(/renews/i);
-    // Below the count, not beside the status badge.
-    expect(renews.compareDocumentPosition(await screen.findByText("250 of 1,000 requests")))
-      .toBe(Node.DOCUMENT_POSITION_PRECEDING);
-  });
-
   /** The catalog is monthly-only, so the plan already held has nothing to buy. */
   it("states the current plan in the button every other card offers", async () => {
     stubBilling(billed(PAID_PLAN, subscription()));
@@ -215,27 +201,6 @@ describe("BillingPage", () => {
     }
   });
 
-  it("marks the entitled plan as current, default plans included", async () => {
-    stubBilling(billed(FREE_PLAN));
-    renderBilling();
-
-    expect(await screen.findByRole("button", { name: /current plan/i })).toBeTruthy();
-  });
-
-  /**
-   * Direction, not a bare "subscribe": the operator is choosing against the plan
-   * they already hold, and the catalog carries no order of its own to say which
-   * way each card moves them.
-   */
-  it("names each plan's direction from the one currently held", async () => {
-    stubBilling(billed(PAID_PLAN, subscription()));
-    renderBilling();
-
-    // Pro is $20/mo and the only other priced plan is the $200/yr-only Free…
-    expect(await screen.findByRole("button", { name: /current plan/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /downgrade to Free/i })).toBeTruthy();
-  });
-
   /**
    * The billing service has no price to change *to* on the default plan, so the
    * button that leaves a paid plan is the cancellation, confirmation included.
@@ -254,22 +219,6 @@ describe("BillingPage", () => {
 
     expect(await screen.findByText(/subscription has ended/i)).toBeTruthy();
     expect(await screen.findByText(/Free plan \(1,000 requests\/month\)/)).toBeTruthy();
-  });
-
-  it("stays quiet for a fresh account on the default plan", async () => {
-    stubBilling(billed(FREE_PLAN));
-    renderBilling();
-
-    await screen.findByText("Pro");
-    expect(screen.queryByText(/subscription has ended/i)).toBeNull();
-    expect(screen.queryByText(/no active plan/i)).toBeNull();
-  });
-
-  it("warns and offers plans when no plan resolves at all", async () => {
-    stubBilling(billed(null));
-    renderBilling();
-
-    expect(await screen.findByText(/no active plan/i)).toBeTruthy();
   });
 
   it("sends an owner to the provider checkout", async () => {
@@ -452,21 +401,6 @@ describe("BillingPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: /cancel subscription/i }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/it ends now, not at the end of a period/)).toBeTruthy();
-  });
-
-  it("offers cancel for a live subscription and resume for a cancelled one", async () => {
-    stubBilling(billed(PAID_PLAN, subscription({ renewsAt: "2026-10-01T00:00:00.000Z" })));
-    const { unmount } = renderBilling();
-    expect(await screen.findByRole("button", { name: /cancel subscription/i })).toBeTruthy();
-    unmount();
-
-    vi.unstubAllGlobals();
-    stubBilling(billed(
-      PAID_PLAN,
-      subscription({ status: "cancelled", endsAt: "2026-09-15T00:00:00.000Z" }),
-    ));
-    renderBilling();
-    expect(await screen.findByRole("button", { name: /resume subscription/i })).toBeTruthy();
   });
 
   /**

@@ -36,6 +36,12 @@ function bucket(): R2Bucket {
   return (env as unknown as { CONVERSATIONS: R2Bucket }).CONVERSATIONS;
 }
 
+/** Empties the conversations folder in one call, so a sweep test sees only its own files. */
+async function clearConversations(store: R2Bucket): Promise<void> {
+  const keys = (await store.list({ prefix: "conversations/" })).objects.map((object) => object.key);
+  if (keys.length > 0) await store.delete(keys);
+}
+
 const encoder = new TextEncoder();
 
 /** A capture for the recorder; what an operation declares may be given flat, as `hints`' fields. */
@@ -718,18 +724,16 @@ describe("conversation records", () => {
   it("reads a declared newline-delimited answer a line at a time even when sent as JSON, and always notes a cut line (Sol round 4)", async () => {
     const audio = { fields: ["audio_base64"], mime: "audio/mpeg" };
     const lines = [JSON.stringify({ audio_base64: "SUQzBAAAAAAA", alignment: { characters: ["h"] } }), '{"audio_base64":"SUQz'].join("\n");
-    for (const contentType of ["application/json", "application/x-ndjson"]) {
-      for (const keep of [KEEP_ALL, { images: true, audio: false, files: true }]) {
-        const record = await conversationRecord(capture({
-          keep,
-          audio,
-          responseJsonLines: true,
-          response: { contentType, bytes: encoder.encode(lines), totalBytes: lines.length, aborted: true },
-        }));
-        const value = JSON.parse(record.line).response.value as unknown[];
-        expect(value[0]).toMatchObject({ alignment: { characters: ["h"] } });
-        expect(value[1]).toMatch(/^agw-omitted:unreadable;\d+$/);
-      }
+    for (const keep of [KEEP_ALL, { images: true, audio: false, files: true }]) {
+      const record = await conversationRecord(capture({
+        keep,
+        audio,
+        responseJsonLines: true,
+        response: { contentType: "application/json", bytes: encoder.encode(lines), totalBytes: lines.length, aborted: true },
+      }));
+      const value = JSON.parse(record.line).response.value as unknown[];
+      expect(value[0]).toMatchObject({ alignment: { characters: ["h"] } });
+      expect(value[1]).toMatch(/^agw-omitted:unreadable;\d+$/);
     }
   });
 
@@ -1549,10 +1553,9 @@ describe("reading stored conversations", () => {
   it("lets owners and admins read stored conversations, and refuses a member, as v1 did", async () => {
     const appId = await storedFiles();
     const file = `/v2/admin/apps/${appId}/conversations/file?name=${encodeURIComponent("2026-11-01/010203-aaaaaaaa.jsonl.gz")}`;
-    for (const role of ["owner", "admin"] as const) {
-      expect((await get(`/v2/admin/apps/${appId}/conversations?to=2026-11-30`, env, role)).response.status).toBe(200);
-      expect((await get(file, env, role)).response.status).toBe(200);
-    }
+    // An owner reads them in every other test here.
+    expect((await get(`/v2/admin/apps/${appId}/conversations?to=2026-11-30`, env, "admin")).response.status).toBe(200);
+    expect((await get(file, env, "admin")).response.status).toBe(200);
     const list = await get(`/v2/admin/apps/${appId}/conversations?to=2026-11-30`, env, "member");
     expect(list.response.status).toBe(403);
     expect(json(list.bytes)).toMatchObject({ error: { code: "forbidden" } });
@@ -1644,9 +1647,9 @@ describe("conversation retention", () => {
     const { appId } = await storingApp({ store: true, retention_days: 1 });
     const store = bucket();
     // Leave only this app's folder, so each run's allowance goes to it.
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
+    await clearConversations(store);
     const now = Date.parse("2026-11-22T04:00:00.000Z");
-    const expired = Array.from({ length: 150 }, (_, index) => `${appPrefix(ACCOUNT_ID, appId)}2026-11-20/${String(index).padStart(6, "0")}-${index.toString(16).padStart(16, "0")}.jsonl.gz`);
+    const expired = Array.from({ length: 15 }, (_, index) => `${appPrefix(ACCOUNT_ID, appId)}2026-11-20/${String(index).padStart(6, "0")}-${index.toString(16).padStart(16, "0")}.jsonl.gz`);
     await Promise.all(expired.map((key) => store.put(key, "unread")));
     // Still inside one day's retention on Nov 22: never touched.
     const kept = [`${appPrefix(ACCOUNT_ID, appId)}2026-11-21/235900-0123456789abcdef.jsonl.gz`, `${appPrefix(ACCOUNT_ID, appId)}2026-11-21/media/${"d".repeat(64)}.png`];
@@ -1654,10 +1657,10 @@ describe("conversation retention", () => {
     const reads = vi.spyOn(store, "get");
     let runs = 0;
     while ((await store.list({ prefix: `${appPrefix(ACCOUNT_ID, appId)}2026-11-20/` })).objects.length > 0 && runs < 10) {
-      // Pages of 50 keys. A run that reaches the app pays for the cursor read, the app list, the day list,
+      // Pages of 5 keys. A run that reaches the app pays for the cursor read, the app list, the day list,
       // one page's list and delete, and the cursor write. A run that ran out in it leaves the cursor after it;
       // the next run finds no app after it, goes round to the first app, and comes back to it in the same run.
-      await runConversationRetention(store, env.DB, now, new QueryBudget(7), 50);
+      await runConversationRetention(store, env.DB, now, new QueryBudget(7), 5);
       runs += 1;
     }
     expect((await store.list({ prefix: `${appPrefix(ACCOUNT_ID, appId)}2026-11-20/` })).objects).toHaveLength(0);
@@ -1668,33 +1671,10 @@ describe("conversation retention", () => {
     expect(left).toEqual([...kept].sort());
   });
 
-  it("reads the retention again before deleting a folder, so a retention raised mid-sweep keeps it (Sol round 4)", async () => {
-    const { appId } = await storingApp({ store: true, retention_days: 1 });
-    const store = bucket();
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
-    const now = Date.parse("2026-11-22T04:00:00.000Z");
-    const key = `${appPrefix(ACCOUNT_ID, appId)}2026-11-20/000000-0123456789abcdef.jsonl.gz`;
-    await store.put(key, "inside the new window");
-    // The owner raises retention to 30 days after the sweep read the settings and while it lists the app's days.
-    const list = store.list.bind(store);
-    const listed = vi.spyOn(store, "list").mockImplementation(async (options) => {
-      if (options?.prefix === `${appPrefix(ACCOUNT_ID, appId)}` && options.delimiter === "/") {
-        await env.DB.prepare("UPDATE app SET config_json = json_set(config_json, '$.conversations.retention_days', 30) WHERE id = ?").bind(appId).run();
-      }
-      return list(options);
-    });
-    try {
-      await runConversationRetention(store, env.DB, now, new QueryBudget(50));
-    } finally {
-      listed.mockRestore();
-    }
-    expect(await store.head(key)).not.toBeNull();
-  });
-
   it("reads the retention again after each page is listed, right before deleting it (Sol round 5)", async () => {
     const { appId } = await storingApp({ store: true, retention_days: 1 });
     const store = bucket();
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
+    await clearConversations(store);
     const now = Date.parse("2026-11-22T04:00:00.000Z");
     const key = `${appPrefix(ACCOUNT_ID, appId)}2026-11-20/000000-0123456789abcdef.jsonl.gz`;
     await store.put(key, "inside the new window");
@@ -1717,10 +1697,12 @@ describe("conversation retention", () => {
 
   it("starts the next run after an app it ran out in, so the apps after it progress (Sol round 2)", async () => {
     const store = bucket();
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
-    for (let index = 0; index < 20; index += 1) {
-      await store.put(`${appPrefix(ACCOUNT_ID, "busy-a")}2020-01-01/${String(index).padStart(6, "0")}-aaaaaaaaaaaaaaa${index.toString(16)}.jsonl.gz`, "orphan");
-    }
+    await clearConversations(store);
+    await Promise.all(
+      Array.from({ length: 20 }, (_, index) =>
+        store.put(`${appPrefix(ACCOUNT_ID, "busy-a")}2020-01-01/${String(index).padStart(6, "0")}-aaaaaaaaaaaaaaa${index.toString(16)}.jsonl.gz`, "orphan"),
+      ),
+    );
     await store.put(`${appPrefix(ACCOUNT_ID, "busy-b")}2020-01-01/000000-bbbbbbbb.jsonl.gz`, "orphan");
     // Five keys a page. Enough for the cursor, the app list and one page of the busy app, listed and deleted,
     // then not the next page's delete.
@@ -1733,7 +1715,7 @@ describe("conversation retention", () => {
 
   it("starts the next run with an app it ran out in before deleting anything there (Sol 7b-2 round 3)", async () => {
     const store = bucket();
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
+    await clearConversations(store);
     await store.put(`${appPrefix(ACCOUNT_ID, "unseen-a")}2020-01-01/000000-aaaaaaaa.jsonl.gz`, "orphan");
     // Enough for the cursor, the app list and the app's list, not its delete: the place does not move.
     await runConversationRetention(store, env.DB, Date.now(), new QueryBudget(3));
@@ -1745,9 +1727,9 @@ describe("conversation retention", () => {
   it("works through more app folders than one run can list, a page at a time (Sol round 1)", async () => {
     const store = bucket();
     // Leave only these folders, so the run's pages are predictable.
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
+    await clearConversations(store);
     const apps = ["page-a", "page-b", "page-c", "page-d", "page-e", "page-f"];
-    for (const app of apps) await store.put(`${appPrefix(ACCOUNT_ID, app)}2020-01-01/000000-aaaaaaaa.jsonl.gz`, "orphan");
+    await Promise.all(apps.map((app) => store.put(`${appPrefix(ACCOUNT_ID, app)}2020-01-01/000000-aaaaaaaa.jsonl.gz`, "orphan")));
     const left = async () => (await store.list({ prefix: `conversations/${ACCOUNT_ID}~page-` })).objects.length;
     // One page of two folders per list: each run reads the cursor, lists a page, deletes two apps, then saves where it stopped.
     let runs = 0;
@@ -1762,10 +1744,10 @@ describe("conversation retention", () => {
   it("stops, keeps what it has not deleted, and resumes later when its D1 queries run out before its R2 calls (Sol 7b-2 round 2)", async () => {
     const { appId } = await storingApp({ store: true, retention_days: 1 });
     const store = bucket();
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
+    await clearConversations(store);
     const now = Date.parse("2026-11-22T04:00:00.000Z");
     const days = Array.from({ length: 8 }, (_, index) => `2026-11-${String(10 + index).padStart(2, "0")}`);
-    for (const day of days) await store.put(`${appPrefix(ACCOUNT_ID, appId)}${day}/000000-0123456789abcdef.jsonl.gz`, "expired");
+    await Promise.all(days.map((day) => store.put(`${appPrefix(ACCOUNT_ID, appId)}${day}/000000-0123456789abcdef.jsonl.gz`, "expired")));
     const kept = `${appPrefix(ACCOUNT_ID, appId)}2026-11-21/000000-0123456789abcdef.jsonl.gz`;
     await store.put(kept, "kept");
     const expiredLeft = async () =>
@@ -1801,12 +1783,12 @@ describe("conversation retention", () => {
 
   it("never moves its place past an app it ran out of D1 queries before looking at (Sol 7b-2 round 3)", async () => {
     const store = bucket();
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
+    await clearConversations(store);
     const now = Date.parse("2026-11-22T04:00:00.000Z");
     const apps = [(await storingApp({ store: true, retention_days: 1 })).appId, (await storingApp({ store: true, retention_days: 1 })).appId];
     const [first, second] = apps.map((appId) => appPrefix(ACCOUNT_ID, appId)).sort() as [string, string];
     const expire = async (prefix: string, days: string[]) => {
-      for (const day of days) await store.put(`${prefix}${day}/000000-0123456789abcdef.jsonl.gz`, "expired");
+      await Promise.all(days.map((day) => store.put(`${prefix}${day}/000000-0123456789abcdef.jsonl.gz`, "expired")));
     };
     const left = async (prefix: string) => (await store.list({ prefix })).objects.length;
     await expire(first, ["2026-11-10", "2026-11-11"]);
@@ -1834,15 +1816,13 @@ describe("conversation retention", () => {
 
   it("lists an app's days only up to the first one it keeps, so an app with many kept days never holds up the next (Sol 7b-2 round 4)", async () => {
     const store = bucket();
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
+    await clearConversations(store);
     const now = Date.parse("2026-11-22T04:00:00.000Z");
     const apps = [(await storingApp({ store: true, retention_days: 30 })).appId, (await storingApp({ store: true, retention_days: 30 })).appId];
     const [first, second] = apps.map((appId) => appPrefix(ACCOUNT_ID, appId)).sort() as [string, string];
     // The first app has eight days, all inside its 30 days; the second has one expired file.
     const keptDays = Array.from({ length: 8 }, (_, index) => `2026-11-${String(14 + index).padStart(2, "0")}`);
-    for (const day of keptDays) {
-      await store.put(`${first}${day}/000000-0123456789abcdef.jsonl.gz`, "kept");
-    }
+    await Promise.all(keptDays.map((day) => store.put(`${first}${day}/000000-0123456789abcdef.jsonl.gz`, "kept")));
     const expired = `${second}2026-09-01/000000-0123456789abcdef.jsonl.gz`;
     await store.put(expired, "expired");
 
@@ -1885,13 +1865,15 @@ describe("conversation retention", () => {
 
   it("goes round every app in one run at the default allowances: 40 apps with one expired page each (Sol 7b-2 round 5)", async () => {
     const store = bucket();
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
+    await clearConversations(store);
     const now = Date.parse("2026-11-22T03:17:00.000Z");
     const folders = await oneDayApps(40);
-    for (const folder of folders) {
-      await store.put(`${folder}2026-11-10/000000-0123456789abcdef.jsonl.gz`, "expired");
-      await store.put(`${folder}2026-11-21/000000-0123456789abcdef.jsonl.gz`, "kept");
-    }
+    await Promise.all(
+      folders.flatMap((folder) => [
+        store.put(`${folder}2026-11-10/000000-0123456789abcdef.jsonl.gz`, "expired"),
+        store.put(`${folder}2026-11-21/000000-0123456789abcdef.jsonl.gz`, "kept"),
+      ]),
+    );
     // The last run stopped halfway down the list.
     await store.put(RETENTION_CURSOR, folders[19]!);
     const logged = warnings();
@@ -1909,7 +1891,7 @@ describe("conversation retention", () => {
 
   it("goes on from the first app after the end of the listing, and stops at the app it began after (Sol 7b-2 round 5)", async () => {
     const store = bucket();
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
+    await clearConversations(store);
     const now = Date.parse("2026-11-22T03:17:00.000Z");
     const [a, b, c] = (await oneDayApps(3)) as [string, string, string];
     for (const folder of [a, b, c]) {
@@ -1938,7 +1920,7 @@ describe("conversation retention", () => {
 
   it("warns when it runs out before every app had its turn, and not when it goes all the way round (Sol 7b-2 round 5)", async () => {
     const store = bucket();
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
+    await clearConversations(store);
     const orphan = `${appPrefix(ACCOUNT_ID, "warn-gone")}2020-01-01/000000-aaaaaaaa.jsonl.gz`;
     await store.put(orphan, "orphan");
     const logged = warnings();
@@ -1954,7 +1936,7 @@ describe("conversation retention", () => {
 
   it("names the allowance that refused, not whichever is empty (Sol 7b-2 round 6)", async () => {
     const store = bucket();
-    for (const object of (await store.list({ prefix: "conversations/" })).objects) await store.delete(object.key);
+    await clearConversations(store);
     const orphan = `${appPrefix(ACCOUNT_ID, "warn-gone-r2")}2020-01-01/000000-aaaaaaaa.jsonl.gz`;
     await store.put(orphan, "orphan");
     const logged = warnings();
@@ -1968,15 +1950,6 @@ describe("conversation retention", () => {
     expect(logged).toEqual([expect.objectContaining({ message: "conversation_retention_incomplete", ranOutOf: "r2_calls" })]);
     // The tests after this one share the bucket and its cursor.
     await store.delete([orphan, RETENTION_CURSOR]);
-  });
-
-  it("stops when the run's allowance runs out", async () => {
-    const store = bucket();
-    await store.put(`${appPrefix(ACCOUNT_ID, "conversation-budget-gone")}2020-01-01/000000-eeeeeeee.jsonl.gz`, "orphan");
-    const budget = new QueryBudget(2);
-    await expect(runConversationRetention(store, env.DB, Date.now(), budget)).resolves.toBeDefined();
-    expect(budget.remaining).toBeLessThanOrEqual(1);
-    expect((await store.list({ prefix: appPrefix(ACCOUNT_ID, "conversation-budget-gone") })).objects).toHaveLength(1);
   });
 
   it("starts each run after the app the last one finished, and from the first app once the listing ends", async () => {

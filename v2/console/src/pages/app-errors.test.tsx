@@ -153,24 +153,18 @@ describe("Errors tab", () => {
     expect(screen.getByText("sample")).toBeTruthy();
   });
 
-  it("filters refusals by reason, scope and user, and pages with the before cursor", async () => {
-    await withFakeDebounce(async (user, settle) => {
-      const { fetchMock } = renderTab({ refusals: [refusal()], nextRefusal: "r-cursor" });
-      await screen.findByText("model_not_allowed");
-      await user.click(screen.getByRole("combobox", { name: "Refusal reason" }));
-      await user.click(await screen.findByRole("option", { name: "App budget" }));
-      await user.click(screen.getByRole("combobox", { name: "Refusal scope" }));
-      await user.click(await screen.findByRole("option", { name: "Your account" }));
-      await user.type(screen.getByRole("textbox", { name: "Refusal user ID" }), "user-9");
-      await settle();
-      await waitFor(() =>
-        expect(urls(fetchMock, "/rejection-events").some((url) => url.includes("reason=blocked_app_budget") && url.includes("scope=account") && url.includes("user=user-9"))).toBe(true),
-      );
-      const older = screen.getAllByRole("button", { name: "Older" })[0]!;
-      await waitFor(() => expect(older.hasAttribute("disabled")).toBe(false));
-      await user.click(older);
-      await waitFor(() => expect(urls(fetchMock, "/rejection-events").some((url) => url.includes("before=r-cursor"))).toBe(true));
-    });
+  // The user filter and paging have tests of their own below.
+  it("filters refusals by reason and scope", async () => {
+    const user = userEvent.setup();
+    const { fetchMock } = renderTab({ refusals: [refusal()] });
+    await screen.findByText("model_not_allowed");
+    await user.click(screen.getByRole("combobox", { name: "Refusal reason" }));
+    await user.click(await screen.findByRole("option", { name: "App budget" }));
+    await user.click(screen.getByRole("combobox", { name: "Refusal scope" }));
+    await user.click(await screen.findByRole("option", { name: "Your account" }));
+    await waitFor(() =>
+      expect(urls(fetchMock, "/rejection-events").some((url) => url.includes("reason=blocked_app_budget") && url.includes("scope=account"))).toBe(true),
+    );
   });
 
   it("says a requested model the gateway did not know was not kept", async () => {

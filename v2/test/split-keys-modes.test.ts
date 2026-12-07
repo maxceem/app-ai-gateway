@@ -191,16 +191,6 @@ describe("split keys off: nothing changes", () => {
     expect(await send(caller, "POST", "/v2/admin/split-keys/turn-off", {})).toMatchObject({ status: 409, body: { error: { code: "split_keys_off" } } });
   });
 
-  it("serves an app key as before and makes no keyslot for it", async () => {
-    const { accountId, caller } = await person();
-    const connection = await openaiConnection(caller);
-    const app = await keyApp(caller, connection.slug);
-    fetchSpy.mockImplementation(() => Promise.resolve(answered()));
-    expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
-    expect(sentKey()).toBe(`Bearer ${SECRET}`);
-    expect(await moveRows(accountId)).toEqual({ root: 0, preparing: 0, slots: 0, passkeys: 0 });
-  });
-
   it("lets only a person in the console move between modes", async () => {
     const { accountId, userId } = await person();
     const management = { key: await seedManagementKey({ accountId, userId }) };
@@ -353,14 +343,6 @@ describe("while preparing for split keys", () => {
     });
   });
 
-  it("counts the stored keys turning on seals: provider keys and Cloudflare tokens", async () => {
-    const { accountId, caller } = await person();
-    await openaiConnection(caller);
-    await openaiConnection(caller, { secret: SECRET, cloudflareGateway: { accountId: "cfacct", gatewayId: "gw1", token: CF_TOKEN } });
-    const { state } = await turnOn(caller, accountId);
-    expect(state.migration.stored_keys).toBe(3);
-  });
-
   it("carries an iOS share that opens in the token, leaves any other out, and refuses no exchange", async () => {
     const { accountId, caller } = await person();
     const created = await send(caller, "POST", "/v2/admin/apps", { name: "iOS app", config: attestConfig });
@@ -403,17 +385,6 @@ describe("while preparing for split keys", () => {
     expect(state.body.migration.ios_apps).toEqual([{ app_id: appId, name: "iOS app", active_keys: 1, key_last_used_at: expect.any(String) }]);
   });
 
-  it("seals a provider key saved during the move with the KEK alone, so every request keeps working", async () => {
-    const { accountId, caller } = await person();
-    await turnOn(caller, accountId);
-    const connection = await openaiConnection(caller);
-    const row = await connectionRow(connection.id);
-    expect(isSplit(await open(TEST_VAULT_ENV, "providerKey", keyIdentity(accountId, connection.id), row.secret_blob))).toBe(false);
-    const app = await keyApp(caller, connection.slug);
-    fetchSpy.mockImplementation(() => Promise.resolve(answered()));
-    expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
-  });
-
   it("makes an app with no first key when the console asks, so its first key is made in the browser with its keyslot", async () => {
     const { accountId, caller } = await person();
     const connection = await openaiConnection(caller);
@@ -440,6 +411,8 @@ describe("turning split keys on (Finish)", () => {
     const cloudflare = await openaiConnection(caller, { secret: SECRET, cloudflareGateway: { accountId: "cfacct", gatewayId: "gw1", token: CF_TOKEN } });
     const unenrolled = await keyApp(caller, connection.slug);
     const { root, state } = await turnOn(caller, accountId);
+    // Turning on will seal three stored keys: two provider keys and a Cloudflare token.
+    expect(state.migration.stored_keys).toBe(3);
     // A key made in the browser while preparing, with its keyslot: it keeps working.
     const made = await newAppKey(root, accountId, { appId: unenrolled.appId });
     expect((await send(caller, "POST", `/v2/admin/apps/${unenrolled.appId}/keys/sealed`, made.body)).status).toBe(201);

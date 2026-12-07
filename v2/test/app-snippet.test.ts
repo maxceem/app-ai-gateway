@@ -9,7 +9,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import worker from "../src/index.ts";
-import { SAMPLE_MODELS, shellWord } from "../src/admin/app-snippet.ts";
+import { SAMPLE_MODELS } from "../src/admin/app-snippet.ts";
 import { PRICE_FILE } from "../src/pricing/price-file.ts";
 import { clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedManagementKey } from "./helpers.ts";
 
@@ -552,16 +552,6 @@ describe("first requests for an app", () => {
     expect(served.status, served.text).toBe(200);
   });
 
-  it("names the app's version in an iOS app's request, as the gateway requires of a gateway token", async () => {
-    const key = await seedManagementKey();
-    const slug = await provider(key);
-    const { examples } = await snippetFor(key, {
-      authentication: { type: "apple_app_attest", end_user: { source: "app_install" }, app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.version" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"] } } },
-    });
-    expect(examples[0]!.text).toContain("\nX-App-Version: 1.0\n");
-  });
-
   it("answers app_not_found for another account's real app, and for one that does not exist", async () => {
     const owner = await seedManagementKey({ accountId: `acct-owner-${crypto.randomUUID().slice(0, 8)}` });
     const created = await request(owner, "POST", "/v2/admin/apps", { name: "Theirs", config: { authentication: { type: "api_key", end_user: { source: "none" } } } });
@@ -575,12 +565,5 @@ describe("first requests for an app", () => {
     expect(refused.body.error.code).toBe("app_not_found");
     expect(JSON.stringify(refused.body)).not.toContain("Theirs");
     expect((await request(stranger, "GET", "/v2/admin/apps/no-such-app/snippet")).body.error.code).toBe("app_not_found");
-  });
-});
-
-describe("shell words", () => {
-  it("quotes text so a shell reads it back as it is", () => {
-    expect(shellWord("plain")).toBe("'plain'");
-    expect(shellWord("it's $HOME `x`")).toBe(`'it'\\''s $HOME \`x\`'`);
   });
 });

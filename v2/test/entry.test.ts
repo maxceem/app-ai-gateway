@@ -86,6 +86,8 @@ const CONSOLE = "https://console.gateway.test";
 
 /** How long the catalog check may take: see the test. */
 const CATALOG_TIMEOUT_MS = 30_000;
+/** How many of the catalog check's requests are out at once. */
+const CATALOG_BATCH = 8;
 
 /**
  * A request for one documented operation, its path parameters filled with a
@@ -133,12 +135,12 @@ describe("the operation catalogs", () => {
   // The management code loads lazily; loading it once here keeps that cost out of the test.
   beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
 
-  // One real request per documented operation (79 of them), one after another: about 1.5 s alone, several
+  // One real request per documented operation (79 of them), a few at a time: well under a second alone, several
   // times that on a loaded machine, so the default 5 s is not a fair limit for it.
   it("serve every operation they document", { timeout: CATALOG_TIMEOUT_MS }, async ({ signal }) => {
     captureLogs();
-    // A timed-out run must not log into the next test's capture: the loop stops at the next request, and the
-    // request already out is waited for before the next test can start.
+    // A timed-out run must not log into the next test's capture: the loop stops at the next batch, and the
+    // batch already out is waited for before the next test can start.
     let inFlight: Promise<unknown> = Promise.resolve();
     onTestFinished(() => inFlight.then(
       () => undefined,
@@ -147,13 +149,17 @@ describe("the operation catalogs", () => {
     const key = await seedManagementKey();
     const missing: string[] = [];
     let unauthenticated = 0;
-    for (const [name, spec] of Object.entries<OperationSpec>(CATALOG)) {
+    // A few at a time: the requests share nothing, and one after another is most of this test's time.
+    const operations = Object.entries<OperationSpec>(CATALOG);
+    for (let start = 0; start < operations.length; start += CATALOG_BATCH) {
       if (signal.aborted) return;
-      const answered = exports.default.fetch(requestFor(spec, key)).then(async (response) => ({ response, isUnserved: await unserved(response) }));
-      inFlight = answered;
-      const { response, isUnserved } = await answered;
-      if (response.status === 401 && (spec.path.startsWith("/v2/admin/") || spec.path.startsWith("/v2/cli/"))) unauthenticated += 1;
-      if (isUnserved) missing.push(`${name} ${spec.method} ${spec.path}`);
+      const batch = Promise.all(operations.slice(start, start + CATALOG_BATCH).map(async ([name, spec]) => {
+        const response = await exports.default.fetch(requestFor(spec, key));
+        if (response.status === 401 && (spec.path.startsWith("/v2/admin/") || spec.path.startsWith("/v2/cli/"))) unauthenticated += 1;
+        if (await unserved(response)) missing.push(`${name} ${spec.method} ${spec.path}`);
+      }));
+      inFlight = batch;
+      await batch;
     }
     expect(missing).toEqual([]);
     // The key got every management call past the credential check.

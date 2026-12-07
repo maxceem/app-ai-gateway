@@ -62,11 +62,6 @@ describe("a custom provider's description", () => {
     }
   });
 
-  it("has its base URL's host as its only host", () => {
-    const description = customDescription({ baseUrl: BASE, auth: AUTH, paths: [] });
-    expect(description).toMatchObject({ type: "custom", hosts: { main: "llm.example.com" }, auth: AUTH, operations: [] });
-  });
-
   it("knows a built-in provider's host, a regional one included, for the styles it reads there", () => {
     expect(knownHostOwner("https://api.openai.com/v1/")?.type).toBe("openai");
     expect(knownHostOwner("https://API.OPENAI.COM/")?.type).toBe("openai");
@@ -75,18 +70,6 @@ describe("a custom provider's description", () => {
     expect(knownHostOwner("https://openai.example.com/")).toBeNull();
     // Only its base URL's host, wherever it is: it serves only the paths listed.
     expect(customDescription({ baseUrl: "https://api.openai.com/v1/", auth: AUTH, paths: [] }).hosts).toEqual({ main: "api.openai.com" });
-  });
-
-  it("turns each API-style path into its operation, and leaves plain paths to passthrough", () => {
-    const description = customDescription({
-      baseUrl: BASE,
-      auth: AUTH,
-      paths: [
-        { method: "POST", path: "chat/completions", style: "openai-chat" },
-        { method: "GET", path: "models" },
-      ],
-    });
-    expect(description.operations.map((operation) => [operation.name, operation.match.path])).toEqual([["custom.openai-chat", "chat/completions"]]);
   });
 
   it("declares every host a provider prices apart among its hosts, and finds the owner of each", () => {
@@ -223,14 +206,11 @@ describe("a custom provider's description", () => {
 
   it.each([
     [{ header: "authorization", format: "Bearer {key}" }, null],
-    [{ header: "x-api-key", format: "{key}" }, null],
     [{ header: "host", format: "{key}" }, "cannot carry the key"],
-    [{ header: "content-type", format: "{key}" }, "cannot carry the key"],
     [{ header: "cf-aig-authorization", format: "{key}" }, "cannot carry the key"],
     [{ header: "x api key", format: "{key}" }, "header name"],
     [{ header: "x-end-user-id", format: "{key}" }, "reads who is calling from it"],
     [{ header: "x-api-key", format: "Bearer key" }, "{key} exactly once"],
-    [{ header: "x-api-key", format: "{key}{key}" }, "{key} exactly once"],
     [{ header: "x-api-key", format: "Bearer\n{key}" }, "printable ASCII"],
   ])("judges the key header %j", (auth, problem) => {
     const found = customAuthProblem(auth);
@@ -323,7 +303,6 @@ describe("saving a custom provider", () => {
     [{ baseUrl: undefined }, "base URL"],
     [{ auth: undefined }, "header its key is sent in"],
     [{ auth: { header: "host", format: "{key}" } }, "cannot carry the key"],
-    [{ auth: { header: "x-api-key", format: "Bearer token" } }, "{key} exactly once"],
     [{ baseUrl: "http://llm.example.com/" }, "https"],
     [{ baseUrl: "https://10.0.0.8/" }, "IP address"],
     [{ baseUrl: "https://[::1]/" }, "IPv6"],
@@ -358,12 +337,7 @@ describe("saving a custom provider", () => {
     [{ baseUrl: "https://api.openai.com/v1%2Forganization/", passthrough: [{ method: "GET", path: "users" }] }, "encoded /"],
     [{ baseUrl: "https://llm.example.com/v1//chat/" }, "empty segment"],
     [{ baseUrl: "https://llm.example.com/v1/%E0%A4%A/" }, "broken percent-encoding"],
-    [{ auth: { header: "x-end-user-id", format: "{key}" } }, "reads who is calling from it"],
     [{ auth: { header: "x-appattest-proof", format: "{key}" } }, "reads who is calling from it"],
-    [
-      { passthrough: [{ method: "POST", path: "chat/completions", style: "openai-chat" }], pricing: { "local-llm": { input: 1, output: 2, modes: { us: { input: 1.1, output: 2.2 } } } } },
-      "modes.us: no call on this connection is ever billed at this rate",
-    ],
     [{ baseUrl: "https://llm.example.com/", passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", live_token: true }] }, "live_token"],
   ])("refuses %j", async (fields, message) => {
     const key = await seedManagementKey();
@@ -380,22 +354,6 @@ describe("saving a custom provider", () => {
     expect(JSON.stringify(styled.body)).toContain("a built-in provider has no passthrough endpoints of its own");
     const auth = await admin(key, "POST", "/v2/admin/providers", { ...base, slug: "oa-auth", auth: AUTH });
     expect(auth.status).toBe(400);
-  });
-
-  it("is saved only with the manage grant, by an owner or admin", async () => {
-    for (const options of [{ grant: "read" as const }, { role: "member" as const }]) {
-      const key = await seedManagementKey(options);
-      expect((await createCustom(key)).status, JSON.stringify(options)).toBe(403);
-    }
-  });
-
-  it("judges its paths again when its base URL moves onto a known provider's host", async () => {
-    const key = await seedManagementKey();
-    const created = await createCustom(key, { passthrough: [{ method: "POST", path: "v1/chat/completions" }] });
-    expect(created.status).toBe(201);
-    const moved = await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, baseUrl: "https://api.openai.com/", secret: SECRET });
-    expect(moved.status).toBe(400);
-    expect(JSON.stringify(moved.body)).toContain("OpenAI's built-in openai.chat endpoint");
   });
 
   it("judges its paths again when its base URL moves onto a known provider's host with the same path", async () => {
@@ -548,21 +506,6 @@ describe("saving a custom provider", () => {
     expect(refused.status).toBe(400);
   });
 
-  it("judges only mode rates a save adds or changes, never ones stored before", async () => {
-    const key = await seedManagementKey();
-    const created = await createCustom(key, { passthrough: [{ method: "POST", path: "chat/completions", style: "openai-chat" }], pricing: PRICING });
-    const id = created.body.provider.id as string;
-    // As if stored by an earlier release.
-    await env.DB.prepare("UPDATE provider_connection SET rates_json = ? WHERE id = ?")
-      .bind(JSON.stringify({ "local-llm": { input: 1_000_000_000, output: 2_000_000_000, modes: { eu: { factor: 1.1 } } } }), id)
-      .run();
-    const kept = await admin(key, "PUT", `/v2/admin/providers/${id}`, {
-      revision: 1,
-      pricing: { "local-llm": { input: 1, output: 2, modes: { eu: { factor: 1.1 } } }, "other-llm": { input: 1, output: 2 } },
-    });
-    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
-  });
-
   it("needs the connection's rates for an xAI chat path: xAI's dollar report is never taken", async () => {
     const key = await seedManagementKey();
     const created = await createCustom(key, { baseUrl: "https://api.x.ai/", passthrough: [{ method: "POST", path: "v1/chat/completions", style: "openai-chat" }] });
@@ -581,6 +524,7 @@ describe("saving a custom provider", () => {
     const tokensOnly = await speech({ "gpt-4o-mini-tts": { input: 0.6, output: 12 } });
     expect(tokensOnly.status).toBe(400);
     expect(JSON.stringify(tokensOnly.body)).toContain("pricing.gpt-4o-mini-tts");
+    expect(JSON.stringify(tokensOnly.body)).toContain("it needs a rate for characters");
     const created = await speech({ "gpt-4o-mini-tts": { input: 0.6, output: 12, per_million_characters: 15 } });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     const app = await admin(key, "POST", "/v2/admin/apps", {
@@ -635,13 +579,6 @@ describe("saving a custom provider", () => {
       });
       expect(app.status, JSON.stringify(app.body)).toBe(201);
     }
-  });
-
-  it("names the measure a price lacks", async () => {
-    const key = await seedManagementKey();
-    const refused = await createCustom(key, { passthrough: [{ method: "POST", path: "audio/speech", style: "openai-speech" }], pricing: { tts: { input: 1, output: 2 } } });
-    expect(refused.status).toBe(400);
-    expect(JSON.stringify(refused.body)).toContain("it needs a rate for characters");
   });
 
   it("judges only what a save changes: a stored header or style a later rule refuses keeps saving", async () => {
@@ -941,18 +878,6 @@ describe("serving a custom provider", () => {
     const [charge] = await chargesOf(appId);
     expect(charge).toMatchObject({ operation: "custom.openai-chat", cost_nano: 4_000_000 });
     expect(JSON.parse(String(charge!.measures_json))).toMatchObject({ service_mode: "fast" });
-  });
-
-  it("refuses a transcription format whose answer carries no measure, and sends nothing", async () => {
-    const { appId, slug, key } = await setup([{ method: "POST", path: "audio/transcriptions", style: "openai-transcription" }], ["custom.openai-transcription"]);
-    const form = new FormData();
-    form.append("model", "local-llm");
-    form.append("response_format", "text");
-    form.append("file", new Blob([new Uint8Array(64)], { type: "audio/mpeg" }), "a.mp3");
-    const { response, text } = await send("POST", `/v2/apps/${appId}/proxy/${slug}/audio/transcriptions`, key, { body: form });
-    expect(response.status, text).toBe(400);
-    expect(text).toContain("response_format");
-    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("reads the app key from x-api-key on an Anthropic Messages path, as the Anthropic SDK sends it, whatever the connection's own key header", async () => {

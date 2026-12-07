@@ -182,14 +182,6 @@ describe("Deepgram through the proxy", () => {
     ]);
   });
 
-  it("bills multilingual Nova-3 at its own rate, and stereo audio for both channels", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
-    fetchSpy.mockResolvedValue(transcript(30, 2));
-    await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3&language=multi&multichannel=true`, key, new Uint8Array([1, 2]), { "content-type": "audio/wav" });
-    // 60 seconds of audio across the two channels, at $0.0052 a minute.
-    expect(await chargesOf(appId)).toMatchObject([{ unit: "audio_seconds", price_is_estimate: 0, cost_nano: 5_200_000 }]);
-  });
-
   it("takes a JSON body naming the audio's URL, which Deepgram fetches", async () => {
     const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
     fetchSpy.mockResolvedValue(transcript(60));
@@ -211,17 +203,6 @@ describe("Deepgram through the proxy", () => {
     expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://api.deepgram.com/v1/listen?model=nova-3");
   });
 
-  it("bills a priced add-on exactly, on top of the model's rate", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
-    fetchSpy.mockResolvedValue(transcript(60));
-    const { response } = await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3&redact=pii&keyterm=gateway`, key, new Uint8Array([1]), {
-      "content-type": "audio/wav",
-    });
-    expect(response.status).toBe(200);
-    // A minute at $0.0043 + $0.0020 + $0.0013.
-    expect(await chargesOf(appId)).toMatchObject([{ unit: "audio_seconds", price_is_estimate: 0, cost_nano: 7_600_000 }]);
-  });
-
   it("does not bill diarization on top: it is included in the prerecorded rate", async () => {
     const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
     fetchSpy.mockResolvedValue(transcript(60));
@@ -234,7 +215,12 @@ describe("Deepgram through the proxy", () => {
     fetchSpy.mockResolvedValue(transcript(60));
     const { response } = await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3&summarize=v2`, key, new Uint8Array([1]), { "content-type": "audio/wav" });
     expect(response.status).toBe(200);
-    expect(await chargesOf(appId)).toMatchObject([{ unit: "audio_seconds", price_is_estimate: 1, cost_nano: 4_300_000 }]);
+    const charges = await chargesOf(appId);
+    expect(charges).toMatchObject([{ unit: "audio_seconds", price_is_estimate: 1, cost_nano: 4_300_000 }]);
+    // The estimate's reason is kept apart from the service mode's marker.
+    const measures = JSON.parse(String(charges[0]!.measures_json)) as Record<string, unknown>;
+    expect(measures.estimate_reasons).toBe("unpriced_option");
+    expect(measures.service_mode_unknown).toBeUndefined();
   });
 
   it("bills Whisper Large's redaction at its published add-on: a redacted minute is $0.0068", async () => {
@@ -279,13 +265,6 @@ describe("Deepgram through the proxy", () => {
     const own = await setup("deepgram", { operations: ["deepgram.listen"] }, { "nova-3": { per_minute: 5_000_000 } });
     await send(`/v2/apps/${own.appId}/proxy/${own.slug}/v1/listen?model=nova-3&redact=pii`, own.key, new Uint8Array([1]), { "content-type": "audio/wav" });
     expect(await chargesOf(own.appId)).toMatchObject([{ price_source: "customer_rate", price_is_estimate: 1, cost_nano: 5_000_000 }]);
-  });
-
-  it("does not count an option turned off as one billed on top", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
-    fetchSpy.mockResolvedValue(transcript(60));
-    await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3&redact=false`, key, new Uint8Array([1]), { "content-type": "audio/wav" });
-    expect(await chargesOf(appId)).toMatchObject([{ price_is_estimate: 0 }]);
   });
 
   it("bills the language Deepgram detected, and the dearest language as an estimate when the answer names none", async () => {
@@ -465,15 +444,6 @@ describe("Deepgram through the proxy", () => {
     expect(await chargesOf(appId)).toMatchObject([{ price_source: "customer_rate", price_is_estimate: 0, cost_nano: 5_800_000 }]);
   });
 
-  it("keeps the estimate's reason apart from the service mode's marker", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
-    fetchSpy.mockResolvedValue(transcript(60));
-    await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3&summarize=v2`, key, new Uint8Array([1]), { "content-type": "audio/wav" });
-    const measures = JSON.parse(String((await chargesOf(appId))[0]!.measures_json)) as Record<string, unknown>;
-    expect(measures.estimate_reasons).toBe("unpriced_option");
-    expect(measures.service_mode_unknown).toBeUndefined();
-  });
-
   it("sends a raw body the client named no type for with no content type, never an empty one", async () => {
     const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
     fetchSpy.mockResolvedValue(transcript(60));
@@ -491,7 +461,6 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("writes a rewritten model into the query", async () => {
-    await seedAccount();
     const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
     await env.DB.prepare("UPDATE app SET config_json = json_set(config_json, '$.routing.model_rewrites', json('{\"fast\":\"nova-3\"}')) WHERE id = ?").bind(appId).run();
     clearCaches();

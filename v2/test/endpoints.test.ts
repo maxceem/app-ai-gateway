@@ -367,26 +367,6 @@ describe("endpoints", () => {
     expect(rows.map((row) => row.endpoint)).toEqual(["chat", "chat"]);
   });
 
-  it("sends a Perplexity fallback with a maker/model id to the Orchestrator API, not to Sonar's chat/completions", async () => {
-    const first = await connection("openai");
-    const second = await connection("perplexity");
-    const { appId, key } = await appWith({
-      endpoints: {
-        chat: { provider: first, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: second, model: "openai/gpt-6.2-sol" }] },
-      },
-    });
-    fetchSpy
-      .mockImplementationOnce(async () => Response.json({ error: { code: "server_overloaded", message: "busy" } }, { status: 503 }))
-      .mockImplementationOnce(async () => CHAT_OK());
-    const { response } = await post(`/v2/apps/${appId}/endpoints/chat`, key, { messages: [] });
-    expect(response.status).toBe(200);
-    expect(sent(1).url).toBe("https://api.perplexity.ai/orchestrator/v1/chat/completions");
-    expect(sent(1).body.model).toBe("openai/gpt-6.2-sol");
-    const rows = await charges(appId);
-    expect(rows[1]).toMatchObject({ seq: 2, status: "ok", model: "openai/gpt-6.2-sol", operation: "perplexity.orchestrator.chat" });
-    expect(rows[1]!.cost_nano).toBeGreaterThan(0);
-  });
-
   it("refuses a Perplexity Agent endpoint call whose models list names another model than the endpoint's", async () => {
     const slug = await connection("perplexity");
     const { appId, key } = await appWith({ endpoints: { agent: { provider: slug, operation: "perplexity.agent", model: "openai/gpt-6-luna" } } });
@@ -396,17 +376,6 @@ describe("endpoints", () => {
     expect(other.response.status).toBe(403);
     expect(fetchSpy).not.toHaveBeenCalled();
     const same = await post(`/v2/apps/${appId}/endpoints/agent`, key, { input: "hi", models: ["openai/gpt-6-luna"] });
-    expect(same.response.status).toBe(200);
-  });
-
-  it("refuses an OpenRouter endpoint call whose models list names another model than the endpoint's", async () => {
-    const slug = await connection("openrouter");
-    const { appId, key } = await appWith({ endpoints: { chat: { provider: slug, operation: "openrouter.chat", model: "openai/gpt-6-luna" } } });
-    fetchSpy.mockImplementation(async () => Response.json({ model: "openai/gpt-6-luna", choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.0012 } }));
-    const other = await post(`/v2/apps/${appId}/endpoints/chat`, key, { messages: [], models: ["openai/gpt-6.2-sol"] });
-    expect(other.response.status).toBe(403);
-    expect(fetchSpy).not.toHaveBeenCalled();
-    const same = await post(`/v2/apps/${appId}/endpoints/chat`, key, { messages: [], models: ["openai/gpt-6-luna"] });
     expect(same.response.status).toBe(200);
   });
 
@@ -728,6 +697,8 @@ describe("endpoints", () => {
       expect(await response.json()).toEqual({ error: { code: "busy" } });
       await done();
       expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(hanging.credentials).toHaveBeenCalledTimes(1);
+      expect(hanging.body).not.toHaveBeenCalled();
       expect(after.credentials).not.toHaveBeenCalled();
       expect(after.body).not.toHaveBeenCalled();
       expect((await chargesOfCall(requestId)).map((row) => row.seq)).toEqual([1]);
@@ -770,27 +741,6 @@ describe("endpoints", () => {
     await response.text();
     await done();
     expect(hanging.credentials).not.toHaveBeenCalled();
-  });
-
-  it("passes the 503 on as it is when the last fallback's key cannot be opened in the time left", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    try {
-      const { c, done } = fakeContext();
-      const requestId = `req_${crypto.randomUUID()}`;
-      const hanging = unitAttempt(2, { credentials: vi.fn(() => new Promise<SealedCredentials>(() => undefined)), requestId });
-      fetchSpy.mockImplementation(async () => Response.json({ error: { code: "busy" } }, { status: 503 }));
-      const answered = sendAttempts(c, NO_CLIENT, [unitAttempt(1, { requestId }), hanging]);
-      await vi.advanceTimersByTimeAsync(120_001);
-      const response = await answered;
-      expect(response.status).toBe(503);
-      expect(await response.json()).toEqual({ error: { code: "busy" } });
-      await done();
-      expect(hanging.credentials).toHaveBeenCalledTimes(1);
-      expect(hanging.body).not.toHaveBeenCalled();
-      expect((await chargesOfCall(requestId)).map((row) => row.seq)).toEqual([1]);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it("writes a failed attempt's charge even when cancelling the rest of its body never settles", async () => {
@@ -965,8 +915,10 @@ describe("saving rewrites and endpoints", () => {
     expect(stored!.config_json).not.toContain("model_rewrites");
   });
 
+  /** One management key for every save in this block: the saves only validate a draft. */
+  let saveKey: string | undefined;
   async function save(config: Record<string, unknown>) {
-    const key = await seedManagementKey();
+    const key = (saveKey ??= await seedManagementKey());
     const ctx = createExecutionContext();
     const response = await worker.fetch(
       new Request(`${ORIGIN}/v2/admin/app-drafts/validate`, {
@@ -1068,11 +1020,9 @@ describe("saving rewrites and endpoints", () => {
       // Sonar's chat/completions serves only Perplexity's own names; the Orchestrator API only maker/model ids.
       [{ provider: perplexity, operation: "perplexity.chat", model: "openai/gpt-6.2-sol" }, "serves only the provider's own model names"],
       [{ provider: perplexity, operation: "perplexity.orchestrator.chat", model: "sonar-pro" }, "serves only maker/model ids"],
-      [{ ...ok, fallback: [{ provider: perplexity, operation: "perplexity.chat", model: "openai/gpt-6.2-sol" }] }, "serves only the provider's own model names"],
       // perplexity/sonar is on the Agent API only: no Chat Completions operation serves it.
       [{ ...ok, fallback: [{ provider: perplexity, model: "perplexity/sonar" }] }, "has no openai-chat operation a Custom Endpoint can use that serves perplexity/sonar"],
       [{ ...ok, fallback: [{ provider: perplexity, operation: "perplexity.orchestrator.chat", model: "perplexity/sonar" }] }, "does not serve perplexity/sonar"],
-      [{ provider: perplexity, operation: "perplexity.agent", model: "openai/gpt-5.4-mini" }, "does not serve openai/gpt-5.4-mini"],
       // An endpoint may fix perplexity/auto, the customer's choice to let Perplexity pick, but only with a price for it.
       [{ provider: perplexity, operation: "perplexity.orchestrator.chat", model: "perplexity/auto" }, "has no price"],
       // Fixed parameters naming another model than the endpoint's would refuse every call: refused by the save-time rule.

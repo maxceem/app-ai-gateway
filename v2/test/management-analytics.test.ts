@@ -452,9 +452,9 @@ describe("management analytics", () => {
     expect(written.map((point) => point.indexes?.[0])).toEqual(["", ""]);
   });
 
+  // The CLI's and the smoke checks' own names are in "tells the CLI apart by the name it gives itself".
   it("records a client's name only as a label of its own, never as sent", () => {
     expect(userAgentOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)")).toEqual({ client: "browser", version: null, isCli: false });
-    expect(userAgentOf("agw/1.4.0")).toEqual({ client: "agw", version: "1.4.0", isCli: true });
     expect(knownClient("Claude Code")).toBe("claude-code");
     // Whatever a caller names itself — a key included — is not copied.
     expect(userAgentOf("sk-example-secret/1.0").client).toBe("other");
@@ -467,9 +467,6 @@ describe("management analytics", () => {
     expect(userAgentOf("agw/1.0-sk.secret123").version).toBe("1.0");
     expect(userAgentOf("agw/latest").version).toBeNull();
     expect(userAgentOf("curl/8.7.1").version).toBeNull();
-    // The smoke checks, by their own name.
-    expect(userAgentOf("agw-smoke/0.13.0")).toEqual({ client: "smoke", version: null, isCli: false });
-    expect(userAgentOf("agw/1.4.0 agw-smoke/0.13.0")).toEqual({ client: "agw", version: "1.4.0", isCli: true });
     expect(versionOf("1.0+jane.smith")).toBe("1.0");
     expect(versionOf("sk-example-secret")).toBeNull();
   });

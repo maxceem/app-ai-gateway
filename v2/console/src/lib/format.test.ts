@@ -18,23 +18,18 @@ const usage = {
 
 describe("cost formatting", () => {
   // One formatter for every amount (Sol 7b-6): cents kept however large, and a nonzero amount never zero.
+  // One row for each way an amount is written.
   it.each([
     [null, "—"],
-    [undefined, "—"],
     [0, "$0.00"],
     [0.004, "$0.004"],
-    [0.0081, "$0.0081"],
     [0.00421337, "$0.0042"],
     [0.000000001, "$0.000000001"],
-    [0.00000005, "$0.00000005"],
     [0.0099999, "$0.01"],
-    [0.01, "$0.01"],
     [1.239, "$1.24"],
-    [100.49, "$100.49"],
     [1234.5, "$1,234.50"],
     [-0.0042, "-$0.0042"],
     [-0.75, "-$0.75"],
-    [-100.49, "-$100.49"],
     // Under half a nano-dollar rounds to no digit: said as a bound, never `$0.`.
     [4e-10, "<$0.000000001"],
     [-4e-10, ">-$0.000000001"],

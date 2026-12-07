@@ -162,13 +162,6 @@ describe("split keys off: everything works as before, and nothing that needs a r
     expect(await rowCount("SELECT COUNT(*) AS n FROM key_slot WHERE account_id = ?", accountId)).toBe(0);
     expect(await rowCount("SELECT COUNT(*) AS n FROM app_key_share WHERE app_id = ?", attest.body.app.id)).toBe(0);
   });
-
-  it("ignores the console's no-first-key flag: an app-key app gets its first key, as before", async () => {
-    const { caller } = await person(false);
-    for (const extra of [{}, { without_first_key: true }]) {
-      expect((await createApp(caller, apiKeyConfig(), extra)).body.api_key).toMatchObject({ key: expect.stringMatching(/^sec_/u) });
-    }
-  });
 });
 
 describe("split keys on", () => {
@@ -285,24 +278,6 @@ describe("split keys on", () => {
       });
     });
 
-    it("refuses every key the server would make: a new key, and an app's first key unless the console asks for none", async () => {
-      const { caller } = await person(true);
-      const appId = (await createApp(caller, apiKeyConfig())).body.app.id as string;
-      expect(await send(caller, "POST", `/v2/admin/apps/${appId}/keys`, { name: "Server key" })).toMatchObject({
-        status: 409,
-        body: { error: { code: "split_keys_unsupported", message: expect.stringContaining("console") } },
-      });
-      // An app-key app, as an older client creates one: refused, and nothing is made.
-      const apps = await rowCount("SELECT COUNT(*) AS n FROM app WHERE account_id = (SELECT account_id FROM app WHERE id = ?)", appId);
-      expect(await createApp(caller, apiKeyConfig(), {})).toMatchObject({
-        status: 409,
-        body: { error: { code: "split_keys_unsupported", message: expect.stringContaining("console") } },
-      });
-      expect(await rowCount("SELECT COUNT(*) AS n FROM app WHERE account_id = (SELECT account_id FROM app WHERE id = ?)", appId)).toBe(apps);
-      // The console's create makes the app with no key; an App Attest app needs no flag.
-      expect(await rowCount("SELECT COUNT(*) AS n FROM app_key WHERE app_id = ?", appId)).toBe(0);
-      expect((await createApp(caller, attestConfig, {})).status).toBe(201);
-    });
   });
 
   describe("an iOS app's keys", () => {
@@ -402,6 +377,8 @@ describe("split keys on", () => {
         status: 409,
         body: { error: { code: "split_keys_unsupported", data: { reason: "first_key" } } },
       });
+      // A direct create, as an older client sends it, is refused the same way.
+      expect(await createApp(management, apiKeyConfig(), {})).toMatchObject({ status: 409, body: { error: { code: "split_keys_unsupported" } } });
       const created = await reserved(management, "/v2/admin/reserved/apps", { name: "Agent app", config: apiKeyConfig(), without_first_key: true });
       expect(created).toMatchObject({ status: 200, body: { state: "created", api_key: null, make_key_at: KEYS_PAGE(created.body.app.id) } });
       expect(created.body).not.toHaveProperty("reveal_url");
@@ -429,7 +406,10 @@ describe("split keys on", () => {
       const created = await reserved(management, "/v2/admin/reserved/apps", { name: "Agent app", config: apiKeyConfig(), without_first_key: true });
       expect(created).toMatchObject({ status: 200, body: { state: "created", api_key: { name: "Initial key" }, reveal_url: expect.any(String) } });
       expect(created.body).not.toHaveProperty("make_key_at");
-      const appId = (await createApp(caller, apiKeyConfig())).body.app.id as string;
+      // The console's direct create, which sends the flag, gets its first key too.
+      const direct = await createApp(caller, apiKeyConfig());
+      expect(direct.body.api_key).toMatchObject({ key: expect.stringMatching(/^sec_/u) });
+      const appId = direct.body.app.id as string;
       expect((await reserved(management, `/v2/admin/reserved/apps/${appId}/keys`, { name: "Agent key" })).body).toMatchObject({ state: "created", api_key: { name: "Agent key" } });
     });
   });

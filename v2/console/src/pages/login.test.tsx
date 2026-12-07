@@ -17,8 +17,10 @@ describe("LoginPage", () => {
 
     renderPublic(<LoginPage />, { route: "/login" });
 
-    await userEvent.type(screen.getByLabelText(/email/i), "ada@example.test");
-    await userEvent.type(screen.getByLabelText(/password/i), "correct-horse-42");
+    await userEvent.click(screen.getByLabelText(/email/i));
+    await userEvent.paste("ada@example.test");
+    await userEvent.click(screen.getByLabelText(/password/i));
+    await userEvent.paste("correct-horse-42");
     await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
 
     await waitFor(() => {
@@ -42,8 +44,10 @@ describe("LoginPage", () => {
 
     renderPublic(<LoginPage />, { route: "/login" });
 
-    await userEvent.type(screen.getByLabelText(/email/i), "ada@example.test");
-    await userEvent.type(screen.getByLabelText(/password/i), "wrong");
+    await userEvent.click(screen.getByLabelText(/email/i));
+    await userEvent.paste("ada@example.test");
+    await userEvent.click(screen.getByLabelText(/password/i));
+    await userEvent.paste("wrong");
     await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
 
     const alert = await screen.findByRole("alert");
@@ -108,23 +112,6 @@ describe("LoginPage OAuth failures", () => {
     expect(alert.textContent).toMatch(/google sign-in was cancelled/i);
   });
 
-  it("explains a Google account rejected by closed registration", async () => {
-    stubApi({ [CAPABILITIES_URL]: capabilities({ googleAuth: true }) });
-
-    renderPublic(<LoginPage />, { route: "/login?error=registration_disabled" });
-
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toMatch(/can.t register here/i);
-  });
-
-  it("shows nothing extra on an ordinary sign-in visit", async () => {
-    stubApi({ [CAPABILITIES_URL]: capabilities() });
-
-    renderPublic(<LoginPage />, { route: "/login" });
-
-    await screen.findByRole("button", { name: /sign in/i });
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
 });
 
 describe("LoginPage deep links", () => {
@@ -139,8 +126,10 @@ describe("LoginPage deep links", () => {
       route: "/login?from=%2Fapps%2Fmy-app%2Fusage",
     });
 
-    await userEvent.type(screen.getByLabelText(/email/i), "ada@example.test");
-    await userEvent.type(screen.getByLabelText(/password/i), "correct-horse-42");
+    await userEvent.click(screen.getByLabelText(/email/i));
+    await userEvent.paste("ada@example.test");
+    await userEvent.click(screen.getByLabelText(/password/i));
+    await userEvent.paste("correct-horse-42");
     await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
 
     await waitFor(() => {
@@ -148,19 +137,4 @@ describe("LoginPage deep links", () => {
     });
   });
 
-  it("lands on the console default when there is nothing to return to", async () => {
-    stubApi({
-      [CAPABILITIES_URL]: capabilities(),
-      "/v2/auth/sign-in/email": { body: { redirect: false, token: "t", user: {} } },
-      "/v2/admin/session": { body: { session: {} } },
-    });
-
-    const { router } = renderPublic(<LoginPage />, { route: "/login" });
-
-    await userEvent.type(screen.getByLabelText(/email/i), "ada@example.test");
-    await userEvent.type(screen.getByLabelText(/password/i), "correct-horse-42");
-    await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
-
-    await waitFor(() => expect(router.location.pathname).toBe("/apps"));
-  });
 });

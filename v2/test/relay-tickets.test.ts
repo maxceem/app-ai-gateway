@@ -187,8 +187,12 @@ describe("the provider connection's time limit (T12, first run)", () => {
   });
 
   it("aborts a handshake that is still waiting when the limit passes: an unknown outcome, not a refusal", async () => {
+    // An abort that came before the listener would otherwise leave the call waiting until the test times out.
     const send = ((_input: RequestInfo | URL, init?: RequestInit) =>
-      new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))))) as typeof fetch;
+      new Promise<Response>((_resolve, reject) => {
+        if (init?.signal?.aborted) reject(new Error("aborted"));
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      })) as typeof fetch;
     const error = await connectProvider(key, send, () => Promise.resolve()).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(ProviderRefused);
@@ -197,7 +201,12 @@ describe("the provider connection's time limit (T12, first run)", () => {
   it("covers an observed call's answer body too: a provider that sends 201 and then stalls is cut at the limit (Sol, #265 round 4)", async () => {
     const send = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       // The headers come at once; the body never does, until the request is aborted.
-      const body = new ReadableStream({ start: (controller) => init?.signal?.addEventListener("abort", () => controller.error(new Error("aborted"))) });
+      const body = new ReadableStream({
+        start: (controller) => {
+          if (init?.signal?.aborted) controller.error(new Error("aborted"));
+          init?.signal?.addEventListener("abort", () => controller.error(new Error("aborted")));
+        },
+      });
       return new Response(body, { status: 201, headers: { location: "/v1/realtime/calls/rtc_1" } });
     }) as typeof fetch;
     let elapse: () => void = () => undefined;

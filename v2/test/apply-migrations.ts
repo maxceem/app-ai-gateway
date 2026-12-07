@@ -1,12 +1,30 @@
 import { env } from "cloudflare:workers";
-import { applyD1Migrations } from "cloudflare:test";
-import { beforeAll, beforeEach } from "vitest";
-import { pauseLedgerWork } from "./helpers.ts";
+import { abortAllDurableObjects, applyD1Migrations, reset } from "cloudflare:test";
+import { afterAll, beforeAll, beforeEach, vi } from "vitest";
+import { clearCaches, forgetTestAccount, pauseLedgerWork } from "./helpers.ts";
 import { localVault } from "./local-vault.ts";
+import { forgetSplitKeys } from "./split-keys.ts";
 import { setVaultForTests } from "../src/vault/client.ts";
 
+// The files of one Vitest worker share one Workers runtime (`isolate: false`
+// in `vitest.config.ts`), so the app's modules load once per worker, not once
+// per file. Each file still starts as if it had the runtime to itself: empty
+// storage, fresh Durable Objects, empty caches, and the real clock and globals.
 beforeAll(async () => {
+  await reset();
+  await abortAllDurableObjects();
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  forgetTestAccount();
+  forgetSplitKeys();
+  clearCaches();
+  setVaultForTests(localVault);
+});
+
+afterAll(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 // The ledger objects set no alarm unless a test lets them (`allowLedgerWork()`):
@@ -15,8 +33,3 @@ beforeAll(async () => {
 // ending. Paused from the start, so writes in `beforeAll` set none either.
 pauseLedgerWork();
 beforeEach(() => pauseLedgerWork());
-
-// The vault Worker's own code, run in this Worker, so each test's fetch
-// stand-in sees what the vault sends. `vault-binding.test.ts` runs the same
-// code through the real `VAULT` binding.
-setVaultForTests(localVault);

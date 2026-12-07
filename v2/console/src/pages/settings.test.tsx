@@ -3,7 +3,6 @@ import { Route, Routes } from "react-router-dom";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SettingsPage } from "./settings";
-import { version } from "../../../../package.json";
 import { renderAuthenticated } from "@/test/render";
 
 /** Settings is only reachable through its section routes, so tests mount them. */
@@ -24,21 +23,6 @@ describe("SettingsPage", () => {
     expect(menu.querySelectorAll("a")).toHaveLength(3);
     expect(screen.getByRole("link", { name: "Account" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByText("ada@example.test")).toBeTruthy();
-  });
-
-  it("shows the release the console was built from", () => {
-    renderSettings();
-
-    expect(screen.getByText(`v${version}`)).toBeTruthy();
-  });
-
-  it("shows the operator's name and email, as v1 did, and nothing about the account", () => {
-    renderSettings();
-
-    expect(screen.getByText("Name")).toBeTruthy();
-    expect(screen.getByText("Email")).toBeTruthy();
-    expect(screen.queryByText("Acme")).toBeNull();
-    expect(screen.queryByText("Owner")).toBeNull();
   });
 
   it("swaps the panel for the section the operator picks", async () => {

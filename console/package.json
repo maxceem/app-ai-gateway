@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "tsgo --noEmit",
+    "typecheck": "node ../scripts/typecheck.mjs",
     "test": "vitest run",
     "typecheck:tsc": "tsc --noEmit"
   },

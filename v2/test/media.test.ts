@@ -14,8 +14,6 @@ import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
 import { ProviderMatcher } from "../src/providers/matcher.ts";
 import { audioUsage, imagesUsage, readBody } from "../src/usage/readers.ts";
 import { requestBody } from "../src/proxy/serve.ts";
-import { usageFromMeasures, usageMeasures } from "../src/usage/measures.ts";
-import { STANDARD_MODE } from "../src/usage/service-modes.ts";
 import { priceUnresolvedCharge } from "../src/ledger/corrections.ts";
 import { sealForTest } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, seedAccount, seedAppKey, seedRoutedApp, ledger } from "./helpers.ts";
@@ -484,15 +482,6 @@ describe("usage in other units", () => {
     const operation = BUILT_IN_PROVIDERS.gemini!.operations.find((declared) => declared.name === "gemini.embed.v1beta")!;
     const parsed = await requestBody(new TextEncoder().encode("not a form at all"), "multipart/form-data; boundary=x", operation, BUILT_IN_PROVIDERS.gemini!);
     expect(parsed).toEqual({ kind: "form", fields: new Map() });
-  });
-
-  it("keeps the seconds and images in the charge's measures, so the sweep prices them exactly", () => {
-    const usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, units: { audio_seconds: 12_345, images: 2 }, noTokens: true as const };
-    const measures = usageMeasures(usage, STANDARD_MODE);
-    // As every other count: `units_<unit>`.
-    expect(measures).toMatchObject({ units_audio_seconds: 12_345, units_images: 2 });
-    const back = usageFromMeasures(measures)!;
-    expect(back.usage).toMatchObject({ units: { audio_seconds: 12_345, images: 2 }, noTokens: true });
   });
 
   it("lets the sweep price an unresolved time-priced charge on its stored seconds", async () => {

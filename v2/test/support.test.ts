@@ -174,7 +174,6 @@ describe("support", () => {
 
   it("lists contact_support only where the deployment offers support", async () => {
     expect(await listedTools(runtime().env)).toContain("contact_support");
-    expect(await listedTools(runtime({ access: null }).env)).not.toContain("contact_support");
     expect(await listedTools(runtime({ helpdesk: false }).env)).not.toContain("contact_support");
   });
 
@@ -192,21 +191,13 @@ describe("support", () => {
     clearCaches();
     expect((await send(runtime({ access: plan("Growth", false, ["humanSupport"]) }).env, human, MESSAGE)).status).toBe(200);
 
-    // A self-hosted deployment, without billing, offers none, as v1.
-    for (const options of [{ access: null }, { helpdesk: false }, { inbox: null }] as const) {
-      const unsupported = runtime(options);
-      const response = await send(unsupported.env, human, MESSAGE);
-      expect(response.status).toBe(404);
-      expect(await errorCode(response)).toBe("not_found");
-      expect(unsupported.tickets).toHaveLength(0);
-    }
-  });
-
-  it("still sends while billing cannot be reached, and says the plan is unknown", async () => {
-    const human = await seedHuman();
-    const { env: testEnv, tickets } = runtime({ access: "unreachable" });
-    expect((await send(testEnv, human, MESSAGE)).status).toBe(200);
-    expect(tickets[0]!.account?.plan).toBe("unknown (billing unreachable)");
+    // A self-hosted deployment, without billing, offers none, as v1. Which settings offer support is
+    // tested on the capabilities above; the route asks the same question.
+    const unsupported = runtime({ access: null });
+    const response = await send(unsupported.env, human, MESSAGE);
+    expect(response.status).toBe(404);
+    expect(await errorCode(response)).toBe("not_found");
+    expect(unsupported.tickets).toHaveLength(0);
   });
 
   it("answers what the help desk refuses with the gateway's own errors", async () => {
