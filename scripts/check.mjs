@@ -1,5 +1,6 @@
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
+import { cacheEnabled, passedWith, rememberPass, SCOPES, scopeKey } from "./check-cache.mjs";
 import { runStep, silenceLimitMs } from "./check-step.mjs";
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -20,37 +21,40 @@ const projectRoot = fileURLToPath(new URL("..", import.meta.url));
 // the two slow suites claim a slot before the short steps can crowd them out.
 // `verify` is every step rather than a third list, so a step added here reaches
 // it without being named twice.
+//
+// Each step names the files it reads: `v1` is everything but `v2/`, `v2` is
+// `v2/` with the shared root files, and `all` is the whole repository
+// (`scripts/check-cache.mjs`). Locally, a step is skipped when no file in its
+// scope changed since it last passed, so a v2 change skips v1's suites.
 const steps = [
-  { name: "cli:check", tier: "check" },
-  { name: "cli:test", tier: "test" },
-  { name: "test:worker", tier: "test", watch: true },
-  { name: "console:test", tier: "test" },
-  { name: "docs:typecheck", tier: "check" },
-  { name: "typecheck:bindings", tier: "check" },
-  { name: "openapi:check", tier: "check" },
-  { name: "suites:check", tier: "check" },
-  { name: "typecheck:worker", tier: "check" },
-  { name: "console:typecheck", tier: "check" },
-  { name: "test:deploy-script", tier: "test" },
-  { name: "test:swift-publish", tier: "test" },
-  { name: "test:release-script", tier: "test" },
-  { name: "test:prices-deploy", tier: "test" },
-  { name: "test:price-update", tier: "test" },
-  { name: "test:indexnow", tier: "test" },
-  { name: "test:test-ledger", tier: "test" },
-  { name: "test:check-script", tier: "test" },
-  { name: "smoke:check", tier: "check" },
-  { name: "smoke:test", tier: "test" },
-  { name: "v2:check", tier: "check" },
-  { name: "v2:test", tier: "test", watch: true },
-  { name: "v2:console:check", tier: "check" },
-  { name: "v2:console:test", tier: "test" },
-  { name: "v2:cli:check", tier: "check" },
-  { name: "v2:cli:test", tier: "test" },
-  { name: "v2:timers:check", tier: "check" },
-  // Last: it starts Wrangler's local runtime several times, which would slow
-  // the suites beside it, so it takes a slot only once the rest have one.
-  { name: "v2:scripts:test", tier: "test" },
+  { name: "cli:check", tier: "check", scope: "v1" },
+  { name: "cli:test", tier: "test", scope: "v1" },
+  { name: "test:worker", tier: "test", scope: "v1", watch: true },
+  { name: "v2:test", tier: "test", scope: "v2", watch: true },
+  { name: "console:test", tier: "test", scope: "v1" },
+  { name: "v2:console:test", tier: "test", scope: "v2" },
+  { name: "v2:scripts:test", tier: "test", scope: "v2" },
+  { name: "docs:typecheck", tier: "check", scope: "all" },
+  { name: "typecheck:bindings", tier: "check", scope: "v1" },
+  { name: "openapi:check", tier: "check", scope: "v1" },
+  { name: "suites:check", tier: "check", scope: "v1" },
+  { name: "typecheck:worker", tier: "check", scope: "v1" },
+  { name: "console:typecheck", tier: "check", scope: "v1" },
+  { name: "test:deploy-script", tier: "test", scope: "v1" },
+  { name: "test:swift-publish", tier: "test", scope: "v1" },
+  { name: "test:release-script", tier: "test", scope: "v1" },
+  { name: "test:prices-deploy", tier: "test", scope: "v1" },
+  { name: "test:price-update", tier: "test", scope: "v1" },
+  { name: "test:indexnow", tier: "test", scope: "v1" },
+  { name: "test:test-ledger", tier: "test", scope: "all" },
+  { name: "test:check-script", tier: "test", scope: "all" },
+  { name: "smoke:check", tier: "check", scope: "v1" },
+  { name: "smoke:test", tier: "test", scope: "v1" },
+  { name: "v2:check", tier: "check", scope: "v2" },
+  { name: "v2:console:check", tier: "check", scope: "v2" },
+  { name: "v2:cli:check", tier: "check", scope: "v2" },
+  { name: "v2:cli:test", tier: "test", scope: "v2" },
+  { name: "v2:timers:check", tier: "check", scope: "v2" },
 ];
 
 const tier = process.argv[2];
@@ -61,6 +65,19 @@ if (tier !== "check" && tier !== "test" && tier !== "verify") {
 const selected = steps
   .filter((step) => tier === "verify" || step.tier === tier)
   .map((step) => step.name);
+const scopeOf = new Map(steps.map((step) => [step.name, step.scope]));
+
+// The key of each scope's files as they are now, and the steps it lets this run skip.
+const caching = cacheEnabled();
+const salt = [process.version, process.platform, process.arch, process.env.TYPECHECK_COMPILER ?? ""].join(" ");
+const keys = new Map();
+if (caching) {
+  for (const scope of new Set(selected.map((name) => scopeOf.get(name)).filter(Boolean))) {
+    keys.set(scope, scopeKey(projectRoot, SCOPES[scope], salt));
+  }
+}
+const keyOf = (name) => keys.get(scopeOf.get(name));
+const skipped = selected.filter((name) => keyOf(name) !== undefined && passedWith(projectRoot, name, keyOf(name)));
 
 const pnpm = process.env.npm_execpath ?? "pnpm";
 const runsUnderNode = pnpm.endsWith(".cjs") || pnpm.endsWith(".js") || pnpm.endsWith(".mjs");
@@ -90,10 +107,13 @@ function run(name) {
 // pools underneath, and a fourth concurrent step only makes them contend.
 const slots = Math.max(2, Math.min(3, Math.floor(availableParallelism() / 4)));
 
-for (const name of selected) console.log(`  ... ${name}`);
+for (const name of selected) console.log(`  ${skipped.includes(name) ? "SKIP" : "..."} ${name}`);
+if (skipped.length > 0) {
+  console.log(`\nSkipped ${skipped.length} step${skipped.length === 1 ? "" : "s"}: no file in their scope changed since they last passed. CHECK_CACHE=0 runs them.`);
+}
 
 const started = Date.now();
-const queue = [...selected];
+const queue = selected.filter((name) => !skipped.includes(name));
 const results = [];
 let failed = false;
 
@@ -105,6 +125,7 @@ await Promise.all(
       const result = await run(queue.shift());
       results.push(result);
       if (!result.ok) failed = true;
+      else if (keyOf(result.name) !== undefined) rememberPass(projectRoot, result.name, keyOf(result.name));
     }
   }),
 );
@@ -116,10 +137,10 @@ for (const failure of failures) {
 
 const total = Math.round((Date.now() - started) / 1000);
 if (failures.length > 0) {
-  const skipped = selected.length - results.length;
+  const notRun = selected.length - skipped.length - results.length;
   console.error(
     `\n${tier} failed in ${total}s: ${failures.map((f) => f.name).join(", ")}` +
-      (skipped > 0 ? ` (${skipped} step${skipped === 1 ? "" : "s"} not run)` : ""),
+      (notRun > 0 ? ` (${notRun} step${notRun === 1 ? "" : "s"} not run)` : ""),
   );
   process.exit(1);
 }

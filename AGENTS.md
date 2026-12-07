@@ -171,6 +171,14 @@ Rules that follow from these:
   imports the shared routes, so it selects most of the suite anyway.
 - `pnpm run verify` — both of the above, once, before a commit or hand-off.
   The checks run alongside the suites, not after them.
+- On your machine, `check`, `test` and `verify` skip a step when no file it
+  reads changed since it last passed there. Each step reads v1's files, v2's
+  files, or all of them (`scripts/check.mjs`), so a change to v2 alone skips
+  v1's suites. Ignored files, such as `.dev.vars`, do not count.
+  `CHECK_CACHE=0` runs every step. CI never skips one.
+- The type checks use `tsrs` on your machine, a fast port of the TypeScript
+  compiler, and `tsgo` in CI (`scripts/typecheck.mjs`).
+  `TYPECHECK_COMPILER=tsgo` uses `tsgo` on your machine too.
 - `test` and `verify` stop a Worker test suite (`test:worker`, `v2:test`) that
   prints nothing for 5 minutes, and fail it as a silence timeout, naming the
   last test file it printed. `CHECK_SILENCE_MINUTES` changes the limit; `0`
@@ -194,3 +202,58 @@ Rules that follow from these:
   test that stays on purpose although it never fails belongs in
   `scripts/test-ledger/keep.json`, with its reason.
 - Do not verify a change by driving the app in a browser unless explicitly asked.
+
+## Tests
+
+### Which tests to write
+
+Write a test for a bug that could really happen. Each test costs time on
+every run, so do not add one that cannot fail for a real reason.
+
+- Always test these:
+  - checking who calls: application keys, App Attest, user auth, paid
+    entitlements, management keys and sign-in, roles, and keeping each
+    account's data apart;
+  - secrets: the vault, split keys, and that no response, log or analytics
+    field holds a provider key, an application key or a token;
+  - the rules under "Serving requests": what is refused and why, serving
+    when counting or pricing fails, estimated costs, the plan allowance and
+    app limits;
+  - compatibility with older clients: fields older clients read, and what
+    the CLI writes back;
+  - migrations, and D1 writes that guard a state change or a charge;
+  - each provider's request building, usage reading and error passing;
+  - deploy, migration and recovery scripts, and the guards for builds and
+    tooling.
+- Do not write these:
+  - a check of a shape that Zod or TypeScript already guarantees;
+  - a test of a pass-through or a trivial wrapper;
+  - a test that only checks which mocks were called;
+  - a check of exact text or styling, unless the text is a contract, such as
+    an error `code`, or a message that tells the user what to do;
+  - the same thing in, then out, with nothing decided in between;
+  - an odd input that no client or user would send;
+  - a copy of a test that already exists.
+- In an `.each` table or a loop over cases, keep one row for each branch or
+  failure class. A second row that takes the same path adds time and no
+  safety.
+- When only one field of a result matters, check that field, not the whole
+  object.
+- A slow test is a cost. Do not start a process, hash a password, or sign up
+  when the test does not need it.
+- Every fix comes with a test that fails without the fix.
+
+### The v2 Worker suite
+
+- The files of one Vitest worker share one Workers runtime
+  (`isolate: false` in `v2/vitest.config.ts`), so the gateway's modules load
+  once per worker, not once per file. `v2/test/apply-migrations.ts` gives each
+  file empty storage, fresh Durable Objects and empty caches, and puts back
+  fake timers, stubbed globals and spies when the file ends.
+- Inside one file, tests share storage. So a test writes rows with its own
+  ids, and does not expect a table to hold only its rows.
+- A file that calls `vi.mock` gets a runtime of its own (`v2-isolated`). Mock
+  a module only when nothing else works: a spy, a stub or a fake passed in
+  keeps the file shared.
+- Forget any state a helper keeps between tests in `apply-migrations.ts`, as
+  `forgetTestAccount()` does.

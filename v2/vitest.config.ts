@@ -1,4 +1,5 @@
-import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { defineConfig } from "vitest/config";
 
@@ -28,6 +29,21 @@ const SPLIT_KEY_FILES = [
   "test/generic-live.test.ts",
 ];
 
+
+/**
+ * A helper Worker's ES modules, for Miniflare: its entry first, then the other
+ * files it imports. Miniflare 5 does not follow imports by itself, so each
+ * file is listed. Given no list, every `.js` file beside the entry.
+ */
+const esModules = (entry: string, others?: string[]) => {
+  const dir = path.dirname(entry);
+  const rest = others ?? readdirSync(path.join(import.meta.dirname, dir)).filter((name) => name.endsWith(".js") && name !== path.basename(entry));
+  return [entry, ...rest.map((name) => path.join(dir, name))].map((file) => ({ type: "ESModule" as const, path: path.join(import.meta.dirname, file) }));
+};
+
+/** A helper Worker's text bindings, typed as such so the workers' different names don't clash. */
+const textBindings = (values: Record<string, string>) => values;
+
 /**
  * Time limits for a test and for a setup hook. Vitest's defaults (5 s and 10 s)
  * are hit by tests that are only slow because the machine is busy, for example
@@ -54,18 +70,16 @@ const workers = (splitKeys: boolean) =>
           workers: [
             {
               name: "app-ai-gateway-v2-vault",
-              modules: true,
-              modulesRules: [{ type: "ESModule", include: ["**/*.js"] }],
-              scriptPath: path.join(import.meta.dirname, "vault/src/index.js"),
+              modules: esModules("vault/src/index.js"),
               compatibilityDate: "2026-07-24",
               compatibilityFlags: ["enable_request_signal", "webcrypto_modern_algorithms"],
-              bindings: {
+              bindings: textBindings({
                 SECRET_VAULT_MODE: "local",
                 SECRET_VAULT_LOCAL_KEK_CURRENT_VERSION: "1",
                 SECRET_VAULT_LOCAL_KEK_V1: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                 // The test ticket key's public half (\`test/relay-keys.ts\`).
                 RELAY_TICKET_PUBLIC_KEY: "UT0iL-macVGQntunvBGGJabK-ieqY-6yQtsovFkmEGU",
-              },
+              }),
               outboundService: async (request: Request) =>
                 // A provider answer that carries the vault's own headers: the vault must drop them.
                 new URL(request.url).pathname.endsWith("/reserved")
@@ -80,16 +94,14 @@ const workers = (splitKeys: boolean) =>
               // its cf-kms stand-in hands out one fixed data key, and never answers a decrypt for a
               // wrapped key named "stall". Providers answer 503, so a held answer can be kept.
               name: "app-ai-gateway-v2-vault-kms",
-              modules: true,
-              modulesRules: [{ type: "ESModule", include: ["**/*.js"] }],
-              scriptPath: path.join(import.meta.dirname, "vault/src/index.js"),
+              modules: esModules("vault/src/index.js"),
               compatibilityDate: "2026-07-24",
               compatibilityFlags: ["enable_request_signal", "webcrypto_modern_algorithms"],
-              bindings: {
+              bindings: textBindings({
                 SECRET_VAULT_MODE: "kms",
                 SECRET_VAULT_KMS_URL: "https://kms.example.test",
                 SECRET_VAULT_KMS_TOKEN: "kms-token",
-              },
+              }),
               outboundService: async (request: Request) => {
                 const url = new URL(request.url);
                 if (url.host !== "kms.example.test") return Response.json({ error: { code: "busy" } }, { status: 503 });
@@ -103,12 +115,10 @@ const workers = (splitKeys: boolean) =>
               // the vault's RelayKeys for keys, a stand-in for the gateway's RelayContract, and a provider
               // stand-in that answers every connect with a WebSocket.
               name: "app-ai-gateway-v2-relay-test",
-              modules: true,
-              modulesRules: [{ type: "ESModule", include: ["**/*.js"] }],
-              scriptPath: path.join(import.meta.dirname, "relay/src/index.js"),
+              modules: esModules("relay/src/index.js"),
               compatibilityDate: "2026-07-24",
               durableObjects: { SESSION: "Session" },
-              bindings: { RELAY_TICKET_PUBLIC_KEY: "UT0iL-macVGQntunvBGGJabK-ieqY-6yQtsovFkmEGU" },
+              bindings: textBindings({ RELAY_TICKET_PUBLIC_KEY: "UT0iL-macVGQntunvBGGJabK-ieqY-6yQtsovFkmEGU" }),
               serviceBindings: {
                 MAIN: { name: "app-ai-gateway-v2-relay-main-stub", entrypoint: "RelayContract" },
                 VAULT: { name: "app-ai-gateway-v2-vault", entrypoint: "RelayKeys" },
@@ -119,10 +129,7 @@ const workers = (splitKeys: boolean) =>
               // Every provider request the test relay makes (`test/provider-stub.js`): a relayed
               // session's WebSocket, and an observed call, its side channel and its hang-up.
               name: "app-ai-gateway-v2-provider-stub",
-              modules: true,
-              modulesRoot: import.meta.dirname,
-              modulesRules: [{ type: "ESModule", include: ["**/*.js"] }],
-              scriptPath: path.join(import.meta.dirname, "test/provider-stub.js"),
+              modules: esModules("test/provider-stub.js", ["gemini-live-stub.js", "observed-call.js"]),
               compatibilityDate: "2026-07-24",
             },
             {
@@ -174,11 +181,29 @@ const workers = (splitKeys: boolean) =>
       };
     });
 
+/**
+ * The files that mock a module with `vi.mock`. A module mock cannot be put
+ * back, so each of these files gets a runtime of its own. Every other file
+ * shares its worker's runtime with the files before it.
+ */
+const MODULE_MOCK_FILES = readdirSync(path.join(import.meta.dirname, "test"))
+  .filter((name) => name.endsWith(".test.ts") && /\bvi\.(?:do)?mock\(/u.test(readFileSync(path.join(import.meta.dirname, "test", name), "utf8")))
+  .map((name) => `test/${name}`);
+
+/**
+ * Settings for the projects whose files share a runtime. The files of one
+ * worker share the app's loaded modules, which is most of the time saved; the
+ * setup file gives each file empty storage and fresh objects
+ * (`test/apply-migrations.ts`).
+ */
+const SHARED = { ...TIME_LIMITS, isolate: false, setupFiles: ["./test/apply-migrations.ts"] };
+
 export default defineConfig({
   test: {
     projects: [
-      { plugins: [workers(false)], test: { name: "v2", ...TIME_LIMITS, setupFiles: ["./test/apply-migrations.ts"], include: ["test/**/*.test.ts"] } },
-      { plugins: [workers(true)], test: { name: "v2-split-keys", ...TIME_LIMITS, setupFiles: ["./test/apply-migrations.ts"], include: SPLIT_KEY_FILES } },
+      { plugins: [workers(false)], test: { name: "v2", ...SHARED, include: ["test/**/*.test.ts"], exclude: MODULE_MOCK_FILES } },
+      { plugins: [workers(false)], test: { name: "v2-isolated", ...TIME_LIMITS, setupFiles: ["./test/apply-migrations.ts"], include: MODULE_MOCK_FILES } },
+      { plugins: [workers(true)], test: { name: "v2-split-keys", ...SHARED, include: SPLIT_KEY_FILES } },
     ],
     // Every run goes to the test ledger when one is set up (scripts/test-ledger/).
     reporters: ["default", ["../scripts/test-ledger/reporter.mjs", { suite: "v2" }]],

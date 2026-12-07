@@ -163,6 +163,13 @@ export function sealForTest<K extends "providerKey" | "cloudflareGatewayToken">(
 
 const shares = new Map<string, Promise<KeyShare>>();
 
+/** Forgets every root and share, for a test file that starts on empty storage (`./apply-migrations.ts`). */
+export function forgetSplitKeys(): void {
+  roots.clear();
+  appShares.clear();
+  shares.clear();
+}
+
 /**
  * A share that opens the account's keys, for tests that build a call by hand
  * rather than send a request: null when split keys are off there.

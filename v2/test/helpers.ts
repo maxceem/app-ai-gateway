@@ -26,6 +26,11 @@ export const RP_ID = `${TEAM_ID}.${BUNDLE_ID}`;
 
 let seeded = false;
 
+/** Forgets the test account, for a test file that starts on empty storage (`./apply-migrations.ts`). */
+export function forgetTestAccount(): void {
+  seeded = false;
+}
+
 /** The test account, created once per test file's storage. */
 export async function seedAccount(): Promise<void> {
   if (seeded) return;
