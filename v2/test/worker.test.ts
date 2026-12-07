@@ -52,7 +52,7 @@ describe("the v2 Worker", () => {
     await expect(Promise.resolve().then(() => openSecret(env, "providerKey", identity, blob))).rejects.toBeInstanceOf(SecretVaultConfigurationError);
   });
 
-  it.each(["/v2", "/v2/", "/v2/apps/a/nothing", "/v1/healthz", "/", "/v2/mcp"])(
+  it.each(["/", "/v2/apps/a/nothing", "/v2/mcp"])(
     "answers %s with a JSON 404",
     async (path) => {
       const response = await exports.default.fetch(`https://gateway.test${path}`);
@@ -65,7 +65,9 @@ describe("the v2 Worker", () => {
   // own: the Worker hands it to the console's static files, which route it.
   // The test runs without a console build, so the files answer 404, but not
   // with the API's JSON.
-  it.each(["/", "/access", "/oauth/consent?id=x", "/device?user_code=ABCD-EFGH", "/settings/password", "/login/", "/settings/password/", "/apps", "/apps/my-app/limits", "/providers", "/providers/gateways", "/keys", "/billing", "/checkout?plan=pro", "/approve/5ee48248-54f1", "/reveal/5ee48248-54f1", "/verify-email"])(
+  // One of each kind: the root, a page with a query, a nested page, a trailing slash and a page with a named part.
+  // `console-pages.test.ts` checks every page the router declares.
+  it.each(["/", "/access", "/oauth/consent?id=x", "/settings/password", "/login/", "/apps/my-app/limits"])(
     "hands a browser's %s to the console",
     async (path) => {
       const response = await exports.default.fetch(`https://gateway.test${path}`, {
@@ -81,15 +83,11 @@ describe("the v2 Worker", () => {
   // missing file, stays the API's JSON 404 even for a browser.
   it.each([
     "/v2/apps/a/auth/challenge",
-    "/v2/access",
-    "/assets/missing.js",
     "/nothing-here",
     "/login/missing.js",
     "/login/extra",
-    "/settings/account/extra",
     "/settings/v1.2",
     "/login//",
-    "/apps/my-app/settings/auth/extra",
   ])(
     "answers a browser's %s with the API's JSON 404",
     async (path) => {

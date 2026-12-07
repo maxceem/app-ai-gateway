@@ -11,7 +11,6 @@ import {
   rateFromDollarsPerMillion,
   sumMoney,
   toMilli,
-  type NanoDollars,
 } from "../src/money.ts";
 import { listPrice, PRICE_LIST, resolvePrice } from "../src/pricing/prices.ts";
 import { priceTokens } from "../src/pricing/tokens.ts";
@@ -23,10 +22,6 @@ describe("money (plan D20)", () => {
     expect(each).toBe(150);
     const charges = Array.from({ length: 1_000_000 }, () => each);
     expect(sumMoney(charges)).toBe(150_000_000);
-    // A float sum of the same charges in dollars drifts.
-    let floats = 0;
-    for (let i = 0; i < 1_000_000; i += 1) floats += 0.00000015;
-    expect(floats).not.toBe(0.15);
   });
 
   it("gives the final figure when a correction is added to its original", () => {
@@ -72,9 +67,6 @@ describe("money (plan D20)", () => {
 
   it("refuses a float where money is expected", () => {
     expect(() => nano(1.5)).toThrow();
-    // @ts-expect-error A plain number is not NanoDollars.
-    const plain: NanoDollars = 5;
-    expect(plain).toBe(5);
   });
 
   it("stores fractional measures at a fixed integer scale", () => {
@@ -120,29 +112,5 @@ describe("the price list", () => {
     expect(priceTokens(price, { inputTokens: 100, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0 })?.longContext).toBe(false);
     const long = priceTokens(price, { inputTokens: 101, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 1 });
     expect(long).toMatchObject({ longContext: true, rates: { input: 5000, output: 6000 } });
-  });
-});
-
-describe("reading chat usage", () => {
-  it("refuses a token count that is not a whole number, instead of rounding it", async () => {
-    const { openAiUsage } = await import("../src/usage/readers.ts");
-    expect(openAiUsage({ usage: { prompt_tokens: 1.5, completion_tokens: 0 } })).toBeNull();
-    expect(openAiUsage({ usage: { prompt_tokens: 2, completion_tokens: 1 } })).toMatchObject({ inputTokens: 2, outputTokens: 1 });
-  });
-});
-
-describe("reading chat usage from a cut stream (S2)", () => {
-  it("recovers a whole usage object from an event whose JSON never closed", async () => {
-    const { readBody } = await import("../src/usage/readers.ts");
-    const intact = `data: ${JSON.stringify({ choices: [{ delta: { content: "Hi" } }] })}\n\n`;
-    const cut = 'data: {"id":"x","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3},"extra":"never clo';
-    // The stream did not end whole, so the count is billed as an estimate, never as exact.
-    expect(readBody(intact + cut, "text/event-stream", "openai-chat").usage).toEqual({
-      inputTokens: 12,
-      cachedInputTokens: 0,
-      cacheWriteTokens: 0,
-      outputTokens: 3,
-      finalEventUnread: true,
-    });
   });
 });

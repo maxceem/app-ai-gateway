@@ -68,16 +68,16 @@ const selected = steps
 const scopeOf = new Map(steps.map((step) => [step.name, step.scope]));
 
 // The key of each scope's files as they are now, and the steps it lets this run skip.
-const caching = cacheEnabled();
+// CHECK_CACHE=0 still records each pass, so the next run can skip it.
 const salt = [process.version, process.platform, process.arch, process.env.TYPECHECK_COMPILER ?? ""].join(" ");
 const keys = new Map();
-if (caching) {
+if (process.env.CI === undefined) {
   for (const scope of new Set(selected.map((name) => scopeOf.get(name)).filter(Boolean))) {
     keys.set(scope, scopeKey(projectRoot, SCOPES[scope], salt));
   }
 }
 const keyOf = (name) => keys.get(scopeOf.get(name));
-const skipped = selected.filter((name) => keyOf(name) !== undefined && passedWith(projectRoot, name, keyOf(name)));
+const skipped = cacheEnabled() ? selected.filter((name) => keyOf(name) !== undefined && passedWith(projectRoot, name, keyOf(name))) : [];
 
 const pnpm = process.env.npm_execpath ?? "pnpm";
 const runsUnderNode = pnpm.endsWith(".cjs") || pnpm.endsWith(".js") || pnpm.endsWith(".mjs");

@@ -219,7 +219,8 @@ describe("the skimmer keeps exactly what JSON.parse would, at the declared paths
   };
 
   it("keeps nothing for a long list of elements that declare nothing, and does not overflow", () => {
-    const text = `{"results":{"utterances":[${Array.from({ length: 100_000 }, () => '{"start":1,"words":[]}').join(",")}]}}`;
+    // Twice the elements a kept list may hold: were they counted, the list would overflow.
+    const text = `{"results":{"utterances":[${Array.from({ length: 2 * MAX_LIST_ELEMENTS }, () => '{"start":1,"words":[]}').join(",")}]}}`;
     expect(skimWith(UTTERANCES, text)).toEqual({ documents: [{ results: { utterances: [] } }], overflow: false, complete: true });
     expect(pickText(text, UTTERANCES)).toEqual({ documents: [{ results: { utterances: [] } }], overflow: false });
   });

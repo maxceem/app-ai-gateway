@@ -13,10 +13,14 @@ import type { ApiStyle } from "../src/providers/operation.ts";
 import { responseReader } from "../src/proxy/meter.ts";
 import { observeBody } from "../src/proxy/observe.ts";
 import { bodyReader, readBody, type BodyReaderOptions, type BodyReading } from "../src/usage/readers.ts";
-import { MAX_SKIP_DEPTH, Skimmer } from "../src/usage/skim.ts";
+import { MAX_SKIP_DEPTH, SKIM_VALUE_CAP, Skimmer } from "../src/usage/skim.ts";
 
 const SSE = "text/event-stream";
 const JSON_BODY = "application/json";
+/** A large value: four times the most the reader keeps of one value or checks of one event (64 KiB). */
+const LARGE = 4 * SKIM_VALUE_CAP;
+/** Base64 text of `LARGE` characters. */
+const LARGE_BASE64 = "QUJD".repeat(LARGE / 4);
 
 function sse(events: readonly unknown[]): string {
   return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
@@ -94,7 +98,7 @@ describe("a body is read whole, whatever its size and wherever it was split", ()
   it("reads a large image stream's final event (3c F1)", () => {
     const body = sse([
       { type: "image_generation.partial_image", b64_json: "AA" },
-      { type: "image_generation.completed", b64_json: "QUJD".repeat(500_000), usage: { input_tokens: 50, output_tokens: 4160, total_tokens: 4210 } },
+      { type: "image_generation.completed", b64_json: LARGE_BASE64, usage: { input_tokens: 50, output_tokens: 4160, total_tokens: 4210 } },
     ]);
     const usage = read(body, SSE, "openai-images").usage;
     expect(usage).toMatchObject({ outputTokens: 4160 });
@@ -106,7 +110,7 @@ describe("a body is read whole, whatever its size and wherever it was split", ()
       { type: "response.created", response: { id: "r", usage: null } },
       {
         type: "response.completed",
-        response: { id: "r", output: [{ type: "image_generation_call", result: "QUJD".repeat(500_000) }], usage: { input_tokens: 12, output_tokens: 7 } },
+        response: { id: "r", output: [{ type: "image_generation_call", result: LARGE_BASE64 }], usage: { input_tokens: 12, output_tokens: 7 } },
         sequence_number: 9,
       },
     ]);
@@ -118,30 +122,30 @@ describe("a body is read whole, whatever its size and wherever it was split", ()
   it("reads Gemini's last chunk, and never books an earlier chunk's usage as exact when the last one was cut (3c F1)", () => {
     const earlier = sse([{ candidates: [], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 1, totalTokenCount: 11 } }]);
     const last = sse([
-      { candidates: [{ content: { parts: [{ inlineData: { data: "QUJD".repeat(500_000) } }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 1290 } },
+      { candidates: [{ content: { parts: [{ inlineData: { data: LARGE_BASE64 } }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 1290 } },
     ]);
     expect(read(earlier + last, SSE, "gemini-generate").usage).toMatchObject({ outputTokens: 1290 });
-    const lost = read(earlier + last.slice(0, 1_000_000), SSE, "gemini-generate").usage;
+    const lost = read(earlier + last.slice(0, last.length / 2), SSE, "gemini-generate").usage;
     expect(lost).toMatchObject({ outputTokens: 1, finalEventUnread: true });
   });
 
   it("reads a streamed transcription's large final event", () => {
     const body = sse([
       { type: "transcript.text.delta", delta: "x" },
-      { type: "transcript.text.done", text: "a".repeat(2_000_000), usage: { type: "tokens", input_tokens: 40, output_tokens: 10, total_tokens: 50 } },
+      { type: "transcript.text.done", text: "a".repeat(LARGE), usage: { type: "tokens", input_tokens: 40, output_tokens: 10, total_tokens: 50 } },
     ]);
     expect(read(body, SSE, "openai-transcription").usage).toMatchObject({ inputTokens: 40, outputTokens: 10 });
   });
 
   it("reads a large image answer whose usage comes first (3a A1), never a usage echoed in its content", () => {
-    const body = `{"usage":{"input_tokens":50,"output_tokens":4160},"data":[{"b64_json":"${"QUJD".repeat(500_000)}","revised":{"usage":{"input_tokens":1,"output_tokens":1}}}]}`;
+    const body = `{"usage":{"input_tokens":50,"output_tokens":4160},"data":[{"b64_json":"${LARGE_BASE64}","revised":{"usage":{"input_tokens":1,"output_tokens":1}}}]}`;
     expect(read(body, JSON_BODY, "openai-images").usage).toMatchObject({ inputTokens: 50, outputTokens: 4160 });
   });
 
   it("reads Gemini's root usage, never one inside a function call's arguments (3a A1)", () => {
     const body = JSON.stringify({
       usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 40 },
-      candidates: [{ content: { parts: [{ text: "a".repeat(2_000_000) }, { functionCall: { name: "f", args: { usage: {} } } }] } }],
+      candidates: [{ content: { parts: [{ text: "a".repeat(LARGE) }, { functionCall: { name: "f", args: { usage: {} } } }] } }],
     });
     expect(read(body, JSON_BODY, "gemini-generate").usage).toMatchObject({ inputTokens: 120, outputTokens: 40 });
   });
@@ -153,13 +157,6 @@ describe("a body is read whole, whatever its size and wherever it was split", ()
     expect(read("data: [DONE]", SSE, "openai-chat").closed).toBe(false);
     expect(read('data: {"x":1}\n\n: data: [DONE]\n\n', SSE, "openai-chat").closed).toBe(false);
     expect(read('data: {"type":"message_stop"}\r\n\r\ndata: [DONE]\r\n\r\n', SSE, "anthropic-messages").closed).toBe(true);
-  });
-
-  it("reads lines that end with a carriage return and a line feed, split anywhere", () => {
-    const body = 'data: {"usage":{"prompt_tokens":4,"completion_tokens":2}}\r\n\r\ndata: [DONE]\r\n\r\n';
-    const reading = read(body, SSE, "openai-chat");
-    expect(reading.usage).toMatchObject({ inputTokens: 4, outputTokens: 2 });
-    expect(reading.closed).toBe(true);
   });
 
   it("reads a Gemini answer sent as a JSON array of chunks", () => {

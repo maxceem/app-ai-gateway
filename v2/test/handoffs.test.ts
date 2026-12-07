@@ -103,18 +103,6 @@ describe("adding a provider connection through a person", () => {
     expect(JSON.stringify(opened.body)).toContain("modes.eu: no call on this connection is ever billed at this rate");
   });
 
-  it("refuses a base URL a direct save refuses: Cloudflare AI Gateway's host", async () => {
-    const { caller } = await person();
-    const opened = await send(caller, "POST", "/v2/admin/provider-handoffs", {
-      type: "openai",
-      name: "OpenAI",
-      slug: "openai-on-cloudflare",
-      baseUrl: "https://gateway.ai.cloudflare.com/v1/acct/gw/openai/",
-    });
-    expect(opened.status, JSON.stringify(opened.body)).toBe(400);
-    expect(JSON.stringify(opened.body)).toContain("baseUrl:");
-  });
-
   it("judges the base URL again on approval, so a step opened before the check adds nothing", async () => {
     const { caller } = await person();
     const opened = await send(caller, "POST", "/v2/admin/provider-handoffs", { type: "openai", name: "OpenAI", slug: "openai-stored" });

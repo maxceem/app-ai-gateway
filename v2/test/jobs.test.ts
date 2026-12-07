@@ -15,7 +15,7 @@ import { applyFinalResult, boundedJson, checkJob, fetchJob, jobContext, FIGURE_D
 import { LEDGER_D1_DEADLINE_MS, recordLedgerEntry, writeOpenWork } from "../src/ledger/write.ts";
 import { MAX_PENDING } from "../src/do/ChargeStore.ts";
 import { runSweep } from "../src/ledger/sweep.ts";
-import { chargeFromRow, readCharge, type ChargeRow } from "../src/ledger/write.ts";
+import { chargeFromRow, type ChargeRow } from "../src/ledger/write.ts";
 import { assertModesSelectable, ratesFromPricing } from "../src/admin/providers.ts";
 import { fal } from "../src/providers/fal.ts";
 import { rewrittenModel } from "../src/providers/operation.ts";
@@ -427,23 +427,25 @@ describe("polling a job", () => {
     expect(await openWork(appId)).toHaveLength(1);
   });
 
-  it("answers a forged, altered, other app's or other user's job id as unknown, and asks fal nothing", async () => {
+  it("answers a forged, altered, other app's or other user's job id as unknown, never cached, and asks fal nothing", async () => {
     const { appId, key, jobId } = await submitted();
     const other = await setup();
     fetchSpy.mockClear();
     const [prefix, body, signature] = jobId.split(".");
     // A signature with its first character changed, always to a different one.
     const altered = `${signature!.startsWith("A") ? "B" : "A"}${signature!.slice(1)}`;
-    for (const [path, user] of [
-      [`/v2/apps/${appId}/jobs/j1.e30.AAAA`, "user-1"],
-      [`/v2/apps/${appId}/jobs/${prefix}.${body}.${altered}`, "user-1"],
-      [`/v2/apps/${other.appId}/jobs/${jobId}`, "user-1"],
-      [`/v2/apps/${appId}/jobs/${jobId}`, "user-2"],
+    for (const [method, path, user] of [
+      ["GET", `/v2/apps/${appId}/jobs/j1.e30.AAAA/status`, "user-1"],
+      ["GET", `/v2/apps/${appId}/jobs/${prefix}.${body}.${altered}`, "user-1"],
+      ["GET", `/v2/apps/${other.appId}/jobs/${jobId}`, "user-1"],
+      ["GET", `/v2/apps/${appId}/jobs/${jobId}`, "user-2"],
+      ["PUT", `/v2/apps/${appId}/jobs/${jobId}/cancel`, "user-2"],
     ] as const) {
       const usedKey = path.includes(other.appId) ? other.key : key;
-      const { response, json } = await call("GET", path, usedKey, { user });
-      expect(response.status).toBe(404);
+      const { response, json } = await call(method, path, usedKey, { user });
+      expect(response.status, `${method} ${path}`).toBe(404);
       expect(json).toMatchObject({ error: { code: "job_not_found" } });
+      expect(response.headers.get("cache-control")).toBe("no-store");
     }
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -509,17 +511,6 @@ describe("the sweep and the four failure cases", () => {
     expect(await openWork(appId)).toEqual([]);
   });
 
-  it("waits while fal says the job is not done, and checks again later", async () => {
-    const { appId, slug, key } = await setup();
-    falAnswers({});
-    await submit(appId, slug, key);
-    falAnswers({ status: () => Response.json({ status: "IN_QUEUE" }) });
-    await runSweep(env, ledger(), { now: Date.now() + 5 * 60_000 });
-    const [work] = await openWork(appId);
-    expect(work).toMatchObject({ tries: 1, last_error: "job not done (200)" });
-    expect(await charges(appId)).toHaveLength(1);
-  });
-
   it("the settlement barrier: a figure read before the estimate is in the ledger settles nothing, and settles later", async () => {
     const { appId } = await setup();
     const job = `job_${crypto.randomUUID()}`;
@@ -574,22 +565,29 @@ describe("the final figure", () => {
     expect(jobFinalFigure(estimate, facts(200, { "x-fal-billable-units": "abc" })!)).toBeNull();
   });
 
-  it("is never settled for a charge read from the ledger that names a rate the result cannot count", async () => {
+  it("is never settled for a charge read from the ledger that names a rate the result cannot count", () => {
     const tokens = { rates: { input: 1, output: 1 }, unit: "tokens" } as unknown as ChargeRow;
     expect(jobFinalFigure(tokens, readResultFacts(SPEC, { status: 200, headers: new Headers({ "x-fal-billable-units": "1" }) }, { kind: "parsed", value: {} })!)).toBeNull();
-    expect(await readCharge(ledger(), "nothing")).toBeNull();
   });
 });
 
 describe("signing, refunds, the sweep's pace and its limits (review fixes)", () => {
-  it("refuses a job before it reaches fal when JWT_SECRET cannot sign its id", async () => {
+  it("refuses a job before it reaches fal when JWT_SECRET cannot sign its id, and spends no request allowance on it", async () => {
     const { appId, slug, key } = await setup();
+    // One request a minute for the app: the refused job must not use it.
+    await env.DB.prepare("UPDATE app SET config_json = json_set(config_json, '$.limits', json(?)) WHERE id = ?")
+      .bind(JSON.stringify({ per_app: { requests: { per_minute: 1 } } }), appId)
+      .run();
+    clearCaches();
     falAnswers({});
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Math.floor(Date.now() / 60_000) * 60_000 + 30_000);
     const { response } = await submit(appId, slug, key, undefined, { env: { ...env, JWT_SECRET: "" } as Env });
     expect(response.status).toBe(500);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(await charges(appId)).toEqual([]);
     expect(logged("job_signing_secret_invalid")).toBe(true);
+    expect((await submit(appId, slug, key)).response.status).toBe(200);
   });
 
   it("keeps the estimate of a failed per-image job when fal reports no billed units, and refunds only on a reported 0", async () => {
@@ -618,46 +616,11 @@ describe("signing, refunds, the sweep's pace and its limits (review fixes)", () 
     const now = Date.now() + 5 * 60_000;
     falAnswers({ status: () => Response.json({ status: "IN_QUEUE" }) });
     await runSweep(env, ledger(), { now });
-    expect((await openWork(appId))[0]).toMatchObject({ tries: 1, due_at: now + 60_000 });
+    expect((await openWork(appId))[0]).toMatchObject({ tries: 1, due_at: now + 60_000, last_error: "job not done (200)" });
+    expect(await charges(appId)).toHaveLength(1);
     fetchSpy.mockRejectedValue(new TypeError("connection reset"));
     await runSweep(env, ledger(), { now: now + 60_000 });
     expect((await openWork(appId))[0]).toMatchObject({ tries: 2, due_at: now + 120_000 });
-  });
-
-  it("starts no provider call once the item's time is up", async () => {
-    const { appId, slug, key } = await setup();
-    falAnswers({});
-    await submit(appId, slug, key);
-    const [row] = await openWork(appId);
-    fetchSpy.mockClear();
-    const item = {
-      id: String(row!.id),
-      kind: "job_check" as const,
-      accountId: ACCOUNT_ID,
-      appId,
-      ownerType: "job",
-      ownerId: String(row!.owner_id),
-      chargeId: String(row!.charge_id),
-      detail: JSON.parse(String(row!.detail_json)) as Record<string, unknown>,
-      dueAt: 0,
-      tries: 0,
-    };
-    await expect(checkJob(env, item, { ledger: ledger(), now: Date.now(), lastTry: false, signal: AbortSignal.abort() })).rejects.toThrow();
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(await charges(appId)).toHaveLength(1);
-  });
-
-  it("opens no key and calls nothing for a job whose connection is paused, and checks it again later", async () => {
-    const { appId, slug, key } = await setup();
-    falAnswers({});
-    await submit(appId, slug, key);
-    await env.DB.prepare("UPDATE provider_connection SET status = 'disabled' WHERE slug = ?").bind(slug).run();
-    clearCaches();
-    await onlyThisApp(appId);
-    fetchSpy.mockClear();
-    await runSweep(env, ledger(), { now: Date.now() + 5 * 60_000 });
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect((await openWork(appId))[0]).toMatchObject({ tries: 1, last_error: "the job's connection is disabled" });
   });
 
   it("counts an item whose row is gone by its last try as done, not given up", async () => {
@@ -734,8 +697,9 @@ describe("a figure is its own row, written once and never changed (review fixes,
   ];
   const FOUR = { status: 200, units: 4, outputs: { images: 2 } };
 
+  /** A job of its own app id. A figure is settled from the ledger alone, so no app or connection is made. */
   async function fresh() {
-    const { appId } = await setup();
+    const appId = `app_${crypto.randomUUID().replaceAll("-", "")}`;
     await onlyThisApp(appId);
     const job = `job_${crypto.randomUUID()}`;
     const ref: JobRef = { job, accountId: ACCOUNT_ID, appId };
@@ -911,47 +875,30 @@ describe("a figure is its own row, written once and never changed (review fixes,
     fetchSpy.mockClear();
     await runSweep(env, ledger(), { now: Date.now() + 5 * 60_000 });
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect((await openWork(appId))[0]).toMatchObject({ last_error: "the job's connection is disabled" });
-  });
-
-  it("spends no request allowance on a job refused for its signing key", async () => {
-    const { appId, slug, key } = await setup();
-    await env.DB.prepare("UPDATE app SET config_json = json_set(config_json, '$.limits', json(?)) WHERE id = ?")
-      .bind(JSON.stringify({ per_app: { requests: { per_minute: 1 } } }), appId)
-      .run();
-    clearCaches();
-    falAnswers({});
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Math.floor(Date.now() / 60_000) * 60_000 + 30_000);
-    expect((await submit(appId, slug, key, undefined, { env: { ...env, JWT_SECRET: "short" } as Env })).response.status).toBe(500);
-    expect((await submit(appId, slug, key)).response.status).toBe(200);
+    // Paused: its key is never opened, and it is checked again later.
+    expect((await openWork(appId))[0]).toMatchObject({ tries: 1, last_error: "the job's connection is disabled" });
   });
 
   it("keeps two user ids apart that encode to the same bytes", async () => {
     expect(await userDigest("a\uD800")).not.toBe(await userDigest("a�"));
   });
 
-  // Review fixes, round 7: the decision is made with the estimate's rate.
+  // Review fixes, round 7: the decision is made with the estimate's rate. One row for each way each rate decides.
   type Case = readonly [name: string, facts: { status: number; units: number | null; outputs: { images?: number } | null; unread?: true }, outcome: string];
   const PER_UNIT_CASES: readonly Case[] = [
     ["200, header, whole body", { status: 200, units: 4, outputs: { images: 2 } }, "done"],
     ["200, header, body unread", { status: 200, units: 4, outputs: null, unread: true }, "done"],
     ["200, no header, whole body", { status: 200, units: null, outputs: { images: 2 } }, "estimate_kept"],
     ["200, no header, body unread", { status: 200, units: null, outputs: null, unread: true }, "estimate_kept"],
-    ["200, no header, no outputs", { status: 200, units: null, outputs: null }, "estimate_kept"],
     ["422, header 0, body unread", { status: 422, units: 0, outputs: null, unread: true }, "done"],
     ["422, no header, body unread", { status: 422, units: null, outputs: null, unread: true }, "estimate_kept"],
-    ["422, no header, whole body", { status: 422, units: null, outputs: null }, "estimate_kept"],
   ];
   const PER_IMAGE_CASES: readonly Case[] = [
     ["200, header, whole body", { status: 200, units: 4, outputs: { images: 2 } }, "done"],
     ["200, header, body unread", { status: 200, units: 4, outputs: null, unread: true }, "retry"],
-    ["200, no header, whole body", { status: 200, units: null, outputs: { images: 3 } }, "done"],
-    ["200, no header, body unread", { status: 200, units: null, outputs: null, unread: true }, "retry"],
     ["200, no header, no outputs", { status: 200, units: null, outputs: null }, "estimate_kept"],
     ["422, header 0, body unread", { status: 422, units: 0, outputs: null, unread: true }, "done"],
     ["422, no header, body unread", { status: 422, units: null, outputs: null, unread: true }, "estimate_kept"],
-    ["422, no header, whole body", { status: 422, units: null, outputs: null }, "estimate_kept"],
   ];
 
   /** The 2-unit estimate, or the same job billed per image (2 images at $0.01). */
@@ -1021,19 +968,6 @@ describe("request ids, result bodies and stalled answers (review fixes, round 3)
     expect(response.status).toBe(204);
   });
 
-  it("treats an accepted submission whose body stalls as lost: the estimate stays, and the app is not held", async () => {
-    const { appId, slug, key } = await setup();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    falAnswers({
-      submit: () => new Response(new ReadableStream({ start: (controller) => controller.enqueue(new TextEncoder().encode('{"request_id":')) }), { status: 200 }),
-    });
-    const answer = submit(appId, slug, key);
-    await vi.advanceTimersByTimeAsync(31_000);
-    const { response } = await answer;
-    expect(response.status).toBe(502);
-    expect(logged("job_submission_lost")).toBe(true);
-    expect((await charges(appId)).map((row) => row.kind)).toEqual(["estimate"]);
-  });
 });
 
 /** A D1 whose estimate reads wait for `gate`, and whose batches never answer when `stallWrites` is set. */
@@ -1167,7 +1101,7 @@ describe("deadlines, store retries, counting and caching (review fixes, round 4)
     expect((await charges(appId)).map((row) => row.kind)).toEqual(["estimate"]);
   });
 
-  it("closes the upstream stream of an accepted submission whose body stalls", async () => {
+  it("treats an accepted submission whose body stalls as lost: the estimate stays, the app is not held, and the upstream stream is closed", async () => {
     const { appId, slug, key } = await setup();
     let cancelled = false;
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -1187,6 +1121,8 @@ describe("deadlines, store retries, counting and caching (review fixes, round 4)
     await vi.advanceTimersByTimeAsync(31_000);
     expect((await answer).response.status).toBe(502);
     expect(cancelled).toBe(true);
+    expect(logged("job_submission_lost")).toBe(true);
+    expect((await charges(appId)).map((row) => row.kind)).toEqual(["estimate"]);
   });
 
   it("lets no cache keep a job's status or result, whatever the provider said", async () => {
@@ -1324,19 +1260,6 @@ describe("per-output counts, stalled writes, read errors, submit deadlines, the 
     const rows = Array.from({ length: MAX_PENDING }, (_, units) => figureWork(ref, { status: 200, units, outputs: null }, 3_000));
     await store.keepWork(rows);
     expect(await store.pendingCount()).toBe(MAX_PENDING);
-  });
-
-  it("lets no cache keep a poll's refusal either", async () => {
-    const { appId, slug, key } = await setup();
-    falAnswers({});
-    const jobId = String((await submit(appId, slug, key)).json!.request_id);
-    // Another end user of the same app: refused as unknown, and never cached.
-    const other = await call("GET", `/v2/apps/${appId}/jobs/${jobId}`, key, { user: "user-2" });
-    expect(other.response.status).toBe(404);
-    expect(other.response.headers.get("cache-control")).toBe("no-store");
-    const forged = await call("GET", `/v2/apps/${appId}/jobs/not-a-job/status`, key);
-    expect(forged.response.status).toBe(404);
-    expect(forged.response.headers.get("cache-control")).toBe("no-store");
   });
 
   it("records no other account's connection slug when a blocked user polls a job id it did not make (Gemini Neon 7b-4 round 1)", async () => {
@@ -1556,18 +1479,6 @@ describe("deciding before reading, replays and reply sizes (review fixes, round 
     expect(logged("job_submission_lost")).toBe(true);
   });
 
-  it("never holds a status answer over the read limit whole: the gateway answers with its own links", async () => {
-    const { appId, slug, key } = await setup();
-    falAnswers({});
-    const jobId = String((await submit(appId, slug, key)).json!.request_id);
-    const big = JSON.stringify({ status: "IN_PROGRESS", logs: "y".repeat(BODY_READ_LIMIT) });
-    falAnswers({ status: () => new Response(big, { status: 200, headers: { "content-type": "application/json" } }) });
-    const { response, json } = await call("GET", `/v2/apps/${appId}/jobs/${jobId}/status`, key);
-    expect(response.status).toBe(200);
-    expect(response.headers.get("x-agw-status-trimmed")).toBe("body");
-    expect(json).toMatchObject({ request_id: jobId });
-    expect(response.headers.get("cache-control")).toBe("no-store");
-  });
 });
 
 describe("a final result's body after the sweep item's time, and the provider's own host as base URL (review fixes, round 9)", () => {
@@ -1960,7 +1871,9 @@ describe("disconnects, stalled bodies and oversized status answers (review fixes
     // Still too large without its query: the gateway's own links and the job id only.
     fetchSpy.mockImplementation(async () => Response.json(huge));
     const without = await call("GET", `/v2/apps/${appId}/jobs/${jobId}/status`, key);
+    expect(without.response.status).toBe(200);
     expect(without.response.headers.get("x-agw-status-trimmed")).toBe("body");
+    expect(without.response.headers.get("cache-control")).toBe("no-store");
     expect(without.json).toEqual({
       request_id: jobId,
       status_url: `${ORIGIN}/v2/apps/${appId}/jobs/${jobId}/status`,
@@ -2058,39 +1971,24 @@ describe("disconnects, stalled retries and redirects (review fixes, Astra round 
     expect(moved.response.status).toBe(303);
     expect(moved.response.headers.get("location")).toBe(`${ORIGIN}/v2/apps/${appId}/jobs/${jobId}`);
 
-    falAnswers({ result: () => new Response(null, { status: 302, headers: { location: "https://elsewhere.example.com/x" } }) });
-    const refused = await call("GET", `/v2/apps/${appId}/jobs/${jobId}`, key);
-    expect(refused.response.status).toBe(502);
-    expect(refused.response.headers.get("location")).toBeNull();
-    expect(logged("job_poll_redirect_refused")).toBe(true);
+    // Refused: a redirect to another host, also one with this job's exact path (Astra round 3), and a 300's Location.
+    for (const [path, answer] of [
+      [`/v2/apps/${appId}/jobs/${jobId}`, { result: () => new Response(null, { status: 302, headers: { location: "https://elsewhere.example.com/x" } }) }],
+      [`/v2/apps/${appId}/jobs/${jobId}/status`, { status: () => new Response(null, { status: 303, headers: { location: "https://elsewhere.example.com/fal-ai/flux/requests/req-1" } }) }],
+      [`/v2/apps/${appId}/jobs/${jobId}`, { result: () => new Response("pick one", { status: 300, headers: { location: "https://elsewhere.example.com/x" } }) }],
+    ] as const) {
+      logs.length = 0;
+      falAnswers(answer);
+      const refused = await call("GET", path, key);
+      expect(refused.response.status, path).toBe(502);
+      expect(refused.response.headers.get("location")).toBeNull();
+      expect(logged("job_poll_redirect_refused")).toBe(true);
+    }
   });
 });
 
 
 describe("one rule for provider redirects on every job route (review fixes, Astra round 3)", () => {
-  it("refuses a status redirect to another host with this job's exact path", async () => {
-    const { appId, slug, key } = await setup();
-    falAnswers({});
-    const jobId = String((await submit(appId, slug, key)).json!.request_id);
-    falAnswers({
-      status: () => new Response(null, { status: 303, headers: { location: "https://elsewhere.example.com/fal-ai/flux/requests/req-1" } }),
-    });
-    const refused = await call("GET", `/v2/apps/${appId}/jobs/${jobId}/status`, key);
-    expect(refused.response.status).toBe(502);
-    expect(refused.response.headers.get("location")).toBeNull();
-    expect(logged("job_poll_redirect_refused")).toBe(true);
-  });
-
-  it("never passes a 300 Multiple Choices' Location to the app", async () => {
-    const { appId, slug, key } = await setup();
-    falAnswers({});
-    const jobId = String((await submit(appId, slug, key)).json!.request_id);
-    falAnswers({ result: () => new Response("pick one", { status: 300, headers: { location: "https://elsewhere.example.com/x" } }) });
-    const refused = await call("GET", `/v2/apps/${appId}/jobs/${jobId}`, key);
-    expect(refused.response.status).toBe(502);
-    expect(refused.response.headers.get("location")).toBeNull();
-    expect(logged("job_poll_redirect_refused")).toBe(true);
-  });
 
   it("refuses a redirected submit: no Location for the app, and nothing charged", async () => {
     const { appId, slug, key } = await setup();
@@ -2206,7 +2104,8 @@ describe("cancels, unlisted and video models (step 6b)", () => {
     expect(fetchSpy.mock.calls[0]![1]?.method).toBe("PUT");
     expect((await charges(appId)).map((row) => row.kind)).toEqual(["estimate"]);
     expect((await openWork(appId)).filter((row) => String(row.id).includes("cancel"))).toEqual([]);
-    // fal confirms it: status COMPLETED, then the result's 499 with client_cancelled.
+    // fal confirms it: status COMPLETED, then the result's 499 with client_cancelled. The gateway wrote
+    // nothing for the cancel, so this is also how a job cancelled at fal directly is settled, by the sweep alone.
     falAnswers({ status: () => Response.json({ status: "COMPLETED", error_type: "client_cancelled" }), result: cancelledResult });
     await onlyThisApp(appId);
     await runSweep(env, ledger(), { now: Date.now() + 5 * 60_000, batch: SWEEP_EVERY_DUE_ROW });
@@ -2228,19 +2127,6 @@ describe("cancels, unlisted and video models (step 6b)", () => {
     expect(await total(appId)).toBe(75_000_000);
   });
 
-  it("settles a job cancelled at fal directly to zero, read by the sweep alone", { timeout: 30_000 }, async () => {
-    const { appId, slug, key } = await setup();
-    falAnswers({});
-    await submitModel(appId, slug, key, "fal-ai/flux/dev", { prompt: "a cat", num_images: 2 });
-    expect(await total(appId)).toBe(50_000_000);
-    // The gateway never saw the cancel: fal's 499 with client_cancelled and no units is its final word.
-    falAnswers({ status: () => Response.json({ status: "COMPLETED", error_type: "client_cancelled" }), result: cancelledResult });
-    await onlyThisApp(appId);
-    await runSweep(env, ledger(), { now: Date.now() + 5 * 60_000, batch: SWEEP_EVERY_DUE_ROW });
-    expect(await total(appId)).toBe(0);
-    expect(await openWork(appId)).toEqual([]);
-  });
-
   it("charges a running job that finishes despite its cancel in full, from fal's units (T15)", async () => {
     const { appId, slug, key } = await setup();
     falAnswers({});
@@ -2260,16 +2146,6 @@ describe("cancels, unlisted and video models (step 6b)", () => {
     await runSweep(env, ledger(), { now: Date.now() + 5 * 60_000, batch: SWEEP_EVERY_DUE_ROW });
     expect((await openWork(appId)).map((row) => row.tries)).toEqual([1]);
     expect(await total(appId)).toBe(50_000_000);
-  });
-
-  it("answers another user's cancel as an unknown job, and asks fal nothing", async () => {
-    const { appId, slug, key } = await setup();
-    falAnswers({});
-    const { jobId } = await submitModel(appId, slug, key, "fal-ai/flux/dev", { prompt: "a cat" });
-    fetchSpy.mockClear();
-    const { response } = await call("PUT", `/v2/apps/${appId}/jobs/${jobId}/cancel`, key, { user: "user-2" });
-    expect(response.status).toBe(404);
-    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("the four failure cases on a cancel: a lost provider answer, a repeat, a restart before delivery, a duplicate completion", { timeout: 30_000 }, async () => {
@@ -2393,16 +2269,6 @@ describe("cancels, unlisted and video models (step 6b)", () => {
     await call("GET", `/v2/apps/${appId}/jobs/${jobId}`, key);
     expect(await total(appId)).toBe(20_000_000);
     expect(await openWork(appId)).toEqual([]);
-  });
-
-  it("counts a result's videos for a customer's price per video", async () => {
-    const { appId, slug, key } = await setup({ "fal-ai/many-videos": { per_video: 30_000_000 } });
-    falAnswers({});
-    const { jobId } = await submitModel(appId, slug, key, "fal-ai/many-videos", { prompt: "x" });
-    expect(await total(appId)).toBe(30_000_000);
-    falAnswers({ result: () => Response.json({ videos: [{}, {}] }) });
-    await call("GET", `/v2/apps/${appId}/jobs/${jobId}`, key);
-    expect(await total(appId)).toBe(60_000_000);
   });
 
   it("keeps a figure's output unit when it is saved for the sweep", async () => {

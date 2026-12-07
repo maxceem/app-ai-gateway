@@ -418,12 +418,6 @@ describe(`starting an agent call and its signed URL (step 11a, split keys ${spli
     expect(unverified.endUser).toBe("user-11a");
     expect(unverified.providerUserId).toBeUndefined();
 
-    // An app with no end users: none either.
-    const nobody = await seedConnection();
-    const nobodyApp = await seedRoutedApp({ type: "api_key", end_user: { source: "none" } }, routing(nobody.slug));
-    const nobodyKey = await seedAppKey(nobodyApp);
-    expect((await ticketOf(nobodyApp, nobody.slug, `Bearer ${nobodyKey.key}`)).providerUserId).toBeUndefined();
-
     // App Attest: the attested install's user, scoped to the app.
     const attest = await seedConnection();
     const attestApp = await seedRoutedApp(attestAuthentication(), routing(attest.slug));
@@ -582,8 +576,8 @@ describe(`ElevenLabs' conversation lookup after an agent call (step 11a, split k
     expect(await settlementOf(sessionId)).toEqual({ settlement: "settled", session_total_nano: 50_000_000 });
   });
 
-  it("keeps the estimate when the agent was deleted, its records with it (404), and when the key may not read them (401, 403)", async () => {
-    for (const status of [404, 401, 403]) {
+  it("keeps the estimate when the agent was deleted, its records with it (404), and when the key may not read them (401; 403 takes the same path)", async () => {
+    for (const status of [404, 401]) {
       const { sessionId, endedAt } = await closedCall();
       elevenLabsApi({ conversation: () => ({ status, body: { detail: { status: "not_found" } } }) });
       await runSweep(env, ledger(), { now: endedAt + 31_000 });
@@ -593,9 +587,9 @@ describe(`ElevenLabs' conversation lookup after an agent call (step 11a, split k
     }
   });
 
-  it("keeps the estimate on a doubtful figure: $0 (a call that never started), a negative one, an unknown charge, an analysis charge", async () => {
-    const analysed = record({ charging: { analysis: { total: { price: 0.002, charge: 10, runs: 1 }, last_run: { price: 0.002, charge: 10 } } } });
-    for (const body of [record({ costFiat: null, cost: null }), record({ costFiat: -0.01 }), record({ charging: { subagent_charge: 5 } }), analysed]) {
+  // A negative figure takes the same path as $0. An analysis charge reads as doubtful, as any unknown charge does (see the first test here).
+  it("keeps the estimate on a doubtful figure: $0 (a call that never started), and an unknown charge", async () => {
+    for (const body of [record({ costFiat: null, cost: null }), record({ charging: { subagent_charge: 5 } })]) {
       const { sessionId, endedAt } = await closedCall();
       elevenLabsApi({ conversation: () => ({ status: 200, body }) });
       await runSweep(env, ledger(), { now: endedAt + 31_000 });

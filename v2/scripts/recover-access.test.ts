@@ -78,15 +78,44 @@ interface Run {
   output: string;
 }
 
-/** Runs the script; `env` is added to this process's. */
-function recover(args: string[], input = "", env: Record<string, string> = {}): Run {
-  const result = spawnSync(process.execPath, ["--experimental-strip-types", SCRIPT, ...args], {
-    cwd: V2_DIR,
-    encoding: "utf8",
-    input,
-    env: { ...process.env, CLOUDFLARE_ENV: "", ...env },
+/** Runs the script; `env` is added to this process's. Runs that touch no database run side by side. */
+function recover(args: string[], input = "", env: Record<string, string> = {}): Promise<Run> {
+  return new Promise((done, fail) => {
+    const child = spawn(process.execPath, ["--experimental-strip-types", SCRIPT, ...args], {
+      cwd: V2_DIR,
+      env: { ...process.env, CLOUDFLARE_ENV: "", ...env },
+    });
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    // A script that stops before reading its input closes the pipe.
+    child.stdin.on("error", () => {});
+    child.on("error", fail);
+    child.on("close", (code) => done({ code, output }));
+    child.stdin.end(input);
   });
-  return { code: result.status, output: `${result.stdout}${result.stderr}` };
+}
+
+/** What the script's read finds for Ada in the seeded database. */
+const ADA = { user_id: "u_ada", passwords: 1, sessions: 2, connections: 1, role: "member", account_name: "Acme" };
+
+/**
+ * A stand-in Wrangler (the `pnpm` the script runs), for runs whose point is
+ * what the script does with a person, not how the database finds one: it
+ * answers the read with `person` (or no one) at once, and notes every change
+ * it is asked to run.
+ */
+function standIn(name: string, person?: typeof ADA): { env: Record<string, string>; changes: () => string[] } {
+  const bin = join(scratch, name);
+  mkdirSync(bin, { recursive: true });
+  const changes = join(bin, "changes");
+  const found = JSON.stringify([{ results: person === undefined ? [] : [person], success: true }]);
+  writeFileSync(join(bin, "pnpm"), `#!/bin/sh\ncase " $* " in\n  *" --json "*) printf '%s' '${found}' ;;\n  *) echo "$*" >> "${changes}" ;;\nesac\n`);
+  chmodSync(join(bin, "pnpm"), 0o755);
+  return {
+    env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
+    changes: () => (existsSync(changes) ? readFileSync(changes, "utf8").trim().split("\n") : []),
+  };
 }
 
 const local = () => ["--local", "--persist-to", persist];
@@ -136,7 +165,7 @@ after(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-test("refuses to run without a named database, or with nothing to do, before reading anything", () => {
+test("refuses to run without a named database, or with nothing to do, before reading anything", async () => {
   const cases: [string[], RegExp][] = [
     [["--email", "ada@example.test", "--password-stdin"], /Name the database/u],
     [["--email", "ada@example.test", "--password-stdin", "--local", "--remote", "-c", "wrangler.jsonc"], /Name the database/u],
@@ -146,26 +175,35 @@ test("refuses to run without a named database, or with nothing to do, before rea
     [["--email", "ada@example.test", "--local", "--promote-owner"], /needs --account/u],
     [["--local", "--password-stdin"], /--email is required/u],
   ];
-  for (const [args, message] of cases) {
-    const { code, output } = recover(args);
-    assert.equal(code, 2, output);
-    assert.match(output, message);
+  const [runs, shell, passwords] = await Promise.all([
+    Promise.all(cases.map(([args]) => recover(args))),
+    // An environment set in the shell is never taken as the target.
+    recover(["--email", "ada@example.test", ...local(), "--password-stdin"], "", { CLOUDFLARE_ENV: "staging" }),
+    // A password outside the sign-in library's limits is refused before the database is read.
+    Promise.all(["short", "x".repeat(129)].map((password) => recover(["--email", "ada@example.test", "--local", "--persist-to", "/nonexistent", "--password-stdin"], `${password}\n`))),
+  ]);
+  for (const [index, [, message]] of cases.entries()) {
+    assert.equal(runs[index]!.code, 2, runs[index]!.output);
+    assert.match(runs[index]!.output, message);
   }
-  // An environment set in the shell is never taken as the target.
-  const shell = recover(["--email", "ada@example.test", ...local(), "--password-stdin"], "", { CLOUDFLARE_ENV: "staging" });
   assert.equal(shell.code, 2);
   assert.match(shell.output, /CLOUDFLARE_ENV is set \(staging\): name the environment with --env/u);
-  // A password outside the sign-in library's limits is refused before the database is read.
-  for (const password of ["short", "x".repeat(129)]) {
-    const refused = recover(["--email", "ada@example.test", "--local", "--persist-to", "/nonexistent", "--password-stdin"], `${password}\n`);
+  for (const refused of passwords) {
     assert.equal(refused.code, 1);
     assert.match(refused.output, /needs 8 to 128 characters/u);
   }
 });
 
-test("shows the plan and changes nothing on a dry run, or without a yes and no terminal to ask", () => {
+test("shows the plan and changes nothing on a dry run, or without a yes and no terminal to ask", async () => {
   const ask = ["--email", "Ada@Example.test", ...local(), "--password-stdin", "--promote-owner", "--account", "acct1"];
-  const dry = recover([...ask, "--dry-run"], `${PASSWORD}\n`);
+  // Only the dry run reads the database; the other two need a person, not how one is found.
+  const ada = standIn("ada", ADA);
+  const [dry, ownerOnly, unasked] = await Promise.all([
+    recover([...ask, "--dry-run"], `${PASSWORD}\n`),
+    // Making someone an owner alone signs nobody out.
+    recover(["--email", "ada@example.test", "--local", "--promote-owner", "--account", "acct1", "--dry-run"], "", ada.env),
+    recover(["--email", "ada@example.test", "--local", "--password-stdin", "--promote-owner", "--account", "acct1"], `${PASSWORD}\n`, ada.env),
+  ]);
   assert.equal(dry.code, 0, dry.output);
   // The database, as the config resolves it.
   assert.match(dry.output, /On the local DB database app-ai-gateway-v2 of the Worker app-ai-gateway-v2 /u);
@@ -173,36 +211,38 @@ test("shows the plan and changes nothing on a dry run, or without a yes and no t
   assert.match(dry.output, /Sign ada@example\.test out of all browser sessions and CLI\/MCP connections: 2 sessions and 1 connection\./u);
   assert.match(dry.output, /Make ada@example\.test an owner of Acme \(acct1\); they are a member now\./u);
   assert.match(dry.output, /Dry run: nothing was changed\./u);
-  // Making someone an owner alone signs nobody out.
-  const ownerOnly = recover(["--email", "ada@example.test", ...local(), "--promote-owner", "--account", "acct1", "--dry-run"]);
   assert.equal(ownerOnly.code, 0, ownerOnly.output);
   assert.match(ownerOnly.output, /Make ada@example\.test an owner/u);
   assert.doesNotMatch(ownerOnly.output, /Sign .* out/u);
-  const unasked = recover(ask, `${PASSWORD}\n`);
   assert.equal(unasked.code, 1);
   assert.match(unasked.output, /no terminal to ask/u);
   for (const output of [dry.output, unasked.output]) assert.ok(!output.includes(PASSWORD), "the password was printed");
+  assert.deepEqual(ada.changes(), []);
   assert.deepEqual(state("u_ada"), { password: OLD_HASH, role: "member", sessions: 2, connections: 1, tokens: 1 });
 });
 
-test("refuses a person it cannot help, and changes nothing", () => {
-  const unknown = recover(["--email", "nobody@example.test", ...local(), "--password-stdin", "--yes"], `${PASSWORD}\n`);
-  assert.equal(unknown.code, 1);
-  assert.match(unknown.output, /No person signs in with nobody@example\.test/u);
+test("refuses a person it cannot help, and changes nothing", async () => {
+  // No one with that email: the stand-in finds no one, while the two runs below read the database one after the other.
+  const nobody = standIn("nobody");
+  const unknownRun = recover(["--email", "nobody@example.test", "--local", "--password-stdin", "--yes"], `${PASSWORD}\n`, nobody.env);
   // Bob signs in with Google: there is no password to reset.
-  const google = recover(["--email", "bob@example.test", ...local(), "--password-stdin", "--yes"], `${PASSWORD}\n`);
+  const google = await recover(["--email", "bob@example.test", ...local(), "--password-stdin", "--yes"], `${PASSWORD}\n`);
   assert.equal(google.code, 1);
   assert.match(google.output, /has no password sign-in to reset/u);
   // Not a member of the account named: refused, even on a dry run.
-  const outside = recover(["--email", "ada@example.test", ...local(), "--promote-owner", "--account", "acct2", "--dry-run"]);
+  const outside = await recover(["--email", "ada@example.test", ...local(), "--promote-owner", "--account", "acct2", "--dry-run"]);
   assert.equal(outside.code, 1);
   assert.match(outside.output, /not a member of the account acct2/u);
+  const unknown = await unknownRun;
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.output, /No person signs in with nobody@example\.test/u);
+  assert.deepEqual(nobody.changes(), []);
   assert.deepEqual(state("u_ada"), { password: OLD_HASH, role: "member", sessions: 2, connections: 1, tokens: 1 });
   assert.deepEqual(state("u_bob"), { password: null, role: "owner", sessions: 1, connections: 1, tokens: 1 });
 });
 
 test("with a yes, sets a password the sign-in library accepts, signs the person out everywhere and makes them an owner", async () => {
-  const run = recover(["--email", "ada@example.test", ...local(), "--password-stdin", "--promote-owner", "--account", "acct1", "--yes"], `${PASSWORD}\n`);
+  const run = await recover(["--email", "ada@example.test", ...local(), "--password-stdin", "--promote-owner", "--account", "acct1", "--yes"], `${PASSWORD}\n`);
   assert.equal(run.code, 0, run.output);
   assert.match(run.output, /Done\./u);
   assert.ok(!run.output.includes(PASSWORD), "the password was printed");
@@ -216,27 +256,25 @@ test("with a yes, sets a password the sign-in library accepts, signs the person 
   assert.deepEqual(state("u_bob"), { password: null, role: "owner", sessions: 1, connections: 1, tokens: 1 });
 });
 
-test("reads its arguments strictly: an unknown flag, a missing or empty value, or an environment the config lacks is refused", () => {
+test("reads its arguments strictly: an unknown flag, a missing or empty value, or an environment the config lacks is refused", async () => {
   const base = ["--email", "ada@example.test", ...local(), "--promote-owner", "--account", "acct1", "--dry-run"];
-  const cases: [string[], number, RegExp][] = [
-    [[...base, "-e", "staging"], 2, /Unknown option '-e'/u],
-    [[...base, "--env"], 2, /--env <value>' argument missing/u],
-    [[...base, "--env", ""], 2, /--env needs a value/u],
-    [[...base, "--env=staging"], 2, /defines no environment staging/u],
-    [[...base, "--env", "staging"], 2, /defines no environment staging/u],
-    [[...base, "--nope"], 2, /Unknown option '--nope'/u],
+  const cases: [string[], RegExp][] = [
+    [[...base, "-e", "staging"], /Unknown option '-e'/u],
+    [[...base, "--env"], /--env <value>' argument missing/u],
+    [[...base, "--env", ""], /--env needs a value/u],
+    [[...base, "--env", "staging"], /defines no environment staging/u],
   ];
-  for (const [args, code, message] of cases) {
-    const run = recover(args);
-    assert.equal(run.code, code, run.output);
-    assert.match(run.output, message);
+  const runs = await Promise.all(cases.map(([args]) => recover(args)));
+  for (const [index, [, message]] of cases.entries()) {
+    assert.equal(runs[index]!.code, 2, runs[index]!.output);
+    assert.match(runs[index]!.output, message);
   }
 });
 
-test("takes -c from the folder the command was run in, and refuses a config without DB before reading", () => {
+test("takes -c from the folder the command was run in, and refuses a config without DB before reading", async () => {
   writeFileSync(join(scratch, "wrangler.no-db.jsonc"), JSON.stringify({ name: "bare", main: join(V2_DIR, "src", "index.ts"), compatibility_date: "2026-01-01" }));
   // As `pnpm run` starts it: in the package's folder, with the caller's in INIT_CWD.
-  const run = recover(["--email", "ada@example.test", "--remote", "-c", "wrangler.no-db.jsonc", "--promote-owner", "--account", "acct1", "--dry-run"], "", { INIT_CWD: scratch });
+  const run = await recover(["--email", "ada@example.test", "--remote", "-c", "wrangler.no-db.jsonc", "--promote-owner", "--account", "acct1", "--dry-run"], "", { INIT_CWD: scratch });
   assert.equal(run.code, 1, run.output);
   assert.match(run.output, new RegExp(`${join(scratch, "wrangler.no-db.jsonc").replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")} binds no DB database`, "u"));
 });

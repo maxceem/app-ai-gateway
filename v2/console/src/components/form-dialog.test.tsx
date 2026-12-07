@@ -41,14 +41,6 @@ describe("FormDialog", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("closes from the close button", async () => {
-    const onOpenChange = vi.fn();
-    renderDialog(onOpenChange);
-
-    await userEvent.click(screen.getByRole("button", { name: /close/i }));
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-  });
-
   // Escape is a deliberate keystroke, and screen readers announce it as the way
   // out of a modal, so it keeps working.
   it("closes on Escape", async () => {

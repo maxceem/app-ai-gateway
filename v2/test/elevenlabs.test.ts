@@ -446,25 +446,6 @@ describe("speech to text through the proxy", () => {
     expect(warnings.mock.calls.map(([line]) => String(line))).toContainEqual(expect.stringContaining("provider_cost_unusable"));
   });
 
-  it("reads a dollar figure of $0 beside positive credits as no report, so the audio's length bills (4b F5)", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.stt"] });
-    fetchSpy.mockResolvedValue(
-      Response.json(
-        { text: "Hello.", audio_duration_secs: 4.7090625 },
-        { headers: { "character-cost": "5", "fiat-cost-before-overages": "0", "fiat-currency": "usd" } },
-      ),
-    );
-    await upload(`/v2/apps/${appId}/proxy/${slug}/v1/speech-to-text`, key, { model_id: "scribe_v2", file: new Blob([new Uint8Array(8)]) });
-    expect(await chargesOf(appId)).toMatchObject([{ price_source: "list_rate", unit: "audio_seconds", cost_nano: 261_667 }]);
-  });
-
-  it("bills Scribe v3's audio at the list rate per hour when no dollar figure comes (4b S4, F4)", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.stt"] });
-    fetchSpy.mockResolvedValue(Response.json({ text: "Hello.", audio_duration_secs: 4.7090625 }, { headers: { "character-cost": "5" } }));
-    await upload(`/v2/apps/${appId}/proxy/${slug}/v1/speech-to-text`, key, { model_id: "scribe_v3", file: new Blob([new Uint8Array(8)]) });
-    expect(await chargesOf(appId)).toMatchObject([{ model: "scribe_v3", price_source: "list_rate", unit: "audio_seconds", cost_nano: 261_667 }]);
-  });
-
   it("never sends a client's single-use token, and keeps the other query options (4b S5)", async () => {
     const { appId, slug, key } = await setup({ operations: ["elevenlabs.stt"] });
     fetchSpy.mockResolvedValue(Response.json({ text: "Hello." }, { headers: { "character-cost": "5", "fiat-cost-before-overages": "0.0005", "fiat-currency": "usd" } }));

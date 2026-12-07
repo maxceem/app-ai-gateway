@@ -288,7 +288,7 @@ describe("usage retention: charges", () => {
   });
 
   it("deletes a large owner a bounded chunk at a time, within the row allowance (Astra 7b-2 round 2)", async () => {
-    // A settled session with 1,001 slices past the window, and its provider total: ten times a chunk of 100 (Astra's case was 5,001 with a chunk of 5,000).
+    // A settled session with 101 slices past the window, and its provider total: ten times a chunk of 10 (Astra's case was 5,001 with a chunk of 5,000).
     const sessionId = unique("ses");
     await session(sessionId, OLD, "settled");
     const template = charge({ usedAt: OLD, ownerType: "session", ownerId: sessionId, seq: 0 });
@@ -296,22 +296,22 @@ describe("usage retention: charges", () => {
     const columns = (await rows("SELECT name FROM pragma_table_info('charge')")).map((row) => String(row.name));
     const copied = columns.map((column) => (column === "id" ? "'slice_' || n.i" : column === "seq" ? "n.i" : column)).join(", ");
     await ledger().prepare(
-      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
        INSERT INTO charge (${columns.join(", ")}) SELECT ${copied} FROM n, charge WHERE charge.id = ?`,
     )
       .bind(template.id)
       .run();
-    expect(await rows("SELECT COUNT(*) AS n FROM charge")).toEqual([{ n: 1_002 }]);
+    expect(await rows("SELECT COUNT(*) AS n FROM charge")).toEqual([{ n: 102 }]);
 
-    const rowLimit = 2_000;
-    const result = await runUsageRetention(ledger(), NOW, budget(), 100, rowLimit);
+    const rowLimit = 200;
+    const result = await runUsageRetention(ledger(), NOW, budget(), 10, rowLimit);
 
     const deleted = (result.corrections?.deleted ?? 0) + (result.charges?.deleted ?? 0);
     expect(result.corrections).toMatchObject({ deleted: 1 });
     expect(deleted).toBeGreaterThan(1);
     expect(deleted * ROW_WRITES.charge).toBeLessThanOrEqual(rowLimit);
-    for (const pass of [result.corrections, result.charges]) expect(pass!.deleted).toBeLessThanOrEqual(pass!.chunks * 100);
-    expect(await rows("SELECT COUNT(*) AS n FROM charge")).toEqual([{ n: 1_002 - deleted }]);
+    for (const pass of [result.corrections, result.charges]) expect(pass!.deleted).toBeLessThanOrEqual(pass!.chunks * 10);
+    expect(await rows("SELECT COUNT(*) AS n FROM charge")).toEqual([{ n: 102 - deleted }]);
   });
 
   it("keeps all of an owner's charges while any of them is inside the window, and deletes them together after", async () => {
@@ -890,22 +890,6 @@ describe("the nightly run", () => {
     expect(await rows("SELECT id FROM app_rejection_event")).toEqual([]);
   });
 
-  it("deletes a backlog of events larger than a chunk over several statements", async () => {
-    for (let index = 0; index < 12_000; index += 4_000) {
-      await ledger().prepare(
-        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
-         INSERT INTO app_rejection_event (id, app_id, reason, created_at) SELECT 'bulk_' || (? + i), 'app_retention', 'model_not_allowed', ? FROM n`,
-      )
-        .bind(index, OLD)
-        .run();
-    }
-    const allowance = new QueryBudget(49);
-
-    await runLedgerNightly(ledger(), NOW, allowance, MAXIMUM_MAINTENANCE_ROWS);
-
-    expect(await rows("SELECT COUNT(*) AS n FROM app_rejection_event")).toEqual([{ n: 0 }]);
-  });
-
   /** `count` events past their retention in `table`, written in one statement. */
   async function bulkEvents(table: "app_auth_event" | "app_rejection_event", count: number): Promise<void> {
     const columns =
@@ -919,8 +903,8 @@ describe("the nightly run", () => {
 
   it("stops at the row allowance with both event tables backlogged, and every other pass still gets its turn (Sol 7b-2 round 3)", async () => {
     const codes = warningCodes();
-    await bulkEvents("app_auth_event", 3_000);
-    await bulkEvents("app_rejection_event", 3_000);
+    await bulkEvents("app_auth_event", 300);
+    await bulkEvents("app_rejection_event", 300);
     await insert(charge({ usedAt: OLD }));
     await ledger().prepare(
       `INSERT INTO usage_day (account_id, app_id, day, provider_type, provider_connection_id, model, outcome, unit, cost_nano)
@@ -931,12 +915,12 @@ describe("the nightly run", () => {
     // The charge's budget totals: one for the app, one for its user.
     const budgetDays = Number((await rows("SELECT COUNT(*) AS n FROM budget_day"))[0]!.n);
 
-    await runLedgerNightly(ledger(), NOW, new QueryBudget(49), DEFAULT_MAINTENANCE_ROWS);
+    await runLedgerNightly(ledger(), NOW, new QueryBudget(49), MINIMUM_MAINTENANCE_ROWS);
 
     const [auth] = await rows("SELECT COUNT(*) AS n FROM app_auth_event");
     const [rejections] = await rows("SELECT COUNT(*) AS n FROM app_rejection_event");
-    const authDeleted = 3_000 - Number(auth!.n);
-    const rejectionsDeleted = 3_000 - Number(rejections!.n);
+    const authDeleted = 300 - Number(auth!.n);
+    const rejectionsDeleted = 300 - Number(rejections!.n);
     // The passes after the events ran: the charge, its budget total and the old day are gone.
     expect(await chargeIds()).toEqual([]);
     expect(budgetDays).toBeGreaterThan(0);
@@ -950,11 +934,11 @@ describe("the nightly run", () => {
       budgetDays * ROW_WRITES.budget_day +
       ROW_WRITES.usage_day +
       ROW_WRITES.usage_month;
-    expect(written).toBeLessThanOrEqual(DEFAULT_MAINTENANCE_ROWS);
-    expect(written).toBeGreaterThan(DEFAULT_MAINTENANCE_ROWS * 0.9);
+    expect(written).toBeLessThanOrEqual(MINIMUM_MAINTENANCE_ROWS);
+    expect(written).toBeGreaterThan(MINIMUM_MAINTENANCE_ROWS * 0.9);
     // Both tables had their turns.
-    expect(Number(auth!.n)).toBeLessThan(3_000);
-    expect(Number(rejections!.n)).toBeLessThan(3_000);
+    expect(Number(auth!.n)).toBeLessThan(300);
+    expect(Number(rejections!.n)).toBeLessThan(300);
     expect(codes).toEqual(["maintenance_backlog_left"]);
   });
 

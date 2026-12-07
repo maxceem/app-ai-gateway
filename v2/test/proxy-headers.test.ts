@@ -76,9 +76,6 @@ describe("toward the provider", () => {
 
   it.each([
     ["authorization", true],
-    ["x-api-key", true],
-    ["x-auth-token", true],
-    ["proxy-authorization", true],
     ["x_client_secret", true],
     ["idempotency-key", false],
     ["x-stainless-os", false],

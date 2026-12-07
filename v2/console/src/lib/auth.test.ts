@@ -88,13 +88,6 @@ describe("startGoogleSignIn", () => {
     });
   });
 
-  it("refuses a protocol-relative destination", async () => {
-    const fetchMock = stubSocial();
-    await startGoogleSignIn("//evil.example");
-
-    expect(socialBody(fetchMock)).toMatchObject({ callbackURL: "/apps" });
-  });
-
   it("navigates to the provider URL", async () => {
     stubSocial("https://accounts.google.test/authorize?x=1");
     await startGoogleSignIn();

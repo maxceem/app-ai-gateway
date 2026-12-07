@@ -407,12 +407,14 @@ describe("the SSE framer gives what reading the whole text at once gives", () =>
       const bytes = new TextEncoder().encode(text);
       const maxEvents = next() < 0.3 ? Math.floor(next() * 4) : undefined;
       const want = referenceSse(text, maxEvents);
+      // Written once per round: a failure names the text, and passing rounds don't pay for it.
+      const label = JSON.stringify(text);
       for (let trial = 0; trial < 6; trial += 1) {
-        expect(stream("text/event-stream", pieces(bytes, next), maxEvents), JSON.stringify(text)).toEqual(want);
+        expect(stream("text/event-stream", pieces(bytes, next), maxEvents), label).toEqual(want);
       }
       // Every two-piece split, byte by byte.
       for (let at = 0; at <= bytes.length; at += Math.max(1, Math.floor(bytes.length / 40))) {
-        expect(stream("text/event-stream", [bytes.subarray(0, at), bytes.subarray(at)], maxEvents), `${JSON.stringify(text)} at ${at}`).toEqual(want);
+        expect(stream("text/event-stream", [bytes.subarray(0, at), bytes.subarray(at)], maxEvents), `${label} at ${at}`).toEqual(want);
       }
     }
   });

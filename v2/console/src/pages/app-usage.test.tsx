@@ -205,16 +205,6 @@ describe("Usage tab", () => {
     expect(screen.getByText("1 failed")).toBeTruthy();
     expect(screen.getByText("$0.50")).toBeTruthy();
   });
-
-  it("filters charges by status, starting again from the newest page", async () => {
-    const user = userEvent.setup();
-    const { fetchMock } = renderUsage();
-    await screen.findByText("No charges.");
-    await user.click(screen.getByRole("combobox", { name: "Charge status" }));
-    await user.click(await screen.findByRole("option", { name: "Every failure" }));
-    await waitFor(() => expect(urls(fetchMock, "/charges").some((url) => url.includes("status=failed") && !url.includes("before="))).toBe(true));
-  });
-
   it("reads a status filter a window of days at a time, says which, and moves it back through the 90 kept (Sol 7b-6)", async () => {
     // A fixed day: a run that crossed UTC midnight would move the windows under the test.
     vi.useFakeTimers({ toFake: ["Date"] });

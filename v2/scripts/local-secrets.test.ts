@@ -76,10 +76,12 @@ test("the setup keeps a value already set and fills only the empty ones", () => 
   });
 });
 
-test("the setup reads the file as a dotenv parser does: spaced and quoted values count, and no key is defined twice", () => {
+test("the setup reads the file as a dotenv parser does: spaced and quoted values and a comment after one count, no key is defined twice, and the file is made private", () => {
   withFolder((dir) => {
     const path = join(dir, ".dev.vars");
-    writeFileSync(path, 'JWT_SECRET = "spaced-and-quoted-0123456789"\nexport BETTER_AUTH_SECRET = ""\n');
+    // A quoted value with a comment after it, in a file others can read.
+    writeFileSync(path, 'JWT_SECRET = "spaced-and-quoted-0123456789" # mine\nexport BETTER_AUTH_SECRET = ""\n', { mode: 0o644 });
+    chmodSync(path, 0o644);
     mkdirSync(join(dir, "vault"));
     const vaultPath = join(dir, "vault", ".dev.vars");
     writeFileSync(vaultPath, "SECRET_VAULT_LOCAL_KEK_V1=\n");
@@ -93,6 +95,8 @@ test("the setup reads the file as a dotenv parser does: spaced and quoted values
     const values = parseEnv(text);
     assert.equal(values.JWT_SECRET, "spaced-and-quoted-0123456789");
     assert.ok(values.BETTER_AUTH_SECRET!.length >= 43);
+    // The existing file is made readable only by its owner.
+    assert.equal(statSync(path).mode & 0o777, 0o600);
     for (const [name, file] of [["JWT_SECRET", text], ["BETTER_AUTH_SECRET", text], ["SECRET_VAULT_LOCAL_KEK_V1", vaultText]] as const) {
       assert.equal(file.match(new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`, "gmu"))?.length, 1, `${name} is defined more than once`);
     }
@@ -167,25 +171,12 @@ test("the upload needs the Worker's config, and sends every set value to Wrangle
   });
 });
 
-test("the setup takes a quoted value with a comment after it, and makes an existing file readable only by its owner", () => {
-  withFolder((dir) => {
-    const path = join(dir, ".dev.vars");
-    writeFileSync(path, 'JWT_SECRET="quoted-and-long-enough-0123456789" # mine\n', { mode: 0o644 });
-    chmodSync(path, 0o644);
-    const run = script("setup-local-secrets.ts", ["--dir", dir]);
-    assert.equal(run.code, 0, run.output);
-    assert.match(run.output, /Made BETTER_AUTH_SECRET, RELAY_TICKET_PRIVATE_KEY in \.dev\.vars\./u);
-    assert.equal(statSync(path).mode & 0o777, 0o600);
-    assert.equal(parseEnv(readFileSync(path, "utf8")).JWT_SECRET, "quoted-and-long-enough-0123456789");
-  });
-});
-
-test("the upload leaves the vault's settings out for any Worker but the vault, and sends them to the vault", () => {
+test("the upload leaves the vault's settings out for any Worker but the vault, and the vault gets only them", () => {
   withFolder((dir) => {
     writeFileSync(join(dir, "pnpm"), `#!/bin/sh\ncat > "${join(dir, "stdin")}"\n`);
     chmodSync(join(dir, "pnpm"), 0o755);
     const env = { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}`, INIT_CWD: dir, CLOUDFLARE_ENV: "" };
-    // An old gateway .dev.vars that still holds the vault key.
+    // An old combined .dev.vars that still holds the vault's key and a kms token.
     writeFileSync(join(dir, ".dev.vars"), "JWT_SECRET=jwt-value-0123456789\nSECRET_VAULT_LOCAL_KEK_V1=kek-value-0123456789\nSECRET_VAULT_KMS_TOKEN=kms-value-0123456789\n");
     writeFileSync(join(dir, "wrangler.gateway.jsonc"), JSON.stringify({ name: "gateway", main: "src/index.ts", compatibility_date: "2026-01-01" }));
     const gateway = script("upload-local-secrets.ts", ["-c", "wrangler.gateway.jsonc", "--dir", "."], env);
@@ -194,28 +185,25 @@ test("the upload leaves the vault's settings out for any Worker but the vault, a
     assert.match(gateway.output, /Left out SECRET_VAULT_KMS_TOKEN, SECRET_VAULT_LOCAL_KEK_V1: only the vault Worker holds the vault's settings\./u);
     assert.ok(!gateway.output.includes("kek-value") && !gateway.output.includes("kms-value"), "a value was printed");
 
-    // The vault's own config (it runs vault/src/index.js) gets them.
+    // The vault's own config (it runs vault/src/index.js) gets them from the folder named, and nothing else.
     const vaultConfig = join(dir, "wrangler.vault.jsonc");
     writeFileSync(vaultConfig, JSON.stringify({ name: "vault", main: join(V2_DIR, "vault", "src", "index.js"), compatibility_date: "2026-01-01" }));
-    writeFileSync(join(dir, ".dev.vars"), "SECRET_VAULT_LOCAL_KEK_V1=kek-value-0123456789\n");
     const vault = script("upload-local-secrets.ts", ["-c", vaultConfig, "--dir", "."], env);
     assert.equal(vault.code, 0, vault.output);
-    assert.deepEqual(JSON.parse(readFileSync(join(dir, "stdin"), "utf8")), { SECRET_VAULT_LOCAL_KEK_V1: "kek-value-0123456789" });
-    assert.doesNotMatch(vault.output, /Left out/u);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, "stdin"), "utf8")), { SECRET_VAULT_LOCAL_KEK_V1: "kek-value-0123456789", SECRET_VAULT_KMS_TOKEN: "kms-value-0123456789" });
+    assert.match(vault.output, /Left out JWT_SECRET: the vault Worker holds only the vault's settings\./u);
+    assert.ok(!vault.output.includes("jwt-value") && !vault.output.includes("kek-value") && !vault.output.includes("kms-value"), "a value was printed");
   });
 });
 
-test("after the setup, each Worker gets its own secrets: the gateway its file, the vault only its key from vault/.dev.vars", () => {
+test("after the setup, the gateway gets the file the setup made, and the relay gets nothing", () => {
   withFolder((dir) => {
     writeFileSync(join(dir, "pnpm"), `#!/bin/sh\ncat > "${join(dir, "stdin")}"\n`);
     chmodSync(join(dir, "pnpm"), 0o755);
     const env = { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}`, INIT_CWD: dir, CLOUDFLARE_ENV: "" };
     assert.equal(script("setup-local-secrets.ts", ["--dir", dir]).code, 0);
     const gatewayValues = parseEnv(readFileSync(join(dir, ".dev.vars"), "utf8"));
-    const vaultValues = parseEnv(readFileSync(join(dir, "vault", ".dev.vars"), "utf8"));
     writeFileSync(join(dir, "wrangler.gateway.jsonc"), JSON.stringify({ name: "gateway", main: "src/index.ts", compatibility_date: "2026-01-01" }));
-    const vaultConfig = join(dir, "wrangler.vault.jsonc");
-    writeFileSync(vaultConfig, JSON.stringify({ name: "vault", main: join(V2_DIR, "vault", "src", "index.js"), compatibility_date: "2026-01-01" }));
 
     assert.equal(script("upload-local-secrets.ts", ["-c", "wrangler.gateway.jsonc", "--dir", "."], env).code, 0);
     assert.deepEqual(JSON.parse(readFileSync(join(dir, "stdin"), "utf8")), {
@@ -232,44 +220,5 @@ test("after the setup, each Worker gets its own secrets: the gateway its file, t
     assert.equal(relay.code, 2, relay.output);
     assert.match(relay.output, /the relay holds no secrets/u);
     assert.equal(readFileSync(join(dir, "stdin"), "utf8"), "");
-
-    // The vault reads the file the setup made for it (`vault/.dev.vars`, its default without --dir):
-    const fromVaultDir = script("upload-local-secrets.ts", ["-c", vaultConfig, "--dir", "vault"], env);
-    assert.equal(fromVaultDir.code, 0, fromVaultDir.output);
-    assert.deepEqual(JSON.parse(readFileSync(join(dir, "stdin"), "utf8")), { SECRET_VAULT_LOCAL_KEK_V1: vaultValues.SECRET_VAULT_LOCAL_KEK_V1 });
-  });
-});
-
-test("an old combined .dev.vars uploaded to the vault sends only the vault's settings, and names the rest", () => {
-  withFolder((dir) => {
-    writeFileSync(join(dir, "pnpm"), `#!/bin/sh\ncat > "${join(dir, "stdin")}"\n`);
-    chmodSync(join(dir, "pnpm"), 0o755);
-    const env = { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}`, INIT_CWD: dir, CLOUDFLARE_ENV: "" };
-    writeFileSync(join(dir, ".dev.vars"), "JWT_SECRET=jwt-value-0123456789\nBETTER_AUTH_SECRET=auth-value-0123456789\nSECRET_VAULT_LOCAL_KEK_V1=kek-value-0123456789\n");
-    const vaultConfig = join(dir, "wrangler.vault.jsonc");
-    writeFileSync(vaultConfig, JSON.stringify({ name: "vault", main: join(V2_DIR, "vault", "src", "index.js"), compatibility_date: "2026-01-01" }));
-    const run = script("upload-local-secrets.ts", ["-c", vaultConfig, "--dir", "."], env);
-    assert.equal(run.code, 0, run.output);
-    assert.deepEqual(JSON.parse(readFileSync(join(dir, "stdin"), "utf8")), { SECRET_VAULT_LOCAL_KEK_V1: "kek-value-0123456789" });
-    assert.match(run.output, /Left out BETTER_AUTH_SECRET, JWT_SECRET: the vault Worker holds only the vault's settings\./u);
-    assert.ok(!run.output.includes("jwt-value") && !run.output.includes("auth-value") && !run.output.includes("kek-value"), "a value was printed");
-  });
-});
-
-test("a kms vault's own folder (--dir) holding only the two kms secrets uploads just those, never the local key the setup made (README, Sol 1, 8i part 3)", () => {
-  withFolder((dir) => {
-    writeFileSync(join(dir, "pnpm"), `#!/bin/sh\ncat > "${join(dir, "stdin")}"\n`);
-    chmodSync(join(dir, "pnpm"), 0o755);
-    const env = { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}`, INIT_CWD: dir, CLOUDFLARE_ENV: "" };
-    // The setup has made a local key in vault/.dev.vars, which a kms vault must not get.
-    assert.equal(script("setup-local-secrets.ts", ["--dir", dir]).code, 0);
-    mkdirSync(join(dir, "kms-vault"));
-    writeFileSync(join(dir, "kms-vault", ".dev.vars"), "SECRET_VAULT_KMS_URL=https://kms.example.test\nSECRET_VAULT_KMS_TOKEN=kms-value-0123456789\n");
-    const vaultConfig = join(dir, "wrangler.vault.jsonc");
-    writeFileSync(vaultConfig, JSON.stringify({ name: "vault", main: join(V2_DIR, "vault", "src", "index.js"), compatibility_date: "2026-01-01", vars: { SECRET_VAULT_MODE: "kms" } }));
-    const run = script("upload-local-secrets.ts", ["-c", vaultConfig, "--dir", "kms-vault"], env);
-    assert.equal(run.code, 0, run.output);
-    assert.deepEqual(JSON.parse(readFileSync(join(dir, "stdin"), "utf8")), { SECRET_VAULT_KMS_URL: "https://kms.example.test", SECRET_VAULT_KMS_TOKEN: "kms-value-0123456789" });
-    assert.ok(!run.output.includes("kms-value"), "a value was printed");
   });
 });

@@ -4,8 +4,9 @@
  * own refusal (nothing sent, nothing charged), never as the gateway giving up
  * on a call it cannot tell apart. Run over the real service binding to a vault
  * in kms mode (`vitest.config.ts`), whose cf-kms stand-in never answers a
- * decrypt for the wrapped key "stall". The gateway's first-byte limit is 3 s
- * here, under the vault's own 5 s cf-kms limit; each test waits about 2.5 s.
+ * decrypt for the wrapped key "stall". The gateway's first-byte limit is 1 s
+ * here, under the vault's own 5 s cf-kms limit. The vault stops 500 ms before
+ * the gateway's deadline, so each test waits about half a second.
  */
 import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
@@ -19,8 +20,8 @@ import { localVault } from "./local-vault.ts";
 
 const ORIGIN = "https://gateway.test";
 const SECRET = "sk-test-deadline-key-2468";
-/** The gateway with the kms vault bound as its vault, and a 3 s first-byte limit. */
-const kmsEnv = () => ({ ...env, VAULT: (env as unknown as { VAULT_KMS: unknown }).VAULT_KMS, PROVIDER_TTFB_TIMEOUT_SECONDS: "3" }) as unknown as Env;
+/** The gateway with the kms vault bound as its vault, and a 1 s first-byte limit. */
+const kmsEnv = () => ({ ...env, VAULT: (env as unknown as { VAULT_KMS: unknown }).VAULT_KMS, PROVIDER_TTFB_TIMEOUT_SECONDS: "1" }) as unknown as Env;
 
 /** A blob whose decrypt stalls at the stand-in: well formed, never opened. */
 const STALLED = "cfkms-env1.stall.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAA";

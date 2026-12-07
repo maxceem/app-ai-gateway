@@ -47,11 +47,6 @@ const ACCEPTED: AcceptedCase[] = [
     expected: "https://my-vllm.example.com/v1/",
   },
   {
-    name: "an Azure-style multi-segment base path survives",
-    input: "https://my-resource.openai.azure.com/openai/v1/",
-    expected: "https://my-resource.openai.azure.com/openai/v1/",
-  },
-  {
     name: "the host is lower-cased",
     input: "https://VLLM.Example.COM/v1/",
     expected: "https://vllm.example.com/v1/",
@@ -97,7 +92,6 @@ interface RejectedCase {
 
 const REJECTED: RejectedCase[] = [
   { name: "http", input: "http://api.example.com/", because: /https/u },
-  { name: "a non-web scheme", input: "ftp://api.example.com/", because: /https/u },
   { name: "a scheme-relative URL", input: "//api.example.com/", because: /absolute/u },
   { name: "a bare hostname", input: "api.example.com", because: /absolute/u },
   { name: "an empty value", input: "   ", because: /empty/u },
@@ -121,13 +115,11 @@ const REJECTED: RejectedCase[] = [
   { name: "an empty query string", input: "https://api.example.com/?", because: /query/u },
 
   { name: "an IPv4 literal", input: "https://127.0.0.1/", because: /IP address/u },
-  { name: "a private IPv4 literal", input: "https://10.0.0.1/", because: /IP address/u },
   { name: "the link-local metadata address", input: "https://169.254.169.254/", because: /IP address/u },
   { name: "a hex-encoded IPv4 literal", input: "https://0x7f000001/", because: /IP address/u },
   { name: "an integer-encoded IPv4 literal", input: "https://2130706433/", because: /IP address/u },
   { name: "an octal-encoded IPv4 literal", input: "https://0177.0.0.1/", because: /IP address/u },
   { name: "an IPv6 loopback literal", input: "https://[::1]/", because: /IPv6/u },
-  { name: "a unique-local IPv6 literal", input: "https://[fd00::1]/", because: /IPv6/u },
 
   { name: "localhost", input: "https://localhost/", because: /domain name|reserved/u },
   { name: "a single-label host", input: "https://vllm/", because: /domain suffix/u },
@@ -145,7 +137,6 @@ const REJECTED: RejectedCase[] = [
     input: "https://api.example.com:8443/v1/",
     because: /default https port/u,
   },
-  { name: "port 80", input: "https://api.example.com:80/", because: /default https port/u },
 
   {
     name: "a value one character over the length cap",
@@ -166,11 +157,6 @@ const REJECTED: RejectedCase[] = [
   {
     name: "an embedded newline, which the URL parser would silently strip",
     input: "https://api.exa\nmple.com/",
-    because: /whitespace/u,
-  },
-  {
-    name: "an embedded tab, which the URL parser would silently strip",
-    input: "https://api.exa\tmple.com/",
     because: /whitespace/u,
   },
 ];

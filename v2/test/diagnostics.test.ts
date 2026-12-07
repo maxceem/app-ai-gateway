@@ -86,10 +86,27 @@ interface AuthSeed {
 }
 
 async function authEvent(values: AuthSeed): Promise<string> {
-  counter += 1;
-  const id = values.id ?? `ae_${String(counter).padStart(4, "0")}`;
-  const accountId = await accountOf(values.appId);
-  await ledger(accountId ?? ACCOUNT_ID).prepare(
+  const [id] = await authEvents([values]);
+  return id!;
+}
+
+/** Several events of one app, written in one batch. */
+async function authEvents(list: readonly AuthSeed[]): Promise<string[]> {
+  const accountId = await accountOf(list[0]!.appId);
+  const db = ledger(accountId ?? ACCOUNT_ID);
+  const ids: string[] = [];
+  const statements = list.map((values) => {
+    counter += 1;
+    const id = values.id ?? `ae_${String(counter).padStart(4, "0")}`;
+    ids.push(id);
+    return authEventStatement(db, values, id, accountId);
+  });
+  await db.batch(statements);
+  return ids;
+}
+
+function authEventStatement(db: D1Database, values: AuthSeed, id: string, accountId: string | null): D1PreparedStatement {
+  return db.prepare(
     `INSERT INTO app_auth_event (id, app_id, account_id, user_id, event, auth_method, outcome, reason, network_asn, network_name, latency_ms, claim_delay_ms, created_at)
      VALUES (?1, ?2, ?11, ?3, ?4, 'api_key', ?5, ?6, ?7, ?8, 12, ?9, ?10)`,
   )
@@ -105,9 +122,7 @@ async function authEvent(values: AuthSeed): Promise<string> {
       values.claimDelayMs ?? null,
       values.at,
       accountId,
-    )
-    .run();
-  return id;
+    );
 }
 
 /** The account that owns an app, from D1: the ledger an event of it goes to. */
@@ -200,25 +215,24 @@ describe("sign-in attempts", () => {
 });
 
 describe("page ends", () => {
-  it("hand out a cursor only when an older row exists: none after exactly a full page (Sol 7b-6)", { timeout: 30_000 }, async () => {
+  it("hand out a cursor only when an older row exists: none after exactly a full page (Sol 7b-6)", async () => {
     const key = await seedManagementKey();
     const appId = await createApp(key);
-    for (let index = 0; index < 25; index += 1) {
-      await authEvent({ appId, at: at("2025-06-01", index) });
-      await rejection({ appId, at: at("2025-06-01", index) });
-    }
+    // A page of three: the size does not change where the page ends.
+    await authEvents([0, 1, 2].map((index) => ({ appId, at: at("2025-06-01", index) })));
+    for (let index = 0; index < 3; index += 1) await rejection({ appId, at: at("2025-06-01", index) });
     for (const path of ["auth-events", "rejection-events"]) {
-      const full = await request(key, "GET", `/v2/admin/apps/${appId}/${path}?limit=25`);
-      expect(full.body.events).toHaveLength(25);
+      const full = await request(key, "GET", `/v2/admin/apps/${appId}/${path}?limit=3`);
+      expect(full.body.events).toHaveLength(3);
       expect(full.body.next_before).toBeNull();
     }
     await authEvent({ appId, at: at("2025-05-31") });
     await rejection({ appId, at: at("2025-05-31") });
     for (const path of ["auth-events", "rejection-events"]) {
-      const first = await request(key, "GET", `/v2/admin/apps/${appId}/${path}?limit=25`);
-      expect(first.body.events).toHaveLength(25);
+      const first = await request(key, "GET", `/v2/admin/apps/${appId}/${path}?limit=3`);
+      expect(first.body.events).toHaveLength(3);
       expect(first.body.next_before).not.toBeNull();
-      const rest = await request(key, "GET", `/v2/admin/apps/${appId}/${path}?limit=25&before=${encodeURIComponent(first.body.next_before)}`);
+      const rest = await request(key, "GET", `/v2/admin/apps/${appId}/${path}?limit=3&before=${encodeURIComponent(first.body.next_before)}`);
       expect(rest.body.events).toHaveLength(1);
       expect(rest.body.next_before).toBeNull();
     }
@@ -303,9 +317,11 @@ describe("summary", () => {
     const key = await seedManagementKey();
     const appId = await createApp(key);
     const yesterday = daysAgo(1);
+    const busier: AuthSeed[] = [];
     for (let network = 0; network < 10; network += 1) {
-      for (let attempt = 0; attempt < 3; attempt += 1) await authEvent({ appId, at: yesterday, outcome: "attest_failed", asn: 64_500 + network, network: `n${network}` });
+      for (let attempt = 0; attempt < 3; attempt += 1) busier.push({ appId, at: yesterday, outcome: "attest_failed", asn: 64_500 + network, network: `n${network}` });
     }
+    await authEvents(busier);
     const none = await request(key, "GET", `/v2/admin/apps/${appId}/auth-events/summary?days=7`);
     expect(none.body.apple_failures).toBeNull();
     await authEvent({ appId, at: yesterday, outcome: "attest_failed", asn: 714, network: "Apple" });
@@ -314,15 +330,17 @@ describe("summary", () => {
     expect(body.apple_failures).toEqual({ count: 1, last_seen: new Date(yesterday).toISOString() });
   });
 
-  it("names at most the ten networks most failures came from, counted in SQL (Gemini Neon 7b-4)", { timeout: 30_000 }, async () => {
+  it("names at most the ten networks most failures came from, counted in SQL (Gemini Neon 7b-4)", async () => {
     const key = await seedManagementKey();
     const appId = await createApp(key);
     const yesterday = daysAgo(1);
     // Twelve networks; network 100 + n failed n + 1 times, and one more success there that does not count.
+    const events: AuthSeed[] = [];
     for (let n = 0; n < 12; n += 1) {
-      for (let i = 0; i <= n; i += 1) await authEvent({ appId, at: yesterday, outcome: "attest_failed", asn: 100 + n, network: `Net ${n}` });
-      await authEvent({ appId, at: yesterday, outcome: "ok", asn: 100 + n, network: `Net ${n}` });
+      for (let i = 0; i <= n; i += 1) events.push({ appId, at: yesterday, outcome: "attest_failed", asn: 100 + n, network: `Net ${n}` });
+      events.push({ appId, at: yesterday, outcome: "ok", asn: 100 + n, network: `Net ${n}` });
     }
+    await authEvents(events);
     const { body } = await request(key, "GET", `/v2/admin/apps/${appId}/auth-events/summary?days=7`);
     expect(body.failing_networks.map((row: any) => [row.network_asn, row.count])).toEqual(
       Array.from({ length: 10 }, (_, i) => [111 - i, 12 - i]),

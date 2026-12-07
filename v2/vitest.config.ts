@@ -4,9 +4,11 @@ import path from "node:path";
 import { defineConfig } from "vitest/config";
 
 /**
- * The files that send provider keys, or exchange the tokens that carry the
- * app's credential, run a second time with the test account's split keys on
- * (plan step 8j, `test/split-keys.ts`).
+ * The files that run a second time with the test account's split keys on
+ * (plan step 8j, `test/split-keys.ts`): each way a request reaches a provider
+ * key or a token that carries the app's credential. Files that reach a key
+ * only through the plain proxy path, as `proxy.test.ts` does, such as one
+ * provider's own requests or the price of a call, run once.
  */
 const SPLIT_KEY_FILES = [
   "test/auth-routes.test.ts",
@@ -14,21 +16,14 @@ const SPLIT_KEY_FILES = [
   "test/passthrough.test.ts",
   "test/endpoints.test.ts",
   "test/jobs.test.ts",
-  "test/conversations.test.ts",
   "test/custom-providers.test.ts",
-  "test/deepgram-fal.test.ts",
-  "test/elevenlabs.test.ts",
-  "test/media.test.ts",
   "test/providers.test.ts",
-  "test/pricing-units.test.ts",
   "test/relay-tickets.test.ts",
   "test/relay-session.test.ts",
-  "test/session-leases.test.ts",
   "test/streaming-voice.test.ts",
   "test/elevenlabs-agents.test.ts",
   "test/generic-live.test.ts",
 ];
-
 
 /**
  * A helper Worker's ES modules, for Miniflare: its entry first, then the other

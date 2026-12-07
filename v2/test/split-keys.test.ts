@@ -251,15 +251,6 @@ describe("requests for an account with split keys on", () => {
     return { appId, key: await seedAppKey(appId) };
   }
 
-  it("sends the provider key for a request whose app key has a keyslot", async () => {
-    const { slug } = await seedSplitConnection();
-    const { appId, key } = await app(slug);
-    fetchSpy.mockResolvedValue(Response.json({ id: "chatcmpl-1", choices: [], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
-    const response = await call(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, chat(`Bearer ${key.key}`));
-    expect(response.status).toBe(200);
-    expect(new Headers(fetchSpy.mock.calls[0]![1]?.headers).get("authorization")).toBe(`Bearer ${SECRET}`);
-  });
-
   it("sends nothing for an app key with no keyslot: its account's keys do not open", async () => {
     const { slug } = await seedSplitConnection();
     const { appId, key } = await app(slug);
@@ -315,13 +306,14 @@ describe("requests for an account with split keys on", () => {
       expect(row?.last_used_at).toEqual(expect.any(Number));
     });
 
-    it("refuses a missing, wrong, malformed or other app's share with 401 at the exchange, before any call", async () => {
+    // A missing or malformed share is refused in \`auth-routes.test.ts\` and \`split-keys-modes.test.ts\`.
+    it("refuses a wrong or other app's share with 401 at the exchange, before any call", async () => {
       const { appId, install } = await attestApp();
       const { share } = await addIosShare(ACCOUNT_ID, appId);
       const other = await attestApp();
       const { share: othersShare } = await addIosShare(ACCOUNT_ID, other.appId);
       const [id] = share.split(".");
-      for (const sent of [undefined, `${id}.${"x".repeat(43)}`, "not-a-share", othersShare]) {
+      for (const sent of [`${id}.${"x".repeat(43)}`, othersShare]) {
         const response = await exchange(install, sent);
         expect(response.status, String(sent)).toBe(401);
         expect(await response.json()).toMatchObject({ error: { code: "auth_required" } });

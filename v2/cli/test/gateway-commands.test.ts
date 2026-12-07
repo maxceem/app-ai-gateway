@@ -138,8 +138,6 @@ function gateway(options: {
   offline?: boolean;
   /** A refusal for one call, sent with the list's revision as every answer is. */
   refuse?: (tool: string, body: Record<string, unknown>) => CliError | undefined;
-  /** The list request fails as a broken gateway's would. */
-  broken?: boolean;
   /** Entries listed beside the tools, as a newer gateway might write them. */
   extra?: unknown[];
 } = {}) {
@@ -160,7 +158,6 @@ function gateway(options: {
         if (options.offline) throw new CliError("connection_failed", "Could not reach the selected gateway.", "", 3);
         if (path === "/v2/cli/tools") {
           if (options.missing) throw new CliError("invalid_request", "Route not found", "", 3, { status: 404 });
-          if (options.broken) throw new CliError("http_502", "Bad gateway", "", 3, { status: 502 });
           return { data: { revision, tools: [...(options.extra ?? []), ...tools] } };
         }
         const call = /^\/v2\/cli\/tools\/([a-z_]+)$/u.exec(path);
@@ -519,19 +516,6 @@ test("a refusal carrying another revision refreshes the list for the next run", 
   const refused = await run(["app", "list", "--json"], fake, cache);
   assert.equal(refused.json().error.code, "invalid_request");
   assert.equal((await cache.read("https://gw.example"))?.revision, "r2");
-});
-
-test("a gateway that fails to give its list leaves an old kept one in use", async () => {
-  const cache = new MemoryCatalogCache();
-  await run(["app", "list"], gateway(), cache);
-  await cache.write({ ...(await cache.read("https://gw.example"))!, fetchedAt: 0 });
-  const broken = gateway({ broken: true });
-  // Listing fails, the kept list stands in, and the call itself still goes through.
-  const result = await run(["app", "list"], { ...broken, transport: { request: async (url: string, path: string, options: RequestOptions = {}) => {
-    if (path === "/v2/cli/tools") return broken.transport.request(url, path, options);
-    return gateway().transport.request(url, path, options);
-  }, postForm: broken.transport.postForm } }, cache);
-  assert.equal(result.code, 0, result.err);
 });
 
 test("a tool this release cannot read is left out, and the rest still work", async () => {

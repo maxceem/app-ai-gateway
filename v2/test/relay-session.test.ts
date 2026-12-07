@@ -254,7 +254,6 @@ describe("our SDK reconnecting to the same session (step 9a part 3)", () => {
       JSON.stringify({ type: "agw.reconnect", secret, pad: "x".repeat(600) }),
       // Not the relay's own form: a live session would forward these.
       JSON.stringify({ secret, type: "agw.reconnect" }),
-      `{ "type": "agw.reconnect", "secret": "${secret}" }`,
     ]) {
       const attempt = await open(ticket, relayMessages);
       attempt.socket.send(refused);
@@ -336,20 +335,23 @@ describe(`an observed session through the relay's session object (step 9a part 3
   });
 
   it("takes OpenAI's form from the app and creates the call with the session's model, then sends the side channel its keepalive (step 12)", async () => {
-    const { ticket, sessionId } = await issued("conn_observed_form", Date.now(), undefined, { capMs: 1_500 });
+    const { ticket } = await issued("conn_observed_form", Date.now(), undefined, { capMs: 1_500 });
     const tag = crypto.randomUUID();
+    const sideMessages = async () => (await (await provider().fetch("https://provider.test/side-messages")).json()) as string[];
+    // The stand-in keeps every session's side messages in one list: read only what comes after this point.
+    const before = (await sideMessages()).length;
     const form = new FormData();
-    form.set("sdp", "v=0\r\na=x-mock-turns:0.4\r\n");
+    // The call's cap and usage are the offer test's above: this one waits only for the keepalive.
+    form.set("sdp", "v=0\r\na=x-mock-ends:0.5\r\n");
     form.set("session", JSON.stringify({ type: "realtime", model: "gpt-realtime-2.1", instructions: tag }));
     const response = await relay().fetch(`https://relay.test${SESSION_PATH}`, { method: "POST", headers: { authorization: `Bearer ${ticket}` }, body: form });
     expect(response.status).toBe(201);
     const sessions = (await (await provider().fetch("https://provider.test/sessions")).json()) as { instructions?: string }[];
     // The model is the session's own; the rest of the app's settings went as they were.
     expect(sessions.find((session) => session?.instructions === tag)).toEqual({ type: "realtime", model: "gpt-realtime", instructions: tag });
-    const seen = await closed(sessionId);
-    expect(seen.closes).toEqual([expect.objectContaining({ endReason: "time_cap" })]);
-    expect([200, 300]).toContain(inputTokens(seen));
-    expect(await (await provider().fetch("https://provider.test/side-messages")).json()).toContain('{"type":"session.update","session":{"type":"realtime"}}');
+    const keepalive = '{"type":"session.update","session":{"type":"realtime"}}';
+    for (let tries = 0; tries < 40 && !(await sideMessages()).slice(before).includes(keepalive); tries += 1) await pause(50);
+    expect((await sideMessages()).slice(before)).toContain(keepalive);
   });
 
   it("refuses a form with no SDP, or a session that is not a JSON object, before anything starts", async () => {

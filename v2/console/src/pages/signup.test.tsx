@@ -30,9 +30,12 @@ describe("SignupPage", () => {
 
     renderPublic(<SignupPage />, { route: "/signup" });
 
-    await userEvent.type(await screen.findByLabelText(/^name$/i), "Ada Lovelace");
-    await userEvent.type(screen.getByLabelText(/email/i), "ada@example.test");
-    await userEvent.type(screen.getByLabelText(/^password$/i), "correct-horse-42");
+    await userEvent.click(await screen.findByLabelText(/^name$/i));
+    await userEvent.paste("Ada Lovelace");
+    await userEvent.click(screen.getByLabelText(/email/i));
+    await userEvent.paste("ada@example.test");
+    await userEvent.click(screen.getByLabelText(/^password$/i));
+    await userEvent.paste("correct-horse-42");
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
 
     await waitFor(() => {
@@ -66,9 +69,12 @@ describe("SignupPage", () => {
 
     renderPublic(<SignupPage />, { route: "/signup" });
 
-    await userEvent.type(await screen.findByLabelText(/^name$/i), "Ada");
-    await userEvent.type(screen.getByLabelText(/email/i), "ada@example.test");
-    await userEvent.type(screen.getByLabelText(/^password$/i), "short");
+    await userEvent.click(await screen.findByLabelText(/^name$/i));
+    await userEvent.paste("Ada");
+    await userEvent.click(screen.getByLabelText(/email/i));
+    await userEvent.paste("ada@example.test");
+    await userEvent.click(screen.getByLabelText(/^password$/i));
+    await userEvent.paste("short");
 
     expect(screen.getByRole("button", { name: /create account/i })).toHaveProperty("disabled", true);
     // Said once the person leaves the field.
@@ -88,9 +94,12 @@ describe("SignupPage", () => {
 
     renderPublic(<SignupPage />, { route: "/signup" });
 
-    await userEvent.type(await screen.findByLabelText(/^name$/i), "Ada");
-    await userEvent.type(screen.getByLabelText(/email/i), "ada@example.test");
-    await userEvent.type(screen.getByLabelText(/^password$/i), "correct-horse-42");
+    await userEvent.click(await screen.findByLabelText(/^name$/i));
+    await userEvent.paste("Ada");
+    await userEvent.click(screen.getByLabelText(/email/i));
+    await userEvent.paste("ada@example.test");
+    await userEvent.click(screen.getByLabelText(/^password$/i));
+    await userEvent.paste("correct-horse-42");
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
 
     expect((await screen.findByRole("alert")).textContent).toMatch(/not allowed to register/i);

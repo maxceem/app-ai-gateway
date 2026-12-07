@@ -291,8 +291,12 @@ describe(`checkpoint (split keys ${splitKeysOn ? "on" : "off"})`, () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     await checkpointForRelay(env, text, live(slice(ticket, 1, { input_tokens: 1_000 })));
     await setRates(1_000_000_000);
-    const work = () => ledger().prepare("SELECT id FROM open_work WHERE id = ?").bind(`unresolved:${ticket.sid}:slice:1`).first();
+    const workId = `unresolved:${ticket.sid}:slice:1`;
+    const work = () => ledger().prepare("SELECT id FROM open_work WHERE id = ?").bind(workId).first();
     expect(await work()).not.toBeNull();
+    // Only this test's work is due: the work earlier tests left in the shared ledger could fill the
+    // sweep's batch (`SWEEP_BATCH`, earliest due first) and leave this item for a later run.
+    await ledger().prepare("DELETE FROM open_work WHERE id <> ?").bind(workId).run();
     // While the sweep reads this connection's rate (B), a checkpoint saves A.
     let fired = false;
     const racy = {

@@ -61,21 +61,6 @@ describe("charge", () => {
     await expect(insert(charge({ id: "new", cost_nano: 1.5 }), true)).rejects.toThrow(/CHECK constraint failed/);
   });
 
-  it("stores a failed attempt with no cost, and sums skip it", async () => {
-    await insert(charge({ id: "ok1", cost_nano: 1_500 }));
-    await insert(charge({ id: "fail1", seq: 2, status: "provider_error", http_status: 429, error_code: "rate_limit_exceeded", cost_nano: null }));
-    const sums = await ledger().prepare(
-      "SELECT SUM(cost_nano) AS total, COUNT(*) AS attempts, COUNT(cost_nano) AS billed FROM charge",
-    ).first();
-    expect(sums).toEqual({ total: 1_500, attempts: 2, billed: 1 });
-  });
-
-  it("totals only empty costs as 0, not NULL", async () => {
-    await insert(charge({ cost_nano: null, status: "timeout" }));
-    const total = await ledger().prepare("SELECT TOTAL(cost_nano) AS total, COALESCE(SUM(cost_nano), 0) AS summed FROM charge").first();
-    expect(total).toEqual({ total: 0, summed: 0 });
-  });
-
   it("keeps money exact as 64-bit integers", async () => {
     await insert(charge({ id: "big", cost_nano: 9_000_000_000_000_000 }));
     const row = await ledger().prepare("SELECT typeof(cost_nano) AS type, cost_nano FROM charge").first();

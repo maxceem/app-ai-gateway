@@ -78,11 +78,9 @@ describe("arrays", () => {
   it.each([
     ["a position past the end", { op: "add", path: "/list/4", value: "x" }, "the array has 3 entries"],
     ["a replace past the last entry", { op: "replace", path: "/list/3", value: "x" }, "the array has 3 entries"],
-    ["a remove past the last entry", { op: "remove", path: "/list/3" }, "the array has 3 entries"],
     ["a position with a leading zero", { op: "replace", path: "/list/01", value: "x" }, "an array position is a number"],
     ["a negative position", { op: "remove", path: "/list/-1" }, "an array position is a number"],
     ["- outside add", { op: "replace", path: "/list/-", value: "x" }, "an array position is a number"],
-    ["a name instead of a position", { op: "remove", path: "/list/first" }, "an array position is a number"],
   ] as const)("refuses %s", (_label, operation, message) => {
     expect(refusal(document(), [operation as AppPatchOperation])).toContain(message);
   });

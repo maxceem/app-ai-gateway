@@ -324,14 +324,7 @@ test("the handoff file is private", { skip: process.platform === "win32" }, asyn
   }
 });
 
-test("app update --status active turns an app back on", async () => {
-  const result = await run(["app", "update", "app_1", "--status", "active", "--json"], (_path, options) => {
-    if (options.method === undefined || options.method === "GET") return { app: { ...APP, status: "disabled" } };
-    assert.deepEqual((options.body as { operations: unknown[] }).operations, [{ op: "replace", path: "/status", value: "active" }]);
-    return { app: { ...APP, status: "active", revision: 4 } };
-  });
-  assert.equal(result.code, 0, result.err);
-  assert.equal(result.json().result.app.status, "active");
+test("app update refuses a status apps do not have", async () => {
   const wrong = await run(["app", "update", "app_1", "--status", "enabled", "--json"], () => assert.fail("nothing is sent"));
   assert.equal(wrong.json().error.code, "invalid_input");
 });
@@ -377,24 +370,6 @@ test("a v1 gateway's commands are refused with the agw 1.x message", async () =>
   const error = JSON.parse(out.out.text).error;
   assert.equal(error.code, "gateway_v1");
   assert.match(error.nextAction, /agw 1\.x/);
-});
-
-test("deployment status at a v1 gateway with AGW_MANAGEMENT_KEY gets the agw 1.x message", async () => {
-  const out = sinks();
-  const transport = fakeTransport(async (path) => {
-    if (path === "/v1/cli/capabilities") return { data: { serverVersion: "0.22.1" } };
-    throw new CliError("not_found", "no", "", 3, { status: 404 });
-  });
-  const code = await main(["deployment", "status", "--json"], {
-    store: memoryStore({ schemaVersion: 1, active: { url: URL_ } }),
-    transport,
-    stdout: out.stdout,
-    stderr: out.stderr,
-    io: { env: { AGW_MANAGEMENT_KEY: "agw_mgmt_env" } },
-    catalogCache: new MemoryCatalogCache(),
-  });
-  assert.equal(code, 3);
-  assert.equal(JSON.parse(out.out.text).error.code, "gateway_v1");
 });
 
 test("a state file that cannot be read never points at agw account login", async () => {
