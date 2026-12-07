@@ -29,13 +29,10 @@ import {
 import {
   checkApp,
   createApp,
-  createAppKey,
   deleteApp,
   getApp,
-  listAppKeys,
   listApps,
   patchApp,
-  revokeAppKey,
   updateApp,
   validateApp,
   validateAppDraft,
@@ -48,6 +45,7 @@ import {
   resumeSubscription,
   startCheckout,
 } from "../admin/billing.ts";
+import { addSealedAppKey, createAppKey, listAppKeys, revokeAppKey } from "../admin/app-keys.ts";
 import { callCliTool, listCliTools } from "../admin/cli-tools.ts";
 import {
   createReservedApp,
@@ -60,14 +58,10 @@ import {
 import { listModelPrices } from "../admin/prices.ts";
 import {
   addPasskey,
-  addSealedAppKey,
-  createAppKeyShare,
   finishSplitKeys,
   getSplitKeys,
-  listAppKeyShares,
   listSplitKeyCredentials,
   removePasskey,
-  revokeAppKeyShare,
   rotateSplitKeyRoot,
   turnOffSplitKeys,
   turnOnSplitKeys,
@@ -119,11 +113,8 @@ admin.get(path("getAppSnippet"), getAppSnippet);
 admin.get(path("listAppKeys"), listAppKeys);
 admin.post(path("createAppKey"), createAppKey);
 admin.post(path("revokeAppKey"), revokeAppKey);
-// Split keys (plan step 8j, phase 2): keys and iOS shares the browser makes, and the passkeys that unlock them.
+// Split keys (plan step 8j, phase 2): app keys the browser makes, and the passkeys that unlock them.
 admin.post(path("addSealedAppKey"), addSealedAppKey);
-admin.get(path("listAppKeyShares"), listAppKeyShares);
-admin.post(path("createAppKeyShare"), createAppKeyShare);
-admin.post(path("revokeAppKeyShare"), revokeAppKeyShare);
 admin.get(path("getSplitKeys"), getSplitKeys);
 admin.post(path("unlockPasskey"), unlockPasskey);
 // Split keys, phase 5: more passkeys and team members, and rotating the root.

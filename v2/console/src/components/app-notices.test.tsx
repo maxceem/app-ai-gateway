@@ -65,7 +65,8 @@ describe("the app page's notices", () => {
     renderAuthenticated(<AppNotices app={appNaming()} />);
     expect(await screen.findByText(/stops working on 2027-01-15/i)).toBeTruthy();
     expect(screen.getByText(/no longer offered for new apps, but it still works/i)).toBeTruthy();
-    expect(await screen.findByText(/this app has no active api key/i)).toBeTruthy();
+    expect(await screen.findByText(/this app has no active secret key/i)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Create a secret key" }).getAttribute("href")).toBe("/apps/my-app/keys");
   });
 
   it("says nothing when every model stays and a key is active", async () => {

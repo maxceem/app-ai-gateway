@@ -93,13 +93,6 @@ export interface TaggedKeySlot {
   readonly appId?: string;
 }
 
-/** An enrolled app key's keyslot, sealed, with its public key and root-made tag. */
-export interface EnrolledKey {
-  readonly publicKey: string;
-  readonly sealedRoot: string;
-  readonly tag: string;
-}
-
 /** A root rotation request, signed in the browser with the old root's signing key (phase 5). */
 export interface RotationRequest {
   readonly accountId: string;
@@ -135,8 +128,6 @@ export interface NewAccountRoot {
   readonly passkeySlot: string;
   /** The first passkey's root-made tag. */
   readonly passkeyTag: string;
-  /** The root sealed with the KEK alone (`rootCopy`), kept while the account moves to split keys. */
-  readonly rootCopy: string;
 }
 
 export interface VaultClient {
@@ -175,19 +166,13 @@ export interface VaultClient {
    */
   rotateKeySlots(rotation: RotationRequest, slots: readonly RotatedSlot[]): Promise<string[]>;
   /**
-   * Turning split keys on (phase 4): a new root for the account, made in the
-   * vault. Back come its public key, the first passkey's keyslot and the
-   * temporary root copy kept while the account moves, all sealed: this
-   * Worker never sees the root.
+   * Preparing for split keys (phase 4): a new root for the account, made in
+   * the vault. Back come its public key and the first passkey's keyslot,
+   * sealed: this Worker never sees the root, and no other copy of it is kept.
    */
   newAccountRoot(accountId: string, passkeyId: string, passkeyPublicKey: string): Promise<NewAccountRoot>;
   /** A provider key or Cloudflare token the KEK alone opens, sealed again to the root's public key, in the vault. */
   sealToRoot(kind: SealableKind, identity: SecretIdentity<SealableKind>, blob: string, rootPublicKey: string): Promise<string>;
-  /**
-   * An app key's keyslot, filled from the temporary root copy while the
-   * account moves to split keys, after a request brought the key (phase 4).
-   */
-  enrollKey(secret: string, slotIdentity: SecretIdentity<"keySlot">, rootCopy: string, rootPublicKey: string, appId: string): Promise<EnrolledKey>;
   /** Whether the vault's settings let it seal and open keys. */
   status(): Promise<"ok" | "misconfigured">;
 }
@@ -205,7 +190,6 @@ interface VaultBinding {
   rotateKeySlots(rotation: RotationRequest, slots: RotatedSlot[]): Promise<string[]>;
   newAccountRoot(accountId: string, passkeyId: string, passkeyPublicKey: string): Promise<NewAccountRoot>;
   sealToRoot(kind: string, identity: string[], blob: string, rootPublicKey: string): Promise<string>;
-  enrollKey(secret: string, slotIdentity: string[], rootCopy: string, rootPublicKey: string, appId: string): Promise<EnrolledKey>;
   status(): Promise<"ok" | "misconfigured">;
 }
 
@@ -249,14 +233,10 @@ function bindingClient(binding: VaultBinding): VaultClient {
     openPasskeySlot: async (identity, blob) => await binding.openPasskeySlot([...identity], blob),
     rotateKeySlots: async (rotation, slots) => [...(await binding.rotateKeySlots({ ...rotation }, slots.map((slot) => ({ ...slot }))))],
     newAccountRoot: async (accountId, passkeyId, passkeyPublicKey) => {
-      const { rootPublicKey, signingPublicKey, passkeySlot, passkeyTag, rootCopy } = await binding.newAccountRoot(accountId, passkeyId, passkeyPublicKey);
-      return { rootPublicKey, signingPublicKey, passkeySlot, passkeyTag, rootCopy };
+      const { rootPublicKey, signingPublicKey, passkeySlot, passkeyTag } = await binding.newAccountRoot(accountId, passkeyId, passkeyPublicKey);
+      return { rootPublicKey, signingPublicKey, passkeySlot, passkeyTag };
     },
     sealToRoot: async (kind, identity, blob, rootPublicKey) => await binding.sealToRoot(kind, [...identity], blob, rootPublicKey),
-    enrollKey: async (secret, slotIdentity, rootCopy, rootPublicKey, appId) => {
-      const { publicKey, sealedRoot, tag } = await binding.enrollKey(secret, [...slotIdentity], rootCopy, rootPublicKey, appId);
-      return { publicKey, sealedRoot, tag };
-    },
     status: async () => await binding.status(),
     call: async (input) => {
       const headers = new Headers(input.headers);

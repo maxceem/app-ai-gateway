@@ -360,7 +360,7 @@ describe("apps", () => {
     const created = await create({ [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } });
     expect(created.status).toBe(201);
     expect(created.body.app.id).toMatch(/^my-app-[a-z0-9]{6}$/u);
-    expect(created.body.api_key).toMatchObject({ key: expect.stringMatching(/^agw_/u), name: "Initial key" });
+    expect(created.body.api_key).toMatchObject({ key: expect.stringMatching(/^sec_/u), name: "Initial key" });
   });
 
   it("needs the revision the app was read at", async () => {
@@ -390,7 +390,7 @@ describe("apps", () => {
     const created = await request(key, "POST", "/v2/admin/apps", { name: "Keys", config: apiKeyConfig() });
     const appId = created.body.app.id as string;
     const added = await request(key, "POST", `/v2/admin/apps/${appId}/keys`, { name: "Second" });
-    expect(added).toMatchObject({ status: 201, body: { name: "Second", key: expect.stringMatching(/^agw_/u) } });
+    expect(added).toMatchObject({ status: 201, body: { name: "Second", key: expect.stringMatching(/^sec_/u) } });
     const listed = await request(key, "GET", `/v2/admin/apps/${appId}/keys`);
     expect(listed.body.keys).toHaveLength(2);
     expect(JSON.stringify(listed.body)).not.toContain(added.body.key);
@@ -439,7 +439,7 @@ describe("review fixes", () => {
     }
   });
 
-  it("manages app keys only for app-key apps (S10)", async () => {
+  it("refuses an iOS app's keys with a clear split_keys_off while split keys are off (S10)", async () => {
     const key = await seedManagementKey();
     const created = await request(key, "POST", "/v2/admin/apps", {
       name: "Attest",
@@ -458,7 +458,10 @@ describe("review fixes", () => {
       ["GET", `/v2/admin/apps/${appId}/keys`, undefined],
       ["POST", `/v2/admin/apps/${appId}/keys/key_x/revoke`, undefined],
     ] as const) {
-      expect(await request(key, method, path, body)).toMatchObject({ status: 400, body: { error: { code: "invalid_request" } } });
+      expect(await request(key, method, path, body)).toMatchObject({
+        status: 409,
+        body: { error: { code: "split_keys_off", message: expect.stringContaining("This iOS app has publishable keys only with split keys") } },
+      });
     }
   });
 });

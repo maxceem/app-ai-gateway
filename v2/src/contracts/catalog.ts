@@ -126,10 +126,6 @@ import {
 } from "./diagnostics.ts";
 import { CliToolCallRequestSchema, CliToolCallResponseSchema, CliToolCatalogResponseSchema } from "./cli.ts";
 import {
-  KeyShareCreateRequestSchema,
-  KeyShareListResponseSchema,
-  KeyShareRevokeResponseSchema,
-  KeyShareSchema,
   PasskeyAddRequestSchema,
   PasskeyUnlockResponseSchema,
   SealedAppKeyCreateRequestSchema,
@@ -212,11 +208,14 @@ const SPLIT_KEY_ERRORS = {
   409: "Split keys are off for this account (`split_keys_off`), the id is already taken or the account's root is not the one the browser used (`conflict`), or a limit on the account is reached (`billing_plan_limit_reached`, with `limit` and `used`).",
 } as const;
 
+/** What an iOS app's keys answer while split keys are off: App Attest alone checks its installs then. */
+const IOS_KEYS_OFF =
+  "An iOS app has publishable keys only with split keys: while they are off for the account, App Attest alone checks each install, and the app's keys are refused with `split_keys_off`.";
+
 /** What a server-made key answers on an account with split keys on. */
 const SERVER_KEY_REFUSED = "With split keys on, the server never makes an app key: it is made in the console (`split_keys_unsupported`).";
 
 const PASSKEY_PARAM = { passkey: { description: "The passkey's id." } } as const;
-const SHARE_PARAM = { ...APP_PARAM, share: { description: "The iOS share's id." } } as const;
 
 export const CATALOG = {
   ...CLIENT_CATALOG,
@@ -237,7 +236,7 @@ export const CATALOG = {
     tags: ["Admin applications"],
     summary: "Create an app",
     description:
-      "Send `name`, `config` and an optional `status`. The gateway assigns the id: the name made URL-safe plus a random suffix. Every provider connection, operation and model the config names is checked, and a model with no price is refused with `pricing_not_configured`. An app-key app gets its first key, shown once as `api_key`. On an account with split keys on the server makes no key: such a create needs `without_first_key: true` (the app then has no key until the console adds one with `addSealedAppKey`), and is otherwise refused with `split_keys_unsupported`. While the account moves to split keys, `without_first_key: true` makes no key either, and a create without it gets its first key as before.",
+      "Send `name`, `config` and an optional `status`. The gateway assigns the id: the name made URL-safe plus a random suffix. Every provider connection, operation and model the config names is checked, and a model with no price is refused with `pricing_not_configured`. An app-key app gets its first key, shown once as `api_key`. On an account with split keys on the server makes no key: such a create needs `without_first_key: true` (the app then has no key until the console adds one with `addSealedAppKey`), and is otherwise refused with `split_keys_unsupported`. While the account prepares for split keys, `without_first_key: true` makes no key either, and a create without it gets its first key as before.",
     security: "management",
     request: AppCreateRequestSchema,
     status: 201,
@@ -350,10 +349,11 @@ export const CATALOG = {
     params: APP_PARAM,
     tags: ["Admin app keys"],
     summary: "List an app's keys",
+    description: `A server app's secret keys, or an iOS app's publishable keys. A server app sends its secret key with every request, and keeps it secret. An iOS app includes its publishable key, which is safe to ship in the app, and sends it when it gets a token at \`/auth/token\`, only with split keys: then the key lets the gateway open your provider keys for the app's requests. ${IOS_KEYS_OFF}`,
     security: "management",
     response: AppKeyListResponseSchema,
-    responseDescription: "The app's keys, without the keys themselves.",
-    errors: ADMIN_ERRORS,
+    responseDescription: "The app's keys, without the keys themselves. \`last_used_at\` of an iOS app's key is when an install last sent it.",
+    errors: { ...ADMIN_ERRORS, 409: IOS_KEYS_OFF },
   },
 
   createAppKey: {
@@ -363,12 +363,13 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Create an app key",
     security: "management",
-    description: "The server makes the key. On an account with split keys on it is made in the console instead (`addSealedAppKey`).",
+    description:
+      "The server makes a server app's secret key. On an account with split keys on it is made in the console instead (`addSealedAppKey`), and an iOS app's publishable key always is.",
     request: AppKeyCreateRequestSchema,
     status: 201,
     response: CreatedAppKeySchema,
     responseDescription: "The new key, shown once.",
-    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, 409: `${PLAN_CAP_ERRORS[409]} ${SERVER_KEY_REFUSED}` },
+    errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, 409: `${PLAN_CAP_ERRORS[409]} ${SERVER_KEY_REFUSED} ${IOS_KEYS_OFF}` },
   },
 
   addSealedAppKey: {
@@ -378,7 +379,7 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Add an app key the browser made",
     description:
-      "For an account with split keys on. The console unlocks the account's root with a passkey, makes the key (`agw_` and 48 letters or digits), derives the key's X-Wing key pair (X25519 joined with ML-KEM-768) from it, and seals the root to the key's public key. It sends only the key's id, hash, prefix, public key, that keyslot and the key's root-made tag (`tag`, which names the key's app): the key itself and the root never reach the server. The key pair's 32-byte X-Wing private key is HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v2`. The server stores the key only if its tag checks out.",
+      "For an account with split keys on, or preparing for them. The console unlocks the account's root with a passkey, makes the key, derives the key's X-Wing key pair (X25519 joined with ML-KEM-768) from it, and seals the root to the key's public key. It sends only the key's id, public key, that keyslot and the key's root-made tag (`tag`, which names the key's app): the key itself and the root never reach the server. The key pair's 32-byte X-Wing private key is HKDF-SHA256 of the whole key, with an empty salt and the info `agw credential key v2`. The server stores the key only if its tag checks out.\n\nA server app's secret key is `sec_` and 48 letters or digits (older keys start with `agw_`), with an id `key_` and 20 lower-case letters or digits; the console also sends its hash and prefix. An iOS app's publishable key is its id (`pub_` and 20 lower-case letters or digits), a dot, and 32 to 128 base64url characters from at least 32 random bytes; it has no hash or prefix. The app sends it at `/auth/token` (`publishable_key`). To rotate an iOS app's publishable key, ship an app version with a new one, then revoke the old one.",
     security: "session",
     request: SealedAppKeyCreateRequestSchema,
     status: 201,
@@ -393,53 +394,12 @@ export const CATALOG = {
     params: { ...APP_PARAM, key: { description: "The key id." } },
     tags: ["Admin app keys"],
     summary: "Revoke an app key",
+    description:
+      "A server app's secret key is refused within a minute, once the gateway's key cache runs out. An iOS app's publishable key goes into no new token: once split keys are on, token exchanges that send it are refused; while the account prepares, they still succeed, without it. Tokens it already gave keep opening keys until the gateway's one-minute cache runs out, and work that already holds sealed keys (jobs, live sessions) keeps them until its own expiry.",
     security: "management",
     response: AppKeyRevokeResponseSchema,
     responseDescription: "The revoked key.",
-    errors: ADMIN_ERRORS,
-  },
-
-  listAppKeyShares: {
-    method: "GET",
-    path: "/v2/admin/apps/{app}/key-shares",
-    params: APP_PARAM,
-    tags: ["Admin app keys"],
-    summary: "List an App Attest app's iOS shares",
-    description: "An iOS share lets an App Attest app of an account with split keys on open the account's provider keys: the app sends it at `/auth/token`. Listed without the shares themselves, with when each was made and last used.",
-    security: "management",
-    response: KeyShareListResponseSchema,
-    responseDescription: "The app's iOS shares, without the shares themselves.",
-    errors: ADMIN_ERRORS,
-  },
-
-  createAppKeyShare: {
-    method: "POST",
-    path: "/v2/admin/apps/{app}/key-shares",
-    params: APP_PARAM,
-    tags: ["Admin app keys"],
-    summary: "Add an iOS share the browser made",
-    description:
-      "For an App Attest app of an account with split keys on. The console unlocks the account's root with a passkey and makes the share: its id, a dot, and a secret of 32 to 128 base64url characters from at least 32 random bytes. It derives the share's X-Wing key pair from the whole share, as for an app key (`addSealedAppKey`), and seals the root to its public key. It sends only the id, the public key, that keyslot and the share's root-made tag (`tag`, which names the share's app), and shows the share once, to put in the app's configuration. To rotate one, ship an app version with a new share, then revoke the old one. The server stores the share only if its tag checks out.",
-    security: "session",
-    request: KeyShareCreateRequestSchema,
-    status: 201,
-    response: KeyShareSchema,
-    responseDescription: "The new share, without the share itself.",
-    errors: SPLIT_KEY_ERRORS,
-  },
-
-  revokeAppKeyShare: {
-    method: "POST",
-    path: "/v2/admin/apps/{app}/key-shares/{share}/revoke",
-    params: SHARE_PARAM,
-    tags: ["Admin app keys"],
-    summary: "Revoke an iOS share",
-    description:
-      "New token exchanges with the share are refused at once. Tokens it already gave keep opening keys until the gateway's one-minute cache of shares runs out, and work that already holds sealed keys (jobs, live sessions) keeps them until its own expiry.",
-    security: "management",
-    response: KeyShareRevokeResponseSchema,
-    responseDescription: "The revoked share.",
-    errors: ADMIN_ERRORS,
+    errors: { ...ADMIN_ERRORS, 409: IOS_KEYS_OFF },
   },
 
   getSplitKeys: {
@@ -448,7 +408,7 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Get the account's split-key state and passkeys",
     description:
-      "With split keys on, a stolen copy of the gateway's data cannot open the account's provider keys: they open only with a credential the account holds (an app key, an iOS share, or a passkey in the console). The passkeys listed here only unlock keys in the console; they are not a way to sign in.",
+      "With split keys on, a stolen copy of the gateway's data cannot open the account's provider keys: they open only with a credential the account holds (an app key or a passkey in the console). The passkeys listed here only unlock keys in the console; they are not a way to sign in.",
     security: "management",
     response: SplitKeysResponseSchema,
     responseDescription: "The account's split-key mode, its root's public key, and its passkeys.",
@@ -462,7 +422,7 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Get a passkey's keyslot, to unlock the account's root in the browser",
     description:
-      "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X-Wing key pair from the output: its 32-byte X-Wing private key is HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v2`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key or an iOS share. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. The first passkey is added when split keys are turned on (`turnOnSplitKeys`); more with `addPasskey`.",
+      "The browser evaluates the passkey's PRF extension with the account's `prf_salt` (`getSplitKeys`) and derives an X-Wing key pair from the output: its 32-byte X-Wing private key is HKDF-SHA256 of the output, with an empty salt and the info `agw passkey key v2`. With it, it opens the answer, and so holds the account's root for as long as the page keeps it. It needs the root to make an app key. The server never sees the PRF output and never checks the passkey's signatures: a wrong passkey simply cannot open its keyslot. Signing in does not change. The first passkey is added when split keys are turned on (`turnOnSplitKeys`); more with `addPasskey`.",
     security: "session",
     response: PasskeyUnlockResponseSchema,
     responseDescription: "The passkey's keyslot, still sealed to the passkey.",
@@ -512,7 +472,7 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "List every credential that holds the account's root",
     description:
-      "Every active app key, active iOS share and passkey that has a keyslot, with its app, public key and root-made tag. Rotating the root in the browser checks each tag with the signing key the old root gives, and seals the new root only to the credentials whose tag checks out.",
+      "Every active app key and passkey that has a keyslot, with its app, public key and root-made tag. Rotating the root in the browser checks each tag with the signing key the old root gives, and seals the new root only to the credentials whose tag checks out.",
     security: "session",
     response: SplitKeyCredentialsResponseSchema,
     responseDescription: "The account's credentials with keyslots.",
@@ -523,30 +483,30 @@ export const CATALOG = {
     method: "POST",
     path: "/v2/admin/split-keys/turn-on",
     tags: ["Admin split keys"],
-    summary: "Turn split keys on, with the first passkey",
+    summary: "Prepare for split keys, with the first passkey",
     description:
-      "Starts the move to split keys (`mode` becomes `migrating`). The console registers a passkey with the PRF extension, evaluates it with the account's `prf_salt` (`getSplitKeys`), and sends the passkey's credential id, a name, and the X-Wing public key it derives from the PRF output, which never reaches the server. The vault makes the account's root and seals it to that public key as the passkey's keyslot. While the account moves, the provider keys stay sealed as with split keys off, and every app key, iOS app and stored key keeps working as before: an app key gets its keyslot the first time a request brings it, and iOS apps need a version that sends a share. A temporary copy of the root, which the vault's key alone opens, is kept until Finish or turning off, and fills keyslots for 30 days at most. A passkey belongs to the console's address: moving the console to another domain loses the unlock.",
+      "Starts preparing for split keys (`mode` becomes `migrating`). The console registers a passkey with the PRF extension, evaluates it with the account's `prf_salt` (`getSplitKeys`), and sends the passkey's credential id, a name, and the X-Wing public key it derives from the PRF output, which never reaches the server. The vault makes the account's root and seals it only to that public key, as the passkey's keyslot; no other copy of the root is kept. While the account prepares, split keys protect nothing yet: the provider keys stay sealed as with split keys off, and every app key, iOS app and stored key keeps working as before. New app keys are made in the console, each with its keyslot, to replace the old ones before split keys are turned on (`finishSplitKeys`). An old app key never gets a keyslot. A passkey belongs to the console's address: moving the console to another domain loses the unlock.",
     security: "session",
     request: SplitKeysTurnOnRequestSchema,
     response: SplitKeysResponseSchema,
     responseDescription: "The account's split-key state, now `migrating`, with its first passkey.",
-    errors: { ...SPLIT_KEY_ERRORS, 409: "Split keys are already on for this account, or it is already moving to them (`conflict`)." },
+    errors: { ...SPLIT_KEY_ERRORS, 409: "Split keys are already on for this account, or it is already preparing for them (`conflict`)." },
   },
 
   finishSplitKeys: {
     method: "POST",
     path: "/v2/admin/split-keys/finish",
     tags: ["Admin split keys"],
-    summary: "Finish the move to split keys",
+    summary: "Turn split keys on, after preparing",
     description:
-      "Ends the move (`mode` becomes `on`). Every provider key and Cloudflare token is sealed to the root in place of the one the vault's key alone opens, and the temporary copy of the root is deleted. Every app key in `migration.unenrolled_api_keys` (`getSplitKeys`) is revoked, since it never got a keyslot, and an iOS app's token exchange without a share is refused from now on: pass the listed ids to confirm. This is the one step that stops credentials that used to work. A gateway token that carries its credential keeps working; one issued without it stops working until the app exchanges it again. A fal job still running then is no longer found, and keeps its estimated charge. A copy of the data or a restore point made before Finish still holds the temporary root copy.",
+      "Turns split keys on at once (`mode` becomes `on`). In one pass, every provider key and Cloudflare token is sealed to the root in place of the one the vault's key alone opens. Every app key in `migration.unenrolled_api_keys` (`getSplitKeys`) is revoked, since it has no keyslot, and an iOS app's token exchange without an app key is refused from now on: pass the listed ids to confirm. This is the one step that stops credentials that used to work. A gateway token that carries its credential keeps working; one issued without it stops working until the app exchanges it again. A fal job still running then is no longer found, and keeps its estimated charge.",
     security: "session",
     request: SplitKeysFinishRequestSchema,
     response: SplitKeysFinishResponseSchema,
     responseDescription: "Split keys are on, and the app keys revoked.",
     errors: {
       ...SPLIT_KEY_ERRORS,
-      409: "Split keys are off for this account (`split_keys_off`); Finish has run already, a key without a keyslot is not in the list, or a connection or key changed while it ran: read the state again and try again (`conflict`).",
+      409: "Split keys are off for this account (`split_keys_off`); they are on already, a key without a keyslot is not in the list, or a connection or key changed while it ran: read the state again and try again (`conflict`).",
       503: "A stored key could not be sealed to the root; nothing was changed (`service_unavailable`).",
     },
   },
@@ -557,15 +517,15 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Turn split keys off",
     description:
-      "Goes back to split keys off. The root, its temporary copy, every keyslot and the passkeys are deleted. The iOS shares are deleted too; gateway tokens that carry one keep working without it. Before Finish nothing else changes: the keys the vault's key alone opens were never replaced, so every request keeps working. After Finish the stored provider keys and Cloudflare tokens open only with the root, so they are removed too, which needs `remove_provider_keys: true`. Every request through those connections then fails (`provider_unavailable`, the provider credential is missing) until each key is entered again, sealed as with split keys off. Other edits to such a connection, or deleting it, still work. A connection that goes through Cloudflare AI Gateway keeps its gateway: when only its token is entered again, your gateway uses the keys stored in Cloudflare, or the provider answers `401`. No Worker ever sees the root.",
+      "Goes back to split keys off, and remembers that someone chose it (`turned_off_at`). For an account that never set them up, nothing else changes: an account with split keys on by default (`on_by_default`) then has them off, and its app keys are made by the gateway again. Otherwise the root, every keyslot and the passkeys are deleted. iOS apps' app keys are deleted too; gateway tokens that carry one keep working without it. While the account prepares nothing else changes: the keys the vault's key alone opens were never replaced, so every request keeps working. Once split keys are on, the stored provider keys and Cloudflare tokens open only with the root, so they are removed too, which needs `remove_provider_keys: true`. Every request through those connections then fails (`provider_unavailable`, the provider credential is missing) until each key is entered again, sealed as with split keys off. Other edits to such a connection, or deleting it, still work. A connection that goes through Cloudflare AI Gateway keeps its gateway: when only its token is entered again, your gateway uses the keys stored in Cloudflare, or the provider answers `401`. No Worker ever sees the root.",
     security: "session",
     request: SplitKeysTurnOffRequestSchema,
     response: SplitKeysResponseSchema,
     responseDescription: "The account's split-key state, now `off`.",
     errors: {
       ...SPLIT_KEY_ERRORS,
-      400: "After Finish, the body lacks `remove_provider_keys: true` (`invalid_request`).",
-      409: "Split keys are off for this account (`split_keys_off`), or they changed meanwhile (`conflict`).",
+      400: "Once split keys are on, the body lacks `remove_provider_keys: true` (`invalid_request`).",
+      409: "Split keys were already turned off for this account (`split_keys_off`), or they changed meanwhile (`conflict`).",
     },
   },
 
@@ -575,7 +535,7 @@ export const CATALOG = {
     tags: ["Admin split keys"],
     summary: "Rotate the account's root",
     description:
-      "After a suspected leak of the root or of a credential. Only once Finish has run; while moving, turn split keys off and on again instead. The browser unlocks the current root with a passkey, makes a new root, and lists the credentials (`listSplitKeyCredentials`). It checks each one's tag with the current root's signing key, seals the new root to every credential whose tag checks out, signs each a new tag, and signs the request with the current root. In one write, the server replaces the root, its signing key and every keyslot, and removes every stored provider key and Cloudflare token, as turning split keys off after Finish does: the new root can't open them, and no Worker ever sees a root or a provider key to re-seal them. So every request through each connection fails (`provider_unavailable`, the provider credential is missing) until its key is entered again, which seals it to the new root; another isolate may take up to a minute to use the new root. Credentials without a valid tag lose their keyslot: in the same write their app keys and iOS shares are revoked and their passkeys removed, so nothing active is left without one, and the answer lists them. Rotate the old provider keys at each provider too, and enter the new ones: copies sealed to the old root stay in the gateway's restore points for up to 30 days. Copies already in use keep working until they expire, within about an hour: open relay sessions, fal job checks and ElevenLabs conversation lookups. A stalled database can keep serving cached keys for up to 15 minutes.",
+      "After a suspected leak of the root or of a credential. Only once split keys are on; while preparing, turn split keys off and prepare again instead. The browser unlocks the current root with a passkey, makes a new root, and lists the credentials (`listSplitKeyCredentials`). It checks each one's tag with the current root's signing key, seals the new root to every credential whose tag checks out, signs each a new tag, and signs the request with the current root. In one write, the server replaces the root, its signing key and every keyslot, and removes every stored provider key and Cloudflare token, as turning split keys off once they are on does: the new root can't open them, and no Worker ever sees a root or a provider key to re-seal them. So every request through each connection fails (`provider_unavailable`, the provider credential is missing) until its key is entered again, which seals it to the new root; another isolate may take up to a minute to use the new root. Credentials without a valid tag lose their keyslot: in the same write their app keys are revoked and their passkeys removed, so nothing active is left without one, and the answer lists them. Rotate the old provider keys at each provider too, and enter the new ones: copies sealed to the old root stay in the gateway's restore points for up to 30 days. Copies already in use keep working until they expire, within about an hour: open relay sessions, fal job checks and ElevenLabs conversation lookups. A stalled database can keep serving cached keys for up to 15 minutes.",
     security: "session",
     request: SplitKeysRotateRequestSchema,
     response: SplitKeysRotateResponseSchema,
@@ -979,7 +939,7 @@ export const CATALOG = {
     tags: ["Admin applications"],
     summary: "Create an app once, in two calls",
     description:
-      "For an agent, which may retry but must create once, and must never see a key. Without `handle`, the document is checked as `createApp` checks it and the creation is reserved: nothing is created. With the same document and the answer's `handle`, the app is created, once; repeating that call answers the same app again, with `replayed: true`. An app-key app's first key is never in the answer: `reveal_url` names the console page where a person signed in as an owner or admin sees it once, within 15 minutes. On an account with split keys on, the server makes no key: an app-key app is refused with `split_keys_unsupported` unless the document has `without_first_key: true`. With it, the app is created with no key (`api_key` null), and `make_key_at` names the app's Keys page in the console, where a person makes the key with their passkey. While the account moves to split keys, and with them off, `without_first_key` is ignored and the first key is made as always.",
+      "For an agent, which may retry but must create once, and must never see a key. Without `handle`, the document is checked as `createApp` checks it and the creation is reserved: nothing is created. With the same document and the answer's `handle`, the app is created, once; repeating that call answers the same app again, with `replayed: true`. An app-key app's first key is never in the answer: `reveal_url` names the console page where a person signed in as an owner or admin sees it once, within 15 minutes. On an account with split keys on, the server makes no key: an app-key app is refused with `split_keys_unsupported` unless the document has `without_first_key: true`. With it, the app is created with no key (`api_key` null), and `make_key_at` names the app's Keys page in the console, where a person makes the key with their passkey. While the account prepares for split keys, and with them off, `without_first_key` is ignored and the first key is made as always.",
     security: "management",
     request: ReservedAppRequestSchema,
     response: ReservedAppResponseSchema,

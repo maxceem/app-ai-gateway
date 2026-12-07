@@ -18,6 +18,7 @@ import { RevealPage } from "@/pages/reveal";
 import { LoginPage } from "@/pages/login";
 import { OAuthConsentPage } from "@/pages/oauth-consent";
 import { DEFAULT_SETTINGS_SECTION, SettingsPage } from "@/pages/settings";
+import { SplitKeysSetupPage } from "@/pages/split-keys-setup";
 import { SignupPage } from "@/pages/signup";
 import { VerifyEmailPage } from "@/pages/verify-email";
 import { ConsoleSessionProvider } from "@/lib/console-session";
@@ -89,6 +90,7 @@ function AuthenticatedConsole() {
             element={<Navigate to={`/settings/${DEFAULT_SETTINGS_SECTION}`} replace />}
           />
           <Route path="/settings/:section" element={<SettingsPage />} />
+          <Route path="/split-keys" element={<SplitKeysSetupPage />} />
           <Route path="*" element={<Navigate to={DEFAULT_LANDING} replace />} />
         </Routes>
       </AppShell>

@@ -22,6 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { AccountMenuItems } from "@/components/account-switcher";
 import { Brand } from "@/components/brand";
 import { GettingStarted } from "@/components/getting-started";
+import { MigrateBanner } from "@/components/migrate-banner";
 import { PlanSummary } from "@/components/plan-summary";
 import { AppStatusBadge } from "@/components/status-badge";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -31,7 +32,7 @@ import { useApp, useBillingStatus, useProviders, useSignOut, useSplitKeys } from
 import { PROVIDER_TABS } from "@/pages/provider-detail";
 import { DisabledBadge } from "@/pages/providers";
 import { useUnsavedDraft } from "@/lib/unsaved-draft";
-import { appTabFor, isAppAttest, visibleAppTabs } from "@/pages/app-detail";
+import { appTabFor, isAppAttest, tabLabel, visibleAppTabs } from "@/pages/app-detail";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -366,12 +367,12 @@ function DrillInRail({
  * The rail for one app. The name is read from the same query the app's page
  * uses, so opening an app costs no extra request; until it is read, the id
  * stands in. The sections are the page's own (`APP_TABS`), in its order, with
- * iOS shares only where the page has them.
+ * an iOS app's keys only where the page has them.
  */
 function AppRail({ appId, onNavigate }: { appId: string; onNavigate?: () => void }) {
   const app = useApp(appId);
   const data = app.data?.app;
-  // The page asks the same, for the same reason: iOS shares exist only with split keys.
+  // The page asks the same, for the same reason: an iOS app has publishable keys only with split keys.
   const split = useSplitKeys(data !== undefined && isAppAttest(data));
   const unsaved = useUnsavedDraft();
   // Any address under a section, such as one of Auth policy's levels, keeps that section marked.
@@ -390,7 +391,7 @@ function AppRail({ appId, onNavigate }: { appId: string; onNavigate?: () => void
       badge={data ? <AppStatusBadge status={data.status} /> : undefined}
       items={visibleAppTabs(data, split.data).map((tab) => ({
         to: `/apps/${encodeURIComponent(appId)}/${tab.slug}`,
-        label: tab.label,
+        label: tabLabel(tab, data),
         icon: tab.icon,
         current: tab.slug === open,
       }))}
@@ -460,6 +461,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       </div>
 
       <div className="flex flex-col gap-1 border-t border-sidebar-border p-3">
+        <MigrateBanner onNavigate={onNavigate} />
         <PlanSummary onNavigate={onNavigate} />
         {readOnly ? (
           <div className="px-1 pb-1.5">

@@ -107,7 +107,9 @@ export async function addKeySlot(accountId: string, credentialId: string, secret
 /**
  * An iOS share for an App Attest app of a split-key account, stored as the
  * browser will make one (phase 2): its row, and its keyslot. Returns the
- * share, which only the app holds.
+ * share, which only the app holds. It keeps the old `shr_` prefix on purpose:
+ * keys made before publishable keys were named `pub_` must keep working, and
+ * the suites that use this check that. Keys the console makes now are `pub_`.
  */
 export async function addIosShare(accountId: string, appId: string, name = "test share"): Promise<{ readonly id: string; readonly share: string }> {
   const id = `shr_${Array.from(crypto.getRandomValues(new Uint8Array(20)), (byte) => "0123456789abcdefghijklmnopqrstuvwxyz"[byte % 36]).join("")}`;

@@ -106,8 +106,10 @@ Content-Type: application/json
 `every_request` means yes, `token_exchange` means the token is enough.
 
 If your account has [split keys](/providers/split-keys) on, also send the app's
-iOS share as `key_share` in the same body. It is not part of the signed text. A
-missing or wrong share is refused with `401`.
+publishable key as `publishable_key` in the same body. With the Swift SDK, pass
+it as `publishableKey` when you create the client. It is not part of the signed
+text. A missing or wrong publishable key is refused with `401`. The key is safe
+to include in your app: the gateway still checks each install with App Attest.
 
 ### Budgets per Apple Account
 

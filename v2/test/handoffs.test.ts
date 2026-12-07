@@ -522,7 +522,7 @@ describe("creating an app once", () => {
     expect((await send(caller, "POST", path, undefined, { base: API, origin: API })).status).toBe(403);
     const revealed = await send(caller, "POST", path, undefined, { base: CONSOLE, origin: CONSOLE });
     expect(revealed.status).toBe(200);
-    expect(revealed.body.result.api_key.key).toMatch(/^agw_/u);
+    expect(revealed.body.result.api_key.key).toMatch(/^sec_/u);
     expect(revealed.body.result.api_key.id).toBe(created.body.api_key.id);
 
     const again = await send(caller, "POST", path, undefined, { base: CONSOLE, origin: CONSOLE });
@@ -567,7 +567,7 @@ describe("creating an app once", () => {
     const created = await send({ key }, "POST", "/v2/admin/reserved/apps", { name: "Keyed", config: apiKeyConfig, handle: reserved.body.handle });
     const revealed = await send({ key }, "POST", `/v2/admin/operations/${created.body.id}/reveal`, undefined, { base: CONSOLE, origin: CONSOLE });
     expect(revealed.status).toBe(403);
-    expect(revealed.text).not.toMatch(/"key":"agw_/u);
+    expect(revealed.text).not.toMatch(/"key":"sec_/u);
   });
 
   it("repeats a create's answer after the account changed, without checking it again", async () => {
@@ -664,6 +664,19 @@ describe("creating an app key once", () => {
     await send(caller, "POST", path, { name: "Second key", handle: reserved.body.handle });
     const keys = (await send(caller, "GET", `/v2/admin/apps/${app.id}/keys`)).body.keys;
     expect(keys.map((key: { name: string }) => key.name).sort()).toEqual(["Initial key", "Second key"]);
+  });
+
+  it("never makes an iOS app's key, and says why as the plain create does (Gemini Neon, app keys round 1)", async () => {
+    const { caller } = await person();
+    const config = {
+      authentication: { type: "apple_app_attest", end_user: { source: "app_install" }, app_attest: { team_id: "AAAAAAAAAA", bundle_id: "com.example.app" } },
+      routing: { all_providers: true, providers: {} },
+    };
+    const app = (await send(caller, "POST", "/v2/admin/apps", { name: "Phone", config })).body.app;
+    expect(await send(caller, "POST", `/v2/admin/reserved/apps/${app.id}/keys`, { name: "Nope" })).toMatchObject({
+      status: 409,
+      body: { error: { code: "split_keys_off" } },
+    });
   });
 });
 

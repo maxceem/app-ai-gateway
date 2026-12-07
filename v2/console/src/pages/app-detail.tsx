@@ -93,8 +93,8 @@ import {
 import type { App, AppConfig, AppSnippetExample, EndUser, JobSummary } from "@/lib/types";
 import { call } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
-import { splitKeysActive, type SplitKeys } from "@/lib/split-keys";
-import { IosSharesTab } from "@/pages/app-shares";
+import { keysInBrowser, type SplitKeys } from "@/lib/split-keys";
+import { AppKeysTab, appKeyName, appKeysDescription } from "@/pages/app-keys";
 import { cn } from "@/lib/utils";
 import { SignInTab } from "@/pages/app-auth";
 import { AppNotices } from "@/components/app-notices";
@@ -109,29 +109,33 @@ const UsageTab = lazy(async () => ({ default: (await import("@/pages/app-usage")
 interface Tab {
   slug: string;
   label: string;
+  /** For some sections, the label depends on the app: a server app's keys are secret keys, an iOS app's publishable keys. */
+  labelFor?: (app: App) => string;
   /** The mark beside the section in the sidebar, as v1 had. */
   icon: typeof ShieldCheck;
-  /** The line under the section's title, as v1 had on a few sections. */
-  description?: string;
-  /** Only for some apps: iOS shares only for iOS apps with split keys. */
+  /** The line under the section's title, as v1 had on a few sections; for some, it depends on the app. */
+  description?: string | ((app: App) => string);
+  /** Only for some apps: an iOS app has app keys only with split keys. */
   shown?: (app: App, split: SplitKeys | undefined) => boolean;
 }
 
 /**
  * An app's sections, in v1's names, marks and order: the configuration
  * first, then what it produced, then the record itself. The sidebar lists
- * them while an app is open, as v1's did. Sections v1 did not have sit beside
- * the closest one: iOS shares after Auth policy, and Jobs after Usage.
+ * them while an app is open, as v1's did. Keys come first, for both kinds
+ * of app: a server app always has them, and an iOS app only with split keys.
+ * Sections v1 did not have sit beside the closest one: Jobs after Usage.
  */
 export const APP_TABS: Tab[] = [
-  { slug: "sign-in", label: "Auth policy", icon: ShieldCheck, description: "What the gateway checks before this app's users can call your providers." },
   {
-    slug: "ios-shares",
-    label: "iOS shares",
+    slug: "keys",
+    label: "Keys",
+    labelFor: (app) => appKeyName(app).title,
     icon: KeySquare,
-    description: "Your app sends an iOS share when it gets a token, so the gateway can open your provider keys for its requests. To rotate a share, ship a version with a new one, then revoke the old one.",
-    shown: (app, split) => isAppAttest(app) && splitKeysActive(split),
+    description: appKeysDescription,
+    shown: (app, split) => !isAppAttest(app) || keysInBrowser(split),
   },
+  { slug: "sign-in", label: "Auth policy", icon: ShieldCheck, description: "What the gateway checks before this app's users can call your providers." },
   { slug: "providers", label: "Provider access", icon: Waypoints, description: "The providers this app can call." },
   { slug: "rewrites", label: "Model rewrites", icon: ArrowLeftRight, description: "When the app asks for one model, use another instead." },
   { slug: "endpoints", label: "Custom endpoints", icon: Route, description: "Your custom endpoints that call real provider endpoints underneath." },
@@ -143,14 +147,11 @@ export const APP_TABS: Tab[] = [
   { slug: "settings", label: "Settings", icon: Settings },
 ];
 
-export const DEFAULT_APP_TAB = "sign-in";
+/** The section an app's address opens. An app without it (an iOS app with split keys off) opens its first section. */
+export const DEFAULT_APP_TAB = "keys";
 
-/**
- * Slugs that open another section. A server app's keys are part of Auth
- * policy, as in v1, but links to `keys` (the split-keys page, a new app with
- * split keys on) still open them there.
- */
-const TAB_ALIASES: Record<string, string> = { keys: "sign-in", auth: "sign-in", "custom-endpoints": "endpoints" };
+/** Slugs that open another section: older addresses, such as an iOS app's former `ios-shares`. */
+const TAB_ALIASES: Record<string, string> = { "ios-shares": "keys", auth: "sign-in", "custom-endpoints": "endpoints" };
 
 /** The section a URL's tab segment opens. */
 export const appTabFor = (requested: string): string => TAB_ALIASES[requested] ?? requested;
@@ -159,6 +160,9 @@ export const appTabFor = (requested: string): string => TAB_ALIASES[requested] ?
 export function visibleAppTabs(app: App | undefined, split: SplitKeys | undefined): Tab[] {
   return APP_TABS.filter((entry) => entry.shown === undefined || (app !== undefined && entry.shown(app, split)));
 }
+
+/** A section's label for this app. */
+export const tabLabel = (tab: Tab, app: App | undefined): string => (app !== undefined && tab.labelFor !== undefined ? tab.labelFor(app) : tab.label);
 
 export const isAppAttest = (app: App) => app.config.authentication.type === "apple_app_attest";
 
@@ -223,7 +227,7 @@ export function AppDetailPage() {
   const { appId = "", tab: requested = DEFAULT_APP_TAB, section } = useParams();
   const tab = appTabFor(requested);
   const app = useApp(appId);
-  // Only an iOS app's page asks: its iOS shares tab exists only with split keys on or moving.
+  // Only an iOS app's page asks: its Publishable keys section exists only with split keys on or moving.
   const split = useSplitKeys(app.data !== undefined && isAppAttest(app.data.app));
   const { account } = useConsoleSession();
   // A Keys page link names its app's account (split keys on); only this page reads it.
@@ -248,25 +252,26 @@ export function AppDetailPage() {
     );
   }
   const data = app.data.app;
-  // A link straight to the iOS shares waits for the split-key state rather than leaving it.
-  if (tab === "ios-shares" && isAppAttest(data) && split.isPending) return <Skeleton className="h-40 w-full" />;
-  // Keys are a server app's: an iOS app's link to them opens the default section.
+  // A link straight to an iOS app's keys waits for the split-key state rather than leaving it.
+  if (tab === "keys" && isAppAttest(data) && split.isPending) return <Skeleton className="h-40 w-full" />;
   const tabs = visibleAppTabs(data, split.data);
-  const active = requested === "keys" && isAppAttest(data) ? undefined : tabs.find((entry) => entry.slug === tab);
-  if (!active) return <Navigate to={`/apps/${encodeURIComponent(appId)}/${DEFAULT_APP_TAB}`} replace />;
+  const active = tabs.find((entry) => entry.slug === tab);
+  // A section this app doesn't have, such as an iOS app's keys with split keys off, opens its first one.
+  if (!active) return <Navigate to={`/apps/${encodeURIComponent(appId)}/${tabs[0]?.slug ?? "sign-in"}`} replace />;
   // Only Auth policy has parts with their own address (its levels); any other section goes to its own address.
   if (section !== undefined && active.slug !== "sign-in") return <Navigate to={`/apps/${encodeURIComponent(appId)}/${active.slug}`} replace />;
   // Under app_install every user is an install, so the list is named for what its rows are.
   const installsOnly = isAppAttest(data) && data.config.authentication.end_user.source === "app_install";
-  const title = active.slug === "users" && installsOnly ? "Installs" : active.label;
+  const title = active.slug === "users" && installsOnly ? "Installs" : tabLabel(active, data);
+  const description = typeof active.description === "function" ? active.description(data) : active.description;
 
   return (
     // Room at the foot for the bar a section with unsaved changes shows there.
     <div className="space-y-6 pb-24">
-      <PageHeader title={title} description={active.description} action={<div ref={setActionSlot} className="flex items-center gap-2 empty:hidden" />} />
+      <PageHeader title={title} description={description} action={<div ref={setActionSlot} className="flex items-center gap-2 empty:hidden" />} />
 
-      {/* Not on Auth policy, where the keys themselves are in view. */}
-      <AppNotices app={data} keysInView={active.slug === "sign-in"} />
+      {/* Not on the keys section, where the keys themselves are in view. */}
+      <AppNotices app={data} keysInView={active.slug === "keys"} />
 
       {/* Keyed by the app, so moving straight from one cached app to another starts every
           tab afresh: no page cursor, filter or draft carries over to the wrong app. */}
@@ -277,6 +282,7 @@ export function AppDetailPage() {
               <UsageTab app={data} />
             </Suspense>
           ) : null}
+          {active.slug === "keys" ? <AppKeysTab app={data} /> : null}
           {active.slug === "errors" ? <ErrorsTab appId={data.id} /> : null}
           {active.slug === "sign-in" ? <SignInTab app={data} level={section} /> : null}
           {active.slug === "providers" ? <ProvidersTab app={data} /> : null}
@@ -285,7 +291,6 @@ export function AppDetailPage() {
           {active.slug === "limits" ? <LimitsTab app={data} /> : null}
           {active.slug === "users" ? <UsersTab app={data} installsOnly={installsOnly} /> : null}
           {active.slug === "jobs" ? <JobsTab app={data} /> : null}
-          {active.slug === "ios-shares" && splitKeysActive(split.data) ? <IosSharesTab app={data} split={split.data} /> : null}
           {active.slug === "settings" ? <SettingsTab app={data} /> : null}
         </Fragment>
       </PageActionProvider>

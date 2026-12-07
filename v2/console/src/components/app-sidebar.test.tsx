@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { App } from "@/lib/types";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SidebarContent } from "./app-sidebar";
 import { LeaveGuard } from "./leave-guard";
-import { APP_TABS } from "@/pages/app-detail";
+import { APP_TABS, tabLabel } from "@/pages/app-detail";
 import { UnsavedDraftProvider } from "@/lib/unsaved-draft";
 import { testApp } from "@/test/fixtures";
 import { renderAuthenticated, stubApi, type StubRoute } from "@/test/render";
@@ -47,8 +48,9 @@ describe("the sidebar", () => {
     expect(screen.getByRole("link", { name: "Apps" }).getAttribute("href")).toBe("/apps");
     expect(await screen.findByRole("heading", { level: 1, name: "My app" })).toBeTruthy();
     const nav = screen.getByRole("navigation", { name: "My app sections" });
-    // No iOS shares on an app called with a key.
-    expect(sectionLinks(nav)).toEqual(APP_TABS.filter((tab) => tab.slug !== "ios-shares").map((tab) => tab.label));
+    // A server app has every section, its secret keys first.
+    expect(sectionLinks(nav)).toEqual(APP_TABS.map((tab) => tabLabel(tab, testApp() as unknown as App)));
+    expect(sectionLinks(nav)[0]).toBe("Secret keys");
     expect(within(nav).getByRole("link", { name: "Limits" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("link", { name: "Auth policy" }).getAttribute("href")).toBe("/apps/my-app/sign-in");
     expect(screen.queryByText("disabled")).toBeNull();
@@ -73,12 +75,14 @@ describe("the sidebar", () => {
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
   });
 
-  it("shows the id until the app is read, and lights Auth policy for a link to the keys", () => {
+  it("shows the id until the app is read, and lights its keys for a link to them once it is", async () => {
     stub({ "/v2/admin/apps/my-app": { body: { app: testApp() } } });
     renderAuthenticated(<SidebarContent />, { route: "/apps/my-app/keys" });
     expect(screen.getByRole("heading", { level: 1, name: "my-app" })).toBeTruthy();
-    const nav = screen.getByRole("navigation", { name: "my-app sections" });
-    expect(within(nav).getByRole("link", { name: "Auth policy" }).getAttribute("aria-current")).toBe("page");
+    // Until the app is read, only the sections every app has are listed.
+    expect(screen.queryByRole("link", { name: "Secret keys" })).toBeNull();
+    const nav = await screen.findByRole("navigation", { name: "My app sections" });
+    expect((await within(nav).findByRole("link", { name: "Secret keys" })).getAttribute("aria-current")).toBe("page");
   });
 
   it("keeps Auth policy marked on any of its levels", () => {
@@ -88,16 +92,47 @@ describe("the sidebar", () => {
     expect(within(nav).getByRole("link", { name: "Auth policy" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("marks a turned-off app, and lists iOS shares after Auth policy once split keys are on", async () => {
+  it("marks a turned-off app, and lists an iOS app's keys first once split keys are on, also from the old address", async () => {
     stub({
       "/v2/admin/apps/my-app": { body: { app: IOS_APP } },
       "/v2/admin/split-keys": { body: { ...SPLIT_OFF, mode: "on" } },
     });
     renderAuthenticated(<SidebarContent />, { route: "/apps/my-app/ios-shares" });
     const nav = await screen.findByRole("navigation", { name: "My app sections" });
-    await waitFor(() => expect(within(nav).getByRole("link", { name: "iOS shares" }).getAttribute("aria-current")).toBe("page"));
-    expect(sectionLinks(nav).slice(0, 3)).toEqual(["Auth policy", "iOS shares", "Provider access"]);
+    await waitFor(() => expect(within(nav).getByRole("link", { name: "Publishable keys" }).getAttribute("aria-current")).toBe("page"));
+    expect(sectionLinks(nav).slice(0, 3)).toEqual(["Publishable keys", "Auth policy", "Provider access"]);
     expect(screen.getByText("disabled")).toBeTruthy();
+  });
+
+  it("shows Migrate to V2 above the account until split keys are on, to someone who can make the change", async () => {
+    for (const mode of ["off", "migrating", "on"] as const) {
+      stub({ "/v2/admin/split-keys": { body: { ...SPLIT_OFF, mode } } });
+      const { unmount, client } = renderAuthenticated(<SidebarContent />, { route: "/apps" });
+      await waitFor(() => expect(client.getQueryData(["split-keys"])).toBeDefined());
+      const banner = screen.queryByRole("link", { name: /migrate to v2/iu });
+      if (mode === "on") expect(banner).toBeNull();
+      else {
+        expect(banner?.getAttribute("href")).toBe("/split-keys");
+        expect(banner?.textContent).toMatch(mode === "off" ? /security update/u : /in progress/iu);
+      }
+      unmount();
+      vi.unstubAllGlobals();
+    }
+    // Not for an account with split keys on by default, nor once someone chose not to use them.
+    for (const state of [{ ...SPLIT_OFF, on_by_default: true }, { ...SPLIT_OFF, turned_off_at: "2026-12-07T00:00:00.000Z" }]) {
+      stub({ "/v2/admin/split-keys": { body: state } });
+      const { unmount, client } = renderAuthenticated(<SidebarContent />, { route: "/apps" });
+      await waitFor(() => expect(client.getQueryData(["split-keys"])).toBeDefined());
+      expect(screen.queryByRole("link", { name: /migrate to v2/iu })).toBeNull();
+      unmount();
+      vi.unstubAllGlobals();
+    }
+    // A read-only member can't migrate, so they get no banner and no read of split keys.
+    stub({ "/v2/admin/split-keys": { body: SPLIT_OFF } });
+    const { client } = renderAuthenticated(<SidebarContent />, { route: "/apps", session: { role: "member" } });
+    await screen.findByRole("link", { name: "Apps" });
+    expect(screen.queryByRole("link", { name: /migrate to v2/iu })).toBeNull();
+    expect(client.getQueryData(["split-keys"])).toBeUndefined();
   });
 
   it("says Unsaved beside the app's name while a section holds unsaved changes", async () => {

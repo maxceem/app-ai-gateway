@@ -171,16 +171,6 @@ export async function credentialMatches(secret, publicKey) {
   }
 }
 
-/**
- * A short, fixed-length name for a public key: SHA-256 of its bytes, base64url.
- * For a context that names a root, where the key itself (1622 characters) is
- * longer than a context value may be.
- * @param {string} publicKey base64url
- */
-export async function publicKeyHash(publicKey) {
-  return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", readPublicKey(publicKey))));
-}
-
 /** A new root key and its public key. Only ever kept inside keyslots. */
 export async function newRoot() {
   const privateKey = crypto.getRandomValues(new Uint8Array(ROOT_BYTES));

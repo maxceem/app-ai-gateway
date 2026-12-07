@@ -291,7 +291,7 @@ describe("requests for an account with split keys on", () => {
       return call(`/v2/apps/${install.appId}/auth/token`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ key_id: install.keyId, challenge, assertion: assertion.toString("base64"), ...(keyShare === undefined ? {} : { key_share: keyShare }) }),
+        body: JSON.stringify({ key_id: install.keyId, challenge, assertion: assertion.toString("base64"), ...(keyShare === undefined ? {} : { publishable_key: keyShare }) }),
       });
     }
 

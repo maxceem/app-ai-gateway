@@ -42,7 +42,7 @@ the account, the person, their role and the grant.
 - \`validate_app\`: whether an app document would be accepted, without saving it.
 - \`check_app\`: the status of each connection an app's routes and Custom Endpoints name, without sending a request.
 - \`get_app_snippet\`: example requests for an app's routes and Custom Endpoints, with no credential in them.
-- \`list_app_keys\`: an app-key app's keys, as metadata.
+- \`list_app_keys\`: an app's keys, as metadata: a server app's secret keys, or an iOS app's publishable keys with split keys.
 - \`list_app_users\`, \`get_app_user\`: an app's end users and their usage.
 - \`get_usage\`: a month's usage, for one app or the whole account.
 - \`get_usage_breakdown\`, \`get_usage_timeseries\`: an app's usage by one dimension, or by day.

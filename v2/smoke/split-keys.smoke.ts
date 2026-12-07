@@ -3,9 +3,12 @@
  * test account has them off, as every account does until it turns them on:
  *
  * - the account's state says they are off, with the salt its passkeys use;
- * - an App Attest app lists its iOS shares (none), and an app-key app has none;
+ * - an App Attest app's keys are refused with `split_keys_off`, which says
+ *   why, and an app-key app lists its keys at the same address;
  * - the account reports no move, and a management key cannot start one
  *   (phase 4);
+ * - `on_by_default` and `turned_off_at` come only while split keys are off,
+ *   and a management key can't turn split keys off;
  * - the account reports no signing key, and a management key can't add or
  *   remove a passkey, list the credentials a rotation re-seals to, or rotate
  *   the root (phase 5);
@@ -40,7 +43,7 @@ async function createApp(name: string, config: unknown): Promise<string> {
   return id;
 }
 
-test("split keys are off for the account, and an App Attest app lists its iOS shares", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+test("split keys are off for the account, and an App Attest app's keys are refused with split_keys_off", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
   const state = await admin("GET", "/v2/admin/split-keys");
   expectStatus(state, 200, "the split-key state");
   same(state.body?.mode, "off", "split keys are not off");
@@ -54,11 +57,36 @@ test("split keys are off for the account, and an App Attest app lists its iOS sh
     routing: { providers: {} },
   });
 
-  const shares = await admin("GET", `/v2/admin/apps/${attestApp}/key-shares`);
-  expectStatus(shares, 200, "the App Attest app's iOS shares");
-  same(shares.body?.shares, [], "an App Attest app has iOS shares while split keys are off");
-  expectStatus(await admin("POST", `/v2/admin/apps/${attestApp}/key-shares/shr_aaaaaaaaaaaaaaaaaaaa/revoke`), 404, "revoking an iOS share that does not exist");
-  expectStatus(await admin("GET", `/v2/admin/apps/${keyApp}/key-shares`), 400, "an app-key app's iOS shares");
+  // The test account has split keys off, and not on by default: the app-key app above got a first key from the server.
+  for (const [method, path, body, what] of [
+    ["GET", `/v2/admin/apps/${attestApp}/keys`, undefined, "listing an App Attest app's keys"],
+    ["POST", `/v2/admin/apps/${attestApp}/keys`, { name: "Smoke" }, "making an App Attest app's key on the server"],
+    ["POST", `/v2/admin/apps/${attestApp}/keys/shr_aaaaaaaaaaaaaaaaaaaa/revoke`, undefined, "revoking an App Attest app's key"],
+  ] as const) {
+    const refused = await admin(method, path, body);
+    expectStatus(refused, 409, what);
+    expectCode(refused.body, "split_keys_off", what);
+    check(/split keys/iu.test(String(refused.body?.error?.message ?? "")), `the refusal of ${what} does not say why`);
+  }
+  const keys = await admin("GET", `/v2/admin/apps/${keyApp}/keys`);
+  expectStatus(keys, 200, "an app-key app's keys");
+  check(Array.isArray(keys.body?.keys) && keys.body.keys.length === 1, "an app-key app does not list its first key");
+});
+
+test("the state says whether split keys are on by default or were turned off, only while they are off, and a management key can't turn them off", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const state = await admin("GET", "/v2/admin/split-keys");
+  expectStatus(state, 200, "the split-key state");
+  const onByDefault: unknown = state.body?.on_by_default;
+  const turnedOffAt: unknown = state.body?.turned_off_at;
+  check(onByDefault === undefined || onByDefault === true, "on_by_default is neither absent nor true");
+  check(turnedOffAt === undefined || (typeof turnedOffAt === "string" && !Number.isNaN(Date.parse(turnedOffAt))), "turned_off_at is not a time");
+  check(onByDefault === undefined || turnedOffAt === undefined, "an account is both on by default and turned off");
+  check(state.body?.mode === "off" || (onByDefault === undefined && turnedOffAt === undefined), "on_by_default or turned_off_at is reported while split keys are not off");
+
+  const refused = await admin("POST", "/v2/admin/split-keys/turn-off", {});
+  expectStatus(refused, 403, "a management key turning split keys off");
+  expectCode(refused.body, "session_required", "a management key turning split keys off");
+  same((await admin("GET", "/v2/admin/split-keys")).body?.turned_off_at, turnedOffAt, "a management key changed the turned-off choice");
 });
 
 test("the account is not moving to split keys, and a management key cannot start the move", { skip, timeout: TEST_TIMEOUT_MS }, async () => {

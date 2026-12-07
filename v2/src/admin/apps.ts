@@ -10,7 +10,6 @@ import { invalidateApp } from "../apps/app-records.ts";
 import { generateApiKey } from "../client-auth/api-keys.ts";
 import {
   AppCreateRequestSchema,
-  AppKeyCreateRequestSchema,
   AppPatchRequestSchema,
   AppUpdateRequestSchema,
   AppValidateRequestSchema,
@@ -53,7 +52,7 @@ import { checkAgents } from "./agents.ts";
 import { applyAppPatch } from "./app-patch.ts";
 import { sameJson } from "../contracts/canonical-json.ts";
 import { planCap, planCeiling } from "./plan-caps.ts";
-import { serverKeyRefused, serverKeyWrite, splitKeyMode } from "../vault/split-keys.ts";
+import { appKeyMode, serverKeyRefused, serverKeyWrite } from "../vault/split-keys.ts";
 import { consoleOrigin } from "../auth/settings.ts";
 
 type AdminContext = Context<{ Bindings: Env; Variables: AdminVariables }>;
@@ -747,14 +746,6 @@ export async function freshAppId(db: D1Database, name: string): Promise<string> 
   throw new GatewayError(409, "conflict", "The app could not be created; retry");
 }
 
-/** App keys belong to app-key apps only, as v1. */
-export function requireApiKeyApp(row: AppRow): void {
-  const config = JSON.parse(row.config_json) as { authentication?: { type?: unknown } };
-  if (config.authentication?.type !== "api_key") {
-    throw new GatewayError(400, "invalid_request", "App keys can only be managed for api_key apps");
-  }
-}
-
 export async function appRow(db: D1Database, accountId: string, appId: string): Promise<AppRow> {
   const row = await db.prepare("SELECT * FROM app WHERE id = ? AND account_id = ?").bind(appId, accountId).first<AppRow>();
   if (row === null) throw new GatewayError(404, "app_not_found", "App is not registered");
@@ -778,7 +769,7 @@ export async function getApp(c: AdminContext): Promise<Response> {
  * with `afterApp`, only when the app exists, so the first key of a new app is
  * never written without its app.
  */
-async function createKey(
+export async function createKey(
   db: D1Database,
   appId: string,
   name: string,
@@ -832,7 +823,7 @@ export async function createApp(c: AdminContext): Promise<Response> {
   // its keyslot from the start; a create that does not ask gets a server-made key, as before the move.
   let firstKey = config.authentication.type === "api_key";
   if (firstKey) {
-    const mode = await splitKeyMode(c.env, actor.accountId);
+    const mode = await appKeyMode(c.env, actor.accountId);
     if (mode !== "off" && body.without_first_key === true) firstKey = false;
     else if (mode === "on") throw serverKeyRefused("first_key");
   }
@@ -848,7 +839,7 @@ export async function createApp(c: AdminContext): Promise<Response> {
   const key = firstKey ? await createKey(c.env.DB, id, "Initial key", now, true) : null;
   const [written] = await c.env.DB.batch(key === null ? [insert] : [insert, key.statement]);
   if (written?.meta.changes !== 1) {
-    if (firstKey && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("first_key");
+    if (firstKey && (await appKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("first_key");
     await cap.assertNotReached();
     throw new GatewayError(409, "conflict", "The app could not be created; retry");
   }
@@ -1077,78 +1068,4 @@ export async function deleteApp(c: AdminContext): Promise<Response> {
   ]);
   invalidateApp(appId);
   return c.json({ deleted: true, app_id: appId } satisfies OperationResponse<"deleteApp">);
-}
-
-interface KeyRow {
-  id: string;
-  name: string;
-  key_prefix: string;
-  status: "active" | "revoked";
-  created_at: number;
-  last_used_at: number | null;
-}
-
-const keyView = (row: KeyRow) => ({
-  id: row.id,
-  name: row.name,
-  key_prefix: row.key_prefix,
-  status: row.status,
-  created_at: iso(row.created_at),
-  last_used_at: row.last_used_at === null ? null : iso(row.last_used_at),
-});
-
-export async function listAppKeys(c: AdminContext): Promise<Response> {
-  const appId = c.req.param("app")!;
-  requireApiKeyApp(await appRow(c.env.DB, c.get("actor").accountId, appId));
-  const { results } = await c.env.DB.prepare(
-    "SELECT id, name, key_prefix, status, created_at, last_used_at FROM app_key WHERE app_id = ? ORDER BY created_at, id",
-  )
-    .bind(appId)
-    .all<KeyRow>();
-  return c.json({ app_id: appId, keys: results.map(keyView) } satisfies OperationResponse<"listAppKeys">);
-}
-
-export async function createAppKey(c: AdminContext): Promise<Response> {
-  const actor = c.get("actor");
-  requireManage(actor);
-  const appId = c.req.param("app")!;
-  const body = await parseBody(c, AppKeyCreateRequestSchema);
-  requireApiKeyApp(await appRow(c.env.DB, actor.accountId, appId));
-  if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("app_key", keysPage(c.env, actor.accountId, appId));
-  const cap = await planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
-  // Written only while split keys are not on, so Finish can't land between the check and the write.
-  const serverKey = serverKeyWrite(actor.accountId);
-  const key = await createKey(c.env.DB, appId, body.name, Date.now(), true, {
-    condition: `${cap.condition} AND ${serverKey.condition}`,
-    binds: [...cap.binds, ...serverKey.binds],
-  });
-  const result = await key.statement.run();
-  if (result.meta.changes !== 1) {
-    if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("app_key", keysPage(c.env, actor.accountId, appId));
-    await cap.assertNotReached();
-    throw new GatewayError(404, "app_not_found", "App is not registered");
-  }
-  return c.json(key.created satisfies OperationResponse<"createAppKey">, 201);
-}
-
-export async function revokeAppKey(c: AdminContext): Promise<Response> {
-  const actor = c.get("actor");
-  requireManage(actor);
-  const appId = c.req.param("app")!;
-  const keyId = c.req.param("key")!;
-  requireApiKeyApp(await appRow(c.env.DB, actor.accountId, appId));
-  await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE app_key SET status = 'revoked' WHERE id = ? AND app_id = ?").bind(keyId, appId),
-    // Split keys (plan step 8j): a revoked key's keyslot goes with it.
-    c.env.DB.prepare(
-      "DELETE FROM key_slot WHERE credential_kind = 'api_key' AND credential_id = ? AND account_id = ? AND EXISTS (SELECT 1 FROM app_key WHERE id = ? AND app_id = ?)",
-    ).bind(keyId, actor.accountId, keyId, appId),
-  ]);
-  const row = await c.env.DB.prepare(
-    "SELECT id, name, key_prefix, status, created_at, last_used_at FROM app_key WHERE id = ? AND app_id = ?",
-  )
-    .bind(keyId, appId)
-    .first<KeyRow>();
-  if (row === null) throw new GatewayError(404, "key_not_found", "App key not found");
-  return c.json({ app_id: appId, key: keyView(row) } satisfies OperationResponse<"revokeAppKey">);
 }

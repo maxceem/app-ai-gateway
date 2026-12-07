@@ -6,8 +6,9 @@
  * seals it into the gateway token, and on each request hands it to the vault
  * as a `KeyShare`.
  *
- * A share is `shr_<20 letters or digits>.<secret>`: its id comes first, so
- * its keyslot is found without a hash. The whole string is the credential the
+ * A share is an iOS app's publishable key, `pub_<20 letters or digits>.<secret>`:
+ * its id comes first, so its keyslot is found without a hash. Keys made
+ * before the name changed start with `shr_`, and keep working. The whole string is the credential the
  * vault derives the key pair from. Only the share's keyslot and public key
  * are stored, never the share.
  */
@@ -20,7 +21,7 @@ import { appKeyShare, keySlot } from "../db/schema.ts";
 import { vault } from "../vault/client.ts";
 import type { SealedKeySlot } from "../vault/key-share.ts";
 
-const SHARE = /^(shr_[0-9a-z]{20})\.[A-Za-z0-9_-]{32,128}$/u;
+const SHARE = /^((?:pub|shr)_[0-9a-z]{20})\.[A-Za-z0-9_-]{32,128}$/u;
 
 /** A share's id, or null when the text is not shaped like a share. */
 export function shareId(share: string): string | null {
@@ -70,7 +71,7 @@ export async function lookupActiveShareById(env: Env, id: string): Promise<Share
 }
 
 function shareRefused(): GatewayError {
-  return new GatewayError(401, "auth_required", "The app's key share was not accepted");
+  return new GatewayError(401, "auth_required", "The publishable key was not accepted");
 }
 
 /**

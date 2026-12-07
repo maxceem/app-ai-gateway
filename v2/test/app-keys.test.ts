@@ -13,7 +13,7 @@ const lastUsedAt = (id: string) =>
 describe("app keys", () => {
   it("are generated in the documented format and stored only as a hash of the full key", async () => {
     const generated = await generateApiKey();
-    expect(generated.key).toMatch(/^agw_[0-9A-Za-z]{48}$/);
+    expect(generated.key).toMatch(/^sec_[0-9A-Za-z]{48}$/);
     expect(generated.id).toMatch(/^key_[0-9a-z]{20}$/);
     expect(generated.keyHash).toBe(await hashApiKey(generated.key));
     expect(generated.keyPrefix).toBe(generated.key.slice(0, 12));

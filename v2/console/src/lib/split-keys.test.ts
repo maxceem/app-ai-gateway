@@ -1,13 +1,13 @@
 /**
  * The browser's split-key crypto against the vault's own entrypoints, both
  * ways (plan step 8j): a passkey keyslot the vault seals opens here, and an
- * app key or iOS share made here opens a provider key in the vault. And a
+ * app key made here, for a server app or an iOS app, opens a provider key in the vault. And a
  * keyslot holding another root is refused before anything is made with it.
  * Root-made tags and a root rotation built here are checked by the vault's
  * own code too (phase 5).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { KeyShareCreateRequestSchema, PasskeyAddRequestSchema, SealedAppKeyCreateRequestSchema, SplitKeysRotateRequestSchema } from "@contracts/split-keys";
+import { PasskeyAddRequestSchema, SealedAppKeyCreateRequestSchema, SplitKeysRotateRequestSchema } from "@contracts/split-keys";
 import { keyForRequest, openPasskeySlot as vaultOpenPasskeySlot, rotateKeySlots, sealKeySlot } from "@vault/keys.js";
 import { newAccountRoot } from "@vault/move.js";
 import { additionalData, seal, sealAs, secretContext } from "@vault/seal.js";
@@ -17,8 +17,8 @@ import { fakePasskeys } from "@/test/passkeys";
 import {
   checkRoot,
   newAppKey,
+  newIosAppKey,
   newPasskeySlot,
-  newShare,
   openPasskeySlot,
   passkeyPublicKey,
   planRotation,
@@ -78,7 +78,7 @@ describe("credentials made in the browser, used in the vault", () => {
     const { root, rootPublicKey, signingPublicKey } = await unlockedRoot();
     const { key, body } = await newAppKey(root, ACCOUNT, rootPublicKey, APP, "CI");
     expect(SealedAppKeyCreateRequestSchema.parse(body)).toEqual(body);
-    expect(key).toMatch(/^agw_[0-9A-Za-z]{48}$/u);
+    expect(key).toMatch(/^sec_[0-9A-Za-z]{48}$/u);
     expect(JSON.stringify(body)).not.toContain(key.slice(12));
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
     expect(body.key_hash).toBe(Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join(""));
@@ -98,10 +98,11 @@ describe("credentials made in the browser, used in the vault", () => {
     ).rejects.toThrow();
   });
 
-  it("makes an iOS share whose keyslot opens a provider key in the vault", async () => {
+  it("makes an iOS app's key whose keyslot opens a provider key in the vault", async () => {
     const { root, rootPublicKey, signingPublicKey } = await unlockedRoot();
-    const { share, body } = await newShare(root, ACCOUNT, rootPublicKey, APP, "Release 1.0");
-    expect(KeyShareCreateRequestSchema.parse(body)).toEqual(body);
+    const { key: share, body } = await newIosAppKey(root, ACCOUNT, rootPublicKey, APP, "Release 1.0");
+    expect(SealedAppKeyCreateRequestSchema.parse(body)).toEqual(body);
+    expect(body).not.toHaveProperty("key_hash");
     expect(share).toMatch(new RegExp(`^${body.id}\\.[A-Za-z0-9_-]{43}$`, "u"));
     expect(JSON.stringify(body)).not.toContain(share.slice(body.id.length + 1));
     expect(await credentialMatches(share, body.public_key)).toBe(true);
@@ -115,12 +116,12 @@ describe("credentials made in the browser, used in the vault", () => {
 });
 
 describe("root-made tags, checked by the vault", () => {
-  it("tags an app key and an iOS share with their app, as the vault checks before it stores a keyslot", async () => {
+  it("tags a server app's key and an iOS app's key with their app, as the vault checks before it stores a keyslot", async () => {
     const prf = crypto.getRandomValues(new Uint8Array(32));
     const { rootPublicKey, sealedRoot, signingPublicKey } = await turnedOn(prf);
     const root = await openPasskeySlot(prf, sealedRoot, ACCOUNT, PASSKEY);
     const key = await newAppKey(root, ACCOUNT, rootPublicKey, APP, "CI");
-    const share = await newShare(root, ACCOUNT, rootPublicKey, APP, "Release 1.0");
+    const share = await newIosAppKey(root, ACCOUNT, rootPublicKey, APP, "Release 1.0");
     for (const [kind, body] of [
       ["api_key", key.body],
       ["ios_share", share.body],

@@ -163,7 +163,7 @@ export function RevealPage() {
 
       <SecretRevealDialog
         open={revealed !== null}
-        title="Copy your new key now"
+        title="Copy your new secret key now"
         description={
           <>
             This is the only time the plaintext of{" "}
@@ -171,7 +171,7 @@ export function RevealPage() {
             is available — you will not see it again. The gateway stores only a hash.
           </>
         }
-        label="API key"
+        label="Secret key"
         secret={revealed?.result.api_key?.key ?? ""}
         onAcknowledge={() => {
           setRevealed(null);

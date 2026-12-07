@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { fromBase64Url } from "@vault/split.js";
 import { SplitKeysSection } from "./split-keys";
+import { SplitKeysSetupPage } from "./split-keys-setup";
 import { passkeyPublicKey, type SplitKeys } from "@/lib/split-keys";
 import { fakePasskeys } from "@/test/passkeys";
 import { renderAuthenticated } from "@/test/render";
@@ -35,13 +36,15 @@ const MIGRATION: NonNullable<SplitKeys["migration"]> = {
   started_at: "2026-11-20T00:00:00.000Z",
   api_keys: { active: 3, enrolled: 1 },
   unenrolled_api_keys: [
-    { id: "key_aaaaaaaaaaaaaaaaaaaa", name: "CI", key_prefix: "agw_AbCdEfGh", app_id: "backend", app_name: "Backend" },
-    { id: "key_bbbbbbbbbbbbbbbbbbbb", name: "Old laptop", key_prefix: "agw_ZyXwVuTs", app_id: "backend", app_name: "Backend" },
+    { id: "key_aaaaaaaaaaaaaaaaaaaa", name: "CI", key_prefix: "agw_AbCdEfGh", app_id: "backend", app_name: "Backend", last_used_at: null },
+    { id: "key_bbbbbbbbbbbbbbbbbbbb", name: "Old laptop", key_prefix: "agw_ZyXwVuTs", app_id: "backend", app_name: "Backend", last_used_at: null },
   ],
   ios_apps: [
-    { app_id: "phone", name: "Phone", active_shares: 0 },
-    { app_id: "tablet", name: "Tablet", active_shares: 2 },
+    { app_id: "phone", name: "Phone", active_keys: 0, key_last_used_at: null },
+    { app_id: "tablet", name: "Tablet", active_keys: 2, key_last_used_at: "2026-11-21T00:00:00.000Z" },
   ],
+  server_apps: [{ app_id: "backend", name: "Backend", ready_keys: 1, ready_key_last_used_at: null }],
+  stored_keys: 2,
 };
 
 const PASSKEY = { id: "psk_aaaaaaaaaaaaaaaaaaaa", name: "Laptop", credential_id: "Y3JlZGVudGlhbC1pZC0wMQ", created_at: "2026-11-20T00:00:00.000Z" };
@@ -49,10 +52,11 @@ const MOVING: SplitKeys = { ...SPLIT_OFF, mode: "migrating", root_public_key: "A
 const ON: SplitKeys = { ...MOVING, mode: "on", migration: null };
 
 const renderSection = () => renderAuthenticated(<SplitKeysSection />);
+const renderSetup = () => renderAuthenticated(<SplitKeysSetupPage />, { route: "/split-keys" });
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("turning split keys on", () => {
+describe("preparing for split keys, on the Migrate to split keys page", () => {
   it("makes a passkey with PRF and sends only its id, name and public key", async () => {
     const passkeys = fakePasskeys();
     let state = SPLIT_OFF;
@@ -63,13 +67,12 @@ describe("turning split keys on", () => {
         return { body: state };
       },
     });
-    renderSection();
-    expect(await screen.findByText("Off")).toBeTruthy();
-    const turnOn = await screen.findByRole("button", { name: "Turn on split keys" });
+    const { router } = renderSetup();
+    const turnOn = await screen.findByRole("button", { name: "Make a passkey" });
     await waitFor(() => expect(turnOn.hasAttribute("disabled")).toBe(false));
     await userEvent.click(turnOn);
-    expect(screen.getByText(/belongs to this console's address/u)).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Make a passkey and turn on" }));
+    expect(screen.getByRole("dialog", { name: "Make a passkey" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Make a passkey" }));
 
     await waitFor(() => expect(api.sent("POST /v2/admin/split-keys/turn-on")).toHaveLength(1));
     const created = (await passkeys.create.mock.results[0]!.value) as { id: string };
@@ -79,17 +82,19 @@ describe("turning split keys on", () => {
     expect(api.sent("POST /v2/admin/split-keys/turn-on")[0]).toEqual({
       passkey: { credential_id: created.id, name: "Passkey", public_key: await passkeyPublicKey(await passkeys.prfOf(created.id, SPLIT_SALT)) },
     });
-    expect(await screen.findByText("Moving")).toBeTruthy();
+    // The page moves on to the list of apps, where the apps' keys are replaced and split keys turned on.
+    expect(await screen.findByText("All apps are ready.")).toBeTruthy();
+    expect(router.location.pathname).toBe("/split-keys");
   });
 
   it("asks once more when the passkey gives its PRF output only when it is used", async () => {
     const passkeys = fakePasskeys({ prfAtCreate: false });
     const api = gateway({ "GET /v2/admin/split-keys": { body: SPLIT_OFF }, "POST /v2/admin/split-keys/turn-on": { body: MOVING } });
-    renderSection();
-    const turnOn = await screen.findByRole("button", { name: "Turn on split keys" });
+    renderSetup();
+    const turnOn = await screen.findByRole("button", { name: "Make a passkey" });
     await waitFor(() => expect(turnOn.hasAttribute("disabled")).toBe(false));
     await userEvent.click(turnOn);
-    await userEvent.click(screen.getByRole("button", { name: "Make a passkey and turn on" }));
+    await userEvent.click(screen.getByRole("button", { name: "Make a passkey" }));
     await userEvent.click(await screen.findByRole("button", { name: "Confirm with the passkey" }));
 
     await waitFor(() => expect(api.sent("POST /v2/admin/split-keys/turn-on")).toHaveLength(1));
@@ -107,11 +112,11 @@ describe("turning split keys on", () => {
       "POST /v2/admin/split-keys/turn-on": () =>
         refuse ? ((refuse = false), { status: 503, body: { error: { code: "service_unavailable", message: "The vault is down" } } }) : { body: MOVING },
     });
-    renderSection();
-    const turnOn = await screen.findByRole("button", { name: "Turn on split keys" });
+    renderSetup();
+    const turnOn = await screen.findByRole("button", { name: "Make a passkey" });
     await waitFor(() => expect(turnOn.hasAttribute("disabled")).toBe(false));
     await userEvent.click(turnOn);
-    await userEvent.click(screen.getByRole("button", { name: "Make a passkey and turn on" }));
+    await userEvent.click(screen.getByRole("button", { name: "Make a passkey" }));
     await waitFor(() => expect(error).toHaveBeenCalledWith("The vault is down"));
     await userEvent.click(await screen.findByRole("button", { name: "Confirm with the passkey" }));
     await waitFor(() => expect(api.sent("POST /v2/admin/split-keys/turn-on")).toHaveLength(2));
@@ -123,20 +128,20 @@ describe("turning split keys on", () => {
   it("says a supported browser is needed, with no way around it", async () => {
     vi.stubGlobal("PublicKeyCredential", undefined);
     gateway({ "GET /v2/admin/split-keys": { body: SPLIT_OFF } });
-    renderSection();
+    renderSetup();
     expect(await screen.findByText("A supported browser is needed")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Turn on split keys" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Make a passkey" }).hasAttribute("disabled")).toBe(true);
   });
 
   it("turns nothing on when the passkey has no PRF, and says why", async () => {
     const error = vi.spyOn(toast, "error");
     fakePasskeys({ prf: false });
     const api = gateway({ "GET /v2/admin/split-keys": { body: SPLIT_OFF } });
-    renderSection();
-    const turnOn = await screen.findByRole("button", { name: "Turn on split keys" });
+    renderSetup();
+    const turnOn = await screen.findByRole("button", { name: "Make a passkey" });
     await waitFor(() => expect(turnOn.hasAttribute("disabled")).toBe(false));
     await userEvent.click(turnOn);
-    await userEvent.click(screen.getByRole("button", { name: "Make a passkey and turn on" }));
+    await userEvent.click(screen.getByRole("button", { name: "Make a passkey" }));
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/can't use split keys/u)));
     expect(api.sent("POST /v2/admin/split-keys/turn-on")).toHaveLength(0);
   });
@@ -148,96 +153,41 @@ describe("turning split keys on", () => {
       "GET /v2/admin/split-keys": { body: SPLIT_OFF },
       "POST /v2/admin/split-keys/turn-on": { status: 403, body: { error: { code: "session_required", message: "Only a person signed in to the console can do this" } } },
     });
-    renderSection();
-    const turnOn = await screen.findByRole("button", { name: "Turn on split keys" });
+    renderSetup();
+    const turnOn = await screen.findByRole("button", { name: "Make a passkey" });
     await waitFor(() => expect(turnOn.hasAttribute("disabled")).toBe(false));
     await userEvent.click(turnOn);
-    await userEvent.click(screen.getByRole("button", { name: "Make a passkey and turn on" }));
+    await userEvent.click(screen.getByRole("button", { name: "Make a passkey" }));
     await waitFor(() => expect(error).toHaveBeenCalledWith("Only a person signed in to the console can do this"));
   });
 
+  it("leads there from Settings while split keys are off, also after they were turned off", async () => {
+    for (const state of [SPLIT_OFF, { ...SPLIT_OFF, turned_off_at: "2026-12-01T00:00:00.000Z" }]) {
+      gateway({ "GET /v2/admin/split-keys": { body: state } });
+      const { unmount } = renderSection();
+      expect((await screen.findByRole("link", { name: "Enable split keys" })).getAttribute("href")).toBe("/split-keys");
+      // Disabled on purpose: the warning says what that means.
+      expect(screen.queryByText("Split keys are disabled") !== null).toBe(state.turned_off_at !== undefined);
+      // No passkey is made in Settings: the page explains split keys first.
+      expect(screen.queryByRole("button", { name: /make a passkey|prepare split keys/iu })).toBeNull();
+      unmount();
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
-describe("while the account moves", () => {
-  it("shows the keys not moved yet and each iOS app's shares", async () => {
+describe("while the account prepares", () => {
+  it("says split keys protect nothing yet, and leads to the setup page", async () => {
     gateway({ "GET /v2/admin/split-keys": { body: MOVING } });
     renderSection();
-    expect(await screen.findByText("Moving")).toBeTruthy();
-    expect(screen.getByText("1 of 3")).toBeTruthy();
-    const keys = screen.getByRole("table", { name: "App keys not moved yet" });
-    expect(within(keys).getByText("CI")).toBeTruthy();
-    expect(within(keys).getByText("Old laptop")).toBeTruthy();
-    const apps = screen.getByRole("table", { name: "iOS apps and their shares" });
-    expect(within(apps).getByText(/needs a share/u).closest("tr")!.textContent).toContain("0");
-    expect(within(apps).getByRole("link", { name: "Phone" }).getAttribute("href")).toBe("/apps/phone/ios-shares");
+    expect(await screen.findByText("Preparing")).toBeTruthy();
+    expect(screen.getByText(/don't protect your provider keys yet/u)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Continue the migration" }).getAttribute("href")).toBe("/split-keys");
+    // Turning on is on the setup page only.
+    expect(screen.queryByRole("button", { name: /turn split keys on|finish/iu })).toBeNull();
   });
 
-  it("finishes only once the warning is confirmed, revoking exactly the keys it listed", async () => {
-    const success = vi.spyOn(toast, "success");
-    let state = MOVING;
-    const api = gateway({
-      "GET /v2/admin/split-keys": () => ({ body: state }),
-      "POST /v2/admin/split-keys/finish": () => {
-        state = ON;
-        return { body: { mode: "on", revoked_api_keys: MIGRATION.unenrolled_api_keys.map((key) => key.id) } };
-      },
-    });
-    renderSection();
-    await userEvent.click(await screen.findByRole("button", { name: "Finish" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(within(dialog).getByRole("list", { name: "App keys Finish revokes" })).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(within(dialog).getByRole("list", { name: "iOS apps without a share" })).getByText("Phone")).toBeTruthy();
-    expect(within(dialog).queryByText("Tablet")).toBeNull();
-    const finish = within(dialog).getByRole("button", { name: "Finish" });
-    expect(finish.hasAttribute("disabled")).toBe(true);
-    await userEvent.click(within(dialog).getByRole("checkbox"));
-    await userEvent.click(finish);
-
-    await waitFor(() => expect(api.sent("POST /v2/admin/split-keys/finish")).toEqual([{ unenrolled_api_keys: ["key_aaaaaaaaaaaaaaaaaaaa", "key_bbbbbbbbbbbbbbbbbbbb"] }]));
-    expect(success).toHaveBeenCalledWith("Split keys are on. 2 app keys were revoked.");
-    expect(await screen.findByText("On")).toBeTruthy();
-  });
-
-  it("shows a refused Finish as the server words it, and reads the list again", async () => {
-    const error = vi.spyOn(toast, "error");
-    const api = gateway({
-      "GET /v2/admin/split-keys": { body: MOVING },
-      "POST /v2/admin/split-keys/finish": {
-        status: 409,
-        body: { error: { code: "conflict", message: "Some app keys without a keyslot are not in unenrolled_api_keys; read the split-key state again and pass every key it lists" } },
-      },
-    });
-    renderSection();
-    await userEvent.click(await screen.findByRole("button", { name: "Finish" }));
-    const dialog = await screen.findByRole("dialog");
-    await userEvent.click(within(dialog).getByRole("checkbox"));
-    await userEvent.click(within(dialog).getByRole("button", { name: "Finish" }));
-    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Some app keys without a keyslot are not in unenrolled_api_keys/u)));
-    await waitFor(() => expect(api.sent("GET /v2/admin/split-keys").length).toBeGreaterThan(1));
-  });
-
-  it("needs a new tick when the list read again after a refusal has changed (Sol, #282 round 1)", async () => {
-    const later = { id: "key_cccccccccccccccccccc", name: "Added later", key_prefix: "agw_LaterKey1", app_id: "backend", app_name: "Backend" };
-    let state = MOVING;
-    const api = gateway({
-      "GET /v2/admin/split-keys": () => ({ body: state }),
-      "POST /v2/admin/split-keys/finish": () => {
-        state = { ...MOVING, migration: { ...MIGRATION, unenrolled_api_keys: [...MIGRATION.unenrolled_api_keys, later] } };
-        return { status: 409, body: { error: { code: "conflict", message: "Some app keys without a keyslot are not in unenrolled_api_keys" } } };
-      },
-    });
-    renderSection();
-    await userEvent.click(await screen.findByRole("button", { name: "Finish" }));
-    const dialog = await screen.findByRole("dialog");
-    await userEvent.click(within(dialog).getByRole("checkbox"));
-    await userEvent.click(within(dialog).getByRole("button", { name: "Finish" }));
-    expect(await within(dialog).findByText(/Added later/u)).toBeTruthy();
-    expect(within(dialog).getByRole("checkbox").getAttribute("aria-checked")).toBe("false");
-    expect(within(dialog).getByRole("button", { name: "Finish" }).hasAttribute("disabled")).toBe(true);
-    expect(api.sent("POST /v2/admin/split-keys/finish")).toHaveLength(1);
-  });
-
-  it("closes an open turn-off confirmation when Finish lands in another tab (Sol, #282 round 2)", async () => {
+  it("closes an open turn-off confirmation when split keys are turned on in another tab (Sol, #282 round 2)", async () => {
     let state = MOVING;
     const api = gateway({ "GET /v2/admin/split-keys": () => ({ body: state }) });
     const { client } = renderSection();
@@ -264,7 +214,8 @@ describe("while the account moves", () => {
     expect(screen.getByText(/nothing needs to be entered again/u)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Turn off" }));
     await waitFor(() => expect(api.sent("POST /v2/admin/split-keys/turn-off")).toEqual([{}]));
-    expect(await screen.findByText("Off")).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Enable split keys" })).toBeTruthy();
+    expect(screen.queryByText("Preparing")).toBeNull();
   });
 });
 
@@ -446,10 +397,10 @@ describe("rotating the root (phase 5)", () => {
     expect(api.sent("POST /v2/admin/split-keys/rotate")).toHaveLength(1);
   });
 
-  it("is offered only once Finish has run", async () => {
+  it("is offered only once split keys are on", async () => {
     gateway({ "GET /v2/admin/split-keys": { body: MOVING } });
     renderSection();
-    expect(await screen.findByText("Moving")).toBeTruthy();
+    expect(await screen.findByText("Preparing")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Rotate the root" })).toBeNull();
   });
 });

@@ -43,6 +43,24 @@ const CAPPED = {
       "SELECT (SELECT COUNT(*) FROM app_key WHERE app_id = scope.id AND status = 'active') + (SELECT COUNT(*) FROM app_key_share WHERE app_id = scope.id AND status = 'active') FROM (SELECT ? AS id) AS scope",
     subject: "active keys per app",
   },
+  // A key the browser makes, while an account prepares for split keys: only keys with a keyslot count, so an
+  // app at its ceiling can get its replacement before its old keys go. Turning split keys on revokes every
+  // old key, and once they are on every active key has a keyslot, so this is then the count above.
+  sealedAppKey: {
+    limit: "maxActiveKeysPerApp",
+    count:
+      "SELECT (SELECT COUNT(*) FROM app_key k WHERE k.app_id = scope.id AND k.status = 'active' AND EXISTS (SELECT 1 FROM key_slot s WHERE s.credential_kind = 'api_key' AND s.credential_id = k.id)) + (SELECT COUNT(*) FROM app_key_share WHERE app_id = scope.id AND status = 'active') FROM (SELECT ? AS id) AS scope",
+    subject: "active keys per app",
+  },
+  // Beside `sealedAppKey`: all of an app's active keys, old ones too, at most twice the ceiling. Keys made
+  // while preparing stay active after a turn-off, without their keyslots, so preparing again can't add
+  // keys beyond this. Halved in SQL, so the count is held to the same ceiling.
+  appKeyWithReplacements: {
+    limit: "maxActiveKeysPerApp",
+    count:
+      "SELECT ((SELECT COUNT(*) FROM app_key WHERE app_id = scope.id AND status = 'active') + (SELECT COUNT(*) FROM app_key_share WHERE app_id = scope.id AND status = 'active')) / 2 FROM (SELECT ? AS id) AS scope",
+    subject: "active keys per app, with their replacements",
+  },
 } as const satisfies Record<string, { limit: PlanLimitKey; count: string; subject: string }>;
 
 export type CappedResource = keyof typeof CAPPED;

@@ -5,7 +5,7 @@ import { currentSearch, setTabAccount, switchTabAccount, tabAccount } from "./ta
 import { stopPaymentConfirmation } from "./checkout-return";
 import { checkoutReturnAccount } from "./auth-redirect";
 import type { Session } from "./types";
-import { browserSupportsSplitKeys, newAppKey, newPasskeySlot, newShare, planRotation, withUnlockedRoot, type SplitKeys } from "./split-keys";
+import { browserSupportsSplitKeys, newAppKey, newIosAppKey, newPasskeySlot, planRotation, withRoot, withUnlockedRoot, type FirstPasskey, type SplitKeys } from "./split-keys";
 import {
   changePassword,
   plainlySignedOut,
@@ -47,7 +47,6 @@ export const keys = {
   splitKeys: ["split-keys"] as const,
   /** Every app's keys, for an invalidation that is about all of them. */
   appKeysPrefix: ["app-keys"] as const,
-  keyShares: (appId: string) => ["key-shares", appId] as const,
 };
 
 /**
@@ -334,17 +333,21 @@ export function useRevokeAppKey(appId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (keyId: string) => call("revokeAppKey", { params: { app: appId, key: keyId } }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: keys.appKeys(appId) }),
+    // Split keys setup lists the old keys an account still has, so it is read again too.
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: keys.appKeys(appId) });
+      void client.invalidateQueries({ queryKey: keys.splitKeys });
+    },
   });
 }
 
 // ---------------------------------------------------------------------------
-// Split keys (plan step 8j). With split keys on, or while the account moves to
-// them, app keys and iOS shares are made in this browser after a passkey
+// Split keys (plan step 8j). With split keys on, or while the account prepares
+// for them, app keys are made in this browser after a passkey
 // unlocks the account's root (`./split-keys.ts`). Each result holds the only
-// copy of a new key or share, so none is kept in the cache.
+// copy of a new key, so none is kept in the cache.
 
-/** The account's split-key state. A cheap read, made only where the console needs to know it. */
+/** The account's split-key state. A cheap read: the account menu makes it on every page, to show the setup page while an account prepares. */
 export function useSplitKeys(enabled = true) {
   return useQuery({ queryKey: keys.splitKeys, queryFn: () => call("getSplitKeys"), enabled });
 }
@@ -371,15 +374,22 @@ export function useSplitKeysSupport(enabled: boolean): boolean | undefined {
 interface InBrowser {
   split: SplitKeys;
   name: string;
+  /** For an account with split keys on by default that has not set them up: its first passkey, made in this action. */
+  first?: FirstPasskey | null;
 }
 
-/** Makes an app key in this browser and sends the server only its hash, public key and keyslot. */
-export function useCreateAppKeyInBrowser(appId: string) {
+/**
+ * Makes an app key in this browser and sends the server only what checks it:
+ * for a server app its hash, public key and keyslot, and for an iOS app its
+ * id, public key and keyslot.
+ */
+export function useCreateAppKeyInBrowser(appId: string, kind: "server" | "ios" = "server") {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async ({ split, name }: InBrowser) => {
+    mutationFn: async ({ split, name, first = null }: InBrowser) => {
+      const make = kind === "ios" ? newIosAppKey : newAppKey;
       // Sealed while the root is unlocked; the root is wiped before anything is sent.
-      const made = await withUnlockedRoot(split, (root, rootPublicKey) => newAppKey(root, split.account_id, rootPublicKey, appId, name));
+      const made = await withRoot(split, (root, rootPublicKey) => make(root, split.account_id, rootPublicKey, appId, name), first);
       await call("addSealedAppKey", { params: { app: appId }, body: made.body });
       return made.key;
     },
@@ -387,38 +397,8 @@ export function useCreateAppKeyInBrowser(appId: string) {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: keys.appKeys(appId) });
       void client.invalidateQueries({ queryKey: keys.splitKeys });
-    },
-  });
-}
-
-export function useKeyShares(appId: string) {
-  return useQuery({ queryKey: keys.keyShares(appId), queryFn: () => call("listAppKeyShares", { params: { app: appId } }) });
-}
-
-/** Makes an iOS share in this browser; the server gets only its id, public key and keyslot. */
-export function useCreateKeyShare(appId: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ split, name }: InBrowser) => {
-      const made = await withUnlockedRoot(split, (root, rootPublicKey) => newShare(root, split.account_id, rootPublicKey, appId, name));
-      await call("createAppKeyShare", { params: { app: appId }, body: made.body });
-      return made.share;
-    },
-    gcTime: 0,
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: keys.keyShares(appId) });
-      void client.invalidateQueries({ queryKey: keys.splitKeys });
-    },
-  });
-}
-
-export function useRevokeKeyShare(appId: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (shareId: string) => call("revokeAppKeyShare", { params: { app: appId, share: shareId } }),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: keys.keyShares(appId) });
-      void client.invalidateQueries({ queryKey: keys.splitKeys });
+      // The first key may have set split keys up, which seals the stored provider keys.
+      void client.invalidateQueries({ queryKey: keys.providers });
     },
   });
 }
@@ -435,18 +415,24 @@ function useSplitKeysMove<V, R>(send: (variables: V) => Promise<R>, alsoChanged:
   });
 }
 
+/** The answer is the new state, put in place at once: the setup page the console opens next shows it. */
 export function useTurnOnSplitKeys() {
-  return useSplitKeysMove((body: OperationRequest<"turnOnSplitKeys">) => call("turnOnSplitKeys", { body }));
+  const client = useQueryClient();
+  return useSplitKeysMove(async (body: OperationRequest<"turnOnSplitKeys">) => {
+    const state = await call("turnOnSplitKeys", { body });
+    client.setQueryData(keys.splitKeys, state);
+    return state;
+  });
 }
 
-/** Finish revokes the app keys that never moved, so every app's keys are read again. */
+/** Turning on revokes the old app keys, so every app's keys are read again. */
 export function useFinishSplitKeys() {
   return useSplitKeysMove((body: OperationRequest<"finishSplitKeys">) => call("finishSplitKeys", { body }), [keys.appKeysPrefix, keys.providers]);
 }
 
-/** Turning off deletes the iOS shares, and after Finish the stored provider keys too. */
+/** Turning off deletes the iOS apps' keys, and once split keys are on the stored provider keys too. */
 export function useTurnOffSplitKeys() {
-  return useSplitKeysMove((body: OperationRequest<"turnOffSplitKeys">) => call("turnOffSplitKeys", { body }), [["key-shares"], keys.providers]);
+  return useSplitKeysMove((body: OperationRequest<"turnOffSplitKeys">) => call("turnOffSplitKeys", { body }), [keys.appKeysPrefix, keys.providers]);
 }
 
 /** A passkey made in this browser, as `addPasskey` needs it: its public key only, its PRF output already wiped. */
@@ -487,7 +473,7 @@ export function usePlanRotation() {
 
 /** Rotating removes the stored provider keys and revokes the credentials left out, so those are read again. */
 export function useRotateSplitKeyRoot() {
-  return useSplitKeysMove((body: OperationRequest<"rotateSplitKeyRoot">) => call("rotateSplitKeyRoot", { body }), [keys.appKeysPrefix, ["key-shares"], keys.providers]);
+  return useSplitKeysMove((body: OperationRequest<"rotateSplitKeyRoot">) => call("rotateSplitKeyRoot", { body }), [keys.appKeysPrefix, keys.providers]);
 }
 
 export type UserQuery = OperationQuery<"listAppUsers">;

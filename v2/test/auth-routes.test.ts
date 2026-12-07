@@ -54,7 +54,7 @@ async function exchangeBody(install: TestInstall, challenge: string, counter: nu
     clientDataHash: await sha256(assertionClientData(install.appId, challenge, install.keyId)),
   });
   const share = await shareForApp(install.appId);
-  return { key_id: install.keyId, challenge, assertion: assertion.toString("base64"), ...(share === null ? {} : { key_share: share }) };
+  return { key_id: install.keyId, challenge, assertion: assertion.toString("base64"), ...(share === null ? {} : { publishable_key: share }) };
 }
 
 beforeEach(() => clearCaches());
@@ -338,8 +338,8 @@ describe("POST /v2/apps/{app}/auth/token with App Attest", () => {
     const install = await registerTestInstall(appId);
     // In the off run the field holds a share-shaped value that opens nothing: it is ignored.
     const body = await exchangeBody(install, await challengeFor(appId), 1);
-    const sent = (body.key_share as string | undefined) ?? `shr_${"a".repeat(20)}.${"b".repeat(43)}`;
-    const response = await post(`/v2/apps/${appId}/auth/token`, { ...body, key_share: sent });
+    const sent = (body.publishable_key as string | undefined) ?? `shr_${"a".repeat(20)}.${"b".repeat(43)}`;
+    const response = await post(`/v2/apps/${appId}/auth/token`, { ...body, publishable_key: sent });
     expect(response.status).toBe(200);
     const { access_token: token } = (await response.json()) as { access_token: string };
     const claims = decodeJwt(token);
@@ -355,7 +355,7 @@ describe("POST /v2/apps/{app}/auth/token with App Attest", () => {
     for (const sent of ["", "x".repeat(5_000), null, 42, { share: "x" }]) {
       counter += 1;
       const body = await exchangeBody(install, await challengeFor(appId), counter);
-      const response = await post(`/v2/apps/${appId}/auth/token`, { ...body, key_share: sent });
+      const response = await post(`/v2/apps/${appId}/auth/token`, { ...body, publishable_key: sent });
       expect(response.status, JSON.stringify(sent).slice(0, 20)).toBe(splitKeysOn ? 401 : 200);
       if (splitKeysOn) expect(await response.json()).toMatchObject({ error: { code: "auth_required" } });
     }

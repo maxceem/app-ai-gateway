@@ -1,13 +1,11 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
-import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -16,11 +14,12 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
 import { RelativeTime } from "@/components/relative-time";
+import { DontUseSplitKeysDialog, LessSafe, SplitKeysDisabled } from "@/components/split-keys-choice";
+import { SplitKeysIllustration } from "@/components/split-keys-illustration";
 import { useConsoleSession } from "@/lib/console-session";
 import type { OperationResponse } from "@contracts/catalog";
 import {
   useAddPasskey,
-  useFinishSplitKeys,
   usePlanRotation,
   useReadSplitKeys,
   useRemovePasskey,
@@ -42,25 +41,21 @@ import {
   type SplitKeys,
 } from "@/lib/split-keys";
 
-/** How long the temporary copy of the root fills keyslots after turn-on, as the vault seals it (`vault/src/move.js`). */
-const ROOT_COPY_DAYS = 30;
-
-const MODE_LABELS: Record<SplitKeyMode, string> = { off: "Off", migrating: "Moving", on: "On" };
+const MODE_LABELS: Record<SplitKeyMode, string> = { off: "Off", migrating: "Preparing", on: "On" };
 
 /** An error's own message: the server's refusals (`409`, `403 session_required`) are written to be shown as they are. */
-const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
+export const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
 /**
- * Split keys for the account (plan step 8j): turning them on with the first
- * passkey, the move's progress, Finish, and turning them off; more passkeys,
+ * Split keys for the account (plan step 8j): while they are off, the way to
+ * the "Migrate to split keys" page, which explains them and makes the first
+ * passkey; a link back to it while preparing (where they are turned on,
+ * `./split-keys-setup.tsx`), and turning them off; more passkeys,
  * and rotating the root (phase 5). Signing in does not change: the passkey
  * only unlocks keys in this console.
  */
 export function SplitKeysSection() {
   const split = useSplitKeys();
-  // A passkey made but not yet sent, kept here so it survives a failed read of the state (the error view):
-  // a retry confirms with it, so a second passkey is never made.
-  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
   // What the last rotation left to do, kept here so it outlives the new state the rotation brings.
   const [rotated, setRotated] = useState<Rotated | null>(null);
 
@@ -81,19 +76,32 @@ export function SplitKeysSection() {
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-sm">
           Split keys
-          <Badge variant={data.mode === "off" ? "outline" : "secondary"}>{MODE_LABELS[data.mode]}</Badge>
+          {/* No badge while off: the warning or the button below says what to do. */}
+          {data.mode === "off" && data.on_by_default !== true ? null : (
+            <Badge variant="secondary">{data.on_by_default === true ? "On, not set up yet" : MODE_LABELS[data.mode]}</Badge>
+          )}
         </CardTitle>
         <CardDescription>
-          With split keys on, a stolen copy of the gateway's data can't open your provider keys. They open only with a
-          credential you hold: an app key, an iOS share in your app, or your passkey in this console.
+          The key that opens your provider keys is split in two halves. One stays in the gateway, the other stays with you
+          and your apps. Without your half, not even the gateway can read your provider keys.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6 text-sm">
-        {data.mode === "off" ? <TurnOn split={data} unconfirmed={unconfirmed} setUnconfirmed={setUnconfirmed} /> : null}
-        {data.mode === "migrating" && data.migration ? <MoveProgress migration={data.migration} /> : null}
+        <SplitKeysIllustration className="rounded-xl bg-muted/50 px-4 py-6 sm:px-6" />
+        {data.mode === "off" && data.on_by_default === true ? <NotSetUp /> : null}
+        {data.mode === "off" && data.on_by_default !== true ? (
+          <>
+            {data.turned_off_at !== undefined ? <SplitKeysDisabled /> : null}
+            <Button size="sm" asChild>
+              <Link to={SETUP_PATH}>Enable split keys</Link>
+            </Button>
+            {data.turned_off_at === undefined ? <DontUse /> : null}
+          </>
+        ) : null}
+        {data.mode === "migrating" ? <PreparingNotice /> : null}
         {data.mode === "on" ? (
           <p className="text-muted-foreground">
-            Split keys are on. New app keys and iOS shares are made in this browser after your passkey unlocks your keys.
+            Split keys are on. New secret keys and publishable keys are made in this browser after your passkey unlocks your keys.
             The gateway never sees them.
           </p>
         ) : null}
@@ -117,15 +125,65 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Turning on
+/** Split keys on by default, not set up yet: what happens next, and the way out for someone who can't use a passkey. */
+function NotSetUp() {
+  return (
+    <div className="space-y-3">
+      <p className="text-muted-foreground">
+        Split keys are on by default for your account. They are set up the first time you create a secret key or a publishable key:
+        your browser asks you to make a passkey, in the same step.
+      </p>
+      <DontUse />
+    </div>
+  );
+}
 
-function TurnOn({
+/** "Disable split keys", for an account that never set them up, behind its warning. */
+function DontUse() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="border-t pt-4">
+      <GuardedButton size="sm" variant="outline" onClick={() => setOpen(true)}>
+        Disable split keys
+      </GuardedButton>
+      <DontUseSplitKeysDialog open={open} onOpenChange={setOpen} />
+    </div>
+  );
+}
+
+/** While the account prepares: what that means, and the way to the setup page, where split keys are turned on. */
+function PreparingNotice() {
+  return (
+    <div className="space-y-3">
+      <p className="text-muted-foreground">
+        You are preparing for split keys. They don't protect your provider keys yet, and every key keeps working. Replace
+        your apps' keys on the "Migrate to split keys" page, then turn split keys on there.
+      </p>
+      <Button size="sm" asChild>
+        <Link to={SETUP_PATH}>Continue the migration</Link>
+      </Button>
+    </div>
+  );
+}
+
+/** The setup page, where an account preparing for split keys replaces its apps' keys and turns split keys on. */
+export const SETUP_PATH = "/split-keys";
+
+// ---------------------------------------------------------------------------
+// Preparing: the first passkey, and the account's root
+
+export function TurnOn({
   split,
   unconfirmed,
   setUnconfirmed,
+  label = "Prepare split keys",
+  defaultOpen = false,
 }: {
   split: SplitKeys;
+  /** The button's text. */
+  label?: string;
+  /** Opens the dialog at once: the person already chose to start. */
+  defaultOpen?: boolean;
   /** A passkey made here but not yet sent: when the authenticator gives its key only on use, or when turning on failed. */
   unconfirmed: string | null;
   setUnconfirmed: (credentialId: string | null) => void;
@@ -133,7 +191,8 @@ function TurnOn({
   const { session, account } = useConsoleSession();
   const supported = useSplitKeysSupport(true);
   const turnOn = useTurnOnSplitKeys();
-  const [open, setOpen] = useState(false);
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(defaultOpen);
   const [working, setWorking] = useState(false);
 
   const finish = async (credentialId: string, prf: Uint8Array) => {
@@ -147,7 +206,8 @@ function TurnOn({
     await turnOn.mutateAsync({ passkey: { credential_id: credentialId, name: "Passkey", public_key: publicKey } });
     setOpen(false);
     setUnconfirmed(null);
-    toast.success("Split keys are turning on. Your account is now moving to them.");
+    toast.success("You are preparing for split keys. Replace your apps' keys, then turn split keys on.");
+    navigate(SETUP_PATH);
   };
 
   const run = async (step: () => Promise<void>) => {
@@ -155,7 +215,7 @@ function TurnOn({
     try {
       await step();
     } catch (error) {
-      toast.error(messageOf(error, "Could not turn split keys on"));
+      toast.error(messageOf(error, "Could not start preparing for split keys"));
     } finally {
       setWorking(false);
     }
@@ -185,239 +245,31 @@ function TurnOn({
         </Alert>
       ) : null}
       <GuardedButton size="sm" disabled={supported !== true} onClick={() => setOpen(true)}>
-        Turn on split keys
+        {label}
       </GuardedButton>
 
       <FormDialog
-        open={open}
+        // Opened at once only in a browser that can use split keys; elsewhere the warning above says why.
+        open={open && supported === true}
         onOpenChange={setOpen}
-        title="Turn on split keys"
-        submitLabel={unconfirmed === null ? "Make a passkey and turn on" : "Confirm with the passkey"}
+        title="Make a passkey"
+        submitLabel={unconfirmed === null ? "Make a passkey" : "Confirm with the passkey"}
         pending={working}
         className="sm:max-w-lg"
         onSubmit={() => void (unconfirmed === null ? submit() : confirm())}
       >
         {unconfirmed === null ? (
-          <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
-            <li>Your browser asks you to make a passkey. It unlocks your keys in this console. It isn't a way to sign in.</li>
-            <li>
-              Nothing stops working while your account moves. Each app key moves the first time it is used, within{" "}
-              {ROOT_COPY_DAYS} days. iOS apps need a version that sends an iOS share.
-            </li>
-            <li>
-              The passkey belongs to this console's address, <span className="font-mono">{window.location.host}</span>. If
-              the console moves to another domain, the passkey can no longer unlock your keys.
-            </li>
-            <li>
-              Split keys don't protect against code running inside the gateway, or against a compromised browser or
-              passkey. Keep spend limits on your provider keys.
-            </li>
-          </ul>
+          // The rest (what changes, what comes next) is in the three steps on the page behind this dialog.
+          <p className="text-sm text-muted-foreground">
+            Your browser will ask you to make a passkey. It will be used to encrypt your provider keys. It isn't a way to sign in.
+          </p>
         ) : (
           <p className="text-sm text-muted-foreground">
-            The passkey was made. Confirm with the same passkey to finish turning split keys on.
+            The passkey was made. Confirm with the same passkey to start preparing.
           </p>
         )}
       </FormDialog>
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// The move
-
-type Move = NonNullable<SplitKeys["migration"]>;
-
-function MoveProgress({ migration }: { migration: Move }) {
-  const splitKeys = useSplitKeys();
-  const [finishing, setFinishing] = useState(false);
-  const copyEnds = new Date(Date.parse(migration.started_at) + ROOT_COPY_DAYS * 24 * 60 * 60_000).toLocaleDateString(undefined, { dateStyle: "medium" });
-  const noShare = migration.ios_apps.filter((app) => app.active_shares === 0);
-
-  return (
-    <div className="space-y-6">
-      <p className="text-muted-foreground">
-        Your account is moving to split keys, started <RelativeTime value={migration.started_at} />. Every key keeps working
-        until you finish. App keys used before {copyEnds} move by themselves. New app keys and iOS
-        shares are made in this browser.
-      </p>
-
-      <Section title="App keys">
-        <p>
-          <span className="font-medium tabular-nums">
-            {migration.api_keys.enrolled} of {migration.api_keys.active}
-          </span>{" "}
-          active app keys have moved.
-        </p>
-        {migration.unenrolled_api_keys.length > 0 ? (
-          <Card className="overflow-hidden py-0">
-            <Table aria-label="App keys not moved yet">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Key</TableHead>
-                  <TableHead>App</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {migration.unenrolled_api_keys.map((key) => (
-                  <TableRow key={key.id}>
-                    <TableCell>
-                      {key.name} <span className="font-mono text-xs text-muted-foreground">{key.key_prefix}…</span>
-                    </TableCell>
-                    <TableCell>
-                      <Link className="underline-offset-4 hover:underline" to={`/apps/${encodeURIComponent(key.app_id)}/keys`}>
-                        {key.app_name}
-                      </Link>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
-        ) : (
-          <p className="text-muted-foreground">Every active app key has moved.</p>
-        )}
-      </Section>
-
-      {migration.ios_apps.length > 0 ? (
-        <Section title="iOS apps">
-          <Card className="overflow-hidden py-0">
-            <Table aria-label="iOS apps and their shares">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>App</TableHead>
-                  <TableHead>Active iOS shares</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {migration.ios_apps.map((app) => (
-                  <TableRow key={app.app_id}>
-                    <TableCell>
-                      <Link className="underline-offset-4 hover:underline" to={`/apps/${encodeURIComponent(app.app_id)}/ios-shares`}>
-                        {app.name}
-                      </Link>
-                    </TableCell>
-                    <TableCell className="tabular-nums">
-                      {app.active_shares}
-                      {app.active_shares === 0 ? <span className="text-muted-foreground"> · needs a share before you finish</span> : null}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
-          <p className="text-xs text-muted-foreground">
-            After you finish, an iOS app can get a token only from a version that sends one of its shares.
-          </p>
-        </Section>
-      ) : null}
-
-      <div className="flex flex-wrap gap-2">
-        <GuardedButton size="sm" onClick={() => setFinishing(true)}>
-          Finish
-        </GuardedButton>
-        <Button size="sm" variant="outline" disabled={splitKeys.isFetching} onClick={() => void splitKeys.refetch()}>
-          <RefreshCw className="size-4" />
-          Refresh
-        </Button>
-      </div>
-
-      <FinishDialog open={finishing} onOpenChange={setFinishing} migration={migration} noShare={noShare} />
-    </div>
-  );
-}
-
-function FinishDialog({
-  open,
-  onOpenChange,
-  migration,
-  noShare,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  migration: Move;
-  noShare: Move["ios_apps"];
-}) {
-  const finish = useFinishSplitKeys();
-  // The tick holds for the list it was given against: a list read again with any change needs a new tick.
-  const shown = JSON.stringify([migration.unenrolled_api_keys.map((key) => key.id), noShare.map((app) => app.app_id)]);
-  const [understoodFor, setUnderstoodFor] = useState<string | null>(null);
-  const understood = understoodFor === shown;
-  const setUnderstood = (value: boolean) => setUnderstoodFor(value ? shown : null);
-  const close = (next: boolean) => {
-    if (!next) setUnderstood(false);
-    onOpenChange(next);
-  };
-
-  const confirm = async () => {
-    try {
-      const result = await finish.mutateAsync({ unenrolled_api_keys: migration.unenrolled_api_keys.map((key) => key.id) });
-      close(false);
-      const revoked = result.revoked_api_keys.length;
-      toast.success(revoked === 0 ? "Split keys are on." : `Split keys are on. ${revoked} app ${revoked === 1 ? "key was" : "keys were"} revoked.`);
-    } catch (error) {
-      // The state is read again either way, so the list here is current for the next try.
-      toast.error(messageOf(error, "Could not finish"));
-    }
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Finish turning on split keys</DialogTitle>
-        </DialogHeader>
-        <DialogBody className="space-y-4 text-sm">
-          <p className="text-muted-foreground">
-            Your provider keys are sealed so that only your credentials open them. This is the one step that stops things
-            that worked before. Read what stops working:
-          </p>
-          <ul className="list-disc space-y-2 pl-5">
-            {migration.unenrolled_api_keys.length > 0 ? (
-              <li>
-                These app keys never moved, so they are revoked:
-                <ul className="mt-1 list-[circle] pl-5" aria-label="App keys Finish revokes">
-                  {migration.unenrolled_api_keys.map((key) => (
-                    <li key={key.id}>
-                      {key.name} <span className="font-mono text-xs">{key.key_prefix}…</span> ({key.app_name})
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ) : null}
-            {noShare.length > 0 ? (
-              <li>
-                These iOS apps have no iOS share, so none of their installs can get a new token:
-                <ul className="mt-1 list-[circle] pl-5" aria-label="iOS apps without a share">
-                  {noShare.map((app) => (
-                    <li key={app.app_id}>{app.name}</li>
-                  ))}
-                </ul>
-              </li>
-            ) : null}
-            {migration.ios_apps.length > 0 ? <li>Installs of an iOS app version that sends no share can't get a new token.</li> : null}
-            <li>A token given without its app's credential stops working until the app gets a new one, within an hour.</li>
-            <li>A job still running, such as a fal job, is no longer checked, and keeps its estimated charge.</li>
-            <li>A copy of the gateway's data or a restore point made before now still holds a temporary copy of your root.</li>
-          </ul>
-          <div className="flex items-start gap-2">
-            <Checkbox id="finish-understood" checked={understood} onCheckedChange={(value) => setUnderstood(value === true)} />
-            <Label htmlFor="finish-understood" className="text-sm leading-snug font-normal">
-              I understand that what is listed here stops working.
-            </Label>
-          </div>
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => close(false)}>
-            Cancel
-          </Button>
-          <Button disabled={!understood || finish.isPending} onClick={() => void confirm()}>
-            {finish.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
-            Finish
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -464,12 +316,13 @@ function TurnOff({ split }: { split: SplitKeys }) {
                 </Link>{" "}
                 page.
               </p>
-              <p>The passkey and the iOS shares are deleted too. App keys keep working. Use this if you lost your passkey.</p>
+              <p>The passkey and your iOS apps' publishable keys are deleted too. Server apps' secret keys keep working. Use this if you lost your passkey.</p>
+              <LessSafe />
             </>
           ) : (
             <>
-              <p>Your account goes back to how it was before. Every key keeps working, and nothing needs to be entered again.</p>
-              <p>The passkey and the iOS shares are deleted. iOS app versions that send a share keep working.</p>
+              <WhileStopping />
+              <LessSafe />
             </>
           )
         }
@@ -479,6 +332,55 @@ function TurnOff({ split }: { split: SplitKeys }) {
         onConfirm={() => void confirm()}
       />
     </div>
+  );
+}
+
+/** What turning off while preparing does: nothing that works stops working. The warning goes after it. */
+function WhileStopping() {
+  return (
+    <>
+      <p>
+        Your provider keys stay as they are, and nothing needs to be entered again. Server apps' secret keys keep working,
+        including new ones you made. Keys you revoked stay revoked.
+      </p>
+      <p>The passkey and your iOS apps' publishable keys are deleted. iOS app versions that include a publishable key keep working.</p>
+    </>
+  );
+}
+
+/**
+ * Stopping the migration from the "Migrate to split keys" page: the same as
+ * turning split keys off while preparing in Settings. The gateway remembers it,
+ * so the sidebar stops offering the migration; Settings can start it again.
+ */
+export function StopMigrationDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const turnOff = useTurnOffSplitKeys();
+  const confirm = async () => {
+    try {
+      // Without `remove_provider_keys`: if another tab turned split keys on meanwhile, the gateway refuses.
+      await turnOff.mutateAsync({});
+      onOpenChange(false);
+      toast.success("The migration is stopped, and split keys are off. You can start again from Settings at any time.");
+    } catch (error) {
+      toast.error(messageOf(error, "Could not stop the migration"));
+    }
+  };
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Stop the migration?"
+      description={
+        <>
+          <WhileStopping />
+          <p>You can start again from Settings at any time.</p>
+          <LessSafe />
+        </>
+      }
+      confirmLabel="Stop the migration"
+      pending={turnOff.isPending}
+      onConfirm={() => void confirm()}
+    />
   );
 }
 
@@ -681,7 +583,7 @@ function AddPasskey({ split, onClose }: { split: SplitKeys; onClose: () => void 
 
 type Rotated = OperationResponse<"rotateSplitKeyRoot">;
 
-const KIND_LABELS: Record<SplitKeyCredential["kind"], string> = { api_key: "App key", ios_share: "iOS share", passkey: "Passkey" };
+const KIND_LABELS: Record<SplitKeyCredential["kind"], string> = { api_key: "Secret key", ios_share: "Publishable key", passkey: "Passkey" };
 
 /**
  * Rotating the root, once Finish has run, in two steps:
@@ -744,12 +646,12 @@ function Rotate({ split, onRotated }: { split: SplitKeys; onRotated: (rotated: R
                 page.
               </p>
               <p>
-                Every app key, iOS share and passkey your keys made keeps working. If one of them may have leaked, revoke or
+                Every secret key, publishable key and passkey your keys made keeps working. If one of them may have leaked, revoke or
                 remove it first, then rotate.
               </p>
               {plan.dropped.length > 0 ? (
                 <div>
-                  These credentials have no valid tag from your root, so they are left out. App keys and iOS shares are revoked,
+                  These credentials have no valid tag from your root, so they are left out. Secret keys and publishable keys are revoked,
                   and passkeys removed:
                   <ul className="mt-1 list-[circle] pl-5" aria-label="Credentials the rotation leaves out">
                     {plan.dropped.map((credential) => (

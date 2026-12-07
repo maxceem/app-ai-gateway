@@ -2,7 +2,7 @@ import { act, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryRouter, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
+import { createMemoryRouter, parsePath, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
 import { render } from "@testing-library/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ConsoleSessionProvider } from "@/lib/console-session";
@@ -56,7 +56,7 @@ export function testQueryClient() {
 }
 
 export interface RouterProbe {
-  location: { pathname: string; search: string; hash: string };
+  location: { pathname: string; search: string; hash: string; state?: unknown };
 }
 
 /** Mirrors the router's location out of the tree so assertions can read it. */
@@ -66,6 +66,7 @@ function LocationProbe({ probe }: { probe: RouterProbe }) {
     pathname: location.pathname,
     search: location.search,
     hash: location.hash,
+    state: location.state as unknown,
   };
   return null;
 }
@@ -82,7 +83,8 @@ function LocationProbe({ probe }: { probe: RouterProbe }) {
  * plain `<Routes>`. It is what `useBlocker` needs, and a screen that blocks a
  * navigation would throw under a plain `MemoryRouter`.
  */
-const memoryRouter = (route: string, element: ReactNode) => createMemoryRouter([{ path: "*", element }], { initialEntries: [route] });
+const memoryRouter = (route: string, element: ReactNode, state?: unknown) =>
+  createMemoryRouter([{ path: "*", element }], { initialEntries: [state === undefined ? route : { ...parsePath(route), state }] });
 
 export function renderPublic(
   ui: ReactNode,
@@ -144,6 +146,8 @@ export function renderAuthenticated(
     route?: string;
     /** Mounts the tree behind this route pattern only, for a screen that redirects away. */
     path?: string;
+    /** The history entry's state, as a link's `state` sets it. */
+    state?: unknown;
   } = {},
 ) {
   const client = testQueryClient();
@@ -169,6 +173,7 @@ export function renderAuthenticated(
                 </ConsoleSessionProvider>
               </TooltipProvider>
             </>,
+            options.state,
           )}
         />
       </QueryClientProvider>,

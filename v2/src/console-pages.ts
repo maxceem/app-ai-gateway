@@ -17,6 +17,8 @@ const CONSOLE_PAGES = [
   "/access",
   "/settings",
   "/settings/:section",
+  // Split keys setup, while an account prepares for split keys.
+  "/split-keys",
   "/apps",
   "/apps/:app",
   "/apps/:app/:tab",

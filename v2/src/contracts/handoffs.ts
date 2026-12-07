@@ -73,7 +73,7 @@ export const ReservedAppRequestSchema = z
     status: z.enum(APP_STATUSES).optional(),
     without_first_key: z.literal(true).optional().meta({
       description:
-        "For an app-key app of an account with split keys on: makes the app with no key, and the answer's `make_key_at` names its Keys page in the console, where a person makes the key with their passkey. Without it, such a create is refused with `split_keys_unsupported`. Ignored while the account moves to split keys and with them off, where the first key is made as always. Send it with both calls.",
+        "For an app-key app of an account with split keys on: makes the app with no key, and the answer's `make_key_at` names its Keys page in the console, where a person makes the key with their passkey. Without it, such a create is refused with `split_keys_unsupported`. Ignored while the account prepares for split keys and with them off, where the first key is made as always. Send it with both calls.",
     }),
     /** Leave it out to reserve; send the answer's `handle` to create, once. */
     handle: ReservationHandleSchema.optional(),
