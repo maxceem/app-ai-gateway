@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, parsePath, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
 import { render } from "@testing-library/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { SecretReveals } from "@/components/secret-reveal-dialog";
 import { ConsoleSessionProvider } from "@/lib/console-session";
 import type { AccountMembership, AccountRole, Capabilities, Session } from "@/lib/types";
 
@@ -104,6 +105,7 @@ export function renderPublic(
               <TooltipProvider>
                 {path === undefined ? ui : <Routes><Route path={path} element={ui} /></Routes>}
               </TooltipProvider>
+              <SecretReveals />
               <LocationProbe probe={router} />
             </>,
           )}
@@ -172,6 +174,7 @@ export function renderAuthenticated(
                   {options.path === undefined ? ui : <Routes><Route path={options.path} element={ui} /></Routes>}
                 </ConsoleSessionProvider>
               </TooltipProvider>
+              <SecretReveals />
             </>,
             options.state,
           )}

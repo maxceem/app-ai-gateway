@@ -14,7 +14,7 @@ import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
 import { PageAction } from "@/components/page-action";
 import { RelativeTime } from "@/components/relative-time";
-import { SecretRevealDialog } from "@/components/secret-reveal-dialog";
+import { PUBLISHABLE_KEY_NOTE, revealSecret } from "@/components/secret-reveal-dialog";
 import { DontUseSplitKeysDialog, FirstPasskeyNote, UnsupportedWayOut, useFirstPasskey } from "@/components/split-keys-choice";
 import { ApiError } from "@/lib/api";
 import { formatRelative } from "@/lib/format";
@@ -74,7 +74,6 @@ export function AppKeysTab({ app }: { app: App }) {
   }, [arrivedForFirst, location.pathname, location.search, navigate]);
   const [naming, setNaming] = useState(arrivedForFirst);
   const [name, setName] = useState(arrivedForFirst ? (ios ? "First version" : "Initial key") : "");
-  const [created, setCreated] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [dontUse, setDontUse] = useState(false);
   const list = keysList.data?.keys ?? [];
@@ -86,6 +85,30 @@ export function AppKeysTab({ app }: { app: App }) {
   const unsupported = browserMade && supported === false;
   const switched = "Split keys are on for this account now, so the key is made in this browser with your passkey. Try again.";
   const unknown = "Could not read whether split keys are on for this account, so no key was made. Try again.";
+
+  /** Shows a new key once, in the console's reveal dialog. `madeHere`: the browser made it, and the gateway never saw it. */
+  const show = (key: string, madeHere: boolean) =>
+    revealSecret({
+      title: `Copy your new ${kind} now`,
+      description: ios ? (
+        PUBLISHABLE_KEY_NOTE
+      ) : (
+        <>
+          <p className="font-medium">Keep this key secret. Never put it in an iOS app.</p>
+          <p>
+            This is the only time the key is shown.{" "}
+            {madeHere ? "It was made in this browser, and the gateway never saw it." : "The gateway stores only a hash."}
+          </p>
+        </>
+      ),
+      label: ios ? "Publishable key" : "Secret key",
+      secret: key,
+      onAcknowledge: () => {
+        // The plaintext also sits in the mutations' cached results; drop it.
+        create.reset();
+        inBrowser.reset();
+      },
+    });
 
   // One attempt at a time, locked before the state is read, so a second click can't start another.
   const submitting = useRef(false);
@@ -104,7 +127,7 @@ export function AppKeysTab({ app }: { app: App }) {
         return;
       }
       if (keysInBrowser(state)) {
-        setCreated(await inBrowser.mutateAsync({ split: state, name: name.trim(), first: firstPasskey.first }));
+        show(await inBrowser.mutateAsync({ split: state, name: name.trim(), first: firstPasskey.first }), true);
         firstPasskey.done();
       } else if (ios) {
         // Split keys were turned off since the page read them: an iOS app has no keys then.
@@ -119,7 +142,7 @@ export function AppKeysTab({ app }: { app: App }) {
           toast.error(keysInBrowser(fresh) ? switched : unknown);
           return;
         }
-        setCreated((await create.mutateAsync(name.trim())).key);
+        show((await create.mutateAsync(name.trim())).key, false);
       }
       setNaming(false);
       setFirstKey(false);
@@ -305,34 +328,6 @@ export function AppKeysTab({ app }: { app: App }) {
         </Field>
       </FormDialog>
 
-      <SecretRevealDialog
-        open={created !== null}
-        title={`Copy your new ${kind} now`}
-        description={
-          <div className="space-y-2">
-            {ios ? (
-              <p>
-                This key is safe to include in your app. The gateway still checks each install with App Attest. Pass it to the SDK
-                as <span className="font-mono">publishableKey</span>.
-              </p>
-            ) : (
-              <p className="font-medium">Keep this key secret. Never put it in an iOS app.</p>
-            )}
-            <p>
-              This is the only time the key is shown.{" "}
-              {browserMade ? "It was made in this browser, and the gateway never saw it." : "The gateway stores only a hash."}
-            </p>
-          </div>
-        }
-        label={ios ? "Publishable key" : "Secret key"}
-        secret={created ?? ""}
-        onAcknowledge={() => {
-          setCreated(null);
-          // The plaintext also sits in the mutations' cached results; drop it.
-          create.reset();
-          inBrowser.reset();
-        }}
-      />
 
       <DontUseSplitKeysDialog open={dontUse} onOpenChange={setDontUse} />
 

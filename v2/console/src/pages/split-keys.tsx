@@ -1,9 +1,8 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, Clock, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -41,7 +40,6 @@ import {
   type SplitKeys,
 } from "@/lib/split-keys";
 
-const MODE_LABELS: Record<SplitKeyMode, string> = { off: "Off", migrating: "Preparing", on: "On" };
 
 /** An error's own message: the server's refusals (`409`, `403 session_required`) are written to be shown as they are. */
 export const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
@@ -74,13 +72,7 @@ export function SplitKeysSection() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-sm">
-          Split keys
-          {/* No badge while off: the warning or the button below says what to do. */}
-          {data.mode === "off" && data.on_by_default !== true ? null : (
-            <Badge variant="secondary">{data.on_by_default === true ? "On, not set up yet" : MODE_LABELS[data.mode]}</Badge>
-          )}
-        </CardTitle>
+        <CardTitle className="text-sm">Split keys</CardTitle>
         <CardDescription>
           The key that opens your provider keys is split in two halves. One stays in the gateway, the other stays with you
           and your apps. Without your half, not even the gateway can read your provider keys.
@@ -99,12 +91,6 @@ export function SplitKeysSection() {
           </>
         ) : null}
         {data.mode === "migrating" ? <PreparingNotice /> : null}
-        {data.mode === "on" ? (
-          <p className="text-muted-foreground">
-            Split keys are on. New secret keys and publishable keys are made in this browser after your passkey unlocks your keys.
-            The gateway never sees them.
-          </p>
-        ) : null}
         {data.mode !== "off" ? <Passkeys key={`passkeys:${data.mode}`} split={data} /> : null}
         {rotated !== null ? <RotationDone rotated={rotated} onDismiss={() => setRotated(null)} /> : null}
         {/* Keyed by the mode and the root: a change unmounts a rotation built on the old state at once. */}
@@ -276,6 +262,21 @@ export function TurnOn({
 // ---------------------------------------------------------------------------
 // Turning off
 
+/** Where split keys stand, said in words beside the button that turns them off. */
+function Status({ icon, title, detail }: { icon: ReactNode; title: string; detail: string }) {
+  return (
+    <div className="flex items-start gap-2.5">
+      <span aria-hidden className="mt-px">
+        {icon}
+      </span>
+      <div>
+        <p className="font-medium">{title}</p>
+        <p className="text-muted-foreground">{detail}</p>
+      </div>
+    </div>
+  );
+}
+
 function TurnOff({ split }: { split: SplitKeys }) {
   const turnOff = useTurnOffSplitKeys();
   // The confirmation is for the mode it was opened in: if the mode changes meanwhile (another tab
@@ -296,8 +297,26 @@ function TurnOff({ split }: { split: SplitKeys }) {
   };
 
   return (
-    <div className="border-t pt-4">
-      <GuardedButton size="sm" variant="outline" onClick={() => setOpen(true)}>
+    <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
+      {finished ? (
+        <Status
+          icon={<ShieldCheck className="size-5 text-emerald-600 dark:text-emerald-400" />}
+          title="Split keys are on"
+          detail="Your provider keys open only together with a key you hold."
+        />
+      ) : (
+        <Status
+          icon={<Clock className="size-5 text-amber-600 dark:text-amber-400" />}
+          title="Split keys are being set up"
+          detail="They don't protect your provider keys until you finish the migration."
+        />
+      )}
+      <GuardedButton
+        size="sm"
+        variant="outline"
+        className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive dark:border-destructive/50 dark:hover:bg-destructive/20"
+        onClick={() => setOpen(true)}
+      >
         Turn off split keys
       </GuardedButton>
       <ConfirmDialog
@@ -307,16 +326,19 @@ function TurnOff({ split }: { split: SplitKeys }) {
         description={
           finished ? (
             <>
-              <p className="font-medium text-foreground">You must enter every provider key again.</p>
-              <p>
-                Your stored provider keys and Cloudflare tokens open only with your root, so turning off removes them.
-                Requests through those connections fail until you enter each key again on the{" "}
-                <Link className="underline underline-offset-4" to="/providers">
-                  Providers
-                </Link>{" "}
-                page.
-              </p>
-              <p>The passkey and your iOS apps' publishable keys are deleted too. Server apps' secret keys keep working. Use this if you lost your passkey.</p>
+              <p>When you turn split keys off:</p>
+              <ul className="list-disc space-y-1 pl-5">
+                <li>All your stored provider keys and Cloudflare tokens are deleted.</li>
+                <li className="font-medium text-foreground">
+                  Your apps stop working until you enter every provider key again on the{" "}
+                  <Link className="underline underline-offset-4" to="/providers">
+                    Providers
+                  </Link>{" "}
+                  page.
+                </li>
+                <li>Your passkeys are deleted.</li>
+                <li>Your apps' keys keep working, so you don't need to update your apps.</li>
+              </ul>
               <LessSafe />
             </>
           ) : (
@@ -327,7 +349,7 @@ function TurnOff({ split }: { split: SplitKeys }) {
           )
         }
         confirmLabel={finished ? "Remove provider keys and turn off" : "Turn off"}
-        destructive={finished}
+        destructive
         pending={turnOff.isPending}
         onConfirm={() => void confirm()}
       />
@@ -407,6 +429,8 @@ function useOneAtATime() {
   return { working, run };
 }
 
+const LAST_PASSKEY = "Your last passkey can't be removed. Add another one first.";
+
 function Passkeys({ split }: { split: SplitKeys }) {
   const remove = useRemovePasskey();
   const [removing, setRemoving] = useState<SplitKeys["passkeys"][number] | null>(null);
@@ -428,7 +452,9 @@ function Passkeys({ split }: { split: SplitKeys }) {
   return (
     <Section title="Passkeys">
       <p className="text-muted-foreground">
-        Each passkey here unlocks your keys in this console. Add one for another device, or for a team member at your side.
+        Each passkey here unlocks your keys in this console. Add a second one as a backup, such as a security key or a passkey
+        in another password manager. If you lose every passkey, you can recover, but it takes work: you enter all your provider
+        keys again, and make new secret keys and publishable keys and update your apps with them.
       </p>
       <Card className="overflow-hidden py-0">
         <Table aria-label="Passkeys">
@@ -450,7 +476,8 @@ function Passkeys({ split }: { split: SplitKeys }) {
                   <GuardedButton
                     size="sm"
                     variant="outline"
-                    disabled={last}
+                    // Why it is disabled shows on hover and focus, and is read out with the button.
+                    reason={last ? LAST_PASSKEY : undefined}
                     aria-label={`Remove ${passkey.name}`}
                     onClick={() => setRemoving(passkey)}
                   >
@@ -462,7 +489,6 @@ function Passkeys({ split }: { split: SplitKeys }) {
           </TableBody>
         </Table>
       </Card>
-      {last ? <p className="text-xs text-muted-foreground">Your last passkey can't be removed. Add another one first.</p> : null}
       <GuardedButton size="sm" variant="outline" onClick={() => setAdding(true)}>
         Add a passkey
       </GuardedButton>

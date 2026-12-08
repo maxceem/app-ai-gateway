@@ -118,19 +118,38 @@ replace the credentials your apps use:
   [Publishable keys](#publishable-keys)), and release a version of your app
   that includes it.
 
-While you prepare, the **Migrate to split keys** page lists every app, says
-what each one still needs, and shows when a new key is first used.
+While you prepare, the **Migrate to split keys** page lists every app with
+its steps, and shows when a new key is first used:
 
-### Step 2: Turn on
+- **Server apps:** make a new secret key, and replace the old key with it in
+  your server code. Make sure your server calls the v2 endpoint,
+  `/v2/apps/{app}/`. Test it by sending at least one request with the new
+  secret key. Then revoke the old key.
+- **iOS apps:** make a new publishable key, and release an app update with
+  it configured. Make sure to use the Swift package 2.x or newer. Version 1.x
+  is not supported. Then test it by sending at least one request from the
+  updated version.
 
-Click **Turn split keys on** on the **Migrate to split keys** page. This is the one step that can
-stop things that used to work. The dialog lists exactly what stops working,
-and you tick that you understand before you can turn on:
+An app you can do without for a while, such as one still in development, can
+wait. Tick **I'll update this app later** for it. It stops working when you
+finish, until you do its steps.
 
-- old secret keys you haven't revoked yet are revoked;
-- installs of an iOS app version that sends no publishable key can't get a new
-  token;
-- a token given without its app's credential stops working within an hour.
+### Step 2: Finish the migration
+
+Once every app is migrated, or set aside for later, click **Finish
+migration** on the **Migrate to split keys** page. From then on, only the new
+keys work: all old secret keys are revoked, and iOS apps can't get tokens
+without a new publishable key. This is the one step that can stop things that
+used to work.
+
+Before anything changes, a summary shows:
+
+- the apps that stop working until you update them;
+- the old secret keys that will be revoked;
+- the apps that are migrated and keep working.
+
+Under the apps that stop working, and under the old keys, tick that you
+acknowledge it. Then click **Confirm and finish migration**.
 
 Your stored provider keys and Cloudflare tokens are locked in the same step.
 You don't enter any of them again. From then on, they open only with your
@@ -212,17 +231,20 @@ management API and `agw` refuse to list, make or revoke an iOS app's keys with
 
 The **Passkeys** list shows each passkey that can unlock your keys.
 
-- **Add a passkey** for another device, or for a team member. Your browser
-  makes the new passkey first. Then you confirm with a passkey that already
-  unlocks your keys, which adds the new one. For a team member, do this with
-  them at your side: they make the passkey on their device, and you confirm.
+- **Add a passkey** as a backup, such as a security key or a passkey in
+  another password manager. Your browser makes the new passkey first. Then
+  you confirm with a passkey that already unlocks your keys, which adds the
+  new one.
 - **Remove** a passkey to stop it unlocking your keys. Your last passkey can't
   be removed. Add another one first. If the person whose passkey you removed
   may have kept access, for example a copy of a secret key, rotate your root
   afterwards.
 
 A passkey saved in iCloud Keychain or Google Password Manager is on all your
-devices with that account, so one passkey is often enough.
+devices with that account. Still, keep a second one as a backup. If you lose
+every passkey, you can recover, but it takes work: you turn split keys off,
+enter all your provider keys again, and make new secret keys and publishable
+keys and update your apps with them.
 
 ## Rotate your root
 

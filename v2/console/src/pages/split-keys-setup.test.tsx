@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { iosAppProgress, serverAppProgress, serverApps, SplitKeysSetupPage } from "./split-keys-setup";
@@ -60,24 +60,32 @@ const renderPage = () => renderAuthenticated(<SplitKeysSetupPage />, { route: "/
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** Ticks "I'll update this app later" for one app, and confirms it. */
+async function setAside(name: string) {
+  const row = (await screen.findByRole("link", { name })).closest("li") as HTMLElement;
+  await userEvent.click(within(row).getByRole("checkbox"));
+  await userEvent.click(within(await screen.findByRole("dialog", { name: `Let “${name}” stop working?` })).getByRole("button", { name: "Yes, it can stop working" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+}
+
+/** Sets aside every app of PREPARATION that isn't ready, so finishing is allowed. */
+async function setAsideUnready() {
+  for (const name of ["Backend", "Worker", "Phone", "Tablet"]) await setAside(name);
+}
+
 describe("what each app still needs", () => {
   const server = (overrides: Partial<ReturnType<typeof serverApps>[number]>) => ({ appId: "a", name: "A", readyKeys: 0, readyKeyLastUsedAt: null, oldKeys: [OLD_CI], ...overrides });
 
-  it("leads a server app from a new key, to using it, to revoking the old one", () => {
-    expect(serverAppProgress(server({}))).toMatchObject({ progress: "todo", next: expect.stringMatching(/^Make a new secret key/u) });
-    expect(serverAppProgress(server({ readyKeys: 1 }))).toMatchObject({ progress: "waiting", next: expect.stringMatching(/^Put the new key in your server/u) });
-    expect(serverAppProgress(server({ readyKeys: 1, readyKeyLastUsedAt: "2026-12-02T00:00:00.000Z" }))).toMatchObject({
-      progress: "todo",
-      next: "Your server uses the new key. Revoke the old one.",
-    });
-    expect(serverAppProgress(server({ readyKeys: 1, oldKeys: [] }))).toMatchObject({ progress: "done" });
-    expect(serverAppProgress(server({ oldKeys: [] }))).toMatchObject({ progress: "done" });
+  it("leads a server app from a new key, to a request with it, to revoking the old one", () => {
+    expect(serverAppProgress(server({}))).toBe("todo");
+    expect(serverAppProgress(server({ readyKeys: 1 }))).toBe("waiting");
+    expect(serverAppProgress(server({ readyKeys: 1, readyKeyLastUsedAt: "2026-12-02T00:00:00.000Z" }))).toBe("todo");
+    expect(serverAppProgress(server({ readyKeys: 1, readyKeyLastUsedAt: "2026-12-02T00:00:00.000Z", oldKeys: [] }))).toBe("done");
+    expect(serverAppProgress(server({ oldKeys: [] }))).toBe("done");
   });
 
-  it("leads an iOS app from a share, to a release that sends it", () => {
-    expect(iosAppProgress(PREPARATION.ios_apps[0]!).progress).toBe("todo");
-    expect(iosAppProgress(PREPARATION.ios_apps[1]!).progress).toBe("waiting");
-    expect(iosAppProgress(PREPARATION.ios_apps[2]!).progress).toBe("done");
+  it("leads an iOS app from a new key, to a release that sends it", () => {
+    expect(PREPARATION.ios_apps.map(iosAppProgress)).toEqual(["todo", "waiting", "done"]);
   });
 
   it("lists each server app with its old keys, and no row for an old key of an app that no longer uses app keys", () => {
@@ -91,46 +99,100 @@ describe("what each app still needs", () => {
 });
 
 describe("while the account prepares", () => {
-  it("lists every app in one list, what needs you first, with details only where something is left", async () => {
+  it("lists every app in one fixed order, with its steps only where something is left", async () => {
     gateway({ "GET /v2/admin/split-keys": { body: PREPARING } });
     renderPage();
     // The list is step 2, under way, after the passkey of step 1.
     await screen.findByRole("list", { name: "Your apps" });
     expect(document.querySelector('[aria-current="step"]')?.textContent).toMatch(/^2Update your apps/u);
-    expect(screen.getByLabelText("Done")).toBeTruthy();
+    expect(screen.getByText("Your passkey is made.")).toBeTruthy();
     const names = within(screen.getByRole("list", { name: "Your apps" }))
       .getAllByRole("link")
       .map((link) => link.textContent)
       .filter((name) => name !== "New key");
-    // To do (Backend, Worker, Phone), then waiting for the app (Tablet), then ready (Done app, Watch).
-    expect(names).toEqual(["Backend", "Worker", "Phone", "Tablet", "Done app", "Watch"]);
+    // Server apps, then iOS apps, as the gateway lists them: progress never moves an app.
+    expect(names).toEqual(["Backend", "Worker", "Done app", "Phone", "Tablet", "Watch"]);
 
+    // Backend uses its new key: it is migrated only once you revoke the old key, its last step, now current.
     const backend = screen.getByRole("link", { name: "Backend" }).closest("li") as HTMLElement;
-    expect(within(backend).getByText("Your server uses the new key. Revoke the old one.")).toBeTruthy();
+    expect(within(backend).getByText("To do")).toBeTruthy();
+    const backendSteps = within(within(backend).getByRole("list", { name: "Steps for Backend" })).getAllByRole("listitem", { current: "step" });
+    expect(backendSteps.map((step) => step.querySelector("p")?.textContent)).toEqual(["Revoke the old key to avoid confusion. It will stop working after the migration is finished anyway."]);
     expect(within(within(backend).getByRole("list", { name: "Old keys of Backend" })).getByText("CI")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Backend" }).getAttribute("href")).toBe("/apps/backend/keys");
 
-    const worker = screen.getByRole("link", { name: "Worker" }).closest("li") as HTMLElement;
-    expect(within(worker).getByText(/^Make a new secret key/u)).toBeTruthy();
+    // Worker's steps: a new key, then its server code on v2's endpoint, and a test request.
+    const workerSteps = within(screen.getByRole("list", { name: "Steps for Worker" }));
+    expect(workerSteps.getAllByRole("listitem").map((step) => step.querySelector("p")?.textContent)).toEqual([
+      "Make a new secret key.",
+      "Replace the old key with the new secret key in your server code.",
+      "Test your server app by sending at least one request with the new secret key.",
+      "Revoke the old key to avoid confusion. It will stop working after the migration is finished anyway.",
+    ]);
+    expect(workerSteps.getAllByRole("listitem")[1]!.textContent).toContain("Make sure your server calls the v2 endpoint: /v2/apps/worker/");
+    // Without a key, only the first step is current.
+    expect(workerSteps.getAllByRole("listitem").map((step) => step.getAttribute("aria-current"))).toEqual(["step", null, null, null]);
     // Its old key is named only once it is time to revoke it.
+    const worker = screen.getByRole("link", { name: "Worker" }).closest("li") as HTMLElement;
     expect(within(worker).queryByText("Old laptop")).toBeNull();
 
     const done = screen.getByRole("link", { name: "Done app" }).closest("li") as HTMLElement;
-    expect(within(done).getByText("Ready")).toBeTruthy();
-    expect(within(done).queryByRole("button")).toBeNull();
+    expect(within(done).getByText("Migrated")).toBeTruthy();
+    // A migrated app keeps the steps you did, all ticked, behind one click.
+    expect(within(done).queryByRole("list", { name: "Steps for Done app" })).toBeNull();
+    await userEvent.click(within(done).getByRole("button", { name: "Show completed steps" }));
+    expect(within(within(done).getByRole("list", { name: "Steps for Done app" })).getAllByLabelText("Done")).toHaveLength(4);
 
     const phone = screen.getByRole("link", { name: "Phone" }).closest("li") as HTMLElement;
-    expect(within(phone).getByRole("link", { name: "New key" }).getAttribute("href")).toBe("/apps/phone/keys");
-    expect(within(phone).getByText("Make a new publishable key, and release an app update that includes it.")).toBeTruthy();
-    const tablet = screen.getByRole("link", { name: "Tablet" }).closest("li") as HTMLElement;
-    expect(within(tablet).getByText(/^Release an app update that includes the new key/u)).toBeTruthy();
+    expect(within(phone).getByRole("button", { name: /new key/iu })).toBeTruthy();
+    // Tablet has its key: only the release and its first use are left.
+    const tabletSteps = within(screen.getByRole("list", { name: "Steps for Tablet" }));
+    expect(tabletSteps.getAllByLabelText("Done")).toHaveLength(1);
+    // With its key made, every step left is current, and the last one waits for a request.
+    expect(tabletSteps.getAllByRole("listitem").filter((step) => step.getAttribute("aria-current") === "step")).toHaveLength(2);
+    expect(tabletSteps.getByRole("status", { name: "Waiting for your first request" })).toBeTruthy();
+    expect(tabletSteps.getByRole("button", { name: "Check again" })).toBeTruthy();
+    expect(tabletSteps.getByText(/Swift package 2\.x or newer/u)).toBeTruthy();
     // Nothing to do for provider keys, so they are not listed.
     expect(screen.queryByText(/Stored provider keys/u)).toBeNull();
-    // Backend, Worker, Phone and Tablet aren't ready.
-    expect(screen.getByText(/4 apps aren't ready yet/u)).toBeTruthy();
+    // Backend, Worker, Phone and Tablet aren't migrated, so finishing waits.
+    expect(screen.getByText(/^Review each app in the list above\./u)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Finish migration" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("turns on only once the warning is confirmed, revoking exactly the keys it listed, and then says setup is complete", async () => {
+  it("sets an app aside for later only after you confirm that it stops working, and then lets you finish", async () => {
+    gateway({ "GET /v2/admin/split-keys": { body: PREPARING } });
+    renderPage();
+    let phone = (await screen.findByRole("link", { name: "Phone" })).closest("li") as HTMLElement;
+    await userEvent.click(within(phone).getByRole("checkbox"));
+    const dialog = await screen.findByRole("dialog", { name: "Let “Phone” stop working?" });
+    expect(within(dialog).getByText(/installs of “Phone” that send no publishable key can't get new tokens/u)).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(within(phone).getByRole("checkbox").getAttribute("aria-checked")).toBe("false");
+
+    await setAside("Phone");
+    // The decision is shown alone: the steps are hidden until you untick it.
+    expect(within(phone).getByText("Confirmed")).toBeTruthy();
+    expect(within(phone).queryByRole("list", { name: "Steps for Phone" })).toBeNull();
+    await setAside("Worker");
+    expect(screen.getByRole("button", { name: "Finish migration" }).hasAttribute("disabled")).toBe(true);
+    await setAside("Tablet");
+    await setAside("Backend");
+    expect(screen.queryByText(/^Review each app in the list above\./u)).toBeNull();
+    expect(screen.getByRole("button", { name: "Finish migration" }).hasAttribute("disabled")).toBe(false);
+    // The choice is remembered in this browser: a new visit shows it still made.
+    cleanup();
+    renderPage();
+    expect(within(await screen.findByRole("link", { name: "Phone" }).then((link) => link.closest("li") as HTMLElement)).getByText("Confirmed")).toBeTruthy();
+    phone = screen.getByRole("link", { name: "Phone" }).closest("li") as HTMLElement;
+    // Unticking needs no confirmation, and finishing waits again.
+    await userEvent.click(within(phone).getByRole("checkbox"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(phone).getByRole("list", { name: "Steps for Phone" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Finish migration" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("finishes only once the warning is confirmed, revoking exactly the keys it listed, and then says the migration is complete", async () => {
     const success = vi.spyOn(toast, "success");
     let state = PREPARING;
     const api = gateway({
@@ -141,24 +203,43 @@ describe("while the account prepares", () => {
       },
     });
     renderPage();
-    await userEvent.click(await screen.findByRole("button", { name: "Turn split keys on" }));
+    await setAsideUnready();
+    await userEvent.click(screen.getByRole("button", { name: "Finish migration" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(within(dialog).getByRole("list", { name: "Old secret keys turning on revokes" })).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(within(dialog).getByRole("list", { name: "iOS apps without a key" })).getByText("Phone")).toBeTruthy();
-    expect(within(within(dialog).getByRole("list", { name: "iOS apps whose key is not used yet" })).getByText("Tablet")).toBeTruthy();
-    expect(within(dialog).queryByText("Watch")).toBeNull();
-    const turnOn = within(dialog).getByRole("button", { name: "Turn split keys on" });
+    // The summary: the apps set aside, each old key, and the migrated apps that keep working.
+    const rows = (name: string) =>
+      within(within(dialog).getByRole("table", { name }))
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent));
+    expect(rows("These apps stop working until you update them")).toEqual([
+      ["Backend", "Server"],
+      ["Worker", "Server"],
+      ["Phone", "iOS"],
+      ["Tablet", "iOS"],
+    ]);
+    expect(rows("These old keys will be revoked when you click Finish migration").map(([key, app]) => [key, app])).toEqual([
+      ["CI agw_AbCdEfGh…", "Backend"],
+      ["Old laptop agw_ZyXwVuTs…", "Worker"],
+    ]);
+    expect(rows("These apps are migrated and keep working")).toEqual([
+      ["Done app", "Server"],
+      ["Watch", "iOS"],
+    ]);
+    // One tick for each part that breaks something, and finishing needs both.
+    const turnOn = within(dialog).getByRole("button", { name: "Confirm and finish migration" });
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: /these apps will stop working/u }));
     expect(turnOn.hasAttribute("disabled")).toBe(true);
-    await userEvent.click(within(dialog).getByRole("checkbox"));
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: /these keys will be revoked/u }));
     await userEvent.click(turnOn);
 
     await waitFor(() => expect(api.sent("POST /v2/admin/split-keys/finish")).toEqual([{ unenrolled_api_keys: [OLD_CI.id, OLD_LAPTOP.id] }]));
-    expect(success).toHaveBeenCalledWith("Split keys are on. 2 old keys were revoked.");
+    expect(success).toHaveBeenCalledWith("Migration finished. 2 old keys were revoked.");
     expect(await screen.findByText("Migration complete")).toBeTruthy();
     expect(screen.getByText(/Split keys are on\. Your provider keys open only together with a key you hold/u)).toBeTruthy();
   });
 
-  it("shows a refused turn-on as the server words it, and needs a new tick when the list read again has changed", async () => {
+  it("shows a refused finish as the server words it, and needs a new tick when the list read again has changed", async () => {
     const error = vi.spyOn(toast, "error");
     const later = { ...OLD_LAPTOP, id: "key_cccccccccccccccccccc", name: "Added later" };
     let state = PREPARING;
@@ -170,14 +251,20 @@ describe("while the account prepares", () => {
       },
     });
     renderPage();
-    await userEvent.click(await screen.findByRole("button", { name: "Turn split keys on" }));
+    await setAsideUnready();
+    await userEvent.click(screen.getByRole("button", { name: "Finish migration" }));
     const dialog = await screen.findByRole("dialog");
-    await userEvent.click(within(dialog).getByRole("checkbox"));
-    await userEvent.click(within(dialog).getByRole("button", { name: "Turn split keys on" }));
+    const appsTick = within(dialog).getByRole("checkbox", { name: /these apps will stop working/u });
+    const keysTick = within(dialog).getByRole("checkbox", { name: /these keys will be revoked/u });
+    await userEvent.click(appsTick);
+    await userEvent.click(keysTick);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Confirm and finish migration" }));
     await waitFor(() => expect(error).toHaveBeenCalledWith("Some app keys without a keyslot are not in unenrolled_api_keys"));
     expect(await within(dialog).findByText(/Added later/u)).toBeTruthy();
-    expect(within(dialog).getByRole("checkbox").getAttribute("aria-checked")).toBe("false");
-    expect(within(dialog).getByRole("button", { name: "Turn split keys on" }).hasAttribute("disabled")).toBe(true);
+    // Only the list that changed needs its tick again.
+    expect(keysTick.getAttribute("aria-checked")).toBe("false");
+    expect(appsTick.getAttribute("aria-checked")).toBe("true");
+    expect(within(dialog).getByRole("button", { name: "Confirm and finish migration" }).hasAttribute("disabled")).toBe(true);
     expect(api.sent("POST /v2/admin/split-keys/finish")).toHaveLength(1);
   });
 
@@ -191,24 +278,32 @@ describe("while the account prepares", () => {
       },
     });
     renderPage();
-    await userEvent.click(await screen.findByRole("button", { name: "Revoke CI" }));
+    const ci = (await screen.findByText("CI")).closest("li") as HTMLElement;
+    await userEvent.click(within(ci).getByRole("button", { name: "Revoke old key" }));
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Revoke key" }));
     await waitFor(() => expect(api.sent(`POST /v2/admin/apps/backend/keys/${OLD_CI.id}/revoke`)).toHaveLength(1));
     await waitFor(() => expect(screen.queryByRole("list", { name: "Old keys of Backend" })).toBeNull());
     const backend = screen.getByRole("link", { name: "Backend" }).closest("li") as HTMLElement;
-    expect(within(backend).getByText("Ready")).toBeTruthy();
+    expect(within(backend).getByText("Migrated")).toBeTruthy();
   });
 
-  it("makes a server app's new key in the browser, and sends only its hash, public key and keyslot", async () => {
+  it("makes a server app's new key in the browser, sends only its hash, public key and keyslot, and shows the key even once its step is done", async () => {
     const passkeys = fakePasskeys();
     const account = await splitAccount(passkeys, { mode: "migrating", migration: PREPARATION });
-    const api = gateway({
+    const routes: Record<string, Route> = {
       ...account.routes,
-      "POST /v2/admin/apps/worker/keys/sealed": {
-        status: 201,
-        body: { id: "key_x", name: "Old laptop", key_prefix: "agw_xxxxxxxx", status: "active", created_at: "2026-12-03T00:00:00.000Z", last_used_at: null },
+      // Once the key is saved, the progress read again says Worker has it: its step is done, and its button goes.
+      "POST /v2/admin/apps/worker/keys/sealed": () => {
+        const before = routes["GET /v2/admin/split-keys"] as Answer;
+        const server_apps = PREPARATION.server_apps!.map((app) => (app.app_id === "worker" ? { ...app, ready_keys: 1 } : app));
+        routes["GET /v2/admin/split-keys"] = { body: { ...(before.body as SplitKeys), migration: { ...PREPARATION, server_apps } } };
+        return {
+          status: 201,
+          body: { id: "key_x", name: "Old laptop", key_prefix: "agw_xxxxxxxx", status: "active", created_at: "2026-12-03T00:00:00.000Z", last_used_at: null },
+        };
       },
-    });
+    };
+    const api = gateway(routes);
     renderPage();
     const worker = (await screen.findByRole("link", { name: "Worker" })).closest("li") as HTMLElement;
     const newKey = within(worker).getByRole("button", { name: /new key/iu });
@@ -224,6 +319,35 @@ describe("while the account prepares", () => {
     expect(body).toMatchObject({ name: "Old laptop", key_prefix: key.slice(0, 12), root_public_key: account.rootPublicKey });
     expect(await holdsRoot(key, body.id, "api_key", body.sealed_root, account.rootPublicKey)).toBe(true);
     expect(api.leaked(key)).toBe(false);
+    // The button that made it is gone, and the key is still on screen until you say you saved it.
+    await waitFor(() => expect(within(worker).queryByRole("button", { name: /new key/iu })).toBeNull());
+    expect((screen.getByLabelText("Secret key") as HTMLInputElement).value).toBe(key);
+    await userEvent.click(screen.getByRole("button", { name: "I’ve saved this key" }));
+    expect(screen.queryByLabelText("Secret key")).toBeNull();
+  });
+
+  it("makes an iOS app's publishable key here too, without leaving the page", async () => {
+    const passkeys = fakePasskeys();
+    const account = await splitAccount(passkeys, { mode: "migrating", migration: PREPARATION });
+    const api = gateway({
+      ...account.routes,
+      "POST /v2/admin/apps/phone/keys/sealed": {
+        status: 201,
+        body: { id: "shr_x", name: "First version", key_prefix: "shr_x", status: "active", created_at: "2026-12-03T00:00:00.000Z", last_used_at: null },
+      },
+    });
+    const { router } = renderPage();
+    const phone = (await screen.findByRole("link", { name: "Phone" })).closest("li") as HTMLElement;
+    const newKey = within(phone).getByRole("button", { name: /new key/iu });
+    await waitFor(() => expect(newKey.hasAttribute("disabled")).toBe(false));
+    await userEvent.click(newKey);
+    expect((screen.getByLabelText(/key name/iu) as HTMLInputElement).value).toBe("First version");
+    await userEvent.click(screen.getByRole("button", { name: "Make key" }));
+
+    const share = ((await screen.findByLabelText("Publishable key")) as HTMLInputElement).value;
+    const [body] = api.sent("POST /v2/admin/apps/phone/keys/sealed");
+    expect(share.startsWith(`${body.id}.`)).toBe(true);
+    expect(router.location.pathname).toBe("/split-keys");
   });
 
   it("keeps a new key's dialog open when the progress can't be read again, and says so", async () => {
@@ -309,6 +433,6 @@ describe("before and after preparing", () => {
     renderPage();
     expect(await screen.findByText("Migration complete")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Settings → Split keys" }).getAttribute("href")).toBe("/settings/split-keys");
-    expect(screen.queryByRole("button", { name: "Turn split keys on" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Finish migration" })).toBeNull();
   });
 });

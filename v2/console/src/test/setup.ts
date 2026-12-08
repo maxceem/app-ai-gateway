@@ -1,6 +1,7 @@
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { resetTabAccountForTests } from "../lib/tab-account";
+import { clearSecretReveals } from "../components/secret-reveal-dialog";
 // Split keys need ML-KEM-768 and ML-DSA-44, which Node 22 has no WebCrypto for: the console's own, as in a browser.
 import "../lib/post-quantum";
 
@@ -114,6 +115,10 @@ globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
 
 afterEach(() => {
   cleanup();
+  // A key a test made but never acknowledged must not show in the next test.
+  clearSecretReveals();
+  // What one test remembered in the browser must not reach the next.
+  localStorage.clear();
   vi.restoreAllMocks();
   // Each test opens a fresh tab.
   resetTabAccountForTests();

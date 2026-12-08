@@ -85,6 +85,10 @@ wrong than to fail it.
   descriptions in `v2/src/providers/`. Never edit `v2/openapi/openapi.json`
   manually; run `pnpm run openapi:generate` in `v2/` instead.
 - Keep provider proxy bodies permissive: they preserve provider-native formats.
+- In the console, show every new key or secret with `revealSecret()` from
+  `v2/console/src/components/secret-reveal-dialog.tsx`. Never mount a reveal
+  dialog inside the part that made the key: when the page reloads, that part
+  can go away, and the only copy of the key goes with it.
 
 ## Compatibility with older clients
 

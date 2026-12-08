@@ -22,9 +22,9 @@ import { GuardedButton } from "@/components/guarded-button";
 import { Hint } from "@/components/hint";
 import { RelativeTime } from "@/components/relative-time";
 import { RowAction, RowActions } from "@/components/row-actions";
-import { SecretRevealDialog } from "@/components/secret-reveal-dialog";
+import { revealSecret } from "@/components/secret-reveal-dialog";
 import { useCreateManagementKey, useCredentials, useRevokeCredential } from "@/lib/queries";
-import type { CreatedManagementKey, Credential, CredentialKind } from "@/lib/types";
+import type { Credential, CredentialKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /**
@@ -149,7 +149,6 @@ export function AccessPage() {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [grant, setGrant] = useState<KeyGrant>("manage");
-  const [created, setCreated] = useState<CreatedManagementKey | null>(null);
   const [pendingRevoke, setPendingRevoke] = useState<Credential | null>(null);
 
   const create = async () => {
@@ -159,7 +158,24 @@ export function AccessPage() {
       setCreating(false);
       setName("");
       setGrant("manage");
-      setCreated(result);
+      revealSecret({
+        title: "Copy your new key now",
+        description: (
+          <>
+            This is the only time the plaintext for <span className="font-medium text-foreground">{result.credential.name}</span> is
+            available — you will not see it again. The gateway stores only a hash.
+          </>
+        ),
+        label: "Management key",
+        secret: result.key,
+        footnote:
+          result.credential.grant === "read"
+            ? "Store it in your secret manager. It can read every app and provider here, but cannot change them."
+            : "Store it in your secret manager. It acts with full authority over every app and provider key here.",
+        // The plaintext also sits in the mutation's cached result; drop it
+        // so the only copy of a live credential is the operator's.
+        onAcknowledge: () => createKey.reset(),
+      });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not create the key");
     }
@@ -324,30 +340,6 @@ export function AccessPage() {
         </div>
       </FormDialog>
 
-      <SecretRevealDialog
-        open={created !== null}
-        title="Copy your new key now"
-        description={
-          <>
-            This is the only time the plaintext for{" "}
-            <span className="font-medium text-foreground">{created?.credential.name}</span> is available — you
-            will not see it again. The gateway stores only a hash.
-          </>
-        }
-        label="Management key"
-        secret={created?.key ?? ""}
-        footnote={
-          created?.credential.grant === "read"
-            ? "Store it in your secret manager. It can read every app and provider here, but cannot change them."
-            : "Store it in your secret manager. It acts with full authority over every app and provider key here."
-        }
-        onAcknowledge={() => {
-          setCreated(null);
-          // The plaintext also sits in the mutation's cached result; drop it
-          // so the only copy of a live credential is the operator's.
-          createKey.reset();
-        }}
-      />
 
       <ConfirmDialog
         open={pendingRevoke !== null}

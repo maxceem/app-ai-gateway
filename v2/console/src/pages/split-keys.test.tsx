@@ -83,7 +83,7 @@ describe("preparing for split keys, on the Migrate to split keys page", () => {
       passkey: { credential_id: created.id, name: "Passkey", public_key: await passkeyPublicKey(await passkeys.prfOf(created.id, SPLIT_SALT)) },
     });
     // The page moves on to the list of apps, where the apps' keys are replaced and split keys turned on.
-    expect(await screen.findByText("All apps are ready.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Finish migration" })).toBeTruthy();
     expect(router.location.pathname).toBe("/split-keys");
   });
 
@@ -180,7 +180,7 @@ describe("while the account prepares", () => {
   it("says split keys protect nothing yet, and leads to the setup page", async () => {
     gateway({ "GET /v2/admin/split-keys": { body: MOVING } });
     renderSection();
-    expect(await screen.findByText("Preparing")).toBeTruthy();
+    expect(await screen.findByText("Split keys are being set up")).toBeTruthy();
     expect(screen.getByText(/don't protect your provider keys yet/u)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Continue the migration" }).getAttribute("href")).toBe("/split-keys");
     // Turning on is on the setup page only.
@@ -215,7 +215,7 @@ describe("while the account prepares", () => {
     await userEvent.click(screen.getByRole("button", { name: "Turn off" }));
     await waitFor(() => expect(api.sent("POST /v2/admin/split-keys/turn-off")).toEqual([{}]));
     expect(await screen.findByRole("link", { name: "Enable split keys" })).toBeTruthy();
-    expect(screen.queryByText("Preparing")).toBeNull();
+    expect(screen.queryByText("Split keys are being set up")).toBeNull();
   });
 });
 
@@ -223,10 +223,10 @@ describe("once split keys are on", () => {
   it("turns off after a confirmation that says every provider key must be entered again", async () => {
     const api = gateway({ "GET /v2/admin/split-keys": { body: ON }, "POST /v2/admin/split-keys/turn-off": { body: SPLIT_OFF } });
     renderSection();
-    expect(await screen.findByText("On")).toBeTruthy();
+    expect(await screen.findByText("Split keys are on")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Turn off split keys" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("You must enter every provider key again.")).toBeTruthy();
+    expect(within(dialog).getByText(/Your apps stop working until you enter every provider key again/u)).toBeTruthy();
     expect(api.sent("POST /v2/admin/split-keys/turn-off")).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove provider keys and turn off" }));
     await waitFor(() => expect(api.sent("POST /v2/admin/split-keys/turn-off")).toEqual([{ remove_provider_keys: true }]));
@@ -239,8 +239,10 @@ describe("passkeys (phase 5)", () => {
     renderSection();
     const table = await screen.findByRole("table", { name: "Passkeys" });
     expect(within(table).getByText("Laptop")).toBeTruthy();
-    expect(within(table).getByRole("button", { name: "Remove Laptop" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText(/last passkey can't be removed/u)).toBeTruthy();
+    const remove = within(table).getByRole("button", { name: "Remove Laptop" });
+    expect(remove.hasAttribute("disabled")).toBe(true);
+    // The reason is the button's description, shown as its tooltip.
+    expect(document.getElementById(remove.getAttribute("aria-describedby")!)?.textContent).toBe("Your last passkey can't be removed. Add another one first.");
   });
 
   it("adds a passkey in two prompts, the new one and then one that unlocks, and lists it once", async () => {
@@ -400,7 +402,7 @@ describe("rotating the root (phase 5)", () => {
   it("is offered only once split keys are on", async () => {
     gateway({ "GET /v2/admin/split-keys": { body: MOVING } });
     renderSection();
-    expect(await screen.findByText("Preparing")).toBeTruthy();
+    expect(await screen.findByText("Split keys are being set up")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Rotate the root" })).toBeNull();
   });
 });

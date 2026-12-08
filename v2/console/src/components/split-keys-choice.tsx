@@ -49,13 +49,12 @@ export function DontUseSplitKeysDialog({ open, onOpenChange, onDone }: { open: b
 export function LessSafe() {
   return (
     <>
-      <p>
-        Without split keys, the gateway can read your provider keys on its own. With split keys, your provider keys can be
-        opened only together with a key that you hold.
-      </p>
       <p className="flex gap-2 font-medium text-foreground">
         <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-        This is less safe, and we strongly recommend against it. Do this only if you really can't use a passkey.
+        <span>
+          This is less safe, and we strongly recommend against it: without split keys, the gateway can read your provider
+          keys on its own. Do this only if you really can't use a passkey.
+        </span>
       </p>
     </>
   );

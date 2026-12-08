@@ -291,7 +291,7 @@ describe("the first key of an account with split keys on by default", () => {
     await userEvent.paste("First version");
     await userEvent.click(screen.getByRole("button", { name: "Make a passkey and create key" }));
     const share = ((await screen.findByLabelText("Publishable key")) as HTMLInputElement).value;
-    expect(screen.getByText(/This key is safe to include in your app\. The gateway still checks each install with App Attest\./u)).toBeTruthy();
+    expect(screen.getByText("This is a publishable key, so it is safe to include in your iOS app.")).toBeTruthy();
     const [body] = api.sent(`POST ${APP_URL}/keys/sealed`);
     expect(body).not.toHaveProperty("key_hash");
     expect(await holdsRoot(share, body.id, "ios_share", body.sealed_root, gateway.rootPublicKey())).toBe(true);
