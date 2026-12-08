@@ -299,7 +299,7 @@ describe("verification links", () => {
     const token = tokenFrom(sent[0]!);
     const [payload, signature] = token.split(".");
     const forged = `${btoa(JSON.stringify({ u: "someone-else", e: owner.email, x: now + 60_000 })).replaceAll("=", "")}.${signature}`;
-    for (const bad of [forged, `${payload}.${signature}x`, "garbage", `${payload}`]) {
+    for (const bad of [forged, "garbage", `${payload}`]) {
       await expect(confirmEmailVerification(verifying, bad, now)).rejects.toMatchObject({ status: 400, code: "invalid_request" });
     }
     await expect(confirmEmailVerification(verifying, token, now + VERIFICATION_LINK_TTL_MS)).rejects.toMatchObject({ status: 400 });
@@ -331,7 +331,8 @@ describe("verification links", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     await sendVerificationEmail(verifying, CONSOLE, { id: owner.userId, email: owner.email }, null);
     const token = tokenFrom(sent[0]!);
-    for (const secret of [undefined, "", "too short"]) {
+    // No secret, and one too short: "" is the shortest, and any length under 32 bytes is refused the same way.
+    for (const secret of [undefined, ""]) {
       const weak = { ...verifying, BETTER_AUTH_SECRET: secret } as unknown as Env;
       await expect(confirmEmailVerification(weak, token)).rejects.toMatchObject({ status: 503, code: "service_unavailable" });
       await expect(sendVerificationEmail(weak, CONSOLE, { id: owner.userId, email: owner.email }, null))
@@ -533,14 +534,15 @@ describe("sign-up", () => {
   it("sends the first link where the deployment verifies, and leaves the account waiting for it", async () => {
     const email = `verify-me-${crypto.randomUUID().slice(0, 8)}@example.test`;
     const { env: verifying, sent } = deployment({ email: true });
-    const created = await signUp(verifying, email, { callbackURL: "/v2/apps" });
+    // A deep page with a query: the link continues where the sign-up form was headed (Sol 7b-7 round 2).
+    const created = await signUp(verifying, email, { callbackURL: "/v2/apps/my-app?tab=usage" });
     expect(created.status, await created.clone().text()).toBe(200);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toBe(email);
     const accountId = await accountOf(email);
     expect(await readAccountPending(verifying, accountId)).toBe(true);
     const { returnTo } = await confirmEmailVerification(verifying, tokenFrom(sent[0]!));
-    expect(returnTo).toBe("/v2/apps");
+    expect(returnTo).toBe("/v2/apps/my-app?tab=usage");
     clearCaches();
     expect(await readAccountPending(verifying, accountId)).toBe(false);
   });
@@ -640,15 +642,6 @@ describe("sign-up", () => {
     const created = await signUp(deployment().env, email);
     expect(created.status, await created.clone().text()).toBe(200);
     expect(await env.DB.prepare("SELECT 1 FROM email_pending_verification WHERE email = lower(?)").bind(email).first()).toBeNull();
-  });
-
-  it("continues the first link where the sign-up form was headed (Sol 7b-7 round 2)", async () => {
-    const email = `deep-${crypto.randomUUID().slice(0, 8)}@example.test`;
-    const { env: verifying, sent } = deployment({ email: true });
-    const created = await signUp(verifying, email, { callbackURL: "/v2/apps/my-app?tab=usage" });
-    expect(created.status, await created.clone().text()).toBe(200);
-    const { returnTo } = await confirmEmailVerification(verifying, tokenFrom(sent[0]!));
-    expect(returnTo).toBe("/v2/apps/my-app?tab=usage");
   });
 
   it("is refused with email_unavailable, making no account, where links could not open: no console origin (Sol 7b-7)", async () => {

@@ -1,15 +1,22 @@
 /**
  * Request and response shapes for split keys (plan step 8j, phase 2): the
- * passkeys that unlock an account's keys in the console, app keys and iOS
- * shares the browser makes, and how they are listed and revoked; and moving
- * between modes (phase 4), which adds the first passkey at turn-on; and the
+ * passkeys that unlock an account's keys in the console, the app keys the
+ * browser makes for server apps and iOS apps, and how they are listed and
+ * revoked; moving
+ * between modes (phase 4): preparing, which adds the first passkey, and
+ * turning on; and the
  * edges (phase 5): root-made tags, more passkeys and team members, and
  * rotating the root.
  *
- * With split keys on, the browser makes every app key and iOS share. The
+ * App keys come in two kinds. A server app's is a secret key; an iOS app's is
+ * a publishable key, safe to ship in the app, which the vault calls an iOS
+ * share (credential kind `ios_share`, table `app_key_share`): those internal
+ * names stay, since a root-made tag signs the kind.
+ *
+ * With split keys on, the browser makes every app key. The
  * server gets only what it needs to check a request: the key's hash, the
  * credential's public key, and its keyslot (the account's root sealed to that
- * public key). Never the key, the share or the root.
+ * public key). Never the key or the root.
  *
  * Plain `zod`, so the console and the CLI can import it.
  */
@@ -20,7 +27,9 @@ import { AppNameSchema } from "./admin.ts";
 const idOf = (prefix: string) => new RegExp(`^${prefix}_[0-9a-z]{20}$`, "u");
 
 const APP_KEY_ID = idOf("key");
-const KEY_SHARE_ID = idOf("shr");
+const KEY_SHARE_ID = idOf("pub");
+/** A server app's secret key id, or an iOS app's publishable key id (which the key starts with). */
+const SEALED_KEY_ID = new RegExp(`${APP_KEY_ID.source}|${KEY_SHARE_ID.source}`, "u");
 const PASSKEY_ID = idOf("psk");
 
 /**
@@ -66,7 +75,7 @@ export const TagSchema = z
   .regex(/^[A-Za-z0-9_-]{3227}$/u, { error: "must be an ML-DSA-44 signature, 2420 bytes in base64url" })
   .meta({
     description:
-      "The credential's root-made tag: an ML-DSA-44 signature (FIPS 204, pure, empty context) with the signing key the account's root gives, over the credential's account, id, kind and public key. The signing key's 32-byte seed is HKDF-SHA256 of the root, with an empty salt and the info `agw root signing key v2`; its public key is `signing_public_key` (`getSplitKeys`). The signed message is JSON with sorted keys and no spaces: `accountId`, `credentialId`, `credentialKind`, `publicKey`, `purpose` set to `agw credential tag v2`, and for an app key or iOS share `appId`, its app's id. The server checks it before it stores the keyslot. Rotating the root re-seals the new root only to credentials whose tag checks out.",
+      "The credential's root-made tag: an ML-DSA-44 signature (FIPS 204, pure, empty context) with the signing key the account's root gives, over the credential's account, id, kind and public key. The signing key's 32-byte seed is HKDF-SHA256 of the root, with an empty salt and the info `agw root signing key v2`; its public key is `signing_public_key` (`getSplitKeys`). The signed message is JSON with sorted keys and no spaces: `accountId`, `credentialId`, `credentialKind`, `publicKey`, `purpose` set to `agw credential tag v2`, and for an app key `appId`, its app's id. The server checks it before it stores the keyslot. Rotating the root re-seals the new root only to credentials whose tag checks out.",
   });
 
 /** The root the browser sealed into a new keyslot, so the keyslot is never stored once the account has another root, or none. */
@@ -92,6 +101,7 @@ export const UnenrolledApiKeySchema = z
     key_prefix: z.string(),
     app_id: z.string(),
     app_name: z.string(),
+    last_used_at: z.string().nullable().optional().meta({ description: "When a request last used the key." }),
   })
   .meta({ id: "UnenrolledApiKey" });
 
@@ -99,11 +109,25 @@ export const SplitKeyMoveAppSchema = z
   .object({
     app_id: z.string(),
     name: z.string(),
-    active_shares: z.number().int().meta({
-      description: "The app's active iOS shares. After Finish a token exchange without one is refused, so the app needs a version that sends one first.",
+    active_keys: z.number().int().meta({
+      description: "The app's active publishable keys. Once split keys are on, a token exchange without one is refused, so the app needs a version that sends one first.",
+    }),
+    key_last_used_at: z.string().nullable().optional().meta({
+      description: "When an install last sent one of the app's active publishable keys: a version that sends one is in use.",
     }),
   })
   .meta({ id: "SplitKeyMoveApp" });
+
+export const SplitKeyServerAppSchema = z
+  .object({
+    app_id: z.string(),
+    name: z.string(),
+    ready_keys: z.number().int().meta({
+      description: "The app's active app keys made with split keys, each with its keyslot: they keep working once split keys are on.",
+    }),
+    ready_key_last_used_at: z.string().nullable().meta({ description: "When a request last used one of those keys: the app uses a new key." }),
+  })
+  .meta({ id: "SplitKeyServerApp" });
 
 export const SplitKeyMoveSchema = z
   .object({
@@ -113,12 +137,18 @@ export const SplitKeyMoveSchema = z
         active: z.number().int(),
         enrolled: z.number().int().meta({ description: "Active app keys that have their keyslot." }),
       })
-      .meta({ description: "An app key gets its keyslot the first time a request brings it during the move." }),
+      .meta({ description: "Only an app key made in the console while preparing, or once split keys are on, has a keyslot. An older key never gets one: replace it." }),
     unenrolled_api_keys: z.array(UnenrolledApiKeySchema).meta({
-      description: "Active app keys without a keyslot yet. Finish revokes them, so they stop working: pass their ids to `finishSplitKeys`.",
+      description: "Active app keys without a keyslot. Turning split keys on revokes them, so they stop working: pass their ids to `finishSplitKeys`.",
     }),
     ios_apps: z.array(SplitKeyMoveAppSchema).meta({
-      description: "App Attest apps, with their active iOS shares. After Finish a token exchange without a share is refused.",
+      description: "iOS apps (App Attest), with their active publishable keys. Once split keys are on, a token exchange without one is refused.",
+    }),
+    server_apps: z.array(SplitKeyServerAppSchema).optional().meta({
+      description: "Server apps (app keys), each with its keys made with split keys. Its older keys are in `unenrolled_api_keys`.",
+    }),
+    stored_keys: z.number().int().optional().meta({
+      description: "The stored provider keys and Cloudflare tokens that turning split keys on seals to the root. Nothing needs to be entered again.",
     }),
   })
   .meta({ id: "SplitKeyMove" });
@@ -128,7 +158,7 @@ export const SplitKeysResponseSchema = z
     account_id: z.string().meta({ description: "The account every keyslot is bound to." }),
     mode: SplitKeyModeSchema.meta({
       description:
-        "`off` unless the account has turned split keys on. `migrating` while it moves to them: every credential keeps working, and app keys get their keyslots as they are used. `on` once Finish has run.",
+        "`off` unless the account has started preparing for split keys (see `on_by_default` and `turned_off_at`). `migrating` while it prepares: split keys protect nothing yet, every credential keeps working, and new app keys are made in the console. `on` once they are turned on (`finishSplitKeys`).",
     }),
     root_public_key: z.string().nullable().meta({ description: "The account root's public key; null while split keys are off." }),
     prf_salt: z.string().meta({
@@ -142,7 +172,14 @@ export const SplitKeysResponseSchema = z
     }),
     migration: SplitKeyMoveSchema.nullable()
       .optional()
-      .meta({ description: "The move's progress while `mode` is `migrating`; null otherwise." }),
+      .meta({ description: "The preparation's progress while `mode` is `migrating`; null otherwise." }),
+    on_by_default: z.literal(true).optional().meta({
+      description:
+        "Present only while `mode` is `off` for an account that has split keys on by default and has not set them up yet. The gateway makes it no app key, and an iOS app's token exchange needs a publishable key, as with split keys on. The first app key made in the console sets them up: it prepares with a new passkey and turns split keys on at once. `turnOffSplitKeys` turns this off.",
+    }),
+    turned_off_at: z.string().optional().meta({
+      description: "Present only while `mode` is `off` because someone turned split keys off: when they did.",
+    }),
   })
   .meta({ id: "SplitKeysResponse" });
 
@@ -182,7 +219,7 @@ export const SplitKeysFinishRequestSchema = z
   .object({
     unenrolled_api_keys: z.array(z.string().max(64)).max(10_000).meta({
       description:
-        "The ids `migration.unenrolled_api_keys` listed, all of them: Finish revokes these keys. It is refused if the list no longer matches, so no key is revoked that the warning did not show.",
+        "The ids `migration.unenrolled_api_keys` listed, all of them: turning on revokes these keys. It is refused if the list no longer matches, so no key is revoked that the warning did not show.",
     }),
   })
   .strict()
@@ -192,7 +229,7 @@ export const SplitKeysTurnOffRequestSchema = z
   .object({
     remove_provider_keys: z.literal(true).optional().meta({
       description:
-        "Needed once Finish has run, to confirm: the stored provider keys and Cloudflare tokens open only with the root, so turning off removes them, and every request through those connections fails until each key is entered again. Ignored before Finish, when nothing is removed.",
+        "Needed once split keys are on, to confirm: the stored provider keys and Cloudflare tokens open only with the root, so turning off removes them, and every request through those connections fails until each key is entered again. Ignored while preparing, when nothing is removed.",
     }),
   })
   .strict()
@@ -201,7 +238,7 @@ export const SplitKeysTurnOffRequestSchema = z
 export const SplitKeysFinishResponseSchema = z
   .object({
     mode: SplitKeyModeSchema,
-    revoked_api_keys: z.array(z.string()).meta({ description: "The app keys Finish revoked: they never got a keyslot." }),
+    revoked_api_keys: z.array(z.string()).meta({ description: "The app keys turning on revoked: they had no keyslot." }),
   })
   .meta({ id: "SplitKeysFinishResponse" });
 
@@ -216,10 +253,20 @@ export const PasskeyUnlockResponseSchema = z
 
 export const SealedAppKeyCreateRequestSchema = z
   .object({
-    id: z.string().regex(APP_KEY_ID, { error: "must be key_ and 20 lower-case letters or digits" }),
+    id: z.string().regex(SEALED_KEY_ID, {
+      error: "must be key_ and 20 lower-case letters or digits for a server app's secret key, or pub_ and 20 for an iOS app's publishable key",
+    }),
     name: AppNameSchema,
-    key_hash: z.string().regex(/^[0-9a-f]{64}$/u, { error: "must be the key's SHA-256 in lower-case hex" }),
-    key_prefix: z.string().regex(/^agw_[0-9A-Za-z]{8}$/u, { error: "must be the key's first 12 characters" }),
+    key_hash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/u, { error: "must be the key's SHA-256 in lower-case hex" })
+      .optional()
+      .meta({ description: "A server app's key only: its SHA-256, which checks the key a request sends." }),
+    key_prefix: z
+      .string()
+      .regex(/^(?:sec|agw)_[0-9A-Za-z]{8}$/u, { error: "must be the key's first 12 characters" })
+      .optional()
+      .meta({ description: "A server app's key only: its first 12 characters, to recognize it by. An iOS app's key starts with its id." }),
     public_key: PublicKeySchema,
     sealed_root: SealedRootSchema,
     root_public_key: RootPublicKeySchema,
@@ -228,41 +275,11 @@ export const SealedAppKeyCreateRequestSchema = z
   .strict()
   .meta({ id: "SealedAppKeyCreateRequest" });
 
-export const KeyShareSchema = z
-  .object({
-    id: z.string(),
-    name: z.string(),
-    status: z.enum(["active", "revoked"]),
-    created_at: z.string(),
-    last_used_at: z.string().nullable().meta({ description: "When an install last sent it at `/auth/token`." }),
-  })
-  .meta({ id: "KeyShare" });
-
-export const KeyShareListResponseSchema = z
-  .object({ app_id: z.string(), shares: z.array(KeyShareSchema) })
-  .meta({ id: "KeyShareListResponse" });
-
-export const KeyShareCreateRequestSchema = z
-  .object({
-    id: z.string().regex(KEY_SHARE_ID, { error: "must be shr_ and 20 lower-case letters or digits" }),
-    name: AppNameSchema,
-    public_key: PublicKeySchema,
-    sealed_root: SealedRootSchema,
-    root_public_key: RootPublicKeySchema,
-    tag: TagSchema,
-  })
-  .strict()
-  .meta({ id: "KeyShareCreateRequest" });
-
-export const KeyShareRevokeResponseSchema = z
-  .object({ app_id: z.string(), share: KeyShareSchema })
-  .meta({ id: "KeyShareRevokeResponse" });
-
 export const SplitKeyCredentialSchema = z
   .object({
     kind: z.enum(["api_key", "ios_share", "passkey"]),
     id: z.string(),
-    app_id: z.string().nullable().meta({ description: "The app of an app key or iOS share, which its tag names; null for a passkey." }),
+    app_id: z.string().nullable().meta({ description: "The app of an app key, which its tag names; null for a passkey." }),
     public_key: z.string(),
     tag: z.string().nullable().meta({ description: "Its root-made tag, or null when it was made without one." }),
   })
@@ -271,7 +288,7 @@ export const SplitKeyCredentialSchema = z
 export const SplitKeyCredentialsResponseSchema = z
   .object({
     credentials: z.array(SplitKeyCredentialSchema).meta({
-      description: "Every credential of the account that has a keyslot: active app keys, active iOS shares and approved passkeys.",
+      description: "Every credential of the account that has a keyslot: active app keys and approved passkeys. A server app's key is kind `api_key`, an iOS app's `ios_share`.",
     }),
   })
   .meta({ id: "SplitKeyCredentialsResponse" });
@@ -319,7 +336,7 @@ export const SplitKeysRotateRequestSchema = z
       }),
     dropped: z.array(DroppedCredentialSchema).max(10_000).meta({
       description:
-        "The credentials `listSplitKeyCredentials` listed that the browser leaves out, because their tag doesn't check out. The rotation revokes those app keys and iOS shares and removes those passkeys. With `keyslots`, it must cover every credential that holds the root, or the rotation is refused, so a credential added meanwhile is never dropped unseen. Each entry names the app and public key the list gave; if a credential with that id now has another, the rotation is refused, so a replacement is never revoked in its place.",
+        "The credentials `listSplitKeyCredentials` listed that the browser leaves out, because their tag doesn't check out. The rotation revokes those app keys and removes those passkeys. With `keyslots`, it must cover every credential that holds the root, or the rotation is refused, so a credential added meanwhile is never dropped unseen. Each entry names the app and public key the list gave; if a credential with that id now has another, the rotation is refused, so a replacement is never revoked in its place.",
     }),
     remove_provider_keys: z.literal(true).meta({
       description:
@@ -334,7 +351,7 @@ export const SplitKeysRotateResponseSchema = z
     root_public_key: z.string().meta({ description: "The new root's public key." }),
     signing_public_key: z.string(),
     dropped_credentials: z.array(CredentialRefSchema).meta({
-      description: "The credentials left out: app keys and iOS shares now revoked, and passkeys removed. Make new ones where needed.",
+      description: "The credentials left out: app keys now revoked, and passkeys removed. Make new ones where needed.",
     }),
     provider_connections_without_key: z.array(z.string()).meta({
       description: "The slugs of the provider connections whose stored key or Cloudflare token was removed. Enter each again.",

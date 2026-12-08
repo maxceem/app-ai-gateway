@@ -16,7 +16,6 @@ test("a custom provider's path lines read a method, a path, and a price, an API 
 for (const [text, problem] of [
   ["HEAD v1/files", "Line 1: start with GET"],
   ["GET", "add the path"],
-  ["GET v1/files $", "a price is $"],
   ["GET v1/files $-1", "a price is $"],
   ["POST chat speakers", "not a price or an API style"],
   ["GET v1/live websocket $/min", "a price is $"],

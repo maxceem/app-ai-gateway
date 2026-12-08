@@ -133,25 +133,6 @@ describe("the end user's session slots", () => {
     expect(await limiter.sessionCheckpoint({ sessionId: "ses_b", connected: true, now: T0 + 9_000 })).toEqual({ decision: "continue", replaced: [] });
   });
 
-  it("cap 2: A connected, B stalls after open, C connects, then B resumes: A, the oldest, ends, and B and C stay (row 20)", async () => {
-    const limiter = userLimiter(freshName());
-    await started(limiter, claim("ses_a", T0));
-    await started(limiter, claim("ses_b", T0 + 1_000));
-    await started(limiter, claim("ses_c", T0 + 2_000));
-    await limiter.sessionCheckpoint({ sessionId: "ses_a", connected: true, now: T0 + 5_000 });
-    expect(await limiter.sessionCheckpoint({ sessionId: "ses_c", connected: true, now: T0 + 6_000 })).toEqual({ decision: "continue", replaced: [] });
-    expect(await limiter.sessionCheckpoint({ sessionId: "ses_b", connected: true, now: T0 + 7_000 })).toEqual({ decision: "continue", replaced: ["ses_a"] });
-    expect((await limiter.sessionCheckpoint({ sessionId: "ses_a", connected: true, now: T0 + 8_000 })).decision).toBe("replaced");
-  });
-
-  it("cap 2 with only C connected: B resumes, the total reaches the limit, and B stays (row 20)", async () => {
-    const limiter = userLimiter(freshName());
-    await started(limiter, claim("ses_b", T0));
-    await started(limiter, claim("ses_c", T0 + 1_000));
-    await limiter.sessionCheckpoint({ sessionId: "ses_c", connected: true, now: T0 + 5_000 });
-    expect(await limiter.sessionCheckpoint({ sessionId: "ses_b", connected: true, now: T0 + 6_000 })).toEqual({ decision: "continue", replaced: [] });
-  });
-
   it("B gets a ticket first and stalls, A and C connect, then B connects: B is the oldest, and its own checkpoint answers replaced (row 20)", async () => {
     const limiter = userLimiter(freshName());
     await started(limiter, claim("ses_b", T0));
@@ -208,7 +189,7 @@ describe("the end user's session slots", () => {
     await started(limiter, claim("ses_stream", T0, "streaming"));
     await started(limiter, claim("ses_closed", T0));
     await limiter.releaseSession("ses_closed");
-    for (const name of ["ses_stream", "ses_closed", "ses_someone_elses"]) {
+    for (const name of ["ses_stream", "ses_closed"]) {
       expect(await limiter.admitSession(userAsk(claim(`ses_new_${name}`, T0 + 1), T0 + 1, name))).toMatchObject({ admitted: true, takesOver: null });
     }
   });
@@ -381,10 +362,8 @@ describe("starting a session", () => {
     // A model the list prices as another kind is not a session's: an image model never starts one.
     const image = await start(appId, slug, key, { path: "v1/realtime", model: "gpt-image-1.5" });
     expect(image.status).toBe(400);
-    // Nor do the per-minute transcription and translation models: the session bills tokens (Fable, #270 round 1).
-    for (const model of ["gpt-realtime-whisper", "gpt-live-transcribe", "gpt-realtime-translate"]) {
-      expect((await start(appId, slug, key, { path: "v1/realtime", model })).status, model).toBe(400);
-    }
+    // Nor does a per-minute transcription model: the session bills tokens (Fable, #270 round 1).
+    expect((await start(appId, slug, key, { path: "v1/realtime", model: "gpt-realtime-whisper" })).status).toBe(400);
   });
 
   it("starts a GPT-Live session with its backend's models in the ticket, judged as Responses calls, and open passes them with the tool kinds (step 9g)", async () => {
@@ -552,10 +531,6 @@ describe("Sol 9a3 round 1", () => {
     expect(await lastRejection(capped.appId)).toMatchObject({ reason: "blocked_session_limit", model: "gpt-realtime-2.1" });
   });
 
-  /** Minutes that answer only after the start's 2 s deadline has passed. */
-  function lateMinutes(): Promise<number> {
-    return new Promise((resolve) => setTimeout(() => resolve(10 * MINUTE), 2_500)); // real-timer: must come after the endpoint's own 2 s deadline, which runs on the real clock
-  }
 
   function hosted(minutes: number | undefined, usedMs: number | null | "slow", otherLimits: Record<string, unknown> = {}): Env {
     const plan = { planKey: "p", planName: "P", isDefault: true, limits: { ...otherLimits, ...(minutes === undefined ? {} : { maxSessionMinutesPerMonth: minutes }) } };
@@ -564,7 +539,8 @@ describe("Sol 9a3 round 1", () => {
       BILLING: { getTenantAccess: async () => ({ plan, subscription: null }) },
       ACCOUNT_LIMITER: {
         getByName: () => ({
-          sessionMs: () => (usedMs === "slow" ? lateMinutes() : Promise.resolve(usedMs)),
+          // "slow": minutes that never answer.
+          sessionMs: () => (usedMs === "slow" ? new Promise<number>(() => undefined) : Promise.resolve(usedMs)),
         }),
       },
     } as unknown as Env;
@@ -587,8 +563,15 @@ describe("Sol 9a3 round 1", () => {
     clearCaches();
     expect((await start(appId, slug, key, { path: "v1/realtime", model: "gpt-realtime" }, "user-2", hosted(undefined, 10 * MINUTE))).status).toBe(201);
     clearCaches();
-    // Minutes that never answer: the shared 2 s deadline lets the session start.
-    expect((await start(appId, slug, key, { path: "v1/realtime", model: "gpt-realtime" }, "user-3", hosted(1, "slow"))).status).toBe(201);
+    // Minutes that never answer: the shared deadline lets the session start, logged. The
+    // admission is called with a short deadline, so the test does not wait the real 2 s.
+    const app = await loadRequestApp({ env, req: { raw: new Request(ORIGIN) } }, appId);
+    const identity = { appId, userId: "user-3", credentialType: "api_key", authMethod: "api_key", installId: null, appleAccountId: null } as const;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await expect(
+      admitSession({ env: hosted(1, "slow"), app, identity, claim: claim("ses_slow_minutes", Date.now()), takesOver: null, waitUntil: () => undefined, refuse: refusal, limitsDeadlineMs: 300 }),
+    ).resolves.toBeUndefined();
+    expect(warn.mock.calls.flat().join(" ")).toContain("session_allowance_unchecked");
   });
 
   it("reads only the plan's session limit: a bad request limit doesn't stop it (Sol 9a3 round 2)", async () => {

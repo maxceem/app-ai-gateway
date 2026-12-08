@@ -586,7 +586,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "list_app_keys",
     title: "List an app's keys",
     description:
-      "Returns an app-key app's keys as metadata: id, name, the key's first characters, status, when it was created and last used. A key is shown once, when it is created, and never by this tool.",
+      "Returns an app's keys as metadata: id, name, the key's first characters, status, when it was created and last used. A server app has secret keys; an iOS app has publishable keys only with split keys, and is refused with `split_keys_off` without them. A key is shown once, when it is created, and never by this tool.",
     operation: "listAppKeys",
     cli: {
       command: "app key list",
@@ -1023,7 +1023,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "revoke_app_key",
     title: "Revoke an app key",
     description:
-      "Revokes one of an app-key app's keys: requests sending it are refused within a minute, and it cannot be restored. Revoking a key that already is answers the same.",
+      "Revokes one of an app's keys, and it cannot be restored. A server app's requests sending its secret key are refused within a minute. An iOS app's publishable key goes into no new token: once split keys are on, token requests sending it are refused. Revoking a key that already is answers the same.",
     operation: "revokeAppKey",
     effect: { destructive: true, idempotent: true },
     cli: { command: "app key revoke", args: ["app", "key"], view: { record: "key", columns: ["id", "name", "status"] } },

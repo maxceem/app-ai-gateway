@@ -1218,11 +1218,11 @@ struct AppAIGatewayClientTests {
         #expect(transactions.calls.snapshot() == 1)
     }
 
-    /// Split keys: the app's share goes in the exchange body when it is
+    /// Split keys: the app's publishable key goes in the exchange body when it is
     /// configured, and nowhere else; the assertion signs what it always has.
     @Test
-    func theExchangeSendsTheKeyShareOnlyWhenConfigured() async throws {
-        for keyShare in ["shr_abcdefghij0123456789.share-secret", nil] as [String?] {
+    func theExchangeSendsThePublishableKeyOnlyWhenConfigured() async throws {
+        for publishableKey in ["pub_abcdefghij0123456789.publishable-key", nil] as [String?] {
             let tokenBodies = TokenBodyLog()
             let signatures = SignatureLog()
             MockURLProtocol.handler = { request in
@@ -1236,7 +1236,7 @@ struct AppAIGatewayClientTests {
                 appID: "test-app",
                 baseURL: URL(string: "https://gateway.test")!,
                 authMode: .appAttestInstall,
-                keyShare: keyShare,
+                publishableKey: publishableKey,
                 attestProvider: MockAttestProvider(signatures: signatures),
                 appTransactionProvider: FakeAppTransactionProvider(returnsNil: true),
                 credentialStore: MemoryCredentialStore(keyID: "existing-key"),
@@ -1244,7 +1244,7 @@ struct AppAIGatewayClientTests {
             )
             #expect(try await client.gatewayAccessToken() == "token")
             let body = try #require(tokenBodies.snapshot().first)
-            #expect(body["key_share"] == keyShare)
+            #expect(body["publishable_key"] == publishableKey)
             let expected = AppAIGatewayClient.assertionClientData(app: "test-app", challenge: "Y2hhbGxlbmdl", keyID: "existing-key")
             #expect(signatures.snapshot().map(\.hash) == [expected.sha256])
         }

@@ -198,13 +198,6 @@ describe("month totals", () => {
     await monthRow(appId, "2024-01", { charges: 1, cost: 10 });
     expect((await request(key, "GET", `/v2/admin/apps/${appId}/usage?month=2025-06`)).body.first_usage_day).toBe("2024-01");
   });
-
-  it("refuses a month that is not one, and answers nothing for a month with no usage", async () => {
-    const key = await seedManagementKey();
-    const appId = await createApp(key);
-    expect((await request(key, "GET", `/v2/admin/apps/${appId}/usage?month=2025-13`)).status).toBe(400);
-    expect((await request(key, "GET", `/v2/admin/apps/${appId}/usage?month=1999-01`)).body).toMatchObject({ charges: 0, cost_nano: 0, cost_usd: 0 });
-  });
 });
 
 describe("days and breakdowns", () => {
@@ -412,6 +405,7 @@ describe("dates", () => {
     expect(await status("charges?from=2025-02-01&to=2025-02-29")).toBe(400);
     expect(await status("usage/breakdown?by=user&from=2025-04-31&to=2025-05-01")).toBe(400);
     expect(await status("usage/timeseries?from=2024-02-29&to=2024-03-01")).toBe(200);
+    expect(await status("usage?month=2025-13")).toBe(400);
     expect(await status("usage?month=1969-12")).toBe(400);
     expect(await status("usage?month=0099-01")).toBe(400);
     expect(await status("usage?month=3000-01")).toBe(400);
@@ -587,29 +581,16 @@ describe("isolation", () => {
 });
 
 describe("tools", () => {
-  it("read usage for an app or the whole account, and charges, as MCP and the CLI call them", async () => {
+  // `mcp.test.ts` ("works with a CLI or MCP sign-in") reads an app's and the account's usage and charges through the tools.
+  it("read the whole account's usage when the app is an explicit null, as a missing one does (Neon 7b-3 round 1)", async () => {
     // Its own account: the whole account's apps are asserted exactly.
     const accountId = ownAccount();
     const key = await seedManagementKey({ accountId });
     const appId = await createApp(key);
     await seed({ appId, accountId, usedAt: at("2025-09-03"), cost: 1_500_000 });
-
-    const forApp = await request(key, "POST", "/v2/cli/tools/get_usage", { app: appId, month: "2025-09" });
-    expect(forApp.status).toBe(200);
-    expect(forApp.body.result).toMatchObject({ app_id: appId, charges: 1, cost_nano: 1_500_000 });
-    expect(forApp.body.summary).toBe(`1 charge costing $0.0015 for ${appId} in 2025-09, 0 failed.`);
-    const forAccount = await request(key, "POST", "/v2/cli/tools/get_usage", { month: "2025-09" });
-    expect(forAccount.body.result.apps).toEqual([expect.objectContaining({ app_id: appId })]);
-    // An explicit null app reads the account, as a missing one does (Neon 7b-3 round 1).
     const nullApp = await request(key, "POST", "/v2/cli/tools/get_usage", { app: null, month: "2025-09" });
     expect(nullApp.status).toBe(200);
     expect(nullApp.body.result.apps).toEqual([expect.objectContaining({ app_id: appId })]);
-    const charges = await request(key, "POST", "/v2/cli/tools/list_app_charges", { app: appId });
-    expect(charges.body.result.charges).toHaveLength(1);
-    const breakdown = await request(key, "POST", "/v2/cli/tools/get_usage_breakdown", { app: appId, from: "2025-09-01", to: "2025-09-30" });
-    expect(breakdown.body.result.rows).toEqual([expect.objectContaining({ key: "gpt-4o-mini", charges: 1 })]);
-    const days = await request(key, "POST", "/v2/cli/tools/get_usage_timeseries", { app: appId, from: "2025-09-01", to: "2025-09-30" });
-    expect(days.body.result.buckets).toHaveLength(1);
   });
 });
 

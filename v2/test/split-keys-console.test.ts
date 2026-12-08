@@ -149,21 +149,18 @@ describe("split keys off: everything works as before, and nothing that needs a r
 
     const attest = await createApp(caller, attestConfig);
     const share = await newShare(fakeRoot, accountId, { appId: attest.body.app.id });
-    expect(await send(caller, "POST", `/v2/admin/apps/${attest.body.app.id}/key-shares`, share.body)).toMatchObject({
+    expect(await send(caller, "POST", `/v2/admin/apps/${attest.body.app.id}/keys/sealed`, share.body)).toMatchObject({
       status: 409,
       body: { error: { code: "split_keys_off" } },
     });
-    expect(await send(caller, "GET", `/v2/admin/apps/${attest.body.app.id}/key-shares`)).toMatchObject({ status: 200, body: { shares: [] } });
+    // An iOS app has app keys only with split keys: each way to reach them says so clearly.
+    const iosKeysOff = { status: 409, body: { error: { code: "split_keys_off", message: expect.stringContaining("This iOS app has publishable keys only with split keys") } } };
+    expect(await send(caller, "GET", `/v2/admin/apps/${attest.body.app.id}/keys`)).toMatchObject(iosKeysOff);
+    expect(await send(caller, "POST", `/v2/admin/apps/${attest.body.app.id}/keys`, { name: "Nope" })).toMatchObject(iosKeysOff);
+    expect(await send(caller, "POST", `/v2/admin/apps/${attest.body.app.id}/keys/${share.body.id}/revoke`)).toMatchObject(iosKeysOff);
 
     expect(await rowCount("SELECT COUNT(*) AS n FROM key_slot WHERE account_id = ?", accountId)).toBe(0);
     expect(await rowCount("SELECT COUNT(*) AS n FROM app_key_share WHERE app_id = ?", attest.body.app.id)).toBe(0);
-  });
-
-  it("ignores the console's no-first-key flag: an app-key app gets its first key, as before", async () => {
-    const { caller } = await person(false);
-    for (const extra of [{}, { without_first_key: true }]) {
-      expect((await createApp(caller, apiKeyConfig(), extra)).body.api_key).toMatchObject({ key: expect.stringMatching(/^agw_/u) });
-    }
   });
 });
 
@@ -281,51 +278,36 @@ describe("split keys on", () => {
       });
     });
 
-    it("refuses every key the server would make: a new key, and an app's first key unless the console asks for none", async () => {
-      const { caller } = await person(true);
-      const appId = (await createApp(caller, apiKeyConfig())).body.app.id as string;
-      expect(await send(caller, "POST", `/v2/admin/apps/${appId}/keys`, { name: "Server key" })).toMatchObject({
-        status: 409,
-        body: { error: { code: "split_keys_unsupported", message: expect.stringContaining("console") } },
-      });
-      // An app-key app, as an older client creates one: refused, and nothing is made.
-      const apps = await rowCount("SELECT COUNT(*) AS n FROM app WHERE account_id = (SELECT account_id FROM app WHERE id = ?)", appId);
-      expect(await createApp(caller, apiKeyConfig(), {})).toMatchObject({
-        status: 409,
-        body: { error: { code: "split_keys_unsupported", message: expect.stringContaining("console") } },
-      });
-      expect(await rowCount("SELECT COUNT(*) AS n FROM app WHERE account_id = (SELECT account_id FROM app WHERE id = ?)", appId)).toBe(apps);
-      // The console's create makes the app with no key; an App Attest app needs no flag.
-      expect(await rowCount("SELECT COUNT(*) AS n FROM app_key WHERE app_id = ?", appId)).toBe(0);
-      expect((await createApp(caller, attestConfig, {})).status).toBe(201);
-    });
   });
 
-  describe("iOS shares", () => {
-    it("adds a share the browser made, lists it with its dates, and revokes it with its keyslot", async () => {
+  describe("an iOS app's keys", () => {
+    it("adds a key the browser made, lists it with its dates, and revokes it with its keyslot", async () => {
       const { accountId, caller } = await person(true);
       const appId = (await createApp(caller, attestConfig)).body.app.id as string;
       const made = await newShare(rootOf(accountId), accountId, { appId });
-      const added = await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares`, made.body);
-      expect(added).toMatchObject({ status: 201, body: { id: made.body.id, name: "Release 1.0", status: "active", created_at: expect.any(String), last_used_at: null } });
+      const added = await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, made.body);
+      expect(added).toMatchObject({
+        status: 201,
+        body: { id: made.body.id, name: "Release 1.0", key_prefix: made.body.id.slice(0, 12), status: "active", created_at: expect.any(String), last_used_at: null },
+      });
       expect(JSON.stringify(added.body)).not.toContain(made.share);
-      expect((await send(caller, "GET", `/v2/admin/apps/${appId}/key-shares`)).body).toEqual({ app_id: appId, shares: [added.body] });
+      expect((await send(caller, "GET", `/v2/admin/apps/${appId}/keys`)).body).toEqual({ app_id: appId, keys: [added.body] });
 
       // The share opens at /auth/token as one phase 3 made does.
       await expect(checkShare(env, appId, accountId, made.share)).resolves.toBe(made.body.id);
 
-      const revoked = await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares/${made.body.id}/revoke`);
-      expect(revoked).toMatchObject({ status: 200, body: { app_id: appId, share: { id: made.body.id, status: "revoked" } } });
+      const revoked = await send(caller, "POST", `/v2/admin/apps/${appId}/keys/${made.body.id}/revoke`);
+      expect(revoked).toMatchObject({ status: 200, body: { app_id: appId, key: { id: made.body.id, status: "revoked" } } });
       expect(await rowCount("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id = ?", made.body.id)).toBe(0);
       await expect(checkShare(env, appId, accountId, made.share)).rejects.toMatchObject({ status: 401 });
-      expect((await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares/shr_aaaaaaaaaaaaaaaaaaaa/revoke`)).status).toBe(404);
+      expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/shr_aaaaaaaaaaaaaaaaaaaa/revoke`)).status).toBe(404);
     });
 
-    it("refuses a revoked share by its status alone, even with its keyslot kept (Fable, #253)", async () => {
+    it("refuses a revoked key by its status alone, even with its keyslot kept (Fable, #253)", async () => {
       const { accountId, caller } = await person(true);
       const appId = (await createApp(caller, attestConfig)).body.app.id as string;
       const made = await newShare(rootOf(accountId), accountId, { appId });
-      expect((await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares`, made.body)).status).toBe(201);
+      expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, made.body)).status).toBe(201);
       await expect(lookupActiveShareById(env, made.body.id)).resolves.not.toBeNull();
       await env.DB.prepare("UPDATE app_key_share SET status = 'revoked' WHERE id = ?").bind(made.body.id).run();
       expect(await rowCount("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id = ?", made.body.id)).toBe(1);
@@ -334,26 +316,30 @@ describe("split keys on", () => {
       await expect(lookupActiveShareById(env, made.body.id)).resolves.toBeNull();
     });
 
-    it("counts shares toward the app's ceiling on active keys, lets only a person in the console add one, and only for an App Attest app", async () => {
+    it("counts an iOS app's keys toward its ceiling on active keys, lets only a person in the console add one, and checks the key fits the app", async () => {
       const { accountId, userId, caller } = await person(true);
       const appId = (await createApp(caller, attestConfig)).body.app.id as string;
       const first = await newShare(rootOf(accountId), accountId, { appId });
       const second = await newShare(rootOf(accountId), accountId, { appId });
       const management = await managementKeyFor(accountId, userId);
-      expect(await send(management, "POST", `/v2/admin/apps/${appId}/key-shares`, first.body)).toMatchObject({ status: 403, body: { error: { code: "session_required" } } });
-      expect((await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares`, first.body, hosted(1))).status).toBe(201);
-      expect(await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares`, second.body, hosted(1))).toMatchObject({
+      expect(await send(management, "POST", `/v2/admin/apps/${appId}/keys/sealed`, first.body)).toMatchObject({ status: 403, body: { error: { code: "session_required" } } });
+      expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, first.body, hosted(1))).status).toBe(201);
+      expect(await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, second.body, hosted(1))).toMatchObject({
         status: 409,
         body: { error: { code: "billing_plan_limit_reached", data: { limit: 1, used: 1 } } },
       });
-      // A revoked share no longer counts; revoking takes the manage grant, from any credential.
-      expect((await send(management, "POST", `/v2/admin/apps/${appId}/key-shares/${first.body.id}/revoke`)).status).toBe(200);
-      expect((await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares`, second.body, hosted(1))).status).toBe(201);
+      // A revoked key no longer counts; revoking takes the manage grant, from any credential.
+      expect((await send(management, "POST", `/v2/admin/apps/${appId}/keys/${first.body.id}/revoke`)).status).toBe(200);
+      expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, second.body, hosted(1))).status).toBe(201);
 
       const keyApp = (await createApp(caller, apiKeyConfig())).body.app.id as string;
       const third = await newShare(rootOf(accountId), accountId, { appId: keyApp });
-      expect((await send(caller, "POST", `/v2/admin/apps/${keyApp}/key-shares`, third.body)).status).toBe(400);
-      expect((await send(caller, "GET", `/v2/admin/apps/${keyApp}/key-shares`)).status).toBe(400);
+      // An iOS app's key doesn't fit a server app, nor a server app's key an iOS app.
+      expect(await send(caller, "POST", `/v2/admin/apps/${keyApp}/keys/sealed`, third.body)).toMatchObject({ status: 400, body: { error: { code: "invalid_request" } } });
+      const serverKey = await newAppKey(rootOf(accountId), accountId, { appId });
+      expect(await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, serverKey.body)).toMatchObject({ status: 400, body: { error: { code: "invalid_request" } } });
+      // The server never makes an iOS app's key: the console makes it with the passkey.
+      expect(await send(caller, "POST", `/v2/admin/apps/${appId}/keys`, { name: "Nope" })).toMatchObject({ status: 409, body: { error: { code: "split_keys_unsupported" } } });
     });
   });
 
@@ -391,6 +377,8 @@ describe("split keys on", () => {
         status: 409,
         body: { error: { code: "split_keys_unsupported", data: { reason: "first_key" } } },
       });
+      // A direct create, as an older client sends it, is refused the same way.
+      expect(await createApp(management, apiKeyConfig(), {})).toMatchObject({ status: 409, body: { error: { code: "split_keys_unsupported" } } });
       const created = await reserved(management, "/v2/admin/reserved/apps", { name: "Agent app", config: apiKeyConfig(), without_first_key: true });
       expect(created).toMatchObject({ status: 200, body: { state: "created", api_key: null, make_key_at: KEYS_PAGE(created.body.app.id) } });
       expect(created.body).not.toHaveProperty("reveal_url");
@@ -418,7 +406,10 @@ describe("split keys on", () => {
       const created = await reserved(management, "/v2/admin/reserved/apps", { name: "Agent app", config: apiKeyConfig(), without_first_key: true });
       expect(created).toMatchObject({ status: 200, body: { state: "created", api_key: { name: "Initial key" }, reveal_url: expect.any(String) } });
       expect(created.body).not.toHaveProperty("make_key_at");
-      const appId = (await createApp(caller, apiKeyConfig())).body.app.id as string;
+      // The console's direct create, which sends the flag, gets its first key too.
+      const direct = await createApp(caller, apiKeyConfig());
+      expect(direct.body.api_key).toMatchObject({ key: expect.stringMatching(/^sec_/u) });
+      const appId = direct.body.app.id as string;
       expect((await reserved(management, `/v2/admin/reserved/apps/${appId}/keys`, { name: "Agent key" })).body).toMatchObject({ state: "created", api_key: { name: "Agent key" } });
     });
   });

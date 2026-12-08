@@ -10,7 +10,7 @@
     "account": "node src/account.ts",
     "keygen": "node src/keygen.ts",
     "mock": "node src/mock/server.ts",
-    "check": "tsgo --noEmit -p .",
+    "check": "node ../scripts/typecheck.mjs",
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {

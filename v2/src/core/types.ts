@@ -41,12 +41,6 @@ interface GatewayIdentityFields {
    * credential has a keyslot; it never prints.
    */
   keyShare?: KeyShare;
-  /**
-   * An app key with no keyslot yet, of an account moving to split keys
-   * (phase 4). The request brought the key itself, which proves the caller
-   * holds it, so its keyslot is filled once the answer is sent.
-   */
-  enrollable?: true;
 }
 
 /**

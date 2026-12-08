@@ -1,11 +1,14 @@
 ---
 title: Application identity
-description: How an app proves it is your app, with App Attest for iOS or app keys for a server.
+description: How an app proves it is your app, with App Attest for iOS or secret keys for a server.
 ---
 
 The first question about every request is whether it comes from your app. An
 iOS app answers with Apple App Attest, set on the app's **Sign-in** tab. A
-server app answers with an app key, made on the app's **Keys** tab.
+server app answers with a secret key, made in the app's **Secret keys** section.
+With [split keys](/providers/split-keys) on, an iOS app also sends a
+publishable key, made in its **Publishable keys** section. App Attest still
+checks each install.
 
 ## iOS apps
 
@@ -101,13 +104,15 @@ Neither setting changes how limits, budgets and usage are counted. See
 
 ## Server apps
 
-A server app proves itself with one of its app keys. The **Keys** tab lists each
-key with its **Name**, the start of the **Key**, when it was **Created**, when it
-was **Last used**, and its **Status**.
+A server app identifies itself with one of its secret keys. The **Secret keys** section,
+first in the app's menu, lists each key with its **Name**, its **Prefix** (the
+start of the key), when it was **Created**, when it was **Last used**, and its
+**Status**. **Auth policy → Application identity** links there.
 
 **New key** asks for a name, so you can tell keys apart, then shows the key once
-in a dialog titled **Copy your app key now**. The gateway keeps only a hash, so
-there is no way to see the key again. Keep it in your server's secret manager.
+in a dialog titled **Copy your new secret key now**. The gateway keeps only a hash, so
+there is no way to see the key again. Keep it secret, in your server's secret
+manager, and never put it in an iOS app.
 
 **Revoke key** stops a key. Make the new key first, move your server to it, then
 revoke the old one, and the change costs no downtime. Once revoked:
@@ -124,7 +129,7 @@ In normal operation this reaches every request within a minute. See
 With no signed-in users, your server sends the key with every call:
 
 ```http
-Authorization: Bearer agw_…
+Authorization: Bearer sec_…
 ```
 
 With signed-in users, your server trades the key and the user's sign-in token

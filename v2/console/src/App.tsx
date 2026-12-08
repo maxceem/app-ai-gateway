@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Toaster } from "@/components/ui/sonner";
+import { SecretReveals } from "@/components/secret-reveal-dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppShell } from "@/components/app-shell";
 import { AccessPage } from "@/pages/access";
@@ -18,6 +19,7 @@ import { RevealPage } from "@/pages/reveal";
 import { LoginPage } from "@/pages/login";
 import { OAuthConsentPage } from "@/pages/oauth-consent";
 import { DEFAULT_SETTINGS_SECTION, SettingsPage } from "@/pages/settings";
+import { SplitKeysSetupPage } from "@/pages/split-keys-setup";
 import { SignupPage } from "@/pages/signup";
 import { VerifyEmailPage } from "@/pages/verify-email";
 import { ConsoleSessionProvider } from "@/lib/console-session";
@@ -89,6 +91,7 @@ function AuthenticatedConsole() {
             element={<Navigate to={`/settings/${DEFAULT_SETTINGS_SECTION}`} replace />}
           />
           <Route path="/settings/:section" element={<SettingsPage />} />
+          <Route path="/split-keys" element={<SplitKeysSetupPage />} />
           <Route path="*" element={<Navigate to={DEFAULT_LANDING} replace />} />
         </Routes>
       </AppShell>
@@ -150,6 +153,7 @@ export default function App() {
         <Route path="*" element={<AuthenticatedConsole />} />
       </Routes>
       <Toaster position="top-center" />
+      <SecretReveals />
     </TooltipProvider>
   );
 }

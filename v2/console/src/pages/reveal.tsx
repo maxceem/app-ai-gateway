@@ -6,7 +6,7 @@ import type { OperationResponse } from "@contracts/catalog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { SecretRevealDialog } from "@/components/secret-reveal-dialog";
+import { revealSecret } from "@/components/secret-reveal-dialog";
 import { AuthLayout } from "@/pages/auth-shell";
 import { ApiError, call } from "@/lib/api";
 import { DEFAULT_LANDING } from "@/lib/auth-redirect";
@@ -62,13 +62,30 @@ export function RevealPage() {
     retry: false,
     staleTime: Number.POSITIVE_INFINITY,
   });
-  const [revealed, setRevealed] = useState<OperationResponse<"revealOperation"> | null>(null);
   const [saved, setSaved] = useState(false);
   const reveal = useMutation({
     mutationFn: () => call("revealOperation", { params: { id } }),
     // The answer holds the only copy of a live key.
     gcTime: 0,
-    onSuccess: (result) => setRevealed(result),
+    onSuccess: (result) =>
+      revealSecret({
+        title: "Copy your new secret key now",
+        description: (
+          <>
+            This is the only time the plaintext of{" "}
+            <span className="font-medium text-foreground">{result.result.api_key?.name ?? "this key"}</span> is available — you
+            will not see it again. The gateway stores only a hash.
+          </>
+        ),
+        label: "Secret key",
+        secret: result.result.api_key?.key ?? "",
+        onAcknowledge: () => {
+          setSaved(true);
+          // The plaintext also sits in the mutation's cached result; drop it
+          // so the only copy of a live credential is the person's.
+          reveal.reset();
+        },
+      }),
   });
 
   if (status.isPending) {
@@ -161,26 +178,6 @@ export function RevealPage() {
         </>
       )}
 
-      <SecretRevealDialog
-        open={revealed !== null}
-        title="Copy your new key now"
-        description={
-          <>
-            This is the only time the plaintext of{" "}
-            <span className="font-medium text-foreground">{revealed?.result.api_key?.name ?? "this key"}</span>{" "}
-            is available — you will not see it again. The gateway stores only a hash.
-          </>
-        }
-        label="API key"
-        secret={revealed?.result.api_key?.key ?? ""}
-        onAcknowledge={() => {
-          setRevealed(null);
-          setSaved(true);
-          // The plaintext also sits in the mutation's cached result; drop it
-          // so the only copy of a live credential is the person's.
-          reveal.reset();
-        }}
-      />
     </RevealShell>
   );
 }

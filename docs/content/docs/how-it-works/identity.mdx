@@ -26,7 +26,7 @@ shared key to build into the app. The Swift package that does all this for an
 iOS app is coming with the v2 SDK. Until then, [iOS apps](/integrate/ios)
 describes the HTTP calls.
 
-A **server** app proves itself with an app key, a long-lived `agw_…` secret.
+A **server** app identifies itself with a secret key, a long-lived `sec_…` value. Keys made before start with `agw_…`, and keep working.
 With no signed-in users it sends that key with every call. With signed-in users
 it trades the key and the user's sign-in token for a gateway token. The key
 belongs in a secret manager, never in a client.

@@ -47,9 +47,9 @@ Open **Apps** and click **New app**. A short form asks one thing at a time.
    on the app's **Sign-in** tab.
 4. Click **Create app**.
 
-A dialog titled **Copy your app key now** shows the app's key. It is shown only
+A dialog titled **Your application is ready** shows the app's secret key. It is shown only
 this once: the gateway keeps only a hash of it. Copy it and keep it somewhere
-safe. You can make more keys later on the app's **Keys** tab.
+safe. You can make more keys later in the app's **Secret keys** section.
 
 ## 3. Allow the provider
 
@@ -74,7 +74,7 @@ this app, ready to copy. Or put the key in an environment variable and call
 OpenAI's Chat Completions API through the gateway. Replace the app ID with yours.
 
 ```sh
-export APP_AI_GATEWAY_KEY="agw_…"
+export APP_AI_GATEWAY_KEY="sec_…"
 
 curl https://api.appaigateway.com/v2/apps/example-app-a1b2c3/proxy/openai/v1/chat/completions \
   -H "Authorization: Bearer $APP_AI_GATEWAY_KEY" \

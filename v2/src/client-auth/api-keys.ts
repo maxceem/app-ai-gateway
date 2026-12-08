@@ -1,6 +1,6 @@
 import { and, eq, isNull, lt, or, type SQL } from "drizzle-orm";
 import { database, type Database } from "../db/index.ts";
-import { accountKeyRoot, app, appKey, keySlot } from "../db/schema.ts";
+import { appKey, keySlot } from "../db/schema.ts";
 import { GatewayError } from "../core/errors.ts";
 import { readOrKnown } from "../core/stale-read.ts";
 import { ttlCache } from "../core/ttl-cache.ts";
@@ -12,12 +12,6 @@ interface ApiKeyRecord {
   appId: string;
   /** The key's keyslot, for an account with split keys on (plan step 8j); null otherwise. Read in the same query. */
   slot: SealedKeySlot | null;
-  /**
-   * The key's account, when it is moving to split keys and the key has no
-   * keyslot yet (phase 4): a request that brings the key fills it, after the
-   * answer. Null otherwise. Read in the same query.
-   */
-  enrollIn: string | null;
 }
 
 type ApiKeyCacheKey = `hash:${string}` | `id:${string}`;
@@ -98,7 +92,8 @@ export async function generateApiKey(): Promise<{
   keyHash: string;
   keyPrefix: string;
 }> {
-  const key = `agw_${randomString(48, BASE62)}`;
+  // A secret key. Older keys start with `agw_`, and keep working: a key is found by its hash.
+  const key = `sec_${randomString(48, BASE62)}`;
   return {
     id: `key_${randomString(20, BASE36)}`,
     key,
@@ -114,24 +109,21 @@ export async function generateApiKey(): Promise<{
  * intentional revocation window.
  */
 /**
- * An active key, with its keyslot if it has one, and whether its account is
- * moving to split keys: one query, so split keys add no D1 round trip. The
- * two joins are on primary keys, and find nothing for an account with split
- * keys off.
+ * An active key, with its keyslot if it has one: one query, so split keys
+ * add no D1 round trip. The join is on the keyslot's credential, and finds
+ * nothing for a key made with split keys off.
  */
 async function lookupActiveKey(db: Database, where: SQL): Promise<ApiKeyRecord | null> {
   const [row] = await db
-    .select({ id: appKey.id, appId: appKey.appId, slotAccount: keySlot.accountId, slotBlob: keySlot.sealedRoot, moving: accountKeyRoot.accountId })
+    .select({ id: appKey.id, appId: appKey.appId, slotAccount: keySlot.accountId, slotBlob: keySlot.sealedRoot })
     .from(appKey)
     .leftJoin(keySlot, and(eq(keySlot.credentialKind, "api_key"), eq(keySlot.credentialId, appKey.id)))
-    .leftJoin(app, eq(app.id, appKey.appId))
-    .leftJoin(accountKeyRoot, and(eq(accountKeyRoot.accountId, app.accountId), eq(accountKeyRoot.mode, "migrating")))
     .where(and(where, eq(appKey.status, "active")))
     .limit(1);
   if (row === undefined) return null;
   const slot: SealedKeySlot | null =
     row.slotAccount === null || row.slotBlob === null ? null : { blob: row.slotBlob, identity: [row.slotAccount, row.id, "api_key"] };
-  return { id: row.id, appId: row.appId, slot, enrollIn: slot === null ? row.moving : null };
+  return { id: row.id, appId: row.appId, slot };
 }
 
 function lookupApiKeyHash(db: Database, hash: string): Promise<ApiKeyRecord | null> {
@@ -227,15 +219,7 @@ export async function verifyApiKey(
     appleAccountId: null,
     // The key itself opens its keyslot, so an account with split keys on can serve it (plan step 8j).
     ...(value.slot === null ? {} : { keyShare: new KeyShare(credential, value.slot) }),
-    // An account moving to split keys: this key gets its keyslot once the answer is sent (phase 4).
-    ...(value.enrollIn === null ? {} : { enrollable: true as const }),
   };
-}
-
-/** Forgets a key in this isolate's cache, by its secret and its id, so its new keyslot is read on its next use. */
-export async function forgetApiKey(credential: string, id: string): Promise<void> {
-  apiKeyCache.delete(`hash:${await hashApiKey(credential)}`);
-  apiKeyCache.delete(`id:${id}`);
 }
 
 export async function markApiKeyUsed(env: Env, apiKeyId: string): Promise<void> {

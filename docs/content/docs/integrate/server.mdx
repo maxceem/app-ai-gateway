@@ -1,10 +1,10 @@
 ---
 title: Server applications
-description: Call the gateway from your server with an app key, point standard SDKs at it, and tie calls to your users.
+description: Call the gateway from your server with a secret key, point standard SDKs at it, and tie calls to your users.
 ---
 
-A server app proves itself with an app key. The first key is shown when you
-create the app, and you can make more on the app's **Keys** tab. Each is shown
+A server app proves itself with a secret key. The first key is shown when you
+create the app, and you can make more in the app's **Secret keys** section. Each is shown
 once. Keep it in your server's secret manager and read it from the environment.
 See [Server apps](/applications/auth-policy/identity#server-apps).
 
@@ -38,7 +38,7 @@ curl https://api.appaigateway.com/v2/apps/search-service-k3f9x1/proxy/openai/v1/
 ### Standard SDKs
 
 Set the SDK's base URL to the gateway, up to the provider's version prefix, and
-give it the app key where it expects the provider's key. The SDK adds its own
+give it the secret key where it expects the provider's key. The SDK adds its own
 paths.
 
 ```python
@@ -77,7 +77,7 @@ header with your own ID for the user to every request, `X-End-User-ID` unless
 you named another:
 
 ```http
-Authorization: Bearer agw_…
+Authorization: Bearer sec_…
 X-End-User-ID: customer-123
 ```
 

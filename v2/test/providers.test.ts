@@ -374,23 +374,6 @@ describe("Perplexity", () => {
     expect(await chargesOf(appId)).toMatchObject([{ operation: "perplexity.chat", price_source: "provider_usd", cost_nano: fromDollars(0.00411) }]);
   });
 
-  it("never charges Perplexity's figure, rounded to five decimals, below our price for the call's usage", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"] });
-    const warns = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    // As a real answer gave it (T30): 33 tokens in and 5 out of openai/gpt-6-luna read $0.
-    const usage = { input_tokens: 33, output_tokens: 5, total_tokens: 38, cost: { currency: "USD", input_cost: 0, output_cost: 0, total_cost: 0 } };
-    fetchSpy.mockResolvedValueOnce(Response.json({ model: "openai/gpt-6-luna", output: [], usage }));
-    const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/agent`, key, { model: "openai/gpt-6-luna", input: "hi" });
-    await response.text();
-    await waitOnExecutionContext(ctx);
-    const [charge] = await chargesOf(appId);
-    expect(charge).toMatchObject({ price_source: "list_rate", price_is_estimate: 1 });
-    expect(charge!.cost_nano).toBe(listedCost("perplexity", "openai/gpt-6-luna", { inputTokens: 33, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 5 }));
-    expect(charge!.cost_nano).toBeGreaterThan(0);
-    expect(JSON.parse(String(charge!.measures_json)).estimate_reasons).toContain("cost_rounded");
-    expect(warns.mock.calls.map(([line]) => String(line))).toContainEqual(expect.stringContaining("provider_cost_rounded_below_price"));
-  });
-
   it("charges the list rate for a small call Perplexity reads as $0, though its rounded parts lose more than one step", async () => {
     const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"] });
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -521,6 +504,7 @@ describe("Perplexity", () => {
       .run();
     clearCaches();
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warns = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const call = async (model: string, total: number) => {
       fetchSpy.mockResolvedValueOnce(Response.json({ model, output: [], usage: { input_tokens: 33, output_tokens: 5, cost: { currency: "USD", total_cost: total } } }));
       const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/agent`, key, { model, input: "hi" });
@@ -539,6 +523,9 @@ describe("Perplexity", () => {
       { price_source: "list_rate", cost_nano: 5_800, price_is_estimate: 1 },
       { price_source: "unresolved", cost_nano: null },
     ]);
+    // Never below our price for the call's usage: the estimate says why, and it is logged.
+    expect(JSON.parse(String(charges[0]!.measures_json)).estimate_reasons).toContain("cost_rounded");
+    expect(warns.mock.calls.map(([line]) => String(line))).toContainEqual(expect.stringContaining("provider_cost_rounded_below_price"));
     expect(await ledger().prepare("SELECT kind FROM open_work WHERE charge_id = ?").bind(charges[1]!.id).first()).toEqual({ kind: "unresolved" });
     expect(errors.mock.calls.map(([line]) => String(line))).toContainEqual(expect.stringContaining("no_cost_reported"));
   });
@@ -584,19 +571,6 @@ describe("Perplexity", () => {
     await served.response.text();
     await waitOnExecutionContext(served.ctx);
     expect(sent(0).body.model).toBe("perplexity/auto");
-    expect(await chargesOf(appId)).toMatchObject([
-      { model: "perplexity/glm-5.3", cost_nano: listedCost("perplexity", "perplexity/glm-5.3", { inputTokens: 1000, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 100 }) },
-    ]);
-  });
-
-  it("serves perplexity/auto with a routing block when the app lists no models, charged at the model that answered", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.orchestrator.chat"] });
-    fetchSpy.mockResolvedValueOnce(Response.json({ model: "perplexity/glm-5.3", choices: [], usage: { prompt_tokens: 1000, completion_tokens: 100 } }));
-    const routing = { default_model: "perplexity/glm-5.3-flash", routes: [{ name: "hard", description: "Hard questions.", model: "perplexity/glm-5.3" }] };
-    const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/orchestrator/v1/chat/completions`, key, { model: "perplexity/auto", routing, messages: [] });
-    expect(response.status).toBe(200);
-    await response.text();
-    await waitOnExecutionContext(ctx);
     expect(await chargesOf(appId)).toMatchObject([
       { model: "perplexity/glm-5.3", cost_nano: listedCost("perplexity", "perplexity/glm-5.3", { inputTokens: 1000, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 100 }) },
     ]);

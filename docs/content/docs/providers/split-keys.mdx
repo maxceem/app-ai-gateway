@@ -4,26 +4,29 @@ description: Lock your provider keys so that a stolen copy of the gateway's data
 ---
 
 With **split keys** on, your provider keys open only with a credential you
-hold: an app key, an iOS share inside your app, or your passkey in the console.
+hold: a secret key in your server, a publishable key in your iOS app, or your
+passkey in the console.
 The gateway's own data is not enough. Someone who steals a copy of it, with its
 secrets, still can't use your provider keys. The two exceptions are listed under
 [What split keys protect](#what-split-keys-protect).
 
-Split keys are off until you turn them on. You find them under
-**Settings → Split keys** in the console.
+A new account may have split keys on from the start (see
+[On by default](#on-by-default)). Otherwise they are off until you turn them
+on. You find them under **Settings → Split keys** in the console.
 
 ## What split keys protect
 
 - **A stolen copy of the gateway's data.** This covers its database, its
   backups and the gateway's own secrets. None of them opens a provider key,
   with two exceptions:
-  - a backup made before you finished, which still opens the keys it holds;
+  - a backup made before you turned split keys on, which still opens the keys
+    it holds;
   - the short-lived copies of a key kept while work runs after a request, for
     a fal job check or an ElevenLabs agent call lookup. Each is deleted when
     that work ends, at most about an hour after it.
 - **Theft of many keys at once.** To use your keys, someone must also get one
-  of your credentials, for example by taking an app key from your server or
-  pulling an iOS share out of your published app. That is work against you
+  of your credentials, for example by taking a secret key from your server or
+  pulling a publishable key out of your published iOS app. That is work against you
   alone, not a way to collect everyone's keys.
 - **Copies kept to open later with a quantum computer.** Keys are locked with
   X-Wing, which joins the post-quantum ML-KEM-768 with X25519. A copy of the
@@ -45,7 +48,7 @@ Split keys are off until you turn them on. You find them under
   signed in as an owner or admin can turn them on with their own passkey. You
   would notice, because your passkey would no longer unlock your keys. Even
   then, no provider key can be read back.
-- **Misuse of a stolen app credential**, such as an app key. App Attest, user
+- **Misuse of a stolen app credential**, such as a secret key. App Attest, user
   sign-in and your limits still handle that, as before.
 
 Keep spend limits or project limits on your provider keys at each provider.
@@ -64,110 +67,197 @@ Keep spend limits or project limits on your provider keys at each provider.
 The passkey only unlocks your keys in the console. It is not a way to sign in,
 and signing in does not change.
 
+## On by default
+
+On a gateway that turns split keys on for new accounts, there is nothing to set
+up in advance:
+
+- The first time you create a secret key or a publishable key, the same dialog asks
+  you to make a passkey. Split keys are then on, and the provider keys you
+  saved before are locked in that step. You enter nothing again.
+- Creating an app goes straight on to its first key: a secret key for a server
+  app, a publishable key for an iOS app.
+- Until then, the gateway makes no secret key for you, and an iOS app's token
+  requests need its publishable key, as with split keys on. `agw` and agents
+  get a link to the app's keys in the console instead of a key.
+
+If you absolutely can't use a passkey, choose **Disable split keys** in that
+dialog or in **Settings → Split keys**. This is less safe, and not
+recommended: without split keys, the gateway can open your provider keys on
+its own. The gateway then makes secret keys as before, and you can turn split
+keys on later.
+
 ## Turn split keys on
 
-1. Open **Settings → Split keys** and click **Turn on split keys**.
-2. Click **Make a passkey and turn on**, and confirm with Face ID, Touch ID or
-   your security key. Some passkeys ask you to confirm a second time.
+Turning split keys on has two steps. Each one happens at once, when you click
+it. Nothing runs in the background. The new root that locks your keys is sealed
+only to your passkey, so the gateway never keeps a copy of it that it could
+open alone.
 
-Your account now **moves** to split keys. Nothing stops working while it moves:
+### Step 1: Prepare
 
-- Each existing app key moves by itself the first time a request uses it,
-  within 30 days of turning on.
-- New app keys are made in your browser after your passkey unlocks your keys.
-- Each iOS app needs a version that sends an iOS share (see
-  [iOS shares](#ios-shares)) before you finish.
+1. Open the **Migrate to split keys** page: click **Enable split keys** in
+   **Settings → Split keys**, or **Migrate to V2** in the sidebar if your
+   account shows it. The page explains how split keys work.
+2. In the first step, click **Make a passkey**, then **Make a passkey** again
+   in the dialog, and confirm with Face ID, Touch ID or your security key.
+   Some passkeys ask you to confirm a second time.
 
-The **Split keys** page shows the progress: how many app keys have moved, the
-ones that haven't yet, and each iOS app's shares.
+The steps are the same if you turned split keys off before and now want them
+on again.
 
-## Finish
+While you prepare, split keys **don't protect your provider keys yet**. They
+stay stored the way they were, and everything keeps working. Use this time to
+replace the credentials your apps use:
 
-Click **Finish** when the move is done. This is the one step that can stop
-things that used to work. The dialog lists exactly what stops working, and you
-tick that you understand before you can finish:
+- **Server apps.** Make a new key in the app's **Secret keys** section. Your
+  browser makes it with your passkey. Put the new key in your server, then
+  revoke the old one. An old secret key is never moved to split keys: it is
+  replaced.
+- **iOS apps.** Make a key in the app's **Publishable keys** section (see
+  [Publishable keys](#publishable-keys)), and release a version of your app
+  that includes it.
 
-- app keys that never moved are revoked;
-- installs of an iOS app version that sends no share can't get a new token;
-- a token given without its app's credential stops working within an hour.
+While you prepare, the **Migrate to split keys** page lists every app with
+its steps, and shows when a new key is first used:
 
-After Finish, your provider keys open only with your credentials.
+- **Server apps:** make a new secret key, and replace the old key with it in
+  your server code. Make sure your server calls the v2 endpoint,
+  `/v2/apps/{app}/`. Test it by sending at least one request with the new
+  secret key. Then revoke the old key.
+- **iOS apps:** make a new publishable key, and release an app update with
+  it configured. Make sure to use the Swift package 2.x or newer. Version 1.x
+  is not supported. Then test it by sending at least one request from the
+  updated version.
+
+An app you can do without for a while, such as one still in development, can
+wait. Tick **I'll update this app later** for it. It stops working when you
+finish, until you do its steps.
+
+### Step 2: Finish the migration
+
+Once every app is migrated, or set aside for later, click **Finish
+migration** on the **Migrate to split keys** page. From then on, only the new
+keys work: all old secret keys are revoked, and iOS apps can't get tokens
+without a new publishable key. This is the one step that can stop things that
+used to work.
+
+Before anything changes, a summary shows:
+
+- the apps that stop working until you update them;
+- the old secret keys that will be revoked;
+- the apps that are migrated and keep working.
+
+Under the apps that stop working, and under the old keys, tick that you
+acknowledge it. Then click **Confirm and finish migration**.
+
+Your stored provider keys and Cloudflare tokens are locked in the same step.
+You don't enter any of them again. From then on, they open only with your
+credentials.
 
 ## Turn split keys off
 
-Click **Turn off split keys**.
+This is less safe, and not recommended: without split keys, the gateway can
+open your provider keys on its own. Turn them off only if you absolutely can't
+use a passkey. Click **Turn off split keys** in **Settings → Split keys**, or
+**Disable split keys** if they were never set up. While you prepare, you can
+also click **Stop the migration** at the bottom of the **Migrate to split
+keys** page. That page also has **Disable split keys**, until you or a
+teammate chooses it.
 
-- **Before Finish**, everything goes back to how it was. Every key keeps
-  working, and you enter nothing again.
-- **After Finish**, your stored provider keys open only with your split keys,
-  so turning off removes them. Requests through those connections fail until
-  you enter each key again on the **Providers** page. App keys keep working.
-  Your passkeys and iOS shares are deleted.
+- **If they were never set up**, nothing changes except that the console stops
+  offering them, and the gateway makes secret keys for you.
+- **While you prepare**, your provider keys stay as they are, and you enter
+  nothing again. Server apps' keys keep working, including new ones you made.
+  Keys you revoked stay revoked. Your passkeys and your iOS apps' keys are
+  deleted.
+- **Once split keys are on**, your stored provider keys open only with your
+  split keys, so turning off removes them. Requests through those connections
+  fail until you enter each key again on the **Providers** page. Server apps'
+  keys keep working. Your passkeys and your iOS apps' keys are deleted.
 
-Turning off after Finish is also the way back if you lose every passkey.
+Turning off is also the way back if you lose every passkey.
 
-## App keys
+## Secret keys and publishable keys
 
-Once you finish, the gateway never makes an app key. You make it in the
-console, on the app's **Keys** tab. While your account moves, the console
-already makes new keys this way. Your passkey unlocks your keys, your
+Each app has its keys first in its menu:
+
+- A server app has **Secret keys**. Your backend sends one with each request.
+  Keep it secret, and never put it in an iOS app.
+- An iOS app has **Publishable keys**, only with split keys. Your app includes
+  one and sends it when it gets a token. It is safe to include in your app,
+  because the gateway still checks each install with App Attest.
+
+Once split keys are on, the gateway never makes a key. You make it in the
+console, in the app's keys section. While you prepare, the console already
+makes new keys this way. Your passkey unlocks your keys, your
 browser makes the key, and the console shows it once. The gateway never sees
 the key itself.
 
-After Finish, an agent or `agw` can still create an app for you, with no key.
-It then sends you to the app's **Keys** page in the console, where you make the
+Once split keys are on, an agent or `agw` can still create an app for you, with
+no key.
+It then sends you to the app's keys section in the console, where you make the
 key with your passkey and copy it. The agent and `agw` never see the key. When
 an agent or `agw` asks for another key of an app, the gateway makes none and
 names that page instead.
 
-## iOS shares
+## Publishable keys
 
-An iOS app has no app key, so it sends an **iOS share** instead. The share lets
-the gateway open your provider keys for that app's requests.
+An iOS app has publishable keys only with split keys. Its key lets the gateway
+open your provider keys for that app's requests. It is safe to include in your
+app: the gateway still checks each install with App Attest.
 
-1. Open the app's **iOS shares** tab, and click to make a share. Your passkey
-   unlocks your keys, and the console shows the share once.
-2. Put the share in your app's configuration:
-   - with the Swift SDK, pass it as `keyShare` when you create the client;
-   - over plain HTTP, send it as `key_share` in the body of
+1. Open the app's **Publishable keys** section, and click **New key**. Your passkey
+   unlocks your keys, and the console shows the key once.
+2. Put the key in your app's configuration:
+   - with the Swift SDK, pass it as `publishableKey` when you create the client;
+   - over plain HTTP, send it as `publishable_key` in the body of
      `POST /v2/apps/{app}/auth/token` (see [iOS apps](/integrate/ios)).
-3. Ship that version of your app.
+3. Release that version of your app.
 
-Once split keys are on, a token request without a share, or with a wrong one,
-is refused with `401` before any call to a provider. The tab lists each share
-with when it was made and last used.
+Once split keys are on, a token request without a publishable key, or with a wrong
+one, is refused with `401` before any call to a provider. The section lists
+each key with when it was made and last used.
 
-To replace a share, make a new one, ship an app version with it, and revoke the
-old one once few installs still use it.
+To replace a key, make a new one, release an app version with it, and revoke
+the old one once few installs still use it.
+
+While split keys are off, an iOS app has no publishable keys, and App Attest alone
+checks each install. The console doesn't show the section then. The
+management API and `agw` refuse to list, make or revoke an iOS app's keys with
+`409 split_keys_off`, which says why.
 
 ## Passkeys
 
 The **Passkeys** list shows each passkey that can unlock your keys.
 
-- **Add a passkey** for another device, or for a team member. Your browser
-  makes the new passkey first. Then you confirm with a passkey that already
-  unlocks your keys, which adds the new one. For a team member, do this with
-  them at your side: they make the passkey on their device, and you confirm.
+- **Add a passkey** as a backup, such as a security key or a passkey in
+  another password manager. Your browser makes the new passkey first. Then
+  you confirm with a passkey that already unlocks your keys, which adds the
+  new one.
 - **Remove** a passkey to stop it unlocking your keys. Your last passkey can't
   be removed. Add another one first. If the person whose passkey you removed
-  may have kept access, for example a copy of an app key, rotate your root
+  may have kept access, for example a copy of a secret key, rotate your root
   afterwards.
 
 A passkey saved in iCloud Keychain or Google Password Manager is on all your
-devices with that account, so one passkey is often enough.
+devices with that account. Still, keep a second one as a backup. If you lose
+every passkey, you can recover, but it takes work: you turn split keys off,
+enter all your provider keys again, and make new secret keys and publishable
+keys and update your apps with them.
 
 ## Rotate your root
 
 Rotate if you think your keys or the gateway's data leaked. You can rotate only
-after Finish.
+once split keys are on.
 
-Rotating keeps every app key, iOS share and passkey your keys made. So first
-revoke any app key or iOS share that may have leaked, and remove any passkey
+Rotating keeps every secret key, publishable key and passkey your keys made.
+So first revoke any key that may have leaked, and remove any passkey
 that may have, then rotate.
 
 1. Click **Rotate the root**, and confirm with your passkey. Your browser
    makes a new root, the secret your split keys hang on. It checks every app
-   key, iOS share and passkey, and leaves out any that your own keys did not
+   key, publishable key and passkey, and leaves out any that your own keys did not
    make. Nothing changes yet.
 2. The confirmation says what rotating removes, and lists the credentials it
    leaves out. Click **Remove provider keys and rotate**.
@@ -192,5 +282,5 @@ same save. Enter the key when you change the address.
 With split keys on, you can't save an app that newly lists an ElevenLabs agent.
 The gateway checks each agent you add with ElevenLabs, and it can't open your
 key for that check. An app that listed its agents before keeps working. To add
-an agent, you have to turn split keys off. After Finish, that means entering
-your provider keys again.
+an agent, you have to turn split keys off, which means entering your provider
+keys again.

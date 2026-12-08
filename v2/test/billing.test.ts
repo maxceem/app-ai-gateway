@@ -253,10 +253,7 @@ describe("billing operations", () => {
     expect(await actionsFor({ status: "cancelled", endsAt: new Date(Date.now() + 86_400_000).toISOString() })).toEqual({ ...none, resume: true });
     // A no-card trial names its provider but has no subscription to change yet.
     expect(await actionsFor({ status: "on_trial", subscriptionId: null })).toEqual(none);
-    // Lemon Squeezy's are the same as Paddle's: the billing service acts on either.
-    expect(await actionsFor({ source: "lemon_squeezy" })).toEqual({ ...none, cancel: true });
-    expect(await actionsFor({ source: "lemon_squeezy", status: "cancelled" })).toEqual({ ...none, resume: true });
-    // A provider this gateway does not know yet is the same: the billing service acts on it.
+    // Any other provider, Lemon Squeezy or one this gateway does not know yet, is the same: the billing service acts on it.
     expect(await actionsFor({ source: "some_new_provider" })).toEqual({ ...none, cancel: true });
     // A grant made by hand offers no self-service action.
     expect(await actionsFor({ source: "manual" })).toEqual({ ...none, manual: true });
@@ -337,7 +334,7 @@ describe("billing operations", () => {
     expect(loggedErrors()).toContain("billing_payment_page_refused");
   });
 
-  it("send the billing service what the dialog showed, and ask it nothing else first", async () => {
+  it("change, resume and cancel for the account: send the billing service what the dialog showed, and ask it nothing else first", async () => {
     const { caller, accountId } = await person();
     const fake = billingFake(growth());
     const selection = { planKey: "growth", billingPeriod: "month", ...SHOWN, price: SHOWN_PRICE };
@@ -346,7 +343,10 @@ describe("billing operations", () => {
       ["/v2/admin/billing/resume", selection],
       ["/v2/admin/billing/cancel", SHOWN],
     ] as const) {
-      expect((await send(caller, "POST", path, body, fake.env)).status, path).toBe(200);
+      const answered = await send(caller, "POST", path, body, fake.env);
+      expect(answered, path).toMatchObject({ status: 200, body: { ok: true } });
+      // A resume passes on the payment page the billing service names.
+      if (path.endsWith("/resume")) expect(answered.body.requiredActionUrl).toBe("https://pay.example.test/confirm");
     }
     // The billing service checks them just before it calls the provider: the
     // gateway reads neither the subscription nor the plans before a write.
@@ -409,21 +409,6 @@ describe("billing operations", () => {
   it("answer billing_unavailable when the plans on offer cannot be read in time (Sol 7b-8)", async () => {
     const stalled = { listPlans: () => new Promise(() => undefined) } as unknown as BillingRuntime;
     await expect(readCatalog(stalled, "app-ai-gateway", 20)).rejects.toMatchObject({ status: 502, code: "billing_unavailable" });
-  });
-
-  it("change, resume, cancel and start a trial for the account", async () => {
-    const { caller, accountId } = await person();
-    const fake = billingFake(growth());
-    const selection = { planKey: "growth", billingPeriod: "month", ...SHOWN };
-    expect(await send(caller, "POST", "/v2/admin/billing/change", { ...selection, price: SHOWN_PRICE }, fake.env)).toMatchObject({ status: 200, body: { ok: true } });
-    expect(await send(caller, "POST", "/v2/admin/billing/resume", { ...selection, price: SHOWN_PRICE }, fake.env)).toMatchObject({
-      status: 200,
-      body: { ok: true, requiredActionUrl: "https://pay.example.test/confirm" },
-    });
-    expect(await send(caller, "POST", "/v2/admin/billing/cancel", { ...SHOWN }, fake.env)).toMatchObject({ status: 200, body: { ok: true } });
-    for (const method of ["changePlan", "resumeSubscription", "cancelSubscription"]) {
-      expect(fake.calls.find((call) => call.method === method)?.input, method).toMatchObject({ serviceId: "app-ai-gateway", tenantId: accountId });
-    }
   });
 
   it("ask the billing service named in BILLING_SERVICE_ID", async () => {

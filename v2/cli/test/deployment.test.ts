@@ -317,11 +317,22 @@ test("setup's check finds a vault secret on the gateway after the deploy", async
   });
 });
 
-/** Three deployed v2 Workers, as a setup leaves them. */
+const setups = new Map<string, Promise<Record<string, WorkerBinding[]>>>();
+
+/** Three deployed v2 Workers, as a setup leaves them: one setup per vault mode, copied for each test. */
 async function installed(t: TestContext, flags: Flags = {}) {
-  const cloud = fakeCloud();
-  await deploymentSetup(ctx, setupFlags(flags), await deps(t, cloud.cf, await artifact(t)));
-  return Object.fromEntries(cloud.workers);
+  const mode = String(flags["vault-mode"] ?? "local");
+  if (!setups.has(mode)) {
+    setups.set(
+      mode,
+      (async () => {
+        const cloud = fakeCloud();
+        await deploymentSetup(ctx, setupFlags(flags), await deps(t, cloud.cf, await artifact(t)));
+        return Object.fromEntries(cloud.workers);
+      })(),
+    );
+  }
+  return structuredClone(await setups.get(mode)!);
 }
 
 test("an update deploys all three in order, with no secrets, keeping variables, custom domains, addresses and optional bindings", async (t) => {

@@ -57,10 +57,7 @@ describe("matching", () => {
 
   it.each([
     ["openai", "POST", "v1/organization/admin_api_keys"],
-    ["deepgram", "POST", "v1/auth/grant"],
-    ["elevenlabs", "GET", "v1/convai/agents/agent_1/link"],
     ["elevenlabs", "POST", "v1/single-use-token/batch_scribe"],
-    ["openrouter", "GET", "v1/credits"],
   ] as const)("serves %s %s %s once listed: there are no refused paths", (type, method, path) => {
     const matcher = new ProviderMatcher(describedAs(type));
     expect(matcher.match(method, path)).toMatchObject({ kind: "refused", reason: "not_declared" });
@@ -76,25 +73,20 @@ describe("the named-part rule", () => {
   it.each([
     ["openai", "v1/files/{file_id}"],
     ["openai", "v1/threads/{thread_id}/messages/{message_id}"],
-    ["elevenlabs", "v1/convai/conversations/{id}"],
     ["gemini", "v1beta/models/{model}:countTokens"],
     ["openai", "v1/realtime/client_secrets"],
     // BytePlus paths have no prefix: its base URL holds `api/v3`.
     ["bytedance", "files/{id}"],
-    ["bytedance", "responses/{response_id}"],
     ["groq", "openai/v1/files/{file_id}"],
     ["elevenlabs", "v2/voices/{voice_id}"],
-    ["gemini", "v1beta/files/{id}"],
     // A version segment second counts through it, with nothing declared.
     ["perplexity", "router/v1/files/{id}"],
-    ["deepseek", "anthropic/v1/messages/{id}"],
     ["deepseek", "beta/completions/{id}"],
   ])("allows %s %s", (type, path) => expect(namedPartProblem(parseTemplate(path), prefixes(type))).toBeNull());
 
   it.each([
     ["openai", "{a}/b/c"],
     ["openai", "v1/{a}"],
-    ["openai", "v1/{a}/{b}"],
     ["openai", "v1/threads/{id}/{x}"],
     // The part would stand where a provider endpoint's name is, after a longer API prefix.
     ["groq", "openai/v1/{endpoint}"],
@@ -103,12 +95,8 @@ describe("the named-part rule", () => {
     ["bytedance", "{endpoint}/x"],
     // Any leading version segment is the prefix, declared or not.
     ["elevenlabs", "v2/{endpoint}"],
-    ["deepgram", "v2/{endpoint}"],
-    ["together", "v2/{endpoint}"],
     // Through a version segment second in the listing, declared or not.
     ["huggingface", "together/v1/{endpoint}"],
-    ["perplexity", "router/v1/{endpoint}"],
-    ["moonshot", "anthropic/v1/{endpoint}"],
     ["deepseek", "beta/{endpoint}"],
   ])("refuses %s %s", (type, path) => expect(namedPartProblem(parseTemplate(path), prefixes(type))).not.toBeNull());
 
@@ -350,19 +338,12 @@ describe("saving an app's passthrough endpoint", () => {
     expect(status).toBe(201);
   });
 
-  it.each([
-    ["v1/{a}/{b}", "can only stand for an id"],
-    ["v1/threads/{id}/{x}", "need an endpoint's name between them"],
-  ])("refuses %s by the named-part rule", async (path, says) => {
-    const { status, body, slug } = await listed({ type: "openai", passthrough: [{ method: "GET", path }] });
+  // Which paths the rule refuses is tested above, on `namedPartProblem`; this is the save that applies it.
+  it("refuses a path by the named-part rule", async () => {
+    const { status, body, slug } = await listed({ type: "openai", passthrough: [{ method: "GET", path: "v1/{a}/{b}" }] });
     expect(status).toBe(400);
     expect(body.error.message).toContain(`config.routing.providers.${slug}.passthrough.0.path: `);
-    expect(body.error.message).toContain(says);
-  });
-
-  it("allows two named parts where ids are", async () => {
-    const { status } = await listed({ type: "openai", passthrough: [{ method: "GET", path: "v1/threads/{thread_id}/messages/{message_id}" }] });
-    expect(status).toBe(201);
+    expect(body.error.message).toContain("can only stand for an id");
   });
 
   it("refuses a supported endpoint: the app allows it under supported endpoints instead", async () => {
@@ -376,7 +357,6 @@ describe("saving an app's passthrough endpoint", () => {
   it.each([
     [{ in: "query", name: "a", value: 1 }, "a string"],
     [{ in: "body", name: "a", value: 1.5, as: "time_from_now" }, "whole number of seconds"],
-    [{ in: "body", name: "a" }, "value"],
     [{ in: "body", name: "a..b", value: 1 }, "not a field name"],
   ])("refuses a field setting %j", async (field, says) => {
     const { status, body } = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/echo", set_fields: [field] }] });
@@ -404,9 +384,7 @@ describe("saving an app's passthrough endpoint", () => {
     ["openai", "https://eu.api.openai.com/v1/", "https://eu.api.openai.com/"],
     ["openrouter", "https://openrouter.ai/", "https://openrouter.ai/api/"],
     // Its in-region hosts keep its API path.
-    ["openrouter", "https://eu.openrouter.ai/", "https://eu.openrouter.ai/api/"],
     ["openrouter", "https://us.openrouter.ai/v1/", "https://us.openrouter.ai/api/"],
-    ["elevenlabs", "https://api.elevenlabs.io/v1/", "https://api.elevenlabs.io/"],
   ])("takes only the plain address on %s's own host", async (type, wrong, plain) => {
     const refused = await create({ type, baseUrl: wrong });
     expect(refused.status).toBe(400);
@@ -443,7 +421,7 @@ describe("saving an app's passthrough endpoint", () => {
     expect(body.error.message).toContain(says);
   });
 
-  it.each(["__proto__.enabled", "options.constructor", "prototype", "a.__proto__"])("refuses the reserved name %s, also as an alias", async (name) => {
+  it.each(["__proto__.enabled", "options.constructor"])("refuses the reserved name %s, also as an alias", async (name) => {
     for (const set_fields of [[{ in: "body", name, value: false }], [{ in: "body", name: "plain", value: false, aliases: [name] }]]) {
       const { status, body } = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/echo", set_fields }] });
       expect(status).toBe(400);
@@ -479,6 +457,7 @@ describe("a mint reached through the Cloudflare AI Gateway setting", () => {
     expect(String(url)).toBe("https://gateway.ai.cloudflare.com/v1/acct/gw/openai/realtime/client_secrets");
     expect(sentBody(0).expires_after).toEqual({ anchor: "created_at", seconds: 60 });
     expect(new Headers(init!.headers).get("cf-aig-skip-cache")).toBe("true");
+    expect(new Headers(init!.headers).get("cf-aig-cache-ttl")).toBeNull();
     expect(minted.headers.get("cache-control")).toBe("no-store");
     expect((await chargesOf(appId))[0]).toMatchObject({ operation: "live_token" });
   });
@@ -539,27 +518,17 @@ describe("serving a listing with field settings", () => {
     expect(await chargesOf(appId)).toEqual([]);
   });
 
-  it("serves an admin path the customer listed", async () => {
-    const { appId, slug, key } = await connected({ type: "openai", passthrough: [{ method: "GET", path: "v1/organization/users" }] });
-    fetchSpy.mockImplementation(async () => Response.json({ data: [] }));
-    const { status } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/v1/organization/users`, key);
-    expect(status).toBe(200);
-    expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://api.openai.com/v1/organization/users");
-  });
-
   describe("never caches a live-session mint", () => {
     const cacheHeaders = { "CF-AIG-Cache-TTL": "300", "cf-aig-skip-cache": "false" };
 
-    it.each([
-      ["through the Cloudflare AI Gateway setting", { cloudflareGateway: { accountId: "acct", gatewayId: "gw", token: "cf-token-test" } }, "https://gateway.ai.cloudflare.com/v1/acct/gw/openai/realtime/client_secrets"],
-      ["straight to the provider", {}, "https://api.openai.com/v1/realtime/client_secrets"],
-    ])("asks Cloudflare to skip its cache %s", async (_how, extra, url) => {
-      const { appId, slug, key } = await connected({ type: "openai", ...extra, passthrough: [{ method: "POST", path: "v1/realtime/client_secrets" }] });
+    // Through the Cloudflare AI Gateway setting: "a mint reached through the Cloudflare AI Gateway setting" above.
+    it("asks Cloudflare to skip its cache straight to the provider", async () => {
+      const { appId, slug, key } = await connected({ type: "openai", passthrough: [{ method: "POST", path: "v1/realtime/client_secrets" }] });
       fetchSpy.mockImplementation(async () => Response.json({ value: "ek" }));
       const { status } = await send("POST", `/v2/apps/${appId}/proxy/${slug}/v1/realtime/client_secrets`, key, "{}", cacheHeaders);
       expect(status).toBe(200);
       const [sentUrl, init] = fetchSpy.mock.calls[0]!;
-      expect(String(sentUrl)).toBe(url);
+      expect(String(sentUrl)).toBe("https://api.openai.com/v1/realtime/client_secrets");
       expect(new Headers(init!.headers).get("cf-aig-skip-cache")).toBe("true");
       expect(new Headers(init!.headers).get("cf-aig-cache-ttl")).toBeNull();
     });

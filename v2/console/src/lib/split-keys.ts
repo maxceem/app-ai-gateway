@@ -1,12 +1,12 @@
 /**
  * Split keys in the browser (plan step 8j): a passkey unlocks the account's
- * root here, and app keys and iOS shares are made here with it, so the server
- * never sees the root or a new credential.
+ * root here, and app keys are made here with it, so the server never sees the
+ * root or a new credential.
  *
  * What only this page holds, in memory:
  * - a passkey's PRF output and the key pair made from it;
  * - the account's root, for one action, then wiped;
- * - a new app key or iOS share, until the person has copied it.
+ * - a new app key, until the person has copied it.
  *
  * Wiping is best effort: JavaScript can't wipe every copy (the vault's HPKE
  * code copies its inputs, and the browser keeps its own), so it only shortens
@@ -35,9 +35,26 @@ export type SplitKeyCredential = OperationResponse<"listSplitKeyCredentials">["c
 export type SplitKeyMode = SplitKeys["mode"];
 type SlotKind = "api_key" | "ios_share" | "passkey";
 
-/** Whether new credentials are made in this browser: while the account moves to split keys, and once they are on. */
+/** Whether new credentials are made in this browser: while the account prepares for split keys, and once they are on. */
 export const splitKeysActive = (split: SplitKeys | undefined): split is SplitKeys =>
   split?.mode === "migrating" || split?.mode === "on";
+
+/**
+ * Whether the account has split keys on by default and has not set them up
+ * yet: its first app key sets them up, with a new passkey, in the
+ * same dialog.
+ */
+export const firstPasskeyNeeded = (split: SplitKeys | undefined): split is SplitKeys => split?.mode === "off" && split.on_by_default === true;
+
+/** Whether app keys are made in this browser: split keys on or preparing, or on by default. */
+export const keysInBrowser = (split: SplitKeys | undefined): split is SplitKeys => splitKeysActive(split) || firstPasskeyNeeded(split);
+
+/**
+ * Whether the account is offered the move to split keys ("Migrate to V2"): it
+ * existed before they were on by default, and nobody turned them off.
+ */
+export const offeredMigration = (split: SplitKeys | undefined): boolean =>
+  split?.mode === "migrating" || (split?.mode === "off" && split.on_by_default !== true && split.turned_off_at === undefined);
 
 /** A problem this file explains in plain words. Its message never holds a secret. */
 export class SplitKeyError extends Error {
@@ -311,8 +328,7 @@ async function sha256Hex(text: string): Promise<string> {
 /**
  * A credential's root-made tag (`@vault/tag.js`): proof that someone who held
  * the root made its keyslot, which the server checks before storing it, and
- * a rotation checks before it re-seals to it. An app key's or share's names
- * its app.
+ * a rotation checks before it re-seals to it. An app key's names its app.
  */
 async function tagWith(root: Uint8Array, accountId: string, credentialId: string, kind: SlotKind, publicKey: string, appId: string | null): Promise<string> {
   return tagCredential((await rootSigningKey(root)).privateKey, accountId, credentialId, kind, publicKey, appId);
@@ -321,7 +337,7 @@ async function tagWith(root: Uint8Array, accountId: string, credentialId: string
 /** A new app key of an app, and what `addSealedAppKey` is sent for it. The key itself stays here. */
 export async function newAppKey(root: Uint8Array, accountId: string, rootPublicKey: string, appId: string, name: string) {
   await postQuantumReady();
-  const key = `agw_${randomString(48, BASE62)}`;
+  const key = `sec_${randomString(48, BASE62)}`;
   const id = `key_${randomString(20, BASE36)}`;
   const publicKey = await credentialPublicKey(key);
   const body: OperationRequest<"addSealedAppKey"> = {
@@ -337,13 +353,16 @@ export async function newAppKey(root: Uint8Array, accountId: string, rootPublicK
   return { key, body };
 }
 
-/** A new iOS share of an app, and what `createAppKeyShare` is sent for it. The share itself stays here. */
-export async function newShare(root: Uint8Array, accountId: string, rootPublicKey: string, appId: string, name: string) {
+/**
+ * A new publishable key of an iOS app, and what `addSealedAppKey` is sent for it. The
+ * key itself stays here. The vault calls it an iOS share (kind `ios_share`).
+ */
+export async function newIosAppKey(root: Uint8Array, accountId: string, rootPublicKey: string, appId: string, name: string) {
   await postQuantumReady();
-  const id = `shr_${randomString(20, BASE36)}`;
-  const share = `${id}.${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
-  const publicKey = await credentialPublicKey(share);
-  const body: OperationRequest<"createAppKeyShare"> = {
+  const id = `pub_${randomString(20, BASE36)}`;
+  const key = `${id}.${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
+  const publicKey = await credentialPublicKey(key);
+  const body: OperationRequest<"addSealedAppKey"> = {
     id,
     name,
     public_key: publicKey,
@@ -351,7 +370,7 @@ export async function newShare(root: Uint8Array, accountId: string, rootPublicKe
     root_public_key: rootPublicKey,
     tag: await tagWith(root, accountId, id, "ios_share", publicKey, appId),
   };
-  return { share, body };
+  return { key, body };
 }
 
 /**
@@ -452,6 +471,91 @@ export async function planRotation(root: Uint8Array, accountId: string, rootPubl
 }
 
 // ---------------------------------------------------------------------------
+// Setting split keys up at the first key
+
+/**
+ * A passkey just made whose authenticator gives its PRF output only when it
+ * is used: the person confirms with it in a second click, which sets split
+ * keys up with it ({@link FirstPasskey}`.confirm`).
+ */
+export class PasskeyToConfirm extends SplitKeyError {
+  constructor(readonly credentialId: string) {
+    super("The passkey was made. Confirm with it to go on.");
+    this.name = "PasskeyToConfirm";
+  }
+}
+
+/** What setting split keys up needs: who the passkey is for, and a passkey made in an earlier click, if any. */
+export interface FirstPasskey {
+  person: { name: string; displayName: string };
+  /** The credential id of a {@link PasskeyToConfirm}. */
+  confirm: string | null;
+}
+
+/**
+ * For an account with split keys on by default that has not set them up:
+ * makes its first passkey, prepares with it and turns split keys on at once,
+ * then unlocks the new root with the same passkey and gives it to `make`, as
+ * {@link withUnlockedRoot} does. One passkey prompt, or two when the
+ * authenticator gives its PRF output only on use ({@link PasskeyToConfirm}).
+ *
+ * Such an account has no app key made by the gateway, so turning on revokes
+ * nothing. If it somehow has one, nothing is revoked: the account stays
+ * preparing, and the person replaces it on the setup page.
+ */
+async function withFirstPasskey<T>(split: SplitKeys, first: FirstPasskey, make: (root: Uint8Array, rootPublicKey: string) => Promise<T>): Promise<T> {
+  let credentialId: string;
+  let prf: Uint8Array;
+  if (first.confirm !== null) {
+    ({ credentialId, prf } = await evaluatePasskey(split.prf_salt, [first.confirm]));
+  } else {
+    const made = await createPasskey(split.prf_salt, first.person);
+    if (made.prf === null) throw new PasskeyToConfirm(made.credentialId);
+    ({ credentialId, prf } = { credentialId: made.credentialId, prf: made.prf });
+  }
+  let pair: Awaited<ReturnType<typeof passkeyKeyPair>>;
+  try {
+    pair = await passkeyKeyPair(prf);
+  } finally {
+    prf.fill(0);
+  }
+  let root: Uint8Array | null = null;
+  try {
+    const prepared = await call("turnOnSplitKeys", {
+      body: { passkey: { credential_id: credentialId, name: "Passkey", public_key: toBase64Url(pair.publicKey) } },
+    });
+    if ((prepared.migration?.unenrolled_api_keys.length ?? 0) > 0) {
+      throw new SplitKeyError("Some apps still have keys made before split keys. Nothing was revoked: replace those keys on the Migrate to split keys page, then try again.");
+    }
+    await call("finishSplitKeys", { body: { unenrolled_api_keys: [] } });
+    const passkey = prepared.passkeys.find((entry) => entry.credential_id === credentialId);
+    if (passkey === undefined) throw new SplitKeyError("Split keys changed meanwhile, so nothing was made. Reload the page.");
+    const [unlocked, current] = await Promise.all([call("unlockPasskey", { params: { passkey: passkey.id } }), call("getSplitKeys")]);
+    if (current.mode !== "on") throw new SplitKeyError("Split keys changed meanwhile, so nothing was made. Reload the page.");
+    root = await openWithPasskeyKey(pair.privateKey, unlocked.sealed_root, split.account_id, passkey.id);
+    pair.privateKey.fill(0);
+    await checkRoot(root, current.root_public_key);
+    return await make(root, current.root_public_key!);
+  } finally {
+    pair.privateKey.fill(0);
+    root?.fill(0);
+  }
+}
+
+/**
+ * The root for one action: unlocked with a passkey, or, for an account with
+ * split keys on by default that has not set them up yet, made with its first
+ * passkey ({@link withFirstPasskey}). `first` is needed only then.
+ */
+export function withRoot<T>(split: SplitKeys, make: (root: Uint8Array, rootPublicKey: string) => Promise<T>, first: FirstPasskey | null): Promise<T> {
+  if (firstPasskeyNeeded(split)) {
+    if (first === null) throw new SplitKeyError("Split keys are not set up yet. Reload the page.");
+    return withFirstPasskey(split, first, make);
+  }
+  return withUnlockedRoot(split, make);
+}
+
+// ---------------------------------------------------------------------------
 // Unlocking, for one action
 
 /**
@@ -463,14 +567,14 @@ export async function planRotation(root: Uint8Array, accountId: string, rootPubl
  * The passkey prompt is the first thing that happens, so it stays inside the
  * click that asked for it. The PRF output is wiped once the passkey's key is
  * made from it. The state is read again after the prompt: it must still have
- * split keys on or moving, and the root is checked against its
+ * split keys on or preparing, and the root is checked against its
  * `root_public_key` before `make` sees it.
  */
 export async function withUnlockedRoot<T, Read = undefined>(
   split: SplitKeys,
   make: (root: Uint8Array, rootPublicKey: string, read: Read) => Promise<T>,
   options: {
-    /** Only once Finish has run, as rotating needs. */
+    /** Only once split keys are on, as rotating needs. */
     onlyOn?: boolean;
     /** Another read, made right after the prompt beside the state's, whose answer `make` gets. */
     alsoRead?: () => Promise<Read>;

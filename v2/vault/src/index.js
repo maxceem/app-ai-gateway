@@ -20,8 +20,9 @@
  *   (split keys, phase 2);
  * - `rotateKeySlots`: the new root's keyslots, once the rotation request is
  *   signed with the old root and each credential's tags check out (phase 5);
- * - `newAccountRoot`, `sealToRoot` and `enrollKey`: moving an account to
- *   split keys (phase 4, `./move.js`), each giving back only sealed values;
+ * - `newAccountRoot` and `sealToRoot`: preparing an account for split keys
+ *   and turning them on (phase 4, `./move.js`), each giving back only sealed
+ *   values;
  * - `status`: whether its settings let it seal and open, for the health check.
  *
  * The relay reaches it through another entrypoint, `RelayKeys`, that only the
@@ -43,7 +44,7 @@ import { callFromRequest, holds, storeCopy } from "./call.js";
 import { reseal, seal, vaultStatus } from "./seal.js";
 import { credentialMatches } from "./split.js";
 import { openPasskeySlot, rotateKeySlots, sealKeySlot } from "./keys.js";
-import { enrollKey, newAccountRoot, sealToRoot } from "./move.js";
+import { newAccountRoot, sealToRoot } from "./move.js";
 import { sessionKey } from "./relay.js";
 
 /** @extends {WorkerEntrypoint<import("./seal.js").VaultEnv>} */
@@ -142,17 +143,6 @@ export default class Vault extends WorkerEntrypoint {
    */
   sealToRoot(kind, identity, blob, rootPublicKey) {
     return sealToRoot(this.env, kind, identity, blob, rootPublicKey);
-  }
-
-  /**
-   * @param {string} secret
-   * @param {string[]} slotIdentity
-   * @param {string} rootCopy
-   * @param {string} rootPublicKey
-   * @param {string} appId
-   */
-  enrollKey(secret, slotIdentity, rootCopy, rootPublicKey, appId) {
-    return enrollKey(this.env, secret, slotIdentity, rootCopy, rootPublicKey, appId);
   }
 
   status() {

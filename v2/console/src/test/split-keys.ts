@@ -18,7 +18,7 @@ export const SPLIT_PASSKEY = "psk_aaaaaaaaaaaaaaaaaaaa";
 export const SPLIT_SALT = "c2FsdC1mb3ItdGhlLXNwbGl0LWtleXMtdGVzdHMtMDE";
 
 /**
- * An account with split keys on (or moving), as the vault turned them on for
+ * An account with split keys on (or preparing), as the vault turned them on for
  * a passkey of `passkeys`: the state `getSplitKeys` answers, and the keyslot
  * `unlockPasskey` answers. `planted` answers a keyslot holding another root
  * instead, sealed to the same passkey.
@@ -74,3 +74,44 @@ export const SPLIT_OFF: SplitKeys = {
   passkeys: [],
   migration: null,
 };
+
+/**
+ * The gateway's side of setting split keys up at a first key or share, for an
+ * account with them on by default: it answers the state, preparing (the vault
+ * makes a root sealed to the new passkey), turning on, and unlocking, as the
+ * console calls them. `answer` gives undefined for any other route.
+ */
+export function firstPasskeyGateway() {
+  let current: SplitKeys = { ...SPLIT_OFF, on_by_default: true };
+  let sealedRoot = "";
+  let rootPublicKey = "";
+  return {
+    state: () => current,
+    rootPublicKey: () => rootPublicKey,
+    async answer(route: string, body: string): Promise<{ status?: number; body: unknown } | undefined> {
+      if (route === "GET /v2/admin/split-keys") return { body: current };
+      if (route === "POST /v2/admin/split-keys/turn-on") {
+        const passkey = (JSON.parse(body) as { passkey: { credential_id: string; public_key: string } }).passkey;
+        const made = await newAccountRoot(VAULT_ENV, SPLIT_ACCOUNT, SPLIT_PASSKEY, passkey.public_key);
+        sealedRoot = await openPasskeySlot(VAULT_ENV, [SPLIT_ACCOUNT, SPLIT_PASSKEY, "passkey"], made.passkeySlot);
+        rootPublicKey = made.rootPublicKey;
+        current = {
+          account_id: SPLIT_ACCOUNT,
+          mode: "migrating",
+          root_public_key: made.rootPublicKey,
+          prf_salt: SPLIT_SALT,
+          passkeys: [{ id: SPLIT_PASSKEY, name: "Passkey", credential_id: passkey.credential_id, created_at: "2026-12-07T00:00:00.000Z" }],
+          signing_public_key: made.signingPublicKey,
+          migration: { started_at: "2026-12-07T00:00:00.000Z", api_keys: { active: 0, enrolled: 0 }, unenrolled_api_keys: [], ios_apps: [] },
+        };
+        return { body: current };
+      }
+      if (route === "POST /v2/admin/split-keys/finish") {
+        current = { ...current, mode: "on", migration: null };
+        return { body: { mode: "on", revoked_api_keys: [] } };
+      }
+      if (route === `POST /v2/admin/split-keys/passkeys/${SPLIT_PASSKEY}/unlock`) return { body: { sealed_root: sealedRoot } };
+      return undefined;
+    },
+  };
+}

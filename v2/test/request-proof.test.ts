@@ -200,10 +200,12 @@ describe("per-request App Attest proofs on the provider path", () => {
     const { install, token, url, signing } = await attestApp();
     const withQuery = `${url}?trace=1`;
     expect((await send(request(withQuery, token, await proofFor(install, { ...signing, url: withQuery })))).status).toBe(200);
-    // The same request signed without its query is another request.
-    const response = await send(request(withQuery, token, await proofFor(install, signing)));
-    expect(response.status).toBe(403);
-    expect(await errorOf(response)).toMatchObject({ code: "attest_failed" });
+    // The same request signed without its query, or over another path, is another request.
+    for (const signedUrl of [url, withQuery.replace("chat/completions", "responses")]) {
+      const response = await send(request(withQuery, token, await proofFor(install, { ...signing, url: signedUrl })));
+      expect(response.status, signedUrl).toBe(403);
+      expect(await errorOf(response)).toMatchObject({ code: "attest_failed" });
+    }
   });
 
   it("refuses a missing proof, before calling the provider", async () => {
@@ -221,12 +223,9 @@ describe("per-request App Attest proofs on the provider path", () => {
     expect(await errorOf(response)).toEqual({ code: "attest_failed", message: "X-AppAttest-Proof is malformed" });
   });
 
-  it.each([
-    ["a day behind", -86_400],
-    ["a day ahead", 86_400],
-  ])("accepts a proof whose device clock is %s: the timestamp is signed, not compared", async (_label, offset) => {
+  it("accepts a proof whose device clock is a day off: the timestamp is signed, not compared", async () => {
     const { install, token, url, signing } = await attestApp();
-    const response = await send(request(url, token, await proofFor(install, { ...signing, timestamp: signing.timestamp + offset })));
+    const response = await send(request(url, token, await proofFor(install, { ...signing, timestamp: signing.timestamp + 86_400 })));
     expect(response.status).toBe(200);
   });
 
@@ -250,13 +249,6 @@ describe("per-request App Attest proofs on the provider path", () => {
     expect(response.status).toBe(403);
     expect(await errorOf(response)).toMatchObject({ code: "attest_failed" });
     expect(upstream).toHaveLength(0);
-  });
-
-  it("refuses a proof over another path", async () => {
-    const { install, token, url, signing } = await attestApp();
-    const response = await send(request(url, token, await proofFor(install, { ...signing, url: url.replace("chat/completions", "responses") })));
-    expect(response.status).toBe(403);
-    expect(await errorOf(response)).toMatchObject({ code: "attest_failed" });
   });
 
   it("refuses a proof signed by a key other than the install's", async () => {

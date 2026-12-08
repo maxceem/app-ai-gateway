@@ -109,7 +109,7 @@ export async function newAppKey(root: Uint8Array, accountId: string, slotAs?: { 
 
 /** An iOS share as the browser makes it: the share is shown once and goes in the app; the server gets the rest. */
 export async function newShare(root: Uint8Array, accountId: string, options?: { appId?: string }) {
-  const id = `shr_${random(20, BASE36)}`;
+  const id = `pub_${random(20, BASE36)}`;
   const share = `${id}.${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
   const publicKey = await credentialPublicKey(share);
   return {

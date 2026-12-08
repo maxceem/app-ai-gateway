@@ -50,10 +50,11 @@ import { readCustomAuth } from "../providers/passthrough.ts";
 import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
 import { cloudflareGatewayOrigin } from "../providers/destinations.ts";
 import { builtInProvider } from "../providers/index.ts";
-import { sealedForWriteSql, sealingRoot, serverKeyRefused, serverKeyWriteSql, splitKeyMode } from "../vault/split-keys.ts";
+import { appKeyMode, sealedForWriteSql, sealingRoot, serverKeyRefused, serverKeyWriteSql } from "../vault/split-keys.ts";
 import { vault } from "../vault/client.ts";
 import { requireConsoleSession, requireManage, type AdminVariables } from "./actor.ts";
-import { appRow, checkAppConfig, checkConversations, checkNewConnection, freshAppId, keysPage, parseAppConfig, parseBody, requireApiKeyApp } from "./apps.ts";
+import { appRow, checkAppConfig, checkConversations, checkNewConnection, freshAppId, keysPage, parseAppConfig, parseBody } from "./apps.ts";
+import { refuseServerMadeIosKey } from "./app-keys.ts";
 import { checkAgents } from "./agents.ts";
 import { capCondition, planCap, planCeiling, type PlanCap } from "./plan-caps.ts";
 import {
@@ -695,7 +696,7 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
     await checkAgents(c.env, actor.accountId, config, null);
     // With split keys on, the server never makes the first key (plan step 8j). With `without_first_key`, the
     // app is made with none, and a person makes it on the app's Keys page; without it, the create is refused.
-    const keyless = apiKeyApp && (await splitKeyMode(c.env, actor.accountId)) === "on";
+    const keyless = apiKeyApp && (await appKeyMode(c.env, actor.accountId)) === "on";
     if (keyless && request.without_first_key !== true) throw serverKeyRefused("first_key");
     // The first key is not counted against the key ceiling, as v1, except
     // when the plan allows no keys at all.
@@ -766,7 +767,7 @@ export async function createReservedApp(c: AdminContext): Promise<Response> {
       };
     },
     async (error) => {
-      if (engineRefused(error, "conflict") && apiKeyApp && request.without_first_key !== true && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("first_key");
+      if (engineRefused(error, "conflict") && apiKeyApp && request.without_first_key !== true && (await appKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("first_key");
       if (engineRefused(error, "conflict") && cap !== undefined) await cap.assertNotReached();
     },
   );
@@ -792,10 +793,11 @@ export async function createReservedAppKey(c: AdminContext): Promise<Response> {
   const digest = await requestDigest("app.key.add", { app: appId, name });
 
   const liveChecks = async () => {
+    // An iOS app's key is never made here, as at `createAppKey`: said first, whatever else is missing.
+    await refuseServerMadeIosKey(c.env, actor.accountId, appId, await appRow(c.env.DB, actor.accountId, appId));
     consoleAt(c.env);
-    requireApiKeyApp(await appRow(c.env.DB, actor.accountId, appId));
     // With split keys on, the server never makes a key (plan step 8j): a person makes it on the app's Keys page.
-    if ((await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("app_key", keysPage(c.env, actor.accountId, appId));
+    if ((await appKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("app_key", keysPage(c.env, actor.accountId, appId));
     return planCap(c.env, c.env.DB, actor.accountId, "appKey", appId);
   };
 
@@ -832,7 +834,7 @@ export async function createReservedAppKey(c: AdminContext): Promise<Response> {
       return { statements: [statement], outcome: { app_id: appId, api_key: key }, record: { app_id: appId, api_key: KEY_METADATA(key) } };
     },
     async (error) => {
-      if (engineRefused(error, "conflict") && (await splitKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("app_key", keysPage(c.env, actor.accountId, appId));
+      if (engineRefused(error, "conflict") && (await appKeyMode(c.env, actor.accountId)) === "on") throw serverKeyRefused("app_key", keysPage(c.env, actor.accountId, appId));
       if (engineRefused(error, "conflict") && cap !== undefined) await cap.assertNotReached();
     },
   );

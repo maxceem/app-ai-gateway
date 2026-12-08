@@ -231,16 +231,22 @@ export const appKeyShare = sqliteTable(
 
 export type SplitKeyMode = "off" | "migrating" | "on";
 
-/** `account_key_root.migration_json` while an account moves to split keys. */
+/**
+ * `account_key_root.migration_json` while an account prepares for split keys.
+ * A root made before preparing replaced moving keys on use may also hold
+ * `root_copy`, which nothing reads any more.
+ */
 export interface SplitKeyMove {
   readonly started_at: number;
-  readonly root_copy: string;
 }
 
 /**
  * An account's split-key root (plan step 8j): only its public key. The root
- * key itself exists only inside keyslots. No row means split keys are off,
- * as for every account until it turns them on.
+ * key itself exists only inside keyslots. No row means split keys were never
+ * set up: off, or on by default for an account created on or after
+ * `SPLIT_KEYS_DEFAULT_FROM` (`../vault/split-keys.ts`). A row with mode `off`
+ * only remembers that someone turned them off: its public key is empty, and
+ * it holds nothing else.
  */
 export const accountKeyRoot = sqliteTable(
   "account_key_root",
@@ -257,12 +263,7 @@ export const accountKeyRoot = sqliteTable(
      */
     signingPublicKey: text("signing_public_key"),
     mode: text("mode").$type<SplitKeyMode>().notNull(),
-    /**
-     * While the account moves to split keys (`migrating`, phase 4): when the
-     * move started, and the temporary root copy, sealed with the KEK alone
-     * (vault kind `rootCopy`), that fills an app key's keyslot when the key
-     * is used. Null once Finish has run.
-     */
+    /** While the account prepares for split keys (`migrating`, phase 4): when it started. Null once they are on. */
     migration: text("migration_json", { mode: "json" }).$type<SplitKeyMove>(),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),

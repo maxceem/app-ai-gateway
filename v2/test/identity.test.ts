@@ -353,11 +353,13 @@ describe("flood limits on the OAuth endpoints", () => {
     freezeClock();
     const human = await seedHuman();
     const address = "203.0.113.22";
+    // Ten codes, declined at once, so they no longer wait: only the gateway's own count remains.
+    // Ten more then fill the hour while ten are waiting, under the engine's cap on waiting ones.
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const started = await startDevice(address);
       expect(started.status, `attempt ${attempt}`).toBe(200);
+      if (attempt >= 10) continue;
       const { user_code: userCode } = (await started.json()) as { user_code: string };
-      // Declined at once, so it no longer waits: only the gateway's own count remains.
       const lookup = await call(env, "/v2/console/device/lookup", {
         base: CONSOLE,
         method: "POST",
@@ -374,6 +376,7 @@ describe("flood limits on the OAuth endpoints", () => {
       });
       expect(denied.status).toBe(200);
     }
+    // The gateway's own hourly limit answers, with a wait, before the engine's cap on waiting codes.
     const refused = await startDevice(address);
     expect(refused.status).toBe(429);
     expect(refused.headers.get("retry-after")).toMatch(/^\d+$/u);

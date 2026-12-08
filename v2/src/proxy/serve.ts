@@ -33,7 +33,6 @@ import type { Context } from "hono";
 import { assertAppServes, loadRequestApp } from "../apps/app-records.ts";
 import { markApiKeyUsed } from "../client-auth/api-keys.ts";
 import { authenticateRequest, clientAuth } from "../client-auth/client-auth.ts";
-import { enrollApiKey } from "../client-auth/key-enroll.ts";
 import { PROOF_HEADER } from "../client-auth/request-proof.ts";
 import { useAssertionCounter } from "../client-auth/replay.ts";
 import { cachedAppUserBlocked } from "../client-auth/user-status.ts";
@@ -259,12 +258,7 @@ export async function serveCaller(
     // `auth` ends here, for `server-timing` (`./timing.ts`).
     const timings = timingsOf(c.req.raw);
     if (timings !== undefined) authDone(timings);
-    const response = await serve({ identity, credentialHeader: credential.headerName, credentialToken: credential.token, appVersion, clientTraceId, readBody, facts, storesConversation });
-    // An app key of an account moving to split keys gets its keyslot from this request, after the answer (plan step 8j, phase 4).
-    if (identity.enrollable === true && identity.credentialType === "api_key" && identity.apiKeyId !== undefined) {
-      c.executionCtx.waitUntil(enrollApiKey(c.env, app.accountId, app.id, identity.apiKeyId, credential.token));
-    }
-    return response;
+    return await serve({ identity, credentialHeader: credential.headerName, credentialToken: credential.token, appVersion, clientTraceId, readBody, facts, storesConversation });
   } catch (error) {
     const reason = refusalReason(error);
     if (REJECTION_REASONS.has(reason.reason)) {

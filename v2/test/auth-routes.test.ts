@@ -54,7 +54,7 @@ async function exchangeBody(install: TestInstall, challenge: string, counter: nu
     clientDataHash: await sha256(assertionClientData(install.appId, challenge, install.keyId)),
   });
   const share = await shareForApp(install.appId);
-  return { key_id: install.keyId, challenge, assertion: assertion.toString("base64"), ...(share === null ? {} : { key_share: share }) };
+  return { key_id: install.keyId, challenge, assertion: assertion.toString("base64"), ...(share === null ? {} : { publishable_key: share }) };
 }
 
 beforeEach(() => clearCaches());
@@ -338,8 +338,8 @@ describe("POST /v2/apps/{app}/auth/token with App Attest", () => {
     const install = await registerTestInstall(appId);
     // In the off run the field holds a share-shaped value that opens nothing: it is ignored.
     const body = await exchangeBody(install, await challengeFor(appId), 1);
-    const sent = (body.key_share as string | undefined) ?? `shr_${"a".repeat(20)}.${"b".repeat(43)}`;
-    const response = await post(`/v2/apps/${appId}/auth/token`, { ...body, key_share: sent });
+    const sent = (body.publishable_key as string | undefined) ?? `shr_${"a".repeat(20)}.${"b".repeat(43)}`;
+    const response = await post(`/v2/apps/${appId}/auth/token`, { ...body, publishable_key: sent });
     expect(response.status).toBe(200);
     const { access_token: token } = (await response.json()) as { access_token: string };
     const claims = decodeJwt(token);
@@ -352,10 +352,11 @@ describe("POST /v2/apps/{app}/auth/token with App Attest", () => {
     const appId = await seedApp(attestAuthentication());
     const install = await registerTestInstall(appId);
     let counter = 0;
-    for (const sent of ["", "x".repeat(5_000), null, 42, { share: "x" }]) {
+    // One of each kind: empty, a string that is no share, and not a string at all.
+    for (const sent of ["", "x".repeat(5_000), 42]) {
       counter += 1;
       const body = await exchangeBody(install, await challengeFor(appId), counter);
-      const response = await post(`/v2/apps/${appId}/auth/token`, { ...body, key_share: sent });
+      const response = await post(`/v2/apps/${appId}/auth/token`, { ...body, publishable_key: sent });
       expect(response.status, JSON.stringify(sent).slice(0, 20)).toBe(splitKeysOn ? 401 : 200);
       if (splitKeysOn) expect(await response.json()).toMatchObject({ error: { code: "auth_required" } });
     }
@@ -411,8 +412,12 @@ describe("POST /v2/apps/{app}/auth/token with App Attest", () => {
 });
 
 describe("POST /v2/apps/{app}/auth/token with an app key and an issuer", () => {
+  // One issuer key pair for every test here: making an RSA key takes a few hundred milliseconds.
+  let keyPair: ReturnType<typeof generateKeyPair> | undefined;
+
   async function issuerApp() {
-    const pair = await generateKeyPair("RS256", { extractable: true });
+    keyPair ??= generateKeyPair("RS256", { extractable: true });
+    const pair = await keyPair;
     const jwk = { ...(await exportJWK(pair.publicKey)), kid: "k1", alg: "RS256" };
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ keys: [jwk] }));
     const appId = await seedApp({
@@ -457,16 +462,7 @@ describe("POST /v2/apps/{app}/auth/token with an app key and an issuer", () => {
     expect(decodeJwt(token).key_share !== undefined).toBe(splitKeysOn);
     expect(JSON.stringify(decodeJwt(token))).not.toContain(key.key);
     const me = await call(`/v2/apps/${appId}/me`, { headers: { authorization: `Bearer ${token}` } });
-    expect(await me.json()).toEqual({ user_id: "person-1", install_id: null, limits: {
-        requests_today: null,
-        requests_remaining: null,
-        requests_per_minute: null,
-        requests_per_day: null,
-        monthly_cost_usd: 0,
-        monthly_budget_usd: null,
-        budget_scope: "user",
-        blocked: false,
-      } });
+    expect(await me.json()).toMatchObject({ user_id: "person-1", install_id: null });
     await env.DB.prepare("UPDATE app_key SET status = 'revoked' WHERE id = ?").bind(key.id).run();
     clearCaches();
     expect((await call(`/v2/apps/${appId}/me`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(401);
@@ -592,16 +588,7 @@ describe("GET /v2/apps/{app}/me", () => {
 
     const proof = await signedProof({ install, token, method: "GET", url, counter: 1 });
     const signed = await call(`/v2/apps/${appId}/me`, { headers: { authorization: `Bearer ${token}`, [PROOF_HEADER]: proof } });
-    expect(await signed.json()).toEqual({ user_id: install.keyId, install_id: install.keyId, limits: {
-        requests_today: null,
-        requests_remaining: null,
-        requests_per_minute: null,
-        requests_per_day: null,
-        monthly_cost_usd: 0,
-        monthly_budget_usd: null,
-        budget_scope: "install",
-        blocked: false,
-      } });
+    expect(await signed.json()).toMatchObject({ user_id: install.keyId, install_id: install.keyId, limits: { budget_scope: "install" } });
 
     const replayed = await call(`/v2/apps/${appId}/me`, { headers: { authorization: `Bearer ${token}`, [PROOF_HEADER]: proof } });
     expect(replayed.status).toBe(403);

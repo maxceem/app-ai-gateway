@@ -21,12 +21,12 @@ import {
 } from "../contracts/auth.ts";
 import type { AppAttestEndUser, AppAttestEnvironment, IssuerAuthentication } from "../contracts/app-config.ts";
 import { database } from "../db/index.ts";
-import { accountKeyRoot, appAttestKey, appAuthChallenge, appEndUser, appKeyShare } from "../db/schema.ts";
+import { accountKeyRoot, appAttestKey, appAuthChallenge, appEndUser, appKeyShare, mgmtOrganization } from "../db/schema.ts";
+import { onByDefaultFor } from "../vault/split-keys.ts";
 import { lookupApiKeyUncached } from "./api-keys.ts";
 import type { ExchangeType, TokenExchange } from "./client-auth.ts";
 import { issueGatewayToken } from "./gateway-token.ts";
 import { checkShare } from "./key-shares.ts";
-import { enrollApiKey } from "./key-enroll.ts";
 import { verifyIssuerToken } from "./issuer.ts";
 import { useAssertionCounter } from "./replay.ts";
 import { invalidateRegisteredKey } from "./request-proof.ts";
@@ -242,7 +242,7 @@ async function movingShare(env: Env, appId: string, accountId: string, share: st
 const API_KEY_ISSUER: ExchangeHandler<"api_key_issuer"> = {
   authMethod: "api_key",
   tokenBody: () => ApiKeyTokenRequestSchema,
-  async token({ env, appId, exchange, body, attempt, waitUntil }) {
+  async token({ env, appId, exchange, body, attempt }) {
     const apiKeyRecord = await lookupApiKeyUncached(env, body.api_key);
     if (!apiKeyRecord || apiKeyRecord.appId !== appId) {
       throw new GatewayError(403, "auth_required", "Gateway API key was rejected");
@@ -250,8 +250,6 @@ const API_KEY_ISSUER: ExchangeHandler<"api_key_issuer"> = {
     const { userId } = await verifyIssuerToken(body.issuer_token, exchange.issuer);
     attempt.userId = userId;
     await storeIssuerUser(env, appId, userId);
-    // An account moving to split keys (phase 4): the key gets its keyslot after the answer.
-    if (apiKeyRecord.enrollIn !== null) waitUntil(enrollApiKey(env, apiKeyRecord.enrollIn, appId, apiKeyRecord.id, body.api_key));
     return issueGatewayToken(env.JWT_SECRET, {
       appId,
       userId,
@@ -259,10 +257,8 @@ const API_KEY_ISSUER: ExchangeHandler<"api_key_issuer"> = {
       apiKeyId: apiKeyRecord.id,
       // Split keys (plan step 8j): a key with a keyslot is the credential that
       // opens it, so the token carries it, sealed. Its hash just matched, so
-      // it is the key the keyslot was made for. While the account moves to
-      // split keys it is carried too, so the token still works once its
-      // keyslot is filled and the move is finished.
-      ...(apiKeyRecord.slot === null && apiKeyRecord.enrollIn === null ? {} : { keyShare: body.api_key }),
+      // it is the key the keyslot was made for.
+      ...(apiKeyRecord.slot === null ? {} : { keyShare: body.api_key }),
     });
   },
 };
@@ -314,15 +310,19 @@ const APP_ATTEST: ExchangeHandler<"app_attest"> = {
       }),
       // The account's split-key mode comes with the key, in the same query,
       // so an account with split keys off pays no extra read (plan step 8j).
+      // So does when the account was created: one with split keys on by
+      // default needs a share from the start, even before it sets them up.
       db
         .select({
           publicKey: appAttestKey.publicKey,
           environment: appAttestKey.environment,
           userId: appAttestKey.userId,
           splitKeyMode: accountKeyRoot.mode,
+          accountCreatedAt: mgmtOrganization.createdAt,
         })
         .from(appAttestKey)
         .leftJoin(accountKeyRoot, eq(accountKeyRoot.accountId, accountId ?? ""))
+        .leftJoin(mgmtOrganization, eq(mgmtOrganization.id, accountId ?? ""))
         .where(and(eq(appAttestKey.appId, appId), eq(appAttestKey.keyId, body.key_id)))
         .limit(1),
     ]);
@@ -352,17 +352,20 @@ const APP_ATTEST: ExchangeHandler<"app_attest"> = {
     // is refused here, before any call. With them off the field is ignored.
     let shareId: string | null = null;
     let keyShare: string | undefined;
-    if (key.splitKeyMode === "on" && accountId !== null) {
-      if (typeof body.key_share !== "string" || body.key_share === "") {
-        throw new GatewayError(401, "auth_required", "This app needs its key share: split keys are on for its account");
+    // Split keys on by default, not set up yet: no share exists, so none can open anything. Refused as with
+    // them on, so an iOS app never works without a share and then stops once they are set up.
+    const required = key.splitKeyMode === "on" || (key.splitKeyMode === null && onByDefaultFor(env, key.accountCreatedAt));
+    if (required && accountId !== null) {
+      if (typeof body.publishable_key !== "string" || body.publishable_key === "") {
+        throw new GatewayError(401, "auth_required", "This app needs its publishable key: split keys are on for its account");
       }
-      keyShare = body.key_share;
+      keyShare = body.publishable_key;
       shareId = await checkShare(env, appId, accountId, keyShare);
     } else if (key.splitKeyMode === "migrating" && accountId !== null) {
       // While the account moves to split keys (phase 4), a share is never
       // required. One that opens its keyslot is carried in the token, so the
       // token still works once the move is finished; any other is left out.
-      const sent = typeof body.key_share === "string" ? body.key_share : undefined;
+      const sent = typeof body.publishable_key === "string" ? body.publishable_key : undefined;
       shareId = await movingShare(env, appId, accountId, sent);
       if (shareId !== null) keyShare = sent;
     }

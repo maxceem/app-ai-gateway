@@ -7,6 +7,7 @@ import { SidebarContent } from "@/components/app-sidebar";
 import { Brand } from "@/components/brand";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { BillingBanner } from "@/components/plan-summary";
+import { MigrateInvite } from "@/components/migrate-invite";
 import { VerifyEmailBanner } from "@/components/verify-email-banner";
 import { useCheckoutSuccessToast } from "@/lib/checkout-return";
 import { UnsavedDraftProvider } from "@/lib/unsaved-draft";
@@ -66,6 +67,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <VerifyEmailBanner />
               <BillingBanner />
               {children}
+              <MigrateInvite />
             </div>
           </main>
         </div>

@@ -66,7 +66,8 @@ async function openRowActions(label: string) {
 /** Walks the modal flow: open it, name the key, submit. */
 async function createKey(name: string) {
   await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
-  await userEvent.type(await screen.findByLabelText(/key name/i), name);
+  await userEvent.click(await screen.findByLabelText(/key name/i));
+  await userEvent.paste(name);
   await userEvent.click(screen.getByRole("button", { name: /create key/i }));
 }
 
@@ -107,7 +108,7 @@ describe("AccessPage", () => {
     ]);
     const { container } = renderAuthenticated(<AccessPage />);
 
-    expect(await screen.findByRole("heading", { name: "Access" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Account access" })).toBeTruthy();
     const keyRow = (await screen.findByText("CI deploy")).closest("tr")!;
     expect(kindOf(keyRow)).toBe("API: …6789");
     expect(within(keyRow).getByText("Never")).toBeTruthy();
@@ -182,26 +183,13 @@ describe("AccessPage", () => {
       expect(post && JSON.parse(String(post[1]?.body))).toEqual({ name: "Automation", grant: "manage" });
     });
   });
-
-  it("offers the two grants, manage first and chosen, each explained", async () => {
-    stubKeys();
-    renderAuthenticated(<AccessPage />);
-
-    await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
-    const group = await screen.findByRole("radiogroup", { name: /key grant/i });
-    const [manage, read] = within(group).getAllByRole("radio");
-    expect(manage!.textContent).toMatch(/^Manage.*everything your role allows/i);
-    expect(manage!.getAttribute("aria-checked")).toBe("true");
-    expect(read!.textContent).toMatch(/^Read only.*cannot change them/i);
-    expect(read!.getAttribute("aria-checked")).toBe("false");
-  });
-
   it("creates a read-only key when that grant is chosen, and says what it can do", async () => {
     const fetchMock = stubKeys({ credential: { ...EXISTING, grant: "read" }, key: PLAINTEXT });
     renderAuthenticated(<AccessPage />);
 
     await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
-    await userEvent.type(await screen.findByLabelText(/key name/i), "Dashboards");
+    await userEvent.click(await screen.findByLabelText(/key name/i));
+    await userEvent.paste("Dashboards");
     await userEvent.click(screen.getByRole("radio", { name: /read only/i }));
     await userEvent.click(screen.getByRole("button", { name: /create key/i }));
 
@@ -211,23 +199,13 @@ describe("AccessPage", () => {
     });
     expect(await screen.findByText(/can read every app and provider here, but cannot change them/i)).toBeTruthy();
   });
-
-  it("reveals the plaintext exactly once and warns it will not reappear", async () => {
-    stubKeys();
-    renderAuthenticated(<AccessPage />);
-
-    await createKey("Automation");
-
-    expect(await screen.findByDisplayValue(PLAINTEXT)).toBeTruthy();
-    expect(screen.getByText(/you will not see it again/i)).toBeTruthy();
-  });
-
-  it("removes the plaintext from the screen once acknowledged", async () => {
+  it("reveals the plaintext once, warning it will not reappear, and removes it once acknowledged", async () => {
     stubKeys();
     renderAuthenticated(<AccessPage />);
 
     await createKey("Automation");
     await screen.findByDisplayValue(PLAINTEXT);
+    expect(screen.getByText(/you will not see it again/i)).toBeTruthy();
 
     await userEvent.click(screen.getByRole("button", { name: /saved this key/i }));
 

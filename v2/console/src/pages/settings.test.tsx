@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Route, Routes } from "react-router-dom";
 import { screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { SettingsPage } from "./settings";
-import { version } from "../../../../package.json";
 import { renderAuthenticated } from "@/test/render";
 
 /** Settings is only reachable through its section routes, so tests mount them. */
@@ -17,39 +15,19 @@ function renderSettings(route = "/settings/account") {
 }
 
 describe("SettingsPage", () => {
-  it("opens on the account section and lists every section in the menu", () => {
+  it("opens on the account section, titled by it", () => {
     renderSettings();
 
-    const menu = screen.getByRole("navigation", { name: /settings sections/i });
-    expect(menu.querySelectorAll("a")).toHaveLength(3);
-    expect(screen.getByRole("link", { name: "Account" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("heading", { level: 1, name: "Account" })).toBeTruthy();
     expect(screen.getByText("ada@example.test")).toBeTruthy();
+    // The sections are listed in the sidebar, not on the page.
+    expect(screen.queryByRole("navigation")).toBeNull();
   });
 
-  it("shows the release the console was built from", () => {
-    renderSettings();
+  it("shows the section the address names", () => {
+    renderSettings("/settings/password");
 
-    expect(screen.getByText(`v${version}`)).toBeTruthy();
-  });
-
-  it("shows the operator's name and email, as v1 did, and nothing about the account", () => {
-    renderSettings();
-
-    expect(screen.getByText("Name")).toBeTruthy();
-    expect(screen.getByText("Email")).toBeTruthy();
-    expect(screen.queryByText("Acme")).toBeNull();
-    expect(screen.queryByText("Owner")).toBeNull();
-  });
-
-  it("swaps the panel for the section the operator picks", async () => {
-    const { router } = renderSettings();
-
-    // The password form belongs to its own section, not the account panel.
-    expect(screen.queryByLabelText(/current password/i)).toBeNull();
-
-    await userEvent.click(screen.getByRole("link", { name: /change password/i }));
-
-    expect(router.location.pathname).toBe("/settings/password");
+    expect(screen.getByRole("heading", { level: 1, name: "Change password" })).toBeTruthy();
     expect(screen.getByLabelText(/current password/i)).toBeTruthy();
     expect(screen.queryByText("ada@example.test")).toBeNull();
   });

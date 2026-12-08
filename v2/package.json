@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsgo --noEmit && wrangler types --check --env-file .dev.vars.example && node --experimental-strip-types scripts/openapi.ts --check",
+    "check": "node ../scripts/typecheck.mjs && wrangler types --check --env-file .dev.vars.example && node --experimental-strip-types scripts/openapi.ts --check",
     "test": "vitest run",
     "types": "wrangler types --env-file .dev.vars.example",
     "deploy": "node --experimental-strip-types scripts/deploy.ts",
@@ -14,7 +14,7 @@
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
     "openapi:generate": "node --experimental-strip-types scripts/openapi.ts",
-    "scripts:test": "node --experimental-strip-types --test --test-concurrency=1 scripts/*.test.ts",
+    "scripts:test": "node --experimental-strip-types --test --test-concurrency=4 scripts/*.test.ts",
     "recover-access": "node --experimental-strip-types scripts/recover-access.ts",
     "migrate": "node --experimental-strip-types scripts/migrate.ts",
     "secrets:setup-local": "node --experimental-strip-types scripts/setup-local-secrets.ts",
@@ -36,7 +36,7 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "^0.18.7",
+    "@cloudflare/vitest-plugin": "1.10.3",
     "@noble/post-quantum": "0.7.1",
     "@types/node": "^24.0.0",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",

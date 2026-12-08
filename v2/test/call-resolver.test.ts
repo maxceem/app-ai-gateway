@@ -251,11 +251,12 @@ describe("the work a save does", () => {
       for (const call of reachableCalls(app, (slug) => (slug === "main" ? connection : null)).calls) callGap(call);
       return CHECK_PROBES.count + RESOLVED_CALLS.count - before;
     };
-    const small = work(1_500);
-    const large = work(3_000);
+    // The counts, not the time, tell linear from square, so a few hundred models show it as well as thousands.
+    const small = work(300);
+    const large = work(600);
     expect(small).toBeGreaterThan(0);
     expect(large).toBeLessThanOrEqual(small * 2.2);
     // A handful of resolutions and charge-function runs per model and operation, whatever the route's size.
-    expect(large / (3_000 * 2)).toBeLessThan(20);
+    expect(large / (600 * 2)).toBeLessThan(20);
   });
 });

@@ -65,7 +65,7 @@ function Step({
  * "Check again", as the app's first-call check does (owner, 2026-11-22), so
  * the dot does not pulse.
  */
-function WaitingForRequest({ checking, onCheck }: { checking: boolean; onCheck: () => void }) {
+export function WaitingForRequest({ checking, onCheck }: { checking: boolean; onCheck: () => void }) {
   return (
     <div className="flex items-center gap-1">
       <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status" aria-label="Waiting for your first request">

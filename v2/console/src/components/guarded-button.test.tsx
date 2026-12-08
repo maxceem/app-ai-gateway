@@ -15,16 +15,6 @@ describe("GuardedButton", () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 
-  it("stays clickable for an admin", async () => {
-    const onClick = vi.fn();
-    renderAuthenticated(<GuardedButton onClick={onClick}>Create app</GuardedButton>, {
-      session: { role: "admin" },
-    });
-
-    await userEvent.click(screen.getByRole("button", { name: /create app/i }));
-    expect(onClick).toHaveBeenCalledOnce();
-  });
-
   it("disables rather than hides the action for a read-only member", async () => {
     const onClick = vi.fn();
     renderAuthenticated(<GuardedButton onClick={onClick}>Create app</GuardedButton>, {

@@ -43,14 +43,14 @@ import { call } from "@/lib/api";
 import { currentMonth, formatCost, formatNumber, monthLabel } from "@/lib/format";
 import { nanoToDollars } from "@/lib/money";
 import { keys, useAccountUsage, useApps, useCreateApp, useReadSplitKeys, type UserQuery } from "@/lib/queries";
-import { splitKeysActive } from "@/lib/split-keys";
+import { keysInBrowser, splitKeysActive } from "@/lib/split-keys";
 import { cn } from "@/lib/utils";
 import type { App, CreatedApp } from "@/lib/types";
 import type { AuthenticationConfig } from "@contracts/app-config";
 
 /** What kind of app it is, as a person reads it. */
 export function appKind(app: App): string {
-  return app.config.authentication.type === "apple_app_attest" ? "iOS (App Attest)" : "Server (app key)";
+  return app.config.authentication.type === "apple_app_attest" ? "iOS (App Attest)" : "Server (secret key)";
 }
 
 /** The reads that count an app's users, as v1's list did: everyone sign-in recorded, and how many are blocked. */
@@ -361,7 +361,7 @@ function stepDone(step: StepId, name: string, kind: Kind | null, draft: SignInDr
 /** What creating an app came to, for the dialog that opened the wizard. */
 interface Created {
   result: CreatedApp;
-  /** The account has split keys, so the first key is made in this browser on the Keys tab. */
+  /** The account has split keys, so the first key is made in this browser, in the dialog that opens next. */
   browserKeys: boolean;
 }
 
@@ -374,13 +374,14 @@ export function NewAppDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const navigate = useNavigate();
   const [revealed, setRevealed] = useState<CreatedApp | null>(null);
 
-  const openApp = (appId: string, tab: string) => void navigate(`/apps/${encodeURIComponent(appId)}/${tab}`);
+  const openApp = (appId: string, tab: string, state?: Record<string, boolean>) =>
+    void navigate(`/apps/${encodeURIComponent(appId)}/${tab}`, state === undefined ? undefined : { state });
 
   const created = ({ result, browserKeys }: Created) => {
     onOpenChange(false);
-    if (browserKeys && !result.api_key) {
-      toast.success("App created. Create its first key here: it is made in this browser with your passkey.");
-      openApp(result.app.id, "keys");
+    // With split keys, the app's first key is the next step of creating it: its dialog opens at once.
+    if (browserKeys && (result.app.config.authentication.type === "apple_app_attest" || !result.api_key)) {
+      openApp(result.app.id, "keys", { newKey: true });
       return;
     }
     // A server app's first key is in the answer, shown once before moving on.
@@ -462,17 +463,20 @@ function NewAppSteps({ onCancel, onCreated }: { onCancel: () => void; onCreated:
     setBusy(true);
     try {
       // A server app's first key: the split-key state is read right before, and not knowing is never
-      // taken as off, since the server would make a key it sees. With split keys on or moving, the app
+      // taken as off, since the server would make a key it sees. With split keys on or preparing, the app
       // is made with no key, and its Keys tab makes the first one in this browser with the passkey.
       let browserKeys = false;
       if (kind === "server") {
-        // Only an answer that says off, on or moving in so many words is used.
+        // Only an answer that says off, on or preparing in so many words is used.
         const split = await readSplitKeys().catch(() => undefined);
         if (split?.mode !== "off" && !splitKeysActive(split)) {
           toast.error("Could not read whether split keys are on for this account, so the app was not created. Try again.");
           return;
         }
-        browserKeys = splitKeysActive(split);
+        browserKeys = keysInBrowser(split);
+      } else {
+        // An iOS app gets no key from the server either way: with split keys, its first key is made next.
+        browserKeys = keysInBrowser(await readSplitKeys().catch(() => undefined));
       }
       const result = await create.mutateAsync({
         name: name.trim(),
@@ -647,9 +651,9 @@ function NewAppKeyDialog({ created, onDone }: { created: CreatedApp | null; onDo
     try {
       await navigator.clipboard.writeText(key);
       setCopied(true);
-      toast.success("API key copied");
+      toast.success("Secret key copied");
     } catch {
-      toast.error("Could not copy the API key");
+      toast.error("Could not copy the secret key");
     }
   };
 
@@ -672,11 +676,11 @@ function NewAppKeyDialog({ created, onDone }: { created: CreatedApp | null; onDo
 
         <DialogBody className="space-y-5">
           <DialogDescription className="text-pretty">
-            This is the API key for <span className="font-mono text-foreground">{appId}</span>. It is shown only once, so
+            This is the secret key for <span className="font-mono text-foreground">{appId}</span>. It is shown only once, so
             copy it now.
           </DialogDescription>
           <div className="space-y-2">
-            <Label htmlFor="created-api-key">API key</Label>
+            <Label htmlFor="created-api-key">Secret key</Label>
             <div className="flex gap-2">
               <Input
                 id="created-api-key"

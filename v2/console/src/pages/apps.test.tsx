@@ -21,23 +21,25 @@ const IOS_APP = testApp({
   },
 });
 
+/** Fills a field at once: typing it key by key re-renders the whole wizard for each key. */
+async function fill(field: HTMLElement, text: string) {
+  await userEvent.click(field);
+  await userEvent.paste(text);
+}
+
 /** The header's "New app" button: with no apps, the empty card offers a second one. */
 async function openNewApp() {
   await userEvent.click((await screen.findAllByRole("button", { name: /new app/i }))[0]!);
 }
 
 describe("AppsPage", () => {
-  it("lists apps as v1 did: the name linking to the app, v1's columns, and the row's arrow", async () => {
+  it("lists apps, the name linking to the app", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ apps: [testApp()] }))));
     renderAuthenticated(<AppsPage />);
     const link = await screen.findByRole("link", { name: "My app" });
     expect(link.getAttribute("href")).toBe("/apps/my-app");
-    expect(screen.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["App", "Budget", "Requests", "Errors", "Users", ""]);
-    // No subtitle under the title, as in v1.
-    expect(screen.queryByText(/Each app calls AI providers/u)).toBeNull();
-    // An app that is on carries no badge; v2's Kind, Providers, Status and Updated columns are gone.
+    // An app that is on carries no badge.
     expect(screen.queryByText("disabled")).toBeNull();
-    expect(screen.queryByText("Server (app key)")).toBeNull();
   });
 
   it("marks an app that is off, as v1 did", async () => {
@@ -168,12 +170,12 @@ describe("AppsPage", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ apps: [] }))));
     renderAuthenticated(<AppsPage />);
     await openNewApp();
-    await userEvent.type(screen.getByLabelText("Application name"), "Phone");
+    await fill(screen.getByLabelText("Application name"), "Phone");
     await userEvent.click(screen.getByRole("radio", { name: /iOS application/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByRole("heading", { name: "Application identity" })).toBeTruthy();
-    await userEvent.type(screen.getByLabelText(/team id/i), "short");
-    await userEvent.type(screen.getByLabelText(/bundle id/i), "com.example.app");
+    await fill(screen.getByLabelText(/team id/i), "short");
+    await fill(screen.getByLabelText(/bundle id/i), "com.example.app");
     expect(screen.getByText("Must be 10 uppercase letters or digits, like ABCDE12345.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Next" }).hasAttribute("disabled")).toBe(true);
   });
@@ -188,11 +190,11 @@ describe("AppsPage", () => {
     const { router } = renderAuthenticated(<AppsPage />);
 
     await openNewApp();
-    await userEvent.type(screen.getByLabelText("Application name"), "Phone");
+    await fill(screen.getByLabelText("Application name"), "Phone");
     await userEvent.click(screen.getByRole("radio", { name: /iOS application/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    await userEvent.type(screen.getByLabelText(/team id/i), "abcde12345");
-    await userEvent.type(screen.getByLabelText(/bundle id/i), "com.example.app");
+    await fill(screen.getByLabelText(/team id/i), "abcde12345");
+    await fill(screen.getByLabelText(/bundle id/i), "com.example.app");
     await userEvent.click(screen.getByRole("checkbox", { name: /Development/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     // An iOS app starts with sign-in not required either.
@@ -206,7 +208,7 @@ describe("AppsPage", () => {
     await userEvent.click(screen.getByLabelText("Firebase project id"));
     await userEvent.tab();
     expect(screen.getByText("Enter the Firebase project id.")).toBeTruthy();
-    await userEvent.type(screen.getByLabelText("Firebase project id"), "my-project");
+    await fill(screen.getByLabelText("Firebase project id"), "my-project");
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("radio", { name: /Require sign-in/ }).getAttribute("aria-checked")).toBe("true");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -251,11 +253,11 @@ describe("AppsPage", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ apps: [] }))));
     renderAuthenticated(<AppsPage />);
     await openNewApp();
-    await userEvent.type(screen.getByLabelText("Application name"), "Phone");
+    await fill(screen.getByLabelText("Application name"), "Phone");
     await userEvent.click(screen.getByRole("radio", { name: /iOS application/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    await userEvent.type(screen.getByLabelText(/team id/i), "ABCDE12345");
-    await userEvent.type(screen.getByLabelText(/bundle id/i), "com.example.app");
+    await fill(screen.getByLabelText(/team id/i), "ABCDE12345");
+    await fill(screen.getByLabelText(/bundle id/i), "com.example.app");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     await userEvent.click(screen.getByRole("radio", { name: /Require sign-in/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -270,17 +272,17 @@ describe("AppsPage", () => {
     renderAuthenticated(<AppsPage />);
 
     await openNewApp();
-    await userEvent.type(screen.getByLabelText("Application name"), "Backend");
+    await fill(screen.getByLabelText("Application name"), "Backend");
     await userEvent.click(screen.getByRole("radio", { name: /iOS application/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    await userEvent.type(screen.getByLabelText(/team id/i), "ABCDE12345");
-    await userEvent.type(screen.getByLabelText(/bundle id/i), "com.example.app");
+    await fill(screen.getByLabelText(/team id/i), "ABCDE12345");
+    await fill(screen.getByLabelText(/bundle id/i), "com.example.app");
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
     await userEvent.click(screen.getByRole("radio", { name: /server/i }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     await userEvent.click(screen.getByRole("radio", { name: /Require sign-in/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    await userEvent.type(screen.getByLabelText("Firebase project id"), "my-project");
+    await fill(screen.getByLabelText("Firebase project id"), "my-project");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     await userEvent.click(screen.getByRole("radio", { name: /Require a subscription/ }));
 
@@ -292,7 +294,7 @@ describe("AppsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     await userEvent.click(screen.getByRole("radio", { name: /Require sign-in/ }));
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    await userEvent.type(screen.getByLabelText("Firebase project id"), "my-project");
+    await fill(screen.getByLabelText("Firebase project id"), "my-project");
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
 
     expect(screen.getByRole("radio", { name: /Don't require a subscription/ }).getAttribute("aria-checked")).toBe("true");

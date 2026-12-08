@@ -1,10 +1,11 @@
 /**
  * Split keys, phase 4a (plan step 8j): moving an account between modes, on
- * the server. Turning on with the first passkey (the root made and sealed in
- * the vault only); the move (`migrating`), in which every credential keeps
- * working and an app key gets its keyslot after a request brings it; the
- * progress numbers; Finish, which seals every stored key to the root
- * and revokes the keys the warning listed; and turning off before Finish.
+ * the server. Preparing with the first passkey (the root made in the vault
+ * and sealed only to it); the preparation (`migrating`), in which every
+ * credential keeps working, an old app key never gets a keyslot, and new
+ * keys and shares are made in the browser; the progress numbers; turning on
+ * (Finish), which seals every stored key to the root and revokes the keys
+ * the warning listed; and turning off before that.
  *
  * Each test acts in an account of its own and walks it through the modes, so
  * off, migrating and on all run here. The browser's part is played by
@@ -15,13 +16,12 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import worker from "../src/index.ts";
 import { assertionClientData, sha256 } from "../src/client-auth/app-assertion.ts";
-import { enrollApiKey, forgetEnrollments } from "../src/client-auth/key-enroll.ts";
 import { setVaultForTests, type VaultClient } from "../src/vault/client.ts";
 import { sealedForWrite } from "../src/vault/split-keys.ts";
 import { publicKeyOf } from "../vault/src/hpke.js";
 import { forgetOpenedKeys } from "../vault/src/keys.js";
 import { additionalData, open, secretContext } from "../vault/src/seal.js";
-import { credentialPublicKey, isSplit, openRootWithCredential, openSecretWithRoot, publicKeyHash, toBase64Url } from "../vault/src/split.js";
+import { isSplit, openSecretWithRoot, toBase64Url } from "../vault/src/split.js";
 import { clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, registerTestInstall, seedHuman, seedManagementKey, testAssertion } from "./helpers.ts";
 import { localVault, TEST_VAULT_ENV } from "./local-vault.ts";
 import { newAppKey, newShare, passkeyKeyPair, unlockWithPasskey } from "./split-keys-browser.ts";
@@ -34,15 +34,13 @@ const SECRET = "sk-split-modes-0123456789";
 const CF_TOKEN = "cf-split-modes-token-0123456789";
 
 let fetchSpy: MockInstance<typeof fetch>;
-let warnings: MockInstance<typeof console.warn>;
 let errors: MockInstance<typeof console.error>;
 
 beforeEach(() => {
   clearCaches();
   forgetOpenedKeys();
-  forgetEnrollments();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
-  warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
   errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
   fetchSpy = vi.spyOn(globalThis, "fetch");
 });
@@ -171,29 +169,26 @@ const keyIdentity = (accountId: string, connectionId: string, origin = ""): [str
 /** Every row the move keeps for the account, by table. */
 async function moveRows(accountId: string) {
   return {
-    root: await count("SELECT COUNT(*) AS n FROM account_key_root WHERE account_id = ?", accountId),
-    rootCopies: await count("SELECT COUNT(*) AS n FROM account_key_root WHERE account_id = ? AND migration_json IS NOT NULL", accountId),
+    // A row with mode `off` only remembers that split keys were turned off: it holds no key.
+    root: await count("SELECT COUNT(*) AS n FROM account_key_root WHERE account_id = ? AND mode <> 'off'", accountId),
+    preparing: await count("SELECT COUNT(*) AS n FROM account_key_root WHERE account_id = ? AND migration_json IS NOT NULL", accountId),
     slots: await count("SELECT COUNT(*) AS n FROM key_slot WHERE account_id = ?", accountId),
     passkeys: await count("SELECT COUNT(*) AS n FROM account_passkey WHERE account_id = ?", accountId),
   };
 }
 
 describe("split keys off: nothing changes", () => {
-  it("reports no move, and refuses Finish and turn-off", async () => {
+  it("reports no move, refuses Finish, and remembers a turn-off", async () => {
     const { caller } = await person();
-    expect(await send(caller, "GET", "/v2/admin/split-keys")).toMatchObject({ status: 200, body: { mode: "off", migration: null } });
+    const state = await send(caller, "GET", "/v2/admin/split-keys");
+    expect(state).toMatchObject({ status: 200, body: { mode: "off", migration: null } });
+    expect(state.body).not.toHaveProperty("on_by_default");
+    expect(state.body).not.toHaveProperty("turned_off_at");
     expect(await send(caller, "POST", "/v2/admin/split-keys/finish", { unenrolled_api_keys: [] })).toMatchObject({ status: 409, body: { error: { code: "split_keys_off" } } });
+    // Turned off without ever being set up: only the choice is written, so the console stops offering them.
+    const off = await send(caller, "POST", "/v2/admin/split-keys/turn-off", {});
+    expect(off).toMatchObject({ status: 200, body: { mode: "off", root_public_key: null, passkeys: [], turned_off_at: expect.any(String) } });
     expect(await send(caller, "POST", "/v2/admin/split-keys/turn-off", {})).toMatchObject({ status: 409, body: { error: { code: "split_keys_off" } } });
-  });
-
-  it("serves an app key as before and never enrolls it", async () => {
-    const { accountId, caller } = await person();
-    const connection = await openaiConnection(caller);
-    const app = await keyApp(caller, connection.slug);
-    fetchSpy.mockImplementation(() => Promise.resolve(answered()));
-    expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
-    expect(sentKey()).toBe(`Bearer ${SECRET}`);
-    expect(await moveRows(accountId)).toEqual({ root: 0, rootCopies: 0, slots: 0, passkeys: 0 });
   });
 
   it("lets only a person in the console move between modes", async () => {
@@ -226,21 +221,17 @@ describe("turning split keys on", () => {
     });
     // The passkey's keyslot holds the root whose public key the account shows.
     expect(toBase64Url(await publicKeyOf(root))).toBe(state.root_public_key);
-    // No answer carries the temporary root copy.
-    expect(JSON.stringify(state)).not.toContain("local1.");
+    expect(state.migration).toMatchObject({ server_apps: [], stored_keys: 1 });
 
     // The keys the KEK alone opens stay in place, so every request keeps working.
     expect((await connectionRow(connection.id)).secret_blob).toBe(before.secret_blob);
     expect(await open(TEST_VAULT_ENV, "providerKey", keyIdentity(accountId, connection.id), before.secret_blob)).toBe(SECRET);
 
-    // The temporary copy is the root, sealed with the KEK alone and bound to the account and a hash of the
-    // root's public key, with the vault's own expiry 30 days ahead sealed in with it.
+    // No copy of the root is kept: the account keeps only when it started, its root's public keys and the
+    // passkey's keyslot, which opens only with the passkey.
     const stored = await first<{ migration_json: string }>("SELECT migration_json FROM account_key_root WHERE account_id = ?", accountId);
-    const copy = JSON.parse(stored!.migration_json).root_copy as string;
-    const [until, copied] = (await open(TEST_VAULT_ENV, "rootCopy", [accountId, await publicKeyHash(state.root_public_key)], copy)).split(".");
-    expect(copied).toBe(toBase64Url(root));
-    expect(Math.abs(Number(until) - (Date.now() + 30 * 24 * 60 * 60_000))).toBeLessThan(60_000);
-    await expect(open(TEST_VAULT_ENV, "rootCopy", ["acct_other", await publicKeyHash(state.root_public_key)], copy)).rejects.toThrow();
+    expect(Object.keys(JSON.parse(stored!.migration_json))).toEqual(["started_at"]);
+    expect(await count("SELECT COUNT(*) AS n FROM key_slot WHERE account_id = ?", accountId)).toBe(1);
   });
 
   it("is refused a second time, and for a passkey key that is not one", async () => {
@@ -270,165 +261,86 @@ describe("turning split keys on", () => {
   });
 });
 
-describe("while moving to split keys", () => {
-  it("serves every key as before, and an app key gets its keyslot after its first request", async () => {
+describe("while preparing for split keys", () => {
+  it("serves every key as before, and never gives an old app key a keyslot", async () => {
     const { accountId, caller } = await person();
     const connection = await openaiConnection(caller);
     const used = await keyApp(caller, connection.slug);
     const unused = await keyApp(caller, connection.slug);
-    const { root } = await turnOn(caller, accountId);
+    await turnOn(caller, accountId);
 
     fetchSpy.mockImplementation(() => Promise.resolve(answered()));
-    expect((await chat(used.appId, connection.slug, used.key)).status).toBe(200);
-    expect(sentKey()).toBe(`Bearer ${SECRET}`);
-
-    // Filled after the answer: the keyslot holds the root, opens with the key, and with nothing else.
-    const slot = await first<{ public_key: string; sealed_root: string }>(
-      "SELECT public_key, sealed_root FROM key_slot WHERE credential_kind = 'api_key' AND credential_id = ? AND account_id = ?",
-      used.keyId,
-      accountId,
-    );
-    expect(slot?.public_key).toBe(await credentialPublicKey(used.key));
-    const identity = [accountId, used.keyId, "api_key"];
-    const inner = await open(TEST_VAULT_ENV, "keySlot", identity, slot!.sealed_root);
-    expect(await openRootWithCredential(used.key, additionalData(secretContext("keySlot", identity)), inner)).toEqual(root);
-    await expect(openRootWithCredential(unused.key, additionalData(secretContext("keySlot", identity)), inner)).rejects.toThrow();
-
-    // Still served, now with the key's own credential.
-    expect((await chat(used.appId, connection.slug, used.key)).status).toBe(200);
-    expect(sentKey()).toBe(`Bearer ${SECRET}`);
+    for (let index = 0; index < 2; index += 1) {
+      expect((await chat(used.appId, connection.slug, used.key)).status).toBe(200);
+      expect(sentKey()).toBe(`Bearer ${SECRET}`);
+    }
+    // Only the passkey's keyslot: an old key is replaced, never moved.
+    expect(await count("SELECT COUNT(*) AS n FROM key_slot WHERE account_id = ? AND credential_kind = 'api_key'", accountId)).toBe(0);
 
     const state = await send(caller, "GET", "/v2/admin/split-keys");
     expect(state.body.migration).toMatchObject({
-      api_keys: { active: 2, enrolled: 1 },
-      unenrolled_api_keys: [{ id: unused.keyId, app_id: unused.appId, key_prefix: unused.key.slice(0, 12) }],
+      api_keys: { active: 2, enrolled: 0 },
+      server_apps: [
+        { app_id: expect.any(String), ready_keys: 0, ready_key_last_used_at: null },
+        { app_id: expect.any(String), ready_keys: 0, ready_key_last_used_at: null },
+      ],
     });
+    const listed = new Map(state.body.migration.unenrolled_api_keys.map((key: { id: string }) => [key.id, key]));
+    expect(listed.get(used.keyId)).toMatchObject({ app_id: used.appId, key_prefix: used.key.slice(0, 12), last_used_at: expect.any(String) });
+    expect(listed.get(unused.keyId)).toMatchObject({ app_id: unused.appId, last_used_at: null });
   });
 
-  it("never fails or slows a request when enrolling fails, and logs it as a warning", async () => {
+  it("serves a new key made in the browser beside the old one, and shows the app's new key in use", async () => {
     const { accountId, caller } = await person();
     const connection = await openaiConnection(caller);
-    const app = await keyApp(caller, connection.slug);
-    await turnOn(caller, accountId);
-    setVaultForTests((environment) => ({ ...localVault(environment), enrollKey: () => Promise.reject(new Error("vault down")) }));
+    const old = await keyApp(caller, connection.slug);
+    const { root } = await turnOn(caller, accountId);
+    const replacement = await newAppKey(root, accountId, { appId: old.appId });
+    expect((await send(caller, "POST", `/v2/admin/apps/${old.appId}/keys/sealed`, replacement.body)).status).toBe(201);
+
+    const ready = async () => (await send(caller, "GET", "/v2/admin/split-keys")).body.migration;
+    expect(await ready()).toMatchObject({ api_keys: { active: 2, enrolled: 1 }, server_apps: [{ app_id: old.appId, ready_keys: 1, ready_key_last_used_at: null }] });
+
     fetchSpy.mockImplementation(() => Promise.resolve(answered()));
-    expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
-    expect(await count("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id = ?", app.keyId)).toBe(0);
-    const logged = warnings.mock.calls.map(([line]) => String(line));
-    expect(logged.some((line) => line.includes('"split_key_enroll_failed"') && line.includes('"level":"warn"'))).toBe(true);
-    expect(logged.join("\n")).not.toContain(app.key);
-  });
-
-  it("serves a key whose enrollment hangs without waiting for it", async () => {
-    const { accountId, caller } = await person();
-    const connection = await openaiConnection(caller);
-    const app = await keyApp(caller, connection.slug);
-    await turnOn(caller, accountId);
-    let enrolling = false;
-    setVaultForTests((environment) => ({
-      ...localVault(environment),
-      enrollKey: () => {
-        enrolling = true;
-        return new Promise(() => undefined);
-      },
-    }));
-    fetchSpy.mockImplementation(() => Promise.resolve(answered()));
-    const ctx = createExecutionContext();
-    const response = await worker.fetch(
-      new Request(`${ORIGIN}/v2/apps/${app.appId}/proxy/${connection.slug}/v1/chat/completions`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${app.key}`, "content-type": "application/json" },
-        body: JSON.stringify({ model: "gpt-4o-mini", messages: [] }),
-      }),
-      env,
-      ctx,
-    );
-    // The answer is in hand while the enrollment is still waiting on the vault.
-    expect(response.status).toBe(200);
-    await response.text();
-    await vi.waitFor(() => expect(enrolling).toBe(true));
-  });
-
-  it("enrolls a key once, never after Finish, and never a revoked key", async () => {
-    const { accountId, caller } = await person();
-    const connection = await openaiConnection(caller);
-    const app = await keyApp(caller, connection.slug);
-    await turnOn(caller, accountId);
-    const calls: string[] = [];
-    setVaultForTests((environment) => {
-      const local = localVault(environment);
-      return {
-        ...local,
-        enrollKey: (...args: Parameters<VaultClient["enrollKey"]>) => {
-          calls.push(args[1][1]);
-          return local.enrollKey(...args);
-        },
-      };
+    expect((await chat(old.appId, connection.slug, old.key)).status).toBe(200);
+    expect((await chat(old.appId, connection.slug, replacement.key)).status).toBe(200);
+    expect(sentKey()).toBe(`Bearer ${SECRET}`);
+    expect(await ready()).toMatchObject({
+      server_apps: [{ app_id: old.appId, ready_keys: 1, ready_key_last_used_at: expect.any(String) }],
+      unenrolled_api_keys: [{ id: old.keyId }],
     });
-    fetchSpy.mockImplementation(() => Promise.resolve(answered()));
-    for (let index = 0; index < 3; index += 1) expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
-    expect(calls).toEqual([app.keyId]);
 
-    // A revoked key: the keyslot is never written, even when the vault made one.
-    const revoked = await keyApp(caller, connection.slug);
-    await send(caller, "POST", `/v2/admin/apps/${revoked.appId}/keys/${revoked.keyId}/revoke`);
-    await enrollApiKey(env, accountId, revoked.appId, revoked.keyId, revoked.key);
-    expect(await count("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id = ?", revoked.keyId)).toBe(0);
+    // Revoking the old key leaves the app with nothing to replace.
+    expect((await send(caller, "POST", `/v2/admin/apps/${old.appId}/keys/${old.keyId}/revoke`)).status).toBe(200);
+    expect(await ready()).toMatchObject({ api_keys: { active: 1, enrolled: 1 }, unenrolled_api_keys: [] });
   });
 
-  it("stops trying once the root copy has expired, without a warning each time", async () => {
+  it("lets an app at a one-key plan get its replacement while the old key still works", async () => {
     const { accountId, caller } = await person();
     const connection = await openaiConnection(caller);
-    const app = await keyApp(caller, connection.slug);
-    await turnOn(caller, accountId);
-    // The move started 30 days ago: its copy fills no keyslot any more.
-    await env.DB.prepare("UPDATE account_key_root SET migration_json = json_set(migration_json, '$.started_at', ?) WHERE account_id = ?")
-      .bind(Date.now() - 30 * 24 * 60 * 60_000 - 1, accountId)
-      .run();
-    let asked = false;
-    setVaultForTests((environment) => ({ ...localVault(environment), enrollKey: () => ((asked = true), Promise.reject(new Error("expired"))) }));
-    fetchSpy.mockImplementation(() => Promise.resolve(answered()));
-    expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
-    expect(asked).toBe(false);
-    expect(warnings.mock.calls.some(([line]) => String(line).includes("split_key_enroll_failed"))).toBe(false);
-  });
-
-  it("lands no keyslot when Finish runs while a key is enrolling", async () => {
-    const { accountId, caller } = await person();
-    const connection = await openaiConnection(caller);
-    const app = await keyApp(caller, connection.slug);
-    const late = await keyApp(caller, connection.slug);
-    await turnOn(caller, accountId);
-    fetchSpy.mockImplementation(() => Promise.resolve(answered()));
-    await chat(app.appId, connection.slug, app.key);
-    // Finish runs between the vault making the keyslot and its write.
-    setVaultForTests((environment) => {
-      const local = localVault(environment);
-      return {
-        ...local,
-        enrollKey: async (...args: Parameters<VaultClient["enrollKey"]>) => {
-          const made = await local.enrollKey(...args);
-          setVaultForTests(localVault);
-          const finished = await send(caller, "POST", "/v2/admin/split-keys/finish", { unenrolled_api_keys: [late.keyId] });
-          expect(finished).toMatchObject({ status: 200, body: { mode: "on", revoked_api_keys: [late.keyId] } });
-          return made;
-        },
-      };
+    const old = await keyApp(caller, connection.slug);
+    const { root } = await turnOn(caller, accountId);
+    const oneKeyPlan = {
+      ...env,
+      BILLING: { getTenantAccess: async () => ({ plan: { planKey: "p", planName: "P", isDefault: true, limits: { maxActiveKeysPerApp: 1 } }, subscription: null }) },
+    } as unknown as Env;
+    const replacement = await newAppKey(root, accountId, { appId: old.appId });
+    expect((await send(caller, "POST", `/v2/admin/apps/${old.appId}/keys/sealed`, replacement.body, oneKeyPlan)).status).toBe(201);
+    // Keys with a keyslot still count against the plan.
+    const another = await newAppKey(root, accountId, { appId: old.appId });
+    expect(await send(caller, "POST", `/v2/admin/apps/${old.appId}/keys/sealed`, another.body, oneKeyPlan)).toMatchObject({
+      status: 409,
+      body: { error: { code: "billing_plan_limit_reached" } },
     });
-    await enrollApiKey(env, accountId, late.appId, late.keyId, late.key);
-    expect(await count("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id = ?", late.keyId)).toBe(0);
-    expect((await chat(late.appId, connection.slug, late.key)).status).toBe(401);
-  });
 
-  it("marks a key to enroll only while it has no keyslot", async () => {
-    const { accountId, caller } = await person();
-    const connection = await openaiConnection(caller);
-    const app = await keyApp(caller, connection.slug);
-    await turnOn(caller, accountId);
-    const { lookupApiKeyUncached } = await import("../src/client-auth/api-keys.ts");
-    expect((await lookupApiKeyUncached(env, app.key))?.enrollIn).toBe(accountId);
-    await enrollApiKey(env, accountId, app.appId, app.keyId, app.key);
-    expect((await lookupApiKeyUncached(env, app.key))).toMatchObject({ enrollIn: null, slot: { identity: [accountId, app.keyId, "api_key"] } });
+    // Turned off, the new key keeps working without its keyslot. Preparing again gives no second replacement.
+    expect((await send(caller, "POST", "/v2/admin/split-keys/turn-off", {})).status).toBe(200);
+    const again = await turnOn(caller, accountId);
+    const third = await newAppKey(again.root, accountId, { appId: old.appId });
+    expect(await send(caller, "POST", `/v2/admin/apps/${old.appId}/keys/sealed`, third.body, oneKeyPlan)).toMatchObject({
+      status: 409,
+      body: { error: { code: "billing_plan_limit_reached" } },
+    });
   });
 
   it("carries an iOS share that opens in the token, leaves any other out, and refuses no exchange", async () => {
@@ -438,7 +350,7 @@ describe("while moving to split keys", () => {
     const appId = created.body.app.id as string;
     const { root } = await turnOn(caller, accountId);
     const share = await newShare(root, accountId, { appId });
-    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares`, share.body)).status).toBe(201);
+    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, share.body)).status).toBe(201);
 
     const install = await registerTestInstall(appId);
     const exchange = async (keyShare?: string) => {
@@ -453,7 +365,7 @@ describe("while moving to split keys", () => {
         key_id: install.keyId,
         challenge: challenge.body.challenge,
         assertion: assertion.toString("base64"),
-        ...(keyShare === undefined ? {} : { key_share: keyShare }),
+        ...(keyShare === undefined ? {} : { publishable_key: keyShare }),
       });
     };
     const tokenShare = (token: string) => JSON.parse(atob(token.split(".")[1]!.replaceAll("-", "+").replaceAll("_", "/"))).key_share !== undefined;
@@ -470,18 +382,7 @@ describe("while moving to split keys", () => {
 
     const state = await send(caller, "GET", "/v2/admin/split-keys");
     expect(errors).not.toHaveBeenCalled();
-    expect(state.body.migration.ios_apps).toEqual([{ app_id: appId, name: "iOS app", active_shares: 1 }]);
-  });
-
-  it("seals a provider key saved during the move with the KEK alone, so every request keeps working", async () => {
-    const { accountId, caller } = await person();
-    await turnOn(caller, accountId);
-    const connection = await openaiConnection(caller);
-    const row = await connectionRow(connection.id);
-    expect(isSplit(await open(TEST_VAULT_ENV, "providerKey", keyIdentity(accountId, connection.id), row.secret_blob))).toBe(false);
-    const app = await keyApp(caller, connection.slug);
-    fetchSpy.mockImplementation(() => Promise.resolve(answered()));
-    expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
+    expect(state.body.migration.ios_apps).toEqual([{ app_id: appId, name: "iOS app", active_keys: 1, key_last_used_at: expect.any(String) }]);
   });
 
   it("makes an app with no first key when the console asks, so its first key is made in the browser with its keyslot", async () => {
@@ -503,20 +404,25 @@ describe("while moving to split keys", () => {
   });
 });
 
-describe("Finish", () => {
-  it("puts the keys sealed to the root in place, deletes every KEK copy and the root copy, and revokes the listed keys", async () => {
+describe("turning split keys on (Finish)", () => {
+  it("puts the keys sealed to the root in place, deletes every KEK copy, and revokes the listed keys", async () => {
     const { accountId, caller } = await person();
     const connection = await openaiConnection(caller);
     const cloudflare = await openaiConnection(caller, { secret: SECRET, cloudflareGateway: { accountId: "cfacct", gatewayId: "gw1", token: CF_TOKEN } });
-    const enrolled = await keyApp(caller, connection.slug);
     const unenrolled = await keyApp(caller, connection.slug);
     const { root, state } = await turnOn(caller, accountId);
-    // Saved during the move, with the KEK alone: Finish seals it too.
+    // Turning on will seal three stored keys: two provider keys and a Cloudflare token.
+    expect(state.migration.stored_keys).toBe(3);
+    // A key made in the browser while preparing, with its keyslot: it keeps working.
+    const made = await newAppKey(root, accountId, { appId: unenrolled.appId });
+    expect((await send(caller, "POST", `/v2/admin/apps/${unenrolled.appId}/keys/sealed`, made.body)).status).toBe(201);
+    const enrolled = { appId: unenrolled.appId, key: made.key };
+    // Saved while preparing, with the KEK alone: turning on seals it too.
     const later = await openaiConnection(caller);
     fetchSpy.mockImplementation(() => Promise.resolve(answered()));
     expect((await chat(enrolled.appId, connection.slug, enrolled.key)).status).toBe(200);
 
-    // The warning lists the key that never got a keyslot; Finish refuses a list without it.
+    // The warning lists the key with no keyslot; turning on refuses a list without it.
     const progress = await send(caller, "GET", "/v2/admin/split-keys");
     expect(progress.body.migration.unenrolled_api_keys.map((key: { id: string }) => key.id)).toEqual([unenrolled.keyId]);
     expect(await send(caller, "POST", "/v2/admin/split-keys/finish", { unenrolled_api_keys: [] })).toMatchObject({
@@ -544,11 +450,11 @@ describe("Finish", () => {
     expect(await openSecretWithRoot(root, additionalData(secretContext("cloudflareGatewayToken", tokenIdentity)), token)).toBe(CF_TOKEN);
     expect(gateway).toMatchObject({ account_id: "cfacct", gateway_id: "gw1" });
 
-    // No root copy; the keyslots and the passkey stay.
-    expect(await moveRows(accountId)).toEqual({ root: 1, rootCopies: 0, slots: 2, passkeys: 1 });
+    // The keyslots and the passkey stay.
+    expect(await moveRows(accountId)).toEqual({ root: 1, preparing: 0, slots: 2, passkeys: 1 });
     expect(await send(caller, "GET", "/v2/admin/split-keys")).toMatchObject({ body: { mode: "on", root_public_key: state.root_public_key, migration: null } });
 
-    // The enrolled key opens the keys with its keyslot; the revoked one is refused.
+    // The new key opens the keys with its keyslot; the revoked one is refused.
     clearCaches();
     expect((await chat(enrolled.appId, connection.slug, enrolled.key)).status).toBe(200);
     expect(sentKey()).toBe(`Bearer ${SECRET}`);
@@ -612,7 +518,7 @@ describe("Finish", () => {
     expect((await send(caller, "POST", "/v2/admin/split-keys/turn-off", {})).status).toBe(200);
     await turnOn(caller, accountId);
     expect(await send(caller, "POST", `/v2/admin/apps/${app.appId}/keys/sealed`, browserKey.body)).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
-    expect(await send(caller, "POST", `/v2/admin/apps/${attestApp}/key-shares`, share.body)).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+    expect(await send(caller, "POST", `/v2/admin/apps/${attestApp}/keys/sealed`, share.body)).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
     expect(await count("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id IN (?, ?)", browserKey.body.id, share.body.id)).toBe(0);
     expect(await count("SELECT COUNT(*) AS n FROM app_key WHERE id = ?", browserKey.body.id)).toBe(0);
   });
@@ -622,7 +528,7 @@ describe("Finish", () => {
     const appId = (await send(caller, "POST", "/v2/admin/apps", { name: "iOS app", config: attestConfig })).body.app.id as string;
     const { root } = await turnOn(caller, accountId);
     const share = await newShare(root, accountId, { appId });
-    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares`, share.body)).status).toBe(201);
+    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, share.body)).status).toBe(201);
     expect((await send(caller, "POST", "/v2/admin/split-keys/finish", { unenrolled_api_keys: [] })).status).toBe(200);
     const install = await registerTestInstall(appId);
     const exchange = async (keyShare?: string) => {
@@ -637,7 +543,7 @@ describe("Finish", () => {
         key_id: install.keyId,
         challenge: challenge.body.challenge,
         assertion: assertion.toString("base64"),
-        ...(keyShare === undefined ? {} : { key_share: keyShare }),
+        ...(keyShare === undefined ? {} : { publishable_key: keyShare }),
       });
     };
     expect((await exchange()).status).toBe(401);
@@ -788,14 +694,20 @@ describe("turning split keys off before Finish", () => {
     const browserKey = await newAppKey(root, accountId, { appId: app.appId });
     expect((await send(caller, "POST", `/v2/admin/apps/${app.appId}/keys/sealed`, browserKey.body)).status).toBe(201);
     const share = await newShare(root, accountId, { appId: attestApp });
-    expect((await send(caller, "POST", `/v2/admin/apps/${attestApp}/key-shares`, share.body)).status).toBe(201);
+    expect((await send(caller, "POST", `/v2/admin/apps/${attestApp}/keys/sealed`, share.body)).status).toBe(201);
     fetchSpy.mockImplementation(() => Promise.resolve(answered()));
     expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
     const before = await connectionRow(connection.id);
 
     const off = await send(caller, "POST", "/v2/admin/split-keys/turn-off", {});
-    expect(off).toMatchObject({ status: 200, body: { mode: "off", root_public_key: null, passkeys: [], migration: null } });
-    expect(await moveRows(accountId)).toEqual({ root: 0, rootCopies: 0, slots: 0, passkeys: 0 });
+    expect(off).toMatchObject({ status: 200, body: { mode: "off", root_public_key: null, passkeys: [], migration: null, turned_off_at: expect.any(String) } });
+    expect(await moveRows(accountId)).toEqual({ root: 0, preparing: 0, slots: 0, passkeys: 0 });
+    // What stays is only the choice: no key of any kind.
+    expect(await first("SELECT public_key, signing_public_key, migration_json FROM account_key_root WHERE account_id = ?", accountId)).toEqual({
+      public_key: "",
+      signing_public_key: null,
+      migration_json: null,
+    });
     expect(await count("SELECT COUNT(*) AS n FROM app_key_share WHERE id = ?", share.body.id)).toBe(0);
     // The keys the KEK alone opens were never replaced.
     expect(await connectionRow(connection.id)).toEqual(before);
@@ -814,20 +726,26 @@ describe("turning split keys off before Finish", () => {
 });
 
 /** An install's token exchange, as a device sends it, with its share or without. */
-async function exchangeFor(caller: Caller, appId: string, install: Awaited<ReturnType<typeof registerTestInstall>>, keyShare?: string) {
-  const challenge = await send(caller, "POST", `/v2/apps/${appId}/auth/challenge`);
+async function exchangeFor(caller: Caller, appId: string, install: Awaited<ReturnType<typeof registerTestInstall>>, keyShare?: string, environment: Env = env) {
+  const challenge = await send(caller, "POST", `/v2/apps/${appId}/auth/challenge`, undefined, environment);
   install.counter += 1;
   const assertion = await testAssertion({
     privateKey: install.privateKey,
     counter: install.counter,
     clientDataHash: await sha256(assertionClientData(appId, challenge.body.challenge, install.keyId)),
   });
-  return send(caller, "POST", `/v2/apps/${appId}/auth/token`, {
-    key_id: install.keyId,
-    challenge: challenge.body.challenge,
-    assertion: assertion.toString("base64"),
-    ...(keyShare === undefined ? {} : { key_share: keyShare }),
-  });
+  return send(
+    caller,
+    "POST",
+    `/v2/apps/${appId}/auth/token`,
+    {
+      key_id: install.keyId,
+      challenge: challenge.body.challenge,
+      assertion: assertion.toString("base64"),
+      ...(keyShare === undefined ? {} : { publishable_key: keyShare }),
+    },
+    environment,
+  );
 }
 
 /** The install's standing, with a gateway token: what any request checks of its token first. */
@@ -854,7 +772,7 @@ describe("a token that carries a share, once split keys are off again", () => {
     const appId = (await send(caller, "POST", "/v2/admin/apps", { name: "iOS app", config: tokenAttestConfig })).body.app.id as string;
     const { root } = await turnOn(caller, accountId);
     const share = await newShare(root, accountId, { appId });
-    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares`, share.body)).status).toBe(201);
+    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, share.body)).status).toBe(201);
     const install = await registerTestInstall(appId);
     const exchanged = await exchangeFor(caller, appId, install, share.share);
     expect(exchanged.status).toBe(200);
@@ -862,7 +780,7 @@ describe("a token that carries a share, once split keys are off again", () => {
     expect(await me(appId, token)).toBe(200);
     if (finish) expect((await send(caller, "POST", "/v2/admin/split-keys/finish", { unenrolled_api_keys: [] })).status).toBe(200);
     // Revoked, the share's token is refused only with split keys on: while moving, nothing needs the share.
-    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/key-shares/${share.body.id}/revoke`)).status).toBe(200);
+    expect((await send(caller, "POST", `/v2/admin/apps/${appId}/keys/${share.body.id}/revoke`)).status).toBe(200);
     clearCaches();
     expect(await me(appId, token)).toBe(finish ? 401 : 200);
     expect((await send(caller, "POST", "/v2/admin/split-keys/turn-off", { remove_provider_keys: true })).status).toBe(200);
@@ -874,7 +792,7 @@ describe("a token that carries a share, once split keys are off again", () => {
     expect(again.status).toBe(200);
     expect(JSON.parse(atob(again.body.access_token.split(".")[1].replaceAll("-", "+").replaceAll("_", "/"))).key_share).toBeUndefined();
     const state = await send(caller, "GET", "/v2/admin/split-keys");
-    expect(state.body.migration.ios_apps).toEqual([expect.objectContaining({ active_shares: 0 })]);
+    expect(state.body.migration.ios_apps).toEqual([expect.objectContaining({ active_keys: 0 })]);
   });
 });
 
@@ -884,10 +802,14 @@ describe("turning split keys off after Finish", () => {
     const connection = await openaiConnection(caller);
     const cloudflare = await openaiConnection(caller, { secret: SECRET, cloudflareGateway: { accountId: "cfacct", gatewayId: "gw1", token: CF_TOKEN } });
     const app = await keyApp(caller, connection.slug);
-    await turnOn(caller, accountId);
+    const { root } = await turnOn(caller, accountId);
+    // The old key is replaced by one made in the browser, and revoked when split keys turn on.
+    const made = await newAppKey(root, accountId, { appId: app.appId });
+    expect((await send(caller, "POST", `/v2/admin/apps/${app.appId}/keys/sealed`, made.body)).status).toBe(201);
+    const key = made.key;
     fetchSpy.mockImplementation(() => Promise.resolve(answered()));
-    expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
-    expect((await send(caller, "POST", "/v2/admin/split-keys/finish", { unenrolled_api_keys: [] })).status).toBe(200);
+    expect((await chat(app.appId, connection.slug, key)).status).toBe(200);
+    expect((await send(caller, "POST", "/v2/admin/split-keys/finish", { unenrolled_api_keys: [app.keyId] })).status).toBe(200);
 
     // Without its word, nothing is removed.
     expect(await send(caller, "POST", "/v2/admin/split-keys/turn-off", {})).toMatchObject({ status: 400, body: { error: { code: "invalid_request" } } });
@@ -895,7 +817,7 @@ describe("turning split keys off after Finish", () => {
 
     const off = await send(caller, "POST", "/v2/admin/split-keys/turn-off", { remove_provider_keys: true });
     expect(off).toMatchObject({ status: 200, body: { mode: "off", root_public_key: null, passkeys: [], migration: null } });
-    expect(await moveRows(accountId)).toEqual({ root: 0, rootCopies: 0, slots: 0, passkeys: 0 });
+    expect(await moveRows(accountId)).toEqual({ root: 0, preparing: 0, slots: 0, passkeys: 0 });
     // The keys and tokens only the root opened are gone; the Cloudflare gateway stays, with no token.
     expect((await connectionRow(connection.id)).secret_blob).toBeNull();
     const row = await connectionRow(cloudflare.id);
@@ -905,7 +827,7 @@ describe("turning split keys off after Finish", () => {
     // Requests fail with the plain missing-key refusal, and nothing is sent.
     clearCaches();
     const calls = fetchSpy.mock.calls.length;
-    const refused = await chat(app.appId, connection.slug, app.key);
+    const refused = await chat(app.appId, connection.slug, key);
     expect(refused.status).toBe(502);
     expect(await refused.json()).toMatchObject({ error: { code: "provider_unavailable", message: "Provider credential is missing" } });
     expect(fetchSpy.mock.calls.length).toBe(calls);
@@ -918,7 +840,7 @@ describe("turning split keys off after Finish", () => {
     expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
     expect((await connectionRow(connection.id)).secret_blob).toBeNull();
     clearCaches();
-    expect((await chat(app.appId, connection.slug, app.key)).status).toBe(502);
+    expect((await chat(app.appId, connection.slug, key)).status).toBe(502);
 
     // Entered again, the key is sealed as with split keys off, and the same app key is served.
     const current = await send(caller, "GET", `/v2/admin/providers/${connection.id}`);
@@ -926,7 +848,7 @@ describe("turning split keys off after Finish", () => {
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     expect(isSplit(await open(TEST_VAULT_ENV, "providerKey", keyIdentity(accountId, connection.id), (await connectionRow(connection.id)).secret_blob))).toBe(false);
     clearCaches();
-    expect((await chat(app.appId, connection.slug, app.key)).status).toBe(200);
+    expect((await chat(app.appId, connection.slug, key)).status).toBe(200);
     expect(sentKey()).toBe(`Bearer ${SECRET}`);
 
     // A connection that had a key and a token, with only its token entered again: the customer's own
@@ -941,5 +863,84 @@ describe("turning split keys off after Finish", () => {
     expect((await chat(cfApp.appId, cloudflare.slug, cfApp.key)).status).toBe(200);
     expect(new Headers(fetchSpy.mock.calls.at(-1)![1]?.headers).get("cf-aig-authorization")).toBe(`Bearer ${CF_TOKEN}`);
     expect(sentKey()).toBeNull();
+  });
+});
+
+describe("split keys on by default", () => {
+  /** A gateway where every account created from 2000 on has split keys on by default. */
+  const byDefault = { ...env, SPLIT_KEYS_DEFAULT_FROM: "2000-01-01" } as Env;
+  const as = (caller: Caller, method: string, path: string, body?: unknown) => send(caller, method, path, body, byDefault);
+
+  it("leaves accounts created before the date, and every account without it, off", async () => {
+    const { caller } = await person();
+    const later = { ...env, SPLIT_KEYS_DEFAULT_FROM: "2999-01-01" } as Env;
+    for (const environment of [env, later, { ...env, SPLIT_KEYS_DEFAULT_FROM: "not a date" } as Env]) {
+      const state = await send(caller, "GET", "/v2/admin/split-keys", undefined, environment);
+      expect(state.body.mode).toBe("off");
+      expect(state.body).not.toHaveProperty("on_by_default");
+    }
+    const connection = await openaiConnection(caller);
+    const app = await send(caller, "POST", "/v2/admin/apps", { name: "Old account app", config: apiKeyConfig(connection.slug) }, later);
+    expect(app.status).toBe(201);
+    expect(app.body.api_key).not.toBeNull();
+  });
+
+  it("makes no app key on the server, and refuses an iOS app without a share, until it is set up", async () => {
+    const { accountId, caller } = await person();
+    const state = await as(caller, "GET", "/v2/admin/split-keys");
+    expect(state.body).toMatchObject({ mode: "off", on_by_default: true });
+    expect(state.body).not.toHaveProperty("turned_off_at");
+    const connection = await openaiConnection(caller);
+
+    // An older client that asks for a first key is told to use the console; the console asks for none.
+    expect(await as(caller, "POST", "/v2/admin/apps", { name: "Server app", config: apiKeyConfig(connection.slug) })).toMatchObject({
+      status: 409,
+      body: { error: { code: "split_keys_unsupported", data: { reason: "first_key" } } },
+    });
+    const app = await as(caller, "POST", "/v2/admin/apps", { name: "Server app", config: apiKeyConfig(connection.slug), without_first_key: true });
+    expect(app).toMatchObject({ status: 201, body: { api_key: null, make_key_at: expect.any(String) } });
+    const appId = app.body.app.id as string;
+    expect(await as(caller, "POST", `/v2/admin/apps/${appId}/keys`, { name: "Second" })).toMatchObject({
+      status: 409,
+      body: { error: { code: "split_keys_unsupported", data: { reason: "app_key" } } },
+    });
+
+    const iosApp = (await as(caller, "POST", "/v2/admin/apps", { name: "iOS app", config: tokenAttestConfig })).body.app.id as string;
+    const install = await registerTestInstall(iosApp);
+    expect(await exchangeFor(caller, iosApp, install, undefined, byDefault)).toMatchObject({ status: 401, body: { error: { code: "auth_required" } } });
+
+    // The console's first key: prepare with a passkey and turn on at once, then make the key with the root.
+    const { root } = await turnOn(caller, accountId);
+    expect(await as(caller, "POST", "/v2/admin/split-keys/finish", { unenrolled_api_keys: [] })).toMatchObject({ status: 200, body: { mode: "on", revoked_api_keys: [] } });
+    const key = await newAppKey(root, accountId, { appId });
+    expect((await as(caller, "POST", `/v2/admin/apps/${appId}/keys/sealed`, key.body)).status).toBe(201);
+    fetchSpy.mockImplementation(() => Promise.resolve(answered()));
+    expect((await chat(appId, connection.slug, key.key)).status).toBe(200);
+    expect(sentKey()).toBe(`Bearer ${SECRET}`);
+
+    const share = await newShare(root, accountId, { appId: iosApp });
+    expect((await as(caller, "POST", `/v2/admin/apps/${iosApp}/keys/sealed`, share.body)).status).toBe(201);
+    expect((await exchangeFor(caller, iosApp, install, share.share, byDefault)).status).toBe(200);
+    expect((await as(caller, "GET", "/v2/admin/split-keys")).body).not.toHaveProperty("on_by_default");
+  });
+
+  it("turns off on request, and the gateway makes keys again", async () => {
+    const { accountId, caller } = await person();
+    const off = await as(caller, "POST", "/v2/admin/split-keys/turn-off", {});
+    expect(off).toMatchObject({ status: 200, body: { mode: "off", turned_off_at: expect.any(String) } });
+    expect(off.body).not.toHaveProperty("on_by_default");
+
+    const connection = await openaiConnection(caller);
+    const app = await as(caller, "POST", "/v2/admin/apps", { name: "Server app", config: apiKeyConfig(connection.slug) });
+    expect(app.status, JSON.stringify(app.body)).toBe(201);
+    fetchSpy.mockImplementation(() => Promise.resolve(answered()));
+    expect((await chat(app.body.app.id, connection.slug, app.body.api_key.key)).status).toBe(200);
+    const iosApp = (await as(caller, "POST", "/v2/admin/apps", { name: "iOS app", config: tokenAttestConfig })).body.app.id as string;
+    expect((await exchangeFor(caller, iosApp, await registerTestInstall(iosApp), undefined, byDefault)).status).toBe(200);
+
+    // Changing their mind: preparing writes over the remembered choice.
+    const again = await turnOn(caller, accountId);
+    expect(again.state).toMatchObject({ mode: "migrating" });
+    expect(again.state).not.toHaveProperty("turned_off_at");
   });
 });

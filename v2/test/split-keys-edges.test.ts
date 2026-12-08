@@ -8,7 +8,7 @@
  * entered again (owner, 2026-11-29).
  *
  * Each test acts in an account of its own. The ones that need a root run
- * while the account moves to split keys and once Finish has run, so both
+ * while the account prepares for split keys and once they are on, so both
  * modes with a root run here; the first block runs with split keys off. The
  * browser's part is played by `./split-keys-browser.ts`, with the vault's own
  * crypto.
@@ -17,7 +17,6 @@ import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
-import { forgetEnrollments } from "../src/client-auth/key-enroll.ts";
 import { hashApiKey } from "../src/client-auth/api-keys.ts";
 import { setVaultForTests } from "../src/vault/client.ts";
 import { publicKeyOf } from "../vault/src/hpke.js";
@@ -36,7 +35,6 @@ const SECRET = "sk-split-edges-0123456789";
 beforeEach(() => {
   clearCaches();
   forgetOpenedKeys();
-  forgetEnrollments();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -203,87 +201,78 @@ describe("split keys off: nothing new is reachable", () => {
 });
 
 describe("root-made tags", () => {
-  it("are written at turn-on and at enrollment, and check out with the signing key the root gives", async () => {
+  it("are written when preparing, and check out with the signing key the root gives", async () => {
     const { accountId, caller, root, passkey, passkeyId } = await splitAccount("migrating");
     const stored = (await first<{ signing_public_key: string }>("SELECT signing_public_key FROM account_key_root WHERE account_id = ?", accountId))!;
     expect(stored.signing_public_key).toBe(await signingPublicKey(root));
     expect((await send(caller, "GET", "/v2/admin/split-keys")).body.signing_public_key).toBe(stored.signing_public_key);
     const passkeySlot = (await first<{ tag: string }>("SELECT tag FROM key_slot WHERE credential_kind = 'passkey' AND credential_id = ?", passkeyId))!;
     expect(await tagMatches(stored.signing_public_key, passkeySlot.tag, accountId, passkeyId, "passkey", passkey.body.public_key)).toBe(true);
-
-    // A server-made key used during the move gets its keyslot with a tag that names its app.
-    const slug = `openai-${crypto.randomUUID().slice(0, 6)}`;
-    expect((await send(caller, "POST", "/v2/admin/providers", { type: "openai", name: "OpenAI", slug, secret: SECRET })).status).toBe(201);
-    const app = await send(caller, "POST", "/v2/admin/apps", {
-      name: "Moving app",
-      config: { ...apiKeyConfig, routing: { providers: { [slug]: { operations: ["openai.chat"] } } } },
-    });
-    expect(app.status, JSON.stringify(app.body)).toBe(201);
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => answered());
-    expect((await chat(app.body.app.id, slug, app.body.api_key.key)).status).toBe(200);
-    const enrolled = (await first<{ public_key: string; tag: string }>("SELECT public_key, tag FROM key_slot WHERE credential_kind = 'api_key' AND credential_id = ?", app.body.api_key.id))!;
-    expect(await tagMatches(stored.signing_public_key, enrolled.tag, accountId, app.body.api_key.id, "api_key", enrolled.public_key, app.body.app.id)).toBe(true);
   });
 
-  describe.each(["migrating", "on"] as const)("with split keys %s", (mode) => {
-    it("stores a browser-made key or share with its tag, and refuses one whose tag doesn't check out or that has none", async () => {
-      const { accountId, caller, root } = await splitAccount(mode);
-      const keyApp = await keylessApp(caller);
-      const iosApp = await keylessApp(caller, attestConfig);
+  // Storing a key checks the same way while preparing and once on; the rotation tests below store keys once on.
+  it("stores a browser-made key or share with its tag, and refuses one whose tag doesn't check out or that has none", async () => {
+    const { accountId, caller, root } = await splitAccount("migrating");
+    const keyApp = await keylessApp(caller);
+    const iosApp = await keylessApp(caller, attestConfig);
 
-      const key = await newAppKey(root, accountId, { appId: keyApp });
-      expect((await send(caller, "POST", `/v2/admin/apps/${keyApp}/keys/sealed`, key.body)).status).toBe(201);
-      const share = await newShare(root, accountId, { appId: iosApp });
-      expect((await send(caller, "POST", `/v2/admin/apps/${iosApp}/key-shares`, share.body)).status).toBe(201);
-      for (const [id, tag] of [
-        [key.body.id, key.body.tag],
-        [share.body.id, share.body.tag],
-      ]) {
-        expect((await first<{ tag: string }>("SELECT tag FROM key_slot WHERE credential_id = ?", id))?.tag).toBe(tag);
-      }
+    const key = await newAppKey(root, accountId, { appId: keyApp });
+    expect((await send(caller, "POST", `/v2/admin/apps/${keyApp}/keys/sealed`, key.body)).status).toBe(201);
+    const share = await newShare(root, accountId, { appId: iosApp });
+    expect((await send(caller, "POST", `/v2/admin/apps/${iosApp}/keys/sealed`, share.body)).status).toBe(201);
+    for (const [id, tag] of [
+      [key.body.id, key.body.tag],
+      [share.body.id, share.body.tag],
+    ]) {
+      expect((await first<{ tag: string }>("SELECT tag FROM key_slot WHERE credential_id = ?", id))?.tag).toBe(tag);
+    }
 
-      // A sign-in without the root can only make up a tag: signed by another root, or for another credential or app.
-      const stranger = (await newRoot()).privateKey;
-      const otherApp = await keylessApp(caller);
-      const forged = await newAppKey(root, accountId);
-      const forgedTags = [
-        await signTag(stranger, accountId, forged.body.id, "api_key", forged.body.public_key, keyApp),
-        await signTag(root, accountId, forged.body.id, "ios_share", forged.body.public_key, keyApp),
-        await signTag(root, accountId, forged.body.id, "api_key", forged.body.public_key, otherApp),
-        key.body.tag!,
-      ];
-      for (const tag of forgedTags) {
-        expect(await send(caller, "POST", `/v2/admin/apps/${keyApp}/keys/sealed`, { ...forged.body, tag })).toMatchObject({
-          status: 400,
-          body: { error: { code: "invalid_request", message: expect.stringContaining("tag") } },
-        });
-      }
-      const forgedShare = await newShare(root, accountId);
-      expect(
-        await send(caller, "POST", `/v2/admin/apps/${iosApp}/key-shares`, {
-          ...forgedShare.body,
-          tag: await signTag(stranger, accountId, forgedShare.body.id, "ios_share", forgedShare.body.public_key, iosApp),
-        }),
-      ).toMatchObject({ status: 400 });
-      expect(await first("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id IN (?, ?)", forged.body.id, forgedShare.body.id)).toEqual({ n: 0 });
-      expect(await first("SELECT COUNT(*) AS n FROM app_key WHERE id = ?", forged.body.id)).toEqual({ n: 0 });
-
-      // Without a tag, a key or share is refused (phase 5b): nothing is stored.
-      const untagged = await newAppKey(root, accountId);
-      expect(await send(caller, "POST", `/v2/admin/apps/${keyApp}/keys/sealed`, untagged.body)).toMatchObject({
+    // A sign-in without the root can only make up a tag: signed by another root, or for another credential or app.
+    const stranger = (await newRoot()).privateKey;
+    const otherApp = await keylessApp(caller);
+    const forged = await newAppKey(root, accountId);
+    const forgedTags = [
+      await signTag(stranger, accountId, forged.body.id, "api_key", forged.body.public_key, keyApp),
+      await signTag(root, accountId, forged.body.id, "ios_share", forged.body.public_key, keyApp),
+      await signTag(root, accountId, forged.body.id, "api_key", forged.body.public_key, otherApp),
+      key.body.tag!,
+    ];
+    for (const tag of forgedTags) {
+      expect(await send(caller, "POST", `/v2/admin/apps/${keyApp}/keys/sealed`, { ...forged.body, tag })).toMatchObject({
         status: 400,
-        body: { error: { code: "invalid_request", message: expect.stringMatching(/^tag: missing.*reload it and try again$/u) } },
+        body: { error: { code: "invalid_request", message: expect.stringContaining("tag") } },
       });
-      const untaggedShare = await newShare(root, accountId);
-      expect((await send(caller, "POST", `/v2/admin/apps/${iosApp}/key-shares`, untaggedShare.body)).status).toBe(400);
-      expect(await first("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id IN (?, ?)", untagged.body.id, untaggedShare.body.id)).toEqual({ n: 0 });
+    }
+    const forgedShare = await newShare(root, accountId);
+    expect(
+      await send(caller, "POST", `/v2/admin/apps/${iosApp}/keys/sealed`, {
+        ...forgedShare.body,
+        tag: await signTag(stranger, accountId, forgedShare.body.id, "ios_share", forgedShare.body.public_key, iosApp),
+      }),
+    ).toMatchObject({ status: 400 });
+    expect(await first("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id IN (?, ?)", forged.body.id, forgedShare.body.id)).toEqual({ n: 0 });
+    expect(await first("SELECT COUNT(*) AS n FROM app_key WHERE id = ?", forged.body.id)).toEqual({ n: 0 });
+
+    // Without a tag, a key or share is refused (phase 5b): nothing is stored.
+    const untagged = await newAppKey(root, accountId);
+    expect(await send(caller, "POST", `/v2/admin/apps/${keyApp}/keys/sealed`, untagged.body)).toMatchObject({
+      status: 400,
+      body: { error: { code: "invalid_request", message: expect.stringMatching(/^tag: missing.*reload it and try again$/u) } },
     });
+    const untaggedShare = await newShare(root, accountId);
+    expect((await send(caller, "POST", `/v2/admin/apps/${iosApp}/keys/sealed`, untaggedShare.body)).status).toBe(400);
+    expect(await first("SELECT COUNT(*) AS n FROM key_slot WHERE credential_id IN (?, ?)", untagged.body.id, untaggedShare.body.id)).toEqual({ n: 0 });
   });
 });
 
-describe.each(["migrating", "on"] as const)("passkeys, with split keys %s", (mode) => {
+/**
+ * Passkeys are added, removed and listed the same way while split keys are
+ * being prepared and once they are on, so each test runs in one of the two,
+ * and both are covered.
+ */
+describe("passkeys", () => {
   it("adds a passkey only with the account's root: for another device or a team member, it then unlocks the same root", async () => {
-    const { accountId, caller, root } = await splitAccount(mode);
+    const { accountId, caller, root } = await splitAccount("on");
     // A team member, an admin of the account, at the side of someone who can unlock.
     const member = await seedHuman();
     await env.DB.prepare("INSERT INTO mgmt_organization_user (id, organization_id, user_id, role, status, joined_at) VALUES (?, ?, ?, 'admin', 'active', ?)")
@@ -315,7 +304,7 @@ describe.each(["migrating", "on"] as const)("passkeys, with split keys %s", (mod
   });
 
   it("never seals the root to a public key whose X25519 half X25519 refuses, even with a valid tag", async () => {
-    const { accountId, caller, root } = await splitAccount(mode);
+    const { accountId, caller, root } = await splitAccount("migrating");
     const zero = toBase64Url(new Uint8Array(1216));
     const made = await passkeyAdd(root, accountId);
     // A browser can't seal to it, so the root is sealed to a usable key here and only the tag names the zero key.
@@ -324,7 +313,7 @@ describe.each(["migrating", "on"] as const)("passkeys, with split keys %s", (mod
   });
 
   it("removes a passkey while another unlocks, but never the last one", async () => {
-    const { accountId, caller, root, passkeyId } = await splitAccount(mode);
+    const { accountId, caller, root, passkeyId } = await splitAccount("migrating");
     expect(await send(caller, "DELETE", `/v2/admin/split-keys/passkeys/${passkeyId}`)).toMatchObject({
       status: 409,
       body: { error: { code: "conflict", message: expect.stringContaining("last passkey") } },
@@ -340,7 +329,7 @@ describe.each(["migrating", "on"] as const)("passkeys, with split keys %s", (mod
   });
 
   it("leaves one passkey when two removals race", async () => {
-    const { accountId, caller, root, passkeyId } = await splitAccount(mode);
+    const { accountId, caller, root, passkeyId } = await splitAccount("on");
     const second = await addPasskey(caller, accountId, root);
     const results = await Promise.all([
       send(caller, "DELETE", `/v2/admin/split-keys/passkeys/${passkeyId}`),
@@ -352,7 +341,7 @@ describe.each(["migrating", "on"] as const)("passkeys, with split keys %s", (mod
   });
 
   it("never brings a removed passkey back: its id stays taken, so its old tag and keyslot can't be sent again (Sol, #283)", async () => {
-    const { accountId, caller, root } = await splitAccount(mode);
+    const { accountId, caller, root } = await splitAccount("on");
     const second = await addPasskey(caller, accountId, root);
     // What a sign-in could have kept while the passkey was there: its keyslot from the unlock, its tag from the list.
     const keyslot = (await send(caller, "POST", `/v2/admin/split-keys/passkeys/${second.id}/unlock`)).body.sealed_root as string;
@@ -373,7 +362,7 @@ describe.each(["migrating", "on"] as const)("passkeys, with split keys %s", (mod
   });
 
   it("lists every credential that holds the root, with its app, public key and tag, for a rotation", async () => {
-    const { accountId, caller, root, passkeyId, passkey } = await splitAccount(mode);
+    const { accountId, caller, root, passkeyId, passkey } = await splitAccount("migrating");
     const keyApp = await keylessApp(caller);
     const iosApp = await keylessApp(caller, attestConfig);
     const key = await newAppKey(root, accountId, { appId: keyApp });
@@ -382,7 +371,7 @@ describe.each(["migrating", "on"] as const)("passkeys, with split keys %s", (mod
     for (const [path, body] of [
       [`/v2/admin/apps/${keyApp}/keys/sealed`, key.body],
       [`/v2/admin/apps/${keyApp}/keys/sealed`, revoked.body],
-      [`/v2/admin/apps/${iosApp}/key-shares`, share.body],
+      [`/v2/admin/apps/${iosApp}/keys/sealed`, share.body],
     ] as const) {
       expect((await send(caller, "POST", path, body)).status).toBe(201);
     }
@@ -458,13 +447,13 @@ async function rotationRows(accountId: string) {
 }
 
 describe("rotating the root", () => {
-  it("is refused with split keys off, and while moving", async () => {
+  it("is refused with split keys off, and while preparing", async () => {
     const human = await seedHuman();
     const moving = await splitAccount("migrating");
     const request = await rotation(moving.caller, moving.accountId, moving.root);
     expect(await send(moving.caller, "POST", "/v2/admin/split-keys/rotate", request.body)).toMatchObject({
       status: 409,
-      body: { error: { code: "conflict", message: expect.stringContaining("still moving") } },
+      body: { error: { code: "conflict", message: expect.stringContaining("not on yet") } },
     });
     expect(await send({ cookie: human.cookie }, "POST", "/v2/admin/split-keys/rotate", request.body)).toMatchObject({ status: 409, body: { error: { code: "split_keys_off" } } });
     const key: Caller = { key: await seedManagementKey({ accountId: moving.accountId, userId: moving.userId }) };

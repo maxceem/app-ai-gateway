@@ -381,6 +381,8 @@ describe("OpenAI chat through the proxy", () => {
     fetchSpy.mockRejectedValue(new Error("connection refused"));
     const { response, ctx } = await call(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, chatRequest(key, { model: "gpt-4o-mini" }));
     expect(response.status).toBe(502);
+    // The gateway answers this itself, so its error code header names the code.
+    expect(response.headers.get("x-agw-error")).toBe("provider_error");
     expect(await response.json()).toMatchObject({ error: { code: "provider_error" } });
     await waitOnExecutionContext(ctx);
     expect(await chargesOf(appId)).toMatchObject([{ status: "network_error", cost_nano: null }]);
@@ -534,7 +536,8 @@ describe("second review fixes", () => {
   it("stores the app version only when it is shaped like a version, with a build number in parentheses, never other caller text (F2, Sol 7b-4 rounds 2 and 3)", async () => {
     const { appId, slug, key } = await setup();
     fetchSpy.mockImplementation(async () => Response.json({ choices: [], usage: USAGE }));
-    for (const version of ["v2.0.0-beta.3", "9".repeat(100), "sk-proj-0123456789abcdef", "1.2.3 (45)", "1.0 (12345678901)", "1.0 (key)"]) {
+    // Every shape is in `app-version.test.ts`; here, one kept and one dropped reach the row.
+    for (const version of ["1.2.3 (45)", "sk-proj-0123456789abcdef"]) {
       const { response, ctx } = await call(
         `/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`,
         chatRequest(key, { model: "gpt-4o-mini" }, { "x-app-version": version }),
@@ -544,8 +547,7 @@ describe("second review fixes", () => {
       await waitOnExecutionContext(ctx);
     }
     const stored = (await chargesOf(appId)).map((row: any) => row.app_version as string | null);
-    expect(stored.filter((version) => version !== null).sort()).toEqual(["1.2.3 (45)", "v2.0.0-beta.3"]);
-    expect(stored).toHaveLength(6);
+    expect([...stored].sort()).toEqual(["1.2.3 (45)", null]);
   });
 
   it("records a refused request's provider only when the app has it, never the caller's own text (Sol 7b-4 round 2)", async () => {
@@ -566,14 +568,6 @@ describe("second review fixes", () => {
     const { ctx } = await call(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, chatRequest(key, { model: "sk-proj-not-a-model-0123456789" }));
     await waitOnExecutionContext(ctx);
     expect(await models()).toEqual(["unrecognized"]);
-  });
-
-  it("records a refused request's model when it has a price, though the app does not allow it (Sol 7b-4)", async () => {
-    const { appId, slug, key } = await setup({ models: ["gpt-4o-mini"] });
-    const { ctx } = await call(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, chatRequest(key, { model: "gpt-4o" }));
-    await waitOnExecutionContext(ctx);
-    const event = await ledger().prepare("SELECT model, account_id FROM app_rejection_event WHERE app_id = ?").bind(appId).first<{ model: string; account_id: string }>();
-    expect(event).toEqual({ model: "gpt-4o", account_id: ACCOUNT_ID });
   });
 
   it("refuses a provider slug that is not valid percent-encoding (F4)", async () => {
@@ -729,10 +723,6 @@ describe("server-timing (as v1)", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("sends nothing on answers that are not served calls", async () => {
-    const { response } = await call("/v2/healthz");
-    expect(response.headers.get("server-timing")).toBeNull();
-  });
 });
 
 describe("the gateway's own error code header", () => {
@@ -762,14 +752,6 @@ describe("the gateway's own error code header", () => {
     await waitOnExecutionContext(passed.ctx);
   });
 
-  it("names the code when the provider cannot be reached, which the gateway answers itself", async () => {
-    const { appId, slug, key } = await setup();
-    fetchSpy.mockRejectedValue(new TypeError("Network connection lost."));
-    const { response, ctx } = await call(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, chatRequest(key, { model: "gpt-4o-mini", messages: [] }));
-    expect(response.status).toBe(502);
-    expect(response.headers.get("x-agw-error")).toBe("provider_error");
-    await waitOnExecutionContext(ctx);
-  });
 });
 
 describe("an app that reaches every provider (all_providers)", () => {

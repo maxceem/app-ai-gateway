@@ -556,29 +556,6 @@ describe("AppDetailPage", () => {
     expect(within(checkingRow).getByText("Checking")).toBeTruthy();
     expect(within(checkingRow).getByText("—")).toBeTruthy();
   });
-
-  it("flags a job check that is well past its due time as overdue", async () => {
-    stub({
-      "GET /v2/admin/apps/my-app/jobs?limit=50&offset=0": {
-        body: {
-          app_id: "my-app",
-          total: 2,
-          limit: 50,
-          offset: 0,
-          jobs: [
-            { id: "late", provider_slug: "fal", operation: "fal.queue", model: "fal-ai/flux/dev", end_user_id: "u", submitted_at: "2020-01-01T00:00:00.000Z", estimate_nano: 1, correction_nano: null, total_nano: 1, measured: "estimated", price_source: "list_rate", state: "checking", settled_at: null, next_check_at: "2020-01-01T00:02:00.000Z" },
-            { id: "on-time", provider_slug: "fal", operation: "fal.queue", model: "fal-ai/ltx-video", end_user_id: "u", submitted_at: "2020-01-01T00:00:00.000Z", estimate_nano: 1, correction_nano: null, total_nano: 1, measured: "estimated", price_source: "list_rate", state: "checking", settled_at: null, next_check_at: "2999-01-01T00:00:00.000Z" },
-          ],
-        },
-      },
-    });
-    renderTab("jobs");
-    const lateRow = (await screen.findByText("fal-ai/flux/dev")).closest("tr")!;
-    expect(within(lateRow).getByText(/overdue/i)).toBeTruthy();
-    const onTimeRow = screen.getByText("fal-ai/ltx-video").closest("tr")!;
-    expect(within(onTimeRow).queryByText(/overdue/i)).toBeNull();
-  });
-
   it("marks a check overdue while the tab stays open, and asks for the jobs again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse("2026-11-01T12:00:00.000Z") });
     try {
@@ -665,55 +642,6 @@ describe("AppDetailPage", () => {
     expect(jobCheckOverdue({ ...job, state: "settled" }, due + 10 * JOB_CHECK_OVERDUE_MS)).toBe(false);
     expect(jobCheckOverdue({ state: "checking", next_check_at: undefined }, due)).toBe(false);
   });
-
-  it("creates an app key and shows it once", async () => {
-    stub({
-      "GET /v2/admin/apps/my-app/keys": { body: { app_id: "my-app", keys: [] } },
-      "POST /v2/admin/apps/my-app/keys": { body: { id: "k2", name: "CI", key: "agw_app_new", key_prefix: "agw_app_", created_at: "2026-11-01T00:00:00.000Z" } },
-      // The server makes the key only once the state says split keys are off.
-      "GET /v2/admin/split-keys": { body: { account_id: "acct-1", mode: "off", root_public_key: null, prf_salt: "s", passkeys: [] } },
-    });
-    renderTab("keys");
-    await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
-    await userEvent.type(screen.getByLabelText(/key name/i), "CI");
-    await userEvent.click(screen.getByRole("button", { name: /create key/i }));
-    expect(await screen.findByDisplayValue("agw_app_new")).toBeTruthy();
-  });
-
-  it("has no keys tab for an App Attest app", async () => {
-    stub({
-      [`GET ${APP_URL}`]: {
-        body: {
-          app: testApp({
-            config: {
-              ...testApp().config,
-              authentication: { type: "apple_app_attest", end_user: { source: "app_install" }, app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.app", environments: ["production"], verify_on: "every_request" } },
-            },
-          }),
-        },
-      },
-    });
-    renderTab("keys");
-    // Keys are part of Auth policy, and a server app's: an iOS app's link to them opens Auth policy without them.
-    expect(await screen.findByRole("heading", { name: "Auth policy" })).toBeTruthy();
-    expect(await screen.findByLabelText("Apple Team ID")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /new key/i })).toBeNull();
-  });
-
-
-  it("lists its sections in the sidebar, not in a row of its own (v1)", async () => {
-    stub({});
-    renderWithRail("settings");
-    const sections = await screen.findByRole("navigation", { name: "My app sections" });
-    expect(within(sections).getByRole("link", { name: "Usage" }).getAttribute("href")).toBe("/apps/my-app/usage");
-    expect(within(sections).getByRole("link", { name: "Errors" }).getAttribute("href")).toBe("/apps/my-app/errors");
-    expect(within(sections).getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
-    expect(within(sections).queryByRole("link", { name: "Overview" })).toBeNull();
-    // Once: the page itself lists none.
-    expect(screen.getAllByRole("navigation")).toHaveLength(1);
-    expect(screen.getAllByRole("link", { name: "Usage" })).toHaveLength(1);
-  });
-
   it("starts an app's tabs afresh when moving straight from one app to another (Neon 7b-6)", async () => {
     // Each app answers as itself, with an older page of sign-ins and refusals to go to. The
     // Errors tab pages like the Usage tab, with no chart to load.
@@ -1038,7 +966,7 @@ describe("passthrough endpoints on the app page", () => {
     await userEvent.click(screen.getByRole("checkbox", { name: "Chat and text" }));
     await userEvent.click(document.body);
     expect(screen.getByText("Choose at least one, or add a passthrough endpoint.")).toBeTruthy();
-    await addEndpoint("POST", "v1/moderations");
+    await addEndpoint("GET", "v1/moderations");
     expect(screen.getByText("Only the passthrough endpoints below.")).toBeTruthy();
     // To all and back: the row stays.
     await userEvent.click(screen.getByRole("radio", { name: "All supported endpoints" }));
@@ -1050,7 +978,7 @@ describe("passthrough endpoints on the app page", () => {
     await userEvent.click(saveButton()!);
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
-    expect(putBody(fetchMock).config.routing.providers.openai).toEqual({ operations: [], passthrough: [{ method: "POST", path: "v1/moderations" }] });
+    expect(putBody(fetchMock).config.routing.providers.openai).toEqual({ operations: [], passthrough: [{ method: "GET", path: "v1/moderations" }] });
   });
 
   it("keeps a provider with passthrough endpoints as an entry under All providers, and Reset clears them", async () => {

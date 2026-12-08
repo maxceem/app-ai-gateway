@@ -55,10 +55,10 @@ export const AppAttestTokenRequestSchema = z
     // entirely, as it was before it existed (an older client may send null or
     // anything else), so it is checked only when split keys are on (401, not
     // 400). The document still describes it as a string.
-    key_share: z.unknown().optional().meta({
+    publishable_key: z.unknown().optional().meta({
       type: "string",
       description:
-        "The app's key share, for an account with split keys on: it lets the gateway open your provider keys for this install's requests. Required when split keys are on, and a missing or wrong one is refused with 401 before any call. Ignored when split keys are off.",
+        "The app's publishable key, for an account with split keys on: it lets the gateway open your provider keys for this install's requests. Required when split keys are on, and a missing or wrong one is refused with 401 before any call. Ignored when split keys are off.",
     }),
   })
   .meta({ id: "AppAttestTokenRequest" });

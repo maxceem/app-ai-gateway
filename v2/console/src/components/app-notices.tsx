@@ -133,11 +133,11 @@ function NoKeysNotice({ app }: { app: App }) {
   return (
     <Alert role="status">
       <KeyRound />
-      <AlertTitle>This app has no active API key</AlertTitle>
+      <AlertTitle>This app has no active secret key</AlertTitle>
       <AlertDescription>
         Nothing can call it until one is created.{" "}
-        <Link to={`/apps/${encodeURIComponent(app.id)}/sign-in`} className="underline underline-offset-4">
-          Create an API key
+        <Link to={`/apps/${encodeURIComponent(app.id)}/keys`} className="underline underline-offset-4">
+          Create a secret key
         </Link>
       </AlertDescription>
     </Alert>

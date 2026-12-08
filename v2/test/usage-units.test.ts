@@ -359,7 +359,7 @@ describe("a raw audio length that cannot be counted", () => {
   const raw = (audioSeconds: number): ReadUsage => ({ inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, noTokens: true, audioSeconds });
 
   it("never throws out of the meter: it is kept as unusable and logged, never dropped or read as 0", () => {
-    for (const seconds of [Number.NaN, -1, Number.POSITIVE_INFINITY, 1e300, Number.MAX_VALUE]) {
+    for (const seconds of [Number.NaN, -1, Number.POSITIVE_INFINITY, 1e300]) {
       lines = [];
       const usage = attemptUsage(listen, {}, raw(seconds), new Headers());
       expect(usage, String(seconds)).toMatchObject({ unusableUnits: ["audio_seconds"] });

@@ -11,7 +11,7 @@ import { callProvider, holds, storeCopy } from "../vault/src/call.js";
 import { reseal, seal, vaultStatus } from "../vault/src/seal.js";
 import { credentialMatches } from "../vault/src/split.js";
 import { openPasskeySlot, rotateKeySlots, sealKeySlot } from "../vault/src/keys.js";
-import { enrollKey, newAccountRoot, sealToRoot } from "../vault/src/move.js";
+import { newAccountRoot, sealToRoot } from "../vault/src/move.js";
 import { vaultAnswer, type VaultClient } from "../src/vault/client.ts";
 
 /** The test vault's settings: local mode, a test-only key of 32 zero bytes, as `vitest.config.ts` gives the vault Worker. */
@@ -35,7 +35,6 @@ export function localVault(_env: Env): VaultClient {
     rotateKeySlots: (rotation, slots) => rotateKeySlots(vaultEnv, rotation, [...slots]),
     newAccountRoot: (accountId, passkeyId, passkeyPublicKey) => newAccountRoot(vaultEnv, accountId, passkeyId, passkeyPublicKey),
     sealToRoot: (kind, identity, blob, rootPublicKey) => sealToRoot(vaultEnv, kind, [...identity], blob, rootPublicKey),
-    enrollKey: (secret, slotIdentity, rootCopy, rootPublicKey, appId) => enrollKey(vaultEnv, secret, [...slotIdentity], rootCopy, rootPublicKey, appId),
     status: () => Promise.resolve(vaultStatus(vaultEnv)),
   };
 }

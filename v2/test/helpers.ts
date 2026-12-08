@@ -26,6 +26,11 @@ export const RP_ID = `${TEAM_ID}.${BUNDLE_ID}`;
 
 let seeded = false;
 
+/** Forgets the test account, for a test file that starts on empty storage (`./apply-migrations.ts`). */
+export function forgetTestAccount(): void {
+  seeded = false;
+}
+
 /** The test account, created once per test file's storage. */
 export async function seedAccount(): Promise<void> {
   if (seeded) return;
@@ -70,6 +75,7 @@ export function attestAuthentication(overrides: Record<string, unknown> = {}): R
 
 /** Stores an app key and returns its plain value. */
 export async function seedAppKey(appId: string, status: "active" | "revoked" = "active"): Promise<{ id: string; key: string }> {
+  // The old `agw_` format on purpose: keys made before secret keys started with `sec_` must keep working.
   const key = `agw_${crypto.randomUUID().replaceAll("-", "")}`;
   const id = `key_${crypto.randomUUID().slice(0, 12)}`;
   await env.DB.prepare(
