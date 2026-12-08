@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -29,13 +29,34 @@ function rememberAnswer(accountId: string): void {
   }
 }
 
+/** Set while someone asked for the invitation, from the sidebar's "Start migration". */
+let requested = false;
+const listeners = new Set<() => void>();
+function setRequested(next: boolean) {
+  requested = next;
+  for (const listener of listeners) listener();
+}
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+
+/**
+ * Opens the invitation again, which says how split keys work: the one way in
+ * to the migration from the sidebar, so it always starts with the explanation.
+ */
+export function openMigrateInvite(): void {
+  setRequested(true);
+}
+
 /**
  * Asks an account that existed before split keys were on by default, and has
  * not started or turned them off, once in this browser, to migrate to V2
  * (split keys): what it gives, and that nothing has to change. "Migrate
  * later", or closing it, is remembered in this browser for the account, and
  * the sidebar's banner stays until split keys are on. "Disable split keys"
- * is remembered by the gateway, and the banner goes too.
+ * is remembered by the gateway, and the banner goes too. The banner's
+ * "Start migration" opens it again ({@link openMigrateInvite}).
  */
 export function MigrateInvite() {
   const { canManage, account } = useConsoleSession();
@@ -45,9 +66,12 @@ export function MigrateInvite() {
   const [answered, setAnswered] = useState<Record<string, boolean>>({});
   // While the "Disable split keys" confirmation is open, it takes this dialog's place; cancelling it comes back.
   const [choosingOff, setChoosingOff] = useState(false);
-  const asking = canManage && split?.mode === "off" && offeredMigration(split) && !(answered[account.id] ?? wasAnswered(account.id));
+  const asked = useSyncExternalStore(subscribe, () => requested);
+  const asking =
+    canManage && split?.mode === "off" && offeredMigration(split) && (asked || !(answered[account.id] ?? wasAnswered(account.id)));
 
   const answer = (start: boolean) => {
+    setRequested(false);
     rememberAnswer(account.id);
     setAnswered((all) => ({ ...all, [account.id]: true }));
     if (start) void navigate(MIGRATE_PATH, { state: { start: true } });
@@ -70,7 +94,7 @@ export function MigrateInvite() {
           <SplitKeysIllustration className="rounded-xl bg-muted/50 px-4 py-6 sm:px-6 sm:py-8 sm:text-base" />
           <p className="text-muted-foreground">
             To keep your apps working, you will need to update each app, so that it uses a new key when it calls the
-            gateway. Until then, everything keeps working as it is. You can start at any time from the sidebar.
+            gateway. You can start the migration now, or later from the sidebar. Your apps keep working either way.
           </p>
         </DialogBody>
         <DialogFooter className="sm:items-center">

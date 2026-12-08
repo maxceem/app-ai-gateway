@@ -60,6 +60,11 @@ Keep spend limits or project limits on your provider keys at each provider.
   Keychain, Google Password Manager, or a security key that supports it. There
   is no other way to unlock. The console tells you when your browser can't be
   used.
+- Some password managers, such as Bitwarden, can save passkeys but can't use
+  them for split keys yet. If one opens when you make a passkey, choose its
+  option to use another device, and save the passkey in one of the places
+  above. The console names the password manager when it can tell which one it
+  was.
 - **The console at its usual address.** A passkey belongs to the address it was
   made on. If the console moves to another domain, its passkeys can no longer
   unlock your keys.
@@ -97,10 +102,12 @@ open alone.
 ### Step 1: Prepare
 
 1. Open the **Migrate to split keys** page: click **Enable split keys** in
-   **Settings → Split keys**, or **Migrate to V2** in the sidebar if your
-   account shows it. The page explains how split keys work.
+   **Settings → Split keys**, or **Start migration** under **Migrate to V2**
+   in the sidebar if your account shows it. Both explain how split keys work
+   first. The page itself shows only the steps.
 2. In the first step, click **Make a passkey**, then **Make a passkey** again
-   in the dialog, and confirm with Face ID, Touch ID or your security key.
+   in the dialog, and confirm it the way your device asks, such as Face ID,
+   Touch ID, your screen lock or a security key.
    Some passkeys ask you to confirm a second time.
 
 The steps are the same if you turned split keys off before and now want them
@@ -157,9 +164,9 @@ credentials.
 
 ## Turn split keys off
 
-This is less safe, and not recommended: without split keys, the gateway can
-open your provider keys on its own. Turn them off only if you absolutely can't
-use a passkey. Click **Turn off split keys** in **Settings → Split keys**, or
+This is less safe, and not recommended. With split keys, your provider keys
+open only together with a key that you hold, which keeps them much safer. Turn
+them off only if you absolutely can't use a passkey. Click **Turn off split keys** in **Settings → Split keys**, or
 **Disable split keys** if they were never set up. While you prepare, you can
 also click **Stop the migration** at the bottom of the **Migrate to split
 keys** page. That page also has **Disable split keys**, until you or a

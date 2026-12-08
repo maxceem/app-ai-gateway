@@ -23,11 +23,10 @@ import { Field, PageHeader } from "@/components/field";
 import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
 import { RelativeTime } from "@/components/relative-time";
-import { PUBLISHABLE_KEY_NOTE, revealSecret } from "@/components/secret-reveal-dialog";
+import { PUBLISHABLE_KEY_NOTE, revealSecret, SECRET_KEY_NOTE } from "@/components/secret-reveal-dialog";
 import { useCreateAppKeyInBrowser, useFinishSplitKeys, useRevokeAppKey, useSplitKeys, useSplitKeysSupport } from "@/lib/queries";
-import { UNSUPPORTED_BROWSER, type SplitKeys } from "@/lib/split-keys";
+import { passkeyConfirmation, UNSUPPORTED_BROWSER, type SplitKeys } from "@/lib/split-keys";
 import { cn } from "@/lib/utils";
-import { SplitKeysIllustration } from "@/components/split-keys-illustration";
 import { messageOf, StopMigrationDialog, TurnOn } from "@/pages/split-keys";
 import { DontUseSplitKeysDialog, SplitKeysDisabled } from "@/components/split-keys-choice";
 import { WaitingForRequest } from "@/components/getting-started";
@@ -179,7 +178,7 @@ export function SplitKeysSetupPage() {
 }
 
 /**
- * The migration as one page: how split keys work, then three steps. Before it
+ * The migration as one page: three steps. Before it
  * starts, step 1 makes the passkey. While preparing, step 1 is done, step 2
  * lists every app with its own steps, and step 3 finishes the migration once
  * every app is ready or you said you will update it later.
@@ -198,7 +197,7 @@ function Migration({
   const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
   const [declining, setDeclining] = useState(false);
   const [stopping, setStopping] = useState(false);
-  // Arriving from the invitation, which already said how it works: step 1 is under way, its dialog open.
+  // Arriving from the invitation's "Start migration": step 1 is under way, its dialog open.
   const started = (useLocation().state as { start?: unknown } | null)?.start === true;
   const preparing = preparation !== null;
   // The apps you said you will update after finishing, remembered in this browser.
@@ -217,31 +216,18 @@ function Migration({
 
   return (
     <div className="max-w-3xl space-y-10">
-      <PageHeader title={TITLE} />
-
-      {started ? null : (
-        <section className="space-y-4">
-          <div className="space-y-1">
-            <h2 className="text-base font-semibold">How “Split Keys” works</h2>
-            <p className="text-sm text-muted-foreground">
-              The key that opens your provider keys is split in two halves. One stays in the gateway, the other stays with you
-              and your apps. Without your half, not even the gateway can read your provider keys.
-            </p>
-          </div>
-          <SplitKeysIllustration className="rounded-xl bg-muted/50 px-4 py-6 sm:px-6 sm:py-8" />
-        </section>
-      )}
+      {/* Only the steps: how split keys work is told where the migration starts, in the invitation and in Settings. */}
+      <PageHeader
+        title={TITLE}
+        description="Follow these steps, and all your apps keep working without interruption during the whole migration."
+      />
 
       {preparing || split.turned_off_at === undefined ? null : (
         // Someone chose not to use split keys: say so before the steps, which are how to turn them on again.
         <SplitKeysDisabled />
       )}
 
-      <section className="space-y-4">
-        <div className="space-y-1">
-          <h2 className="text-base font-semibold">Three steps</h2>
-          <p className="text-sm text-muted-foreground">Follow these steps, and all your apps keep working without interruption during the whole migration.</p>
-        </div>
+      <section>
         <ol className="space-y-6">
           <Step
             number={1}
@@ -255,7 +241,7 @@ function Migration({
           >
             {preparing
               ? "Your passkey is made."
-              : "Use Face ID, Touch ID or a security key. It unlocks your keys in this console. Nothing will break after this step."}
+              : `${passkeyConfirmation()} It unlocks your keys in this console. Nothing will break after this step.`}
           </Step>
           <Step
             number={2}
@@ -597,7 +583,7 @@ function LaterChoice({
     <div className="flex items-start gap-2">
       <Checkbox id={id} checked={later} onCheckedChange={(value) => (value === true ? setAsking(true) : onLater(false))} />
       <Label htmlFor={id} className="cursor-pointer text-sm leading-snug font-normal">
-        I'll update this app later. It stops working when I finish the migration.
+        I'll update this app later. It stops working when I click Finish migration below.
       </Label>
       <ConfirmDialog
         open={asking}
@@ -664,7 +650,7 @@ function ServerAppRow({ app, split, later, onLater, check }: { app: ServerApp; s
     {
       text: "Test your server app by sending at least one request with the new secret key.",
       done: used,
-      detail: app.readyKeys > 0 ? <WaitingForRequest {...check} /> : undefined,
+      detail: app.readyKeys > 0 ? <WaitingForRequest {...check} label="Waiting for a request with the new key" /> : undefined,
     },
     {
       // Once the new key is in use, you revoke the old ones: the app is migrated only then.
@@ -766,14 +752,7 @@ function NewKeyButton({
       // Shown at the console's root: once the key exists, this step is done and its button goes away.
       revealSecret({
         title: `Copy your new ${ios ? "publishable" : "secret"} key now`,
-        description: ios ? (
-          PUBLISHABLE_KEY_NOTE
-        ) : (
-          <>
-            Keep this key secret. Never put it in an iOS app. This is the only time the key is available — you will not see it
-            again. Put it in your server in place of the old key. It was made in this browser, and the gateway stores only its hash.
-          </>
-        ),
+        description: ios ? PUBLISHABLE_KEY_NOTE : SECRET_KEY_NOTE,
         label: ios ? "Publishable key" : "Secret key",
         secret: key,
         // The plaintext also sits in the mutation's cached result; drop it.
@@ -801,7 +780,6 @@ function NewKeyButton({
         open={naming}
         onOpenChange={setNaming}
         title={`New key for ${appName}`}
-        description="Your passkey unlocks your keys, and the key is made in this browser. The gateway stores only its hash."
         submitLabel="Make key"
         pending={create.isPending || supported === undefined}
         disabled={!name.trim() || supported === false}
@@ -846,7 +824,7 @@ function IosAppRow({ app, split, later, onLater, check }: { app: IosApp; split: 
     {
       text: "Test your iOS app by sending at least one request from the updated version.",
       done: used,
-      detail: app.active_keys > 0 ? <WaitingForRequest {...check} /> : undefined,
+      detail: app.active_keys > 0 ? <WaitingForRequest {...check} label="Waiting for a request with the new key" /> : undefined,
     },
   ];
   return (

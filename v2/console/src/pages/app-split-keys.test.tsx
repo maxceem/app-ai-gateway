@@ -103,7 +103,7 @@ describe("app keys", () => {
 
     const key = ((await screen.findByLabelText("Secret key")) as HTMLInputElement).value;
     expect(key).toMatch(/^sec_[0-9A-Za-z]{48}$/u);
-    expect(screen.getByText("Keep this key secret. Never put it in an iOS app.")).toBeTruthy();
+    expect(screen.getByText(/Put it in your server. Never put it in an iOS app./u)).toBeTruthy();
     expect(passkeys.get).toHaveBeenCalledOnce();
     const [body] = api.sent(`POST ${APP_URL}/keys/sealed`);
     expect(body).toMatchObject({ name: "CI", key_prefix: key.slice(0, 12), root_public_key: account.rootPublicKey });
@@ -173,8 +173,10 @@ describe("app keys", () => {
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Split keys are on for this account now/u)));
     expect(api.calls().some((call) => call.route === `POST ${APP_URL}/keys`)).toBe(false);
     expect(passkeys.get).not.toHaveBeenCalled();
-    // The tab now knows: the dialog says the key is made in this browser.
-    expect(await screen.findByText(/the key is made in this browser/u)).toBeTruthy();
+    // The tab now knows: trying again makes the key in this browser, with the passkey.
+    await userEvent.click(screen.getByRole("button", { name: /create key/i }));
+    await waitFor(() => expect(passkeys.get).toHaveBeenCalled());
+    expect(api.calls().some((call) => call.route === `POST ${APP_URL}/keys`)).toBe(false);
   });
 
   it("are never made on the server when the split-key state can't be read (Gemini Neon, #282 round 1)", async () => {
@@ -291,7 +293,7 @@ describe("the first key of an account with split keys on by default", () => {
     await userEvent.paste("First version");
     await userEvent.click(screen.getByRole("button", { name: "Make a passkey and create key" }));
     const share = ((await screen.findByLabelText("Publishable key")) as HTMLInputElement).value;
-    expect(screen.getByText("This is a publishable key, so it is safe to include in your iOS app.")).toBeTruthy();
+    expect(screen.getByText(/so it.s safe to put in your iOS app\./u)).toBeTruthy();
     const [body] = api.sent(`POST ${APP_URL}/keys/sealed`);
     expect(body).not.toHaveProperty("key_hash");
     expect(await holdsRoot(share, body.id, "ios_share", body.sealed_root, gateway.rootPublicKey())).toBe(true);

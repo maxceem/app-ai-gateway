@@ -121,10 +121,11 @@ describe("the sidebar", () => {
       stub({ "/v2/admin/split-keys": { body: { ...SPLIT_OFF, mode } } });
       const { unmount, client } = renderAuthenticated(<SidebarContent />, { route: "/apps" });
       await waitFor(() => expect(client.getQueryData(["split-keys"])).toBeDefined());
-      const banner = screen.queryByRole("link", { name: /migrate to v2/iu });
-      if (mode === "on") expect(banner).toBeNull();
+      // Not started: a button that opens the invitation, which says how split keys work. Under way: a link to the steps.
+      const banner = screen.queryByRole(mode === "off" ? "button" : "link", { name: /migrate to v2/iu });
+      if (mode === "on") expect(screen.queryByText("Migrate to V2")).toBeNull();
       else {
-        expect(banner?.getAttribute("href")).toBe("/split-keys");
+        if (mode === "migrating") expect(banner?.getAttribute("href")).toBe("/split-keys");
         expect(banner?.textContent).toMatch(mode === "off" ? /security update/u : /in progress/iu);
       }
       unmount();
@@ -135,7 +136,7 @@ describe("the sidebar", () => {
       stub({ "/v2/admin/split-keys": { body: state } });
       const { unmount, client } = renderAuthenticated(<SidebarContent />, { route: "/apps" });
       await waitFor(() => expect(client.getQueryData(["split-keys"])).toBeDefined());
-      expect(screen.queryByRole("link", { name: /migrate to v2/iu })).toBeNull();
+      expect(screen.queryByText("Migrate to V2")).toBeNull();
       unmount();
       vi.unstubAllGlobals();
     }
@@ -143,7 +144,7 @@ describe("the sidebar", () => {
     stub({ "/v2/admin/split-keys": { body: SPLIT_OFF } });
     const { client } = renderAuthenticated(<SidebarContent />, { route: "/apps", session: { role: "member" } });
     await screen.findByRole("link", { name: "Apps" });
-    expect(screen.queryByRole("link", { name: /migrate to v2/iu })).toBeNull();
+    expect(screen.queryByText("Migrate to V2")).toBeNull();
     expect(client.getQueryData(["split-keys"])).toBeUndefined();
   });
 
@@ -206,7 +207,7 @@ describe("Getting started", () => {
     await checklist();
     expect(await screen.findByRole("img", { name: "Provider added" })).toBeTruthy();
     expect(screen.getByRole("img", { name: "App created" })).toBeTruthy();
-    expect(screen.getByRole("status", { name: "Waiting for your first request" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "Waiting for the first request" })).toBeTruthy();
 
     await userEvent.click(screen.getByRole("button", { name: "Show code example" }));
     const dialog = await screen.findByRole("dialog", { name: "Send your first request" });

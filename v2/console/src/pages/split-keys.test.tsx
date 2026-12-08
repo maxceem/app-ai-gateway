@@ -133,16 +133,16 @@ describe("preparing for split keys, on the Migrate to split keys page", () => {
     expect(screen.getByRole("button", { name: "Make a passkey" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("turns nothing on when the passkey has no PRF, and says why", async () => {
+  it("turns nothing on when the passkey has no PRF, and names the password manager that saved it", async () => {
     const error = vi.spyOn(toast, "error");
-    fakePasskeys({ prf: false });
+    fakePasskeys({ prf: false, aaguid: "d548826e-79b4-db40-a3d8-11116f7e8349" });
     const api = gateway({ "GET /v2/admin/split-keys": { body: SPLIT_OFF } });
     renderSetup();
     const turnOn = await screen.findByRole("button", { name: "Make a passkey" });
     await waitFor(() => expect(turnOn.hasAttribute("disabled")).toBe(false));
     await userEvent.click(turnOn);
     await userEvent.click(screen.getByRole("button", { name: "Make a passkey" }));
-    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/can't use split keys/u)));
+    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Your passkey was made in Bitwarden, but Bitwarden doesn't support the passkey PRF feature that split keys need\./u)));
     expect(api.sent("POST /v2/admin/split-keys/turn-on")).toHaveLength(0);
   });
 

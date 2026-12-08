@@ -62,17 +62,12 @@ export function revealSecret(reveal: SecretReveal): void {
  * provider keys.
  */
 export const PUBLISHABLE_KEY_NOTE = (
-  <>
-    <p>This is a publishable key, so it is safe to include in your iOS app.</p>
-    <p>
-      It holds your half of the key that opens your provider keys. That is why it was made here, in your browser, and the gateway
-      never saw it.
-    </p>
-    <p className="font-medium text-foreground">This is the only time it is shown, so save it now.</p>
-    <p>
-      Pass it to the SDK as <span className="font-mono">publishableKey</span>.
-    </p>
-  </>
+  <p>This is the only time this key is shown, so copy it now. It's a publishable key, so it's safe to put in your iOS app.</p>
+);
+
+/** What the reveal dialog says about a new secret key, wherever one is made. */
+export const SECRET_KEY_NOTE = (
+  <p>This is the only time this key is shown, so copy it now. Put it in your server. Never put it in an iOS app.</p>
 );
 
 /** Forgets every waiting credential. For tests, between tests. */

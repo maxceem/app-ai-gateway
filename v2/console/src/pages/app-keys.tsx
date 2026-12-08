@@ -14,7 +14,7 @@ import { GuardedButton } from "@/components/guarded-button";
 import { PageAction } from "@/components/page-action";
 import { RelativeTime } from "@/components/relative-time";
 import { RowAction, RowActions } from "@/components/row-actions";
-import { PUBLISHABLE_KEY_NOTE, revealSecret } from "@/components/secret-reveal-dialog";
+import { PUBLISHABLE_KEY_NOTE, revealSecret, SECRET_KEY_NOTE } from "@/components/secret-reveal-dialog";
 import { DontUseSplitKeysDialog, FirstPasskeyNote, UnsupportedWayOut, useFirstPasskey } from "@/components/split-keys-choice";
 import { ApiError } from "@/lib/api";
 import { useAppKeys, useCreateAppKey, useCreateAppKeyInBrowser, useReadSplitKeys, useRevokeAppKey, useSplitKeys, useSplitKeysSupport } from "@/lib/queries";
@@ -85,21 +85,11 @@ export function AppKeysTab({ app }: { app: App }) {
   const switched = "Split keys are on for this account now, so the key is made in this browser with your passkey. Try again.";
   const unknown = "Could not read whether split keys are on for this account, so no key was made. Try again.";
 
-  /** Shows a new key once, in the console's reveal dialog. `madeHere`: the browser made it, and the gateway never saw it. */
-  const show = (key: string, madeHere: boolean) =>
+  /** Shows a new key once, in the console's reveal dialog. */
+  const show = (key: string) =>
     revealSecret({
       title: `Copy your new ${kind} now`,
-      description: ios ? (
-        PUBLISHABLE_KEY_NOTE
-      ) : (
-        <>
-          <p className="font-medium">Keep this key secret. Never put it in an iOS app.</p>
-          <p>
-            This is the only time the key is shown.{" "}
-            {madeHere ? "It was made in this browser, and the gateway never saw it." : "The gateway stores only a hash."}
-          </p>
-        </>
-      ),
+      description: ios ? PUBLISHABLE_KEY_NOTE : SECRET_KEY_NOTE,
       label: ios ? "Publishable key" : "Secret key",
       secret: key,
       onAcknowledge: () => {
@@ -126,7 +116,7 @@ export function AppKeysTab({ app }: { app: App }) {
         return;
       }
       if (keysInBrowser(state)) {
-        show(await inBrowser.mutateAsync({ split: state, name: name.trim(), first: firstPasskey.first }), true);
+        show(await inBrowser.mutateAsync({ split: state, name: name.trim(), first: firstPasskey.first }));
         firstPasskey.done();
       } else if (ios) {
         // Split keys were turned off since the page read them: an iOS app has no keys then.
@@ -141,7 +131,7 @@ export function AppKeysTab({ app }: { app: App }) {
           toast.error(keysInBrowser(fresh) ? switched : unknown);
           return;
         }
-        show((await create.mutateAsync(name.trim())).key, false);
+        show((await create.mutateAsync(name.trim())).key);
       }
       setNaming(false);
       setFirstKey(false);
@@ -272,13 +262,7 @@ export function AppKeysTab({ app }: { app: App }) {
         onOpenChange={setNaming}
         title={firstKey ? `Create the app's first ${kind}` : `Create a ${kind}`}
         description={
-          firstPasskey.needed
-            ? ios
-              ? "Your app sends this key when it gets a token. Without it, the app's requests are refused."
-              : undefined
-            : browserMade
-              ? "Your passkey unlocks your keys, and the key is made in this browser."
-              : undefined
+          firstPasskey.needed && ios ? "Your app sends this key when it gets a token. Without it, the app's requests are refused." : undefined
         }
         submitLabel={firstPasskey.confirming ? "Confirm with the passkey" : firstPasskey.needed ? "Make a passkey and create key" : "Create key"}
         pending={busy || create.isPending || inBrowser.isPending || split.isPending || (browserMade && supported === undefined)}

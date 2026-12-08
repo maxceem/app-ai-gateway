@@ -65,12 +65,21 @@ function Step({
  * "Check again", as the app's first-call check does (owner, 2026-11-22), so
  * the dot does not pulse.
  */
-export function WaitingForRequest({ checking, onCheck }: { checking: boolean; onCheck: () => void }) {
+export function WaitingForRequest({
+  checking,
+  onCheck,
+  label = "Waiting for the first request",
+}: {
+  checking: boolean;
+  onCheck: () => void;
+  /** What it waits for, without the trailing dots. */
+  label?: string;
+}) {
   return (
     <div className="flex items-center gap-1">
-      <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status" aria-label="Waiting for your first request">
+      <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status" aria-label={label}>
         <span aria-hidden className="relative inline-flex size-2 rounded-full bg-primary" />
-        Waiting for the first request…
+        {label}…
       </p>
       <Button variant="ghost" size="icon-xs" aria-label="Check again" title="Check again" disabled={checking} onClick={onCheck}>
         <RefreshCw className={cn(checking && "animate-spin")} />
