@@ -347,8 +347,8 @@ describe("an iOS app's keys", () => {
     renderTab("keys");
     const row = (await screen.findByText("Release 1.0")).closest("tr")!;
     expect(within(row).getByText("shr_aaaaaaaa…")).toBeTruthy();
-    expect(within(row).getAllByRole("time")).toHaveLength(1);
-    expect(within(screen.getByText("Beta").closest("tr")!).getByText("never")).toBeTruthy();
+    expect(within(row).getAllByRole("time")).toHaveLength(2);
+    expect(within(screen.getByText("Beta").closest("tr")!).getByText("Never")).toBeTruthy();
 
     await userEvent.click(screen.getByRole("button", { name: /new key/i }));
     await userEvent.click(screen.getByLabelText(/key name/i));
@@ -362,8 +362,10 @@ describe("an iOS app's keys", () => {
     expect(api.leaked(share.slice(body.id.length + 1))).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: /saved this key/i }));
 
-    expect((within(screen.getByText("Beta").closest("tr")!).getByRole("button", { name: "Revoke Beta" }) as HTMLButtonElement).disabled).toBe(true);
-    await userEvent.click(within(screen.getByText("Release 1.0").closest("tr")!).getByRole("button", { name: "Revoke Release 1.0" }));
+    // A revoked key gets no menu.
+    expect(within(screen.getByText("Beta").closest("tr")!).queryByRole("button", { name: "Actions for Beta" })).toBeNull();
+    await userEvent.click(within(screen.getByText("Release 1.0").closest("tr")!).getByRole("button", { name: "Actions for Release 1.0" }));
+    await userEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Revoke key" }));
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Revoke key" }));
     await waitFor(() => expect(api.calls().some((call) => call.route === `POST ${APP_URL}/keys/shr_aaaaaaaaaaaaaaaaaaaa/revoke`)).toBe(true));
   });

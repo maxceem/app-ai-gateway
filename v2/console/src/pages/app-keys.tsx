@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { AlertCircle, Plus, ShieldX } from "lucide-react";
+import { AlertCircle, Ban, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -14,10 +13,10 @@ import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
 import { PageAction } from "@/components/page-action";
 import { RelativeTime } from "@/components/relative-time";
+import { RowAction, RowActions } from "@/components/row-actions";
 import { PUBLISHABLE_KEY_NOTE, revealSecret } from "@/components/secret-reveal-dialog";
 import { DontUseSplitKeysDialog, FirstPasskeyNote, UnsupportedWayOut, useFirstPasskey } from "@/components/split-keys-choice";
 import { ApiError } from "@/lib/api";
-import { formatRelative } from "@/lib/format";
 import { useAppKeys, useCreateAppKey, useCreateAppKeyInBrowser, useReadSplitKeys, useRevokeAppKey, useSplitKeys, useSplitKeysSupport } from "@/lib/queries";
 import { keysInBrowser, UNSUPPORTED_BROWSER } from "@/lib/split-keys";
 import type { App } from "@/lib/types";
@@ -189,81 +188,83 @@ export function AppKeysTab({ app }: { app: App }) {
           New key
         </GuardedButton>
       </PageAction>
-      <Card>
-        <CardContent className="space-y-4">
-          {unsupported ? (
-            <Alert variant="destructive">
-              <AlertCircle />
-              <AlertTitle>A supported browser is needed</AlertTitle>
-              <AlertDescription>
-                {UNSUPPORTED_BROWSER}
-                {firstPasskey.needed ? <UnsupportedWayOut onDontUse={() => setDontUse(true)} /> : null}
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          <div className="overflow-hidden rounded-md border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Prefix</TableHead>
-                  <TableHead>Created</TableHead>
-                  <TableHead>Last used</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="w-24" />
+      {unsupported ? (
+        <Alert variant="destructive">
+          <AlertCircle />
+          <AlertTitle>A supported browser is needed</AlertTitle>
+          <AlertDescription>
+            {UNSUPPORTED_BROWSER}
+            {firstPasskey.needed ? <UnsupportedWayOut onDontUse={() => setDontUse(true)} /> : null}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      <Card className="overflow-hidden py-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Prefix</TableHead>
+              <TableHead>Created</TableHead>
+              <TableHead>Last used</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {keysList.isPending ? (
+              [0, 1, 2].map((row) => (
+                <TableRow key={row}>
+                  <TableCell colSpan={6}>
+                    <Skeleton className="h-5 w-full" />
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {keysList.isPending ? (
-                  <TableRow>
-                    <TableCell colSpan={6}>
-                      <Skeleton className="h-5 w-full" />
-                    </TableCell>
-                  </TableRow>
-                ) : keysList.isError ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-8 text-center text-sm text-destructive">
-                      Could not load the keys. {messageOf(keysList.error, "")}
-                    </TableCell>
-                  </TableRow>
-                ) : list.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
-                      No {kind}s yet.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  list.map((key) => (
-                    <TableRow key={key.id}>
-                      <TableCell>{key.name}</TableCell>
-                      <TableCell className="font-mono text-xs">{key.key_prefix}…</TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        <RelativeTime value={key.created_at} />
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">{formatRelative(key.last_used_at)}</TableCell>
-                      <TableCell>
-                        <Badge variant={key.status === "active" ? "secondary" : "outline"}>{key.status}</Badge>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <GuardedButton
-                          variant="ghost"
-                          size="sm"
-                          className="text-destructive"
-                          aria-label={`Revoke ${key.name}`}
-                          disabled={key.status !== "active" || revoke.isPending}
-                          onClick={() => setRevoking(key.id)}
-                        >
-                          <ShieldX className="size-3.5" />
-                          Revoke
-                        </GuardedButton>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
+              ))
+            ) : keysList.isError ? (
+              <TableRow>
+                <TableCell colSpan={6} className="py-10 text-center text-sm text-destructive">
+                  Could not load the keys. {messageOf(keysList.error, "")}
+                </TableCell>
+              </TableRow>
+            ) : list.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
+                  No {kind}s yet.
+                </TableCell>
+              </TableRow>
+            ) : (
+              list.map((key) => (
+                <TableRow key={key.id}>
+                  <TableCell className="max-w-64 font-medium">{key.name}</TableCell>
+                  <TableCell className="font-mono text-xs">{key.key_prefix}…</TableCell>
+                  <TableCell className="tabular text-muted-foreground">
+                    <RelativeTime value={key.created_at} />
+                  </TableCell>
+                  <TableCell className="tabular text-muted-foreground">
+                    {key.last_used_at ? <RelativeTime value={key.last_used_at} /> : "Never"}
+                  </TableCell>
+                  <TableCell>
+                    {key.status === "active" ? (
+                      <span className="text-foreground">Active</span>
+                    ) : (
+                      <span className="text-muted-foreground">Revoked</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {/* A revoked key has nothing left to act on, so it gets no menu, only a space as tall as one to keep rows even. */}
+                    {key.status !== "active" ? <span aria-hidden className="inline-block size-8 align-middle" /> : (
+                      <RowActions label={key.name}>
+                        <RowAction destructive onSelect={() => setRevoking(key.id)}>
+                          <Ban />
+                          Revoke key
+                        </RowAction>
+                      </RowActions>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
       </Card>
 
       <FormDialog
