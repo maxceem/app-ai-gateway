@@ -52,8 +52,9 @@ export function LessSafe() {
       <p className="flex gap-2 font-medium text-foreground">
         <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
         <span>
-          This is less safe, and we strongly recommend against it: without split keys, the gateway can read your provider
-          keys on its own. Do this only if you really can't use a passkey.
+          This is less safe, and we strongly recommend against it. With split keys, the key that opens your provider keys
+          is split in two halves: one stays in the gateway, and the other stays with you and your apps. Neither half opens
+          your provider keys alone, which keeps them much safer. Do this only if you really can't use a passkey.
         </span>
       </p>
     </>
@@ -72,8 +73,8 @@ export function SplitKeysDisabled({ className }: { className?: string }) {
       <AlertTitle className="text-destructive">Split keys are disabled</AlertTitle>
       <AlertDescription>
         <p>
-          Without split keys, the gateway can read your provider keys on its own. With split keys, your provider keys can be
-          opened only together with a key that you hold. You can enable them at any time.
+          With split keys, your provider keys can be opened only together with a key that you hold, which keeps them much
+          safer. You can enable them at any time.
         </p>
       </AlertDescription>
     </Alert>

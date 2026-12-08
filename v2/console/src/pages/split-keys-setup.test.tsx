@@ -150,7 +150,7 @@ describe("while the account prepares", () => {
     expect(tabletSteps.getAllByLabelText("Done")).toHaveLength(1);
     // With its key made, every step left is current, and the last one waits for a request.
     expect(tabletSteps.getAllByRole("listitem").filter((step) => step.getAttribute("aria-current") === "step")).toHaveLength(2);
-    expect(tabletSteps.getByRole("status", { name: "Waiting for your first request" })).toBeTruthy();
+    expect(tabletSteps.getByRole("status", { name: "Waiting for a request with the new key" })).toBeTruthy();
     expect(tabletSteps.getByRole("button", { name: "Check again" })).toBeTruthy();
     expect(tabletSteps.getByText(/Swift package 2\.x or newer/u)).toBeTruthy();
     // Nothing to do for provider keys, so they are not listed.
@@ -378,11 +378,13 @@ describe("while the account prepares", () => {
 });
 
 describe("before and after preparing", () => {
-  it("explains V2 and starts with a passkey while split keys are off", async () => {
+  it("shows only the steps, starting with a passkey, while split keys are off", async () => {
     gateway({ "GET /v2/admin/split-keys": { body: SPLIT_OFF } });
     renderPage();
     expect(await screen.findByRole("heading", { name: "Migrate to split keys" })).toBeTruthy();
-    expect(screen.getByText("Three steps")).toBeTruthy();
+    expect(screen.getByText(/^Follow these steps/u)).toBeTruthy();
+    // How split keys work is told in the invitation and in Settings, never here.
+    expect(screen.queryByText(/How .Split Keys. works/u)).toBeNull();
     expect(screen.getByRole("button", { name: "Make a passkey" })).toBeTruthy();
     expect(screen.queryByText("Split keys are disabled")).toBeNull();
   });
@@ -425,7 +427,7 @@ describe("before and after preparing", () => {
     await userEvent.click(screen.getByRole("button", { name: "Stop the migration" }));
     await userEvent.click(within(await screen.findByRole("dialog", { name: "Stop the migration?" })).getByRole("button", { name: "Stop the migration" }));
     await waitFor(() => expect(api.sent("POST /v2/admin/split-keys/turn-off")).toEqual([{}]));
-    expect(await screen.findByRole("heading", { name: "Three steps" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Make a passkey" })).toBeTruthy();
   });
 
   it("says setup is complete once split keys are on", async () => {

@@ -67,6 +67,82 @@ export class SplitKeyError extends Error {
 export const UNSUPPORTED_BROWSER =
   "This browser can't use split keys. They need a browser and a passkey that support the passkey PRF feature. Use a current version of Chrome, Edge, Safari or Firefox, with a passkey saved in iCloud Keychain, Google Password Manager or a security key that supports it.";
 
+/**
+ * Password managers that make passkeys themselves, by the AAGUID each one puts
+ * in the passkeys it makes (from the community list, passkeydeveloper/
+ * passkey-authenticator-aaguids). Used only to name the one that made a
+ * passkey without PRF, so the person knows where to look.
+ */
+const PASSKEY_MANAGERS: Record<string, string> = {
+  "d548826e-79b4-db40-a3d8-11116f7e8349": "Bitwarden",
+  "bada5566-a7aa-401f-bd96-45619a55120d": "1Password",
+  "531126d6-e717-415c-9320-3d9aa6981239": "Dashlane",
+  "b84e4048-15dc-4dd0-8640-f4f60813c8af": "NordPass",
+  "0ea242b4-43c4-4a1b-8b17-dd6d0b6baec6": "Keeper",
+  "f3809540-7f14-49c1-a8b3-8f813b225541": "Enpass",
+  "50726f74-6f6e-5061-7373-50726f746f6e": "Proton Pass",
+  "b78a0a55-6ef8-d246-a042-ba0f6d55050c": "LastPass",
+  "53414d53-554e-4700-0000-000000000000": "Samsung Pass",
+  "fdb141b2-5d84-443e-8a35-4698c205a502": "KeePassXC",
+  "eaecdef2-1c31-5634-8639-f1cbd9c00a08": "KeePassDX",
+  "d3452668-01fd-4c12-926c-83a4204853aa": "Microsoft Password Manager",
+};
+
+export type PasskeyPlatform = "apple" | "android" | "chromeos" | "other";
+
+/** The system this browser runs on, as far as it says: only to suggest where to save a passkey. */
+function currentPlatform(): PasskeyPlatform {
+  const agent = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const name = `${agent.userAgentData?.platform ?? ""} ${navigator.userAgent}`;
+  if (/Mac|iPhone|iPad|iOS/u.test(name)) return "apple";
+  if (/Android/u.test(name)) return "android";
+  if (/CrOS|Chrome OS/u.test(name)) return "chromeos";
+  return "other";
+}
+
+/**
+ * Where to save a passkey that works with split keys, on this system: those
+ * known to support PRF. Elsewhere (Windows, Linux), Google Password Manager
+ * comes with Chrome, and a security key works everywhere.
+ */
+function saveElsewhere(platform: PasskeyPlatform): string {
+  switch (platform) {
+    case "apple":
+      return "Try again, and save the passkey in iCloud Keychain (the Passwords app) or on a security key instead.";
+    case "android":
+    case "chromeos":
+      return "Try again, and save the passkey in Google Password Manager or on a security key instead.";
+    default:
+      return "Try again in Chrome, and save the passkey in Google Password Manager, or use a security key instead.";
+  }
+}
+
+/** How a person confirms a passkey on this system: what they will see in the prompt. */
+export function passkeyConfirmation(platform: PasskeyPlatform = currentPlatform()): string {
+  switch (platform) {
+    case "apple":
+      return "Use Face ID, Touch ID or a security key.";
+    case "android":
+      return "Use your fingerprint, face or screen lock, or a security key.";
+    case "chromeos":
+      return "Use your screen lock or a security key.";
+    default:
+      return "Use a passkey in Google Password Manager, in Chrome, or a security key.";
+  }
+}
+
+/** A new passkey came back without PRF: it was made, but where it was saved can't take part. */
+export function passkeyWithoutPrf(manager: string | null, platform: PasskeyPlatform = currentPlatform()): string {
+  const instead = saveElsewhere(platform);
+  return manager === null
+    ? `Your passkey was made, but the place it was saved doesn't support the passkey PRF feature that split keys need. Some password managers don't support it yet. ${instead} You can delete the passkey that was just saved.`
+    : `Your passkey was made in ${manager}, but ${manager} doesn't support the passkey PRF feature that split keys need. ${instead} If ${manager} opens, choose its option to use another device. You can delete the passkey ${manager} just saved.`;
+}
+
+/** A passkey that was asked for gave no PRF output: most often a password manager answered in place of the right one. */
+export const PASSKEY_USED_WITHOUT_PRF =
+  "This passkey can't be used for split keys. If a password manager opened, choose its option to use another device, and pick the passkey you made for split keys.";
+
 const encoder = new TextEncoder();
 /** What the vault and the server name these values with (`v2/vault/src/split.js`, the catalog). */
 const PASSKEY_INFO = "agw passkey key v2";
@@ -158,6 +234,23 @@ function prfInput(salt: string): AuthenticationExtensionsClientInputs {
   return { prf: { eval: { first: fromBase64Url(salt) } } };
 }
 
+/**
+ * The password manager that made a new passkey, from the AAGUID in its
+ * authenticator data, or null when it is not one we know (or the browser hid it).
+ */
+function passkeyManager(credential: PublicKeyCredential): string | null {
+  try {
+    const data = new Uint8Array((credential.response as AuthenticatorAttestationResponse).getAuthenticatorData());
+    // rpIdHash (32), flags (1), counter (4), then the AAGUID (16) when the "attested credential data" flag is set.
+    if (data.length < 53 || (data[32]! & 0x40) === 0) return null;
+    const hex = Array.from(data.subarray(37, 53), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const aaguid = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    return PASSKEY_MANAGERS[aaguid] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function asPasskey(credential: Credential | null): PublicKeyCredential {
   if (credential === null || credential.type !== "public-key") throw new SplitKeyError("The browser did not return a passkey. Nothing was changed.");
   return credential as PublicKeyCredential;
@@ -197,7 +290,7 @@ export async function createPasskey(salt: string, person: { name: string; displa
   }
   const outputs = credential.getClientExtensionResults().prf;
   const prf = prfOutput(outputs);
-  if (prf === null && outputs?.enabled !== true) throw new SplitKeyError(UNSUPPORTED_BROWSER);
+  if (prf === null && outputs?.enabled !== true) throw new SplitKeyError(passkeyWithoutPrf(passkeyManager(credential)));
   return { credentialId: toBase64Url(new Uint8Array(credential.rawId)), prf };
 }
 
@@ -221,7 +314,7 @@ export async function evaluatePasskey(salt: string, credentialIds: readonly stri
     throw error instanceof SplitKeyError ? error : promptProblem(error);
   }
   const prf = prfOutput(credential.getClientExtensionResults().prf);
-  if (prf === null) throw new SplitKeyError(UNSUPPORTED_BROWSER);
+  if (prf === null) throw new SplitKeyError(PASSKEY_USED_WITHOUT_PRF);
   return { credentialId: toBase64Url(new Uint8Array(credential.rawId)), prf };
 }
 

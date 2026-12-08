@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { AlertCircle, Clock, ShieldCheck } from "lucide-react";
+import { AlertCircle, Check, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -40,6 +40,10 @@ import {
   type SplitKeys,
 } from "@/lib/split-keys";
 
+
+/** A secondary red button, for an action that removes things: turning split keys off, rotating the root. */
+const DANGER_OUTLINE =
+  "border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive dark:border-destructive/50 dark:hover:bg-destructive/20";
 
 /** An error's own message: the server's refusals (`409`, `403 session_required`) are written to be shown as they are. */
 export const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
@@ -257,17 +261,15 @@ export function TurnOn({
 // ---------------------------------------------------------------------------
 // Turning off
 
-/** Where split keys stand, said in words beside the button that turns them off. */
-function Status({ icon, title, detail }: { icon: ReactNode; title: string; detail: string }) {
+/** A row's title and line under it, beside its button: where split keys stand, or what an action does. */
+function Status({ icon, title, detail }: { icon?: ReactNode; title: string; detail: string }) {
   return (
-    <div className="flex items-start gap-2.5">
-      <span aria-hidden className="mt-px">
-        {icon}
-      </span>
-      <div>
-        <p className="font-medium">{title}</p>
-        <p className="text-muted-foreground">{detail}</p>
-      </div>
+    <div>
+      <h2 className="flex items-center gap-1.5 font-medium">
+        {title}
+        {icon ? <span aria-hidden>{icon}</span> : null}
+      </h2>
+      <p className="text-muted-foreground">{detail}</p>
     </div>
   );
 }
@@ -295,13 +297,13 @@ function TurnOff({ split }: { split: SplitKeys }) {
     <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
       {finished ? (
         <Status
-          icon={<ShieldCheck className="size-5 text-emerald-600 dark:text-emerald-400" />}
+          icon={<Check className="size-4 text-emerald-600 dark:text-emerald-400" />}
           title="Split keys are on"
           detail="Your provider keys open only together with a key you hold."
         />
       ) : (
         <Status
-          icon={<Clock className="size-5 text-amber-600 dark:text-amber-400" />}
+          icon={<Clock className="size-4 text-amber-600 dark:text-amber-400" />}
           title="Split keys are being set up"
           detail="They don't protect your provider keys until you finish the migration."
         />
@@ -309,7 +311,7 @@ function TurnOff({ split }: { split: SplitKeys }) {
       <GuardedButton
         size="sm"
         variant="outline"
-        className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive dark:border-destructive/50 dark:hover:bg-destructive/20"
+        className={DANGER_OUTLINE}
         onClick={() => setOpen(true)}
       >
         Turn off split keys
@@ -642,13 +644,23 @@ function Rotate({ split, onRotated }: { split: SplitKeys; onRotated: (rotated: R
     }, "Could not rotate the root");
 
   return (
-    <Section title="Rotate your root">
-      <p className="text-muted-foreground">
-        Rotate if you think your keys or the gateway's data leaked. You then enter every provider key again.
-      </p>
-      <GuardedButton size="sm" variant="outline" disabled={supported !== true || working} onClick={() => void unlock()}>
-        Rotate the root
-      </GuardedButton>
+    <div className="border-t pt-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <Status
+          title="Rotate your root"
+          detail="Rotate if you think your keys or the gateway's data leaked. You then enter every provider key again."
+        />
+        <GuardedButton
+          size="sm"
+          variant="outline"
+          className={DANGER_OUTLINE}
+          wrapperClassName="shrink-0"
+          disabled={supported !== true || working}
+          onClick={() => void unlock()}
+        >
+          Rotate the root
+        </GuardedButton>
+      </div>
 
       <ConfirmDialog
         open={plan !== null}
@@ -698,7 +710,7 @@ function Rotate({ split, onRotated }: { split: SplitKeys; onRotated: (rotated: R
         pending={working}
         onConfirm={() => void confirm()}
       />
-    </Section>
+    </div>
   );
 }
 

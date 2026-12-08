@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
+import { MigrateBanner } from "./migrate-banner";
 import { MigrateInvite } from "./migrate-invite";
 import { SplitKeysSetupPage } from "@/pages/split-keys-setup";
 import { fakePasskeys } from "@/test/passkeys";
@@ -40,11 +41,27 @@ const withSetupPage = (
 );
 
 describe("the invitation to migrate to V2", () => {
+  it("opens again from the sidebar's Start migration, after it was answered", async () => {
+    localStorage.setItem("agw.migrate-v2-answered.acct-1", "2026-12-01T00:00:00.000Z");
+    gateway(SPLIT_OFF);
+    renderAuthenticated(
+      <>
+        <MigrateBanner />
+        {withSetupPage}
+      </>,
+      { route: "/apps" },
+    );
+    await userEvent.click(await screen.findByRole("button", { name: /Migrate to V2/u }));
+    const dialog = await screen.findByRole("dialog", { name: "Migrate to V2" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Migrate later" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("asks once in this browser; Migrate later closes it for good and changes nothing else", async () => {
     gateway(SPLIT_OFF);
     const first = renderAuthenticated(withSetupPage, { route: "/apps" });
     expect(await screen.findByRole("dialog", { name: "Migrate to V2" })).toBeTruthy();
-    expect(screen.getByText(/everything keeps working as it is/u)).toBeTruthy();
+    expect(screen.getByText(/Your apps keep working either way/u)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Migrate later" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(first.router.location.pathname).toBe("/apps");

@@ -20,7 +20,10 @@ import {
   newIosAppKey,
   newPasskeySlot,
   openPasskeySlot,
+  PASSKEY_USED_WITHOUT_PRF,
+  passkeyConfirmation,
   passkeyPublicKey,
+  passkeyWithoutPrf,
   planRotation,
   withUnlockedRoot,
   type SplitKeyCredential,
@@ -295,10 +298,27 @@ describe("unlocking for one action", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("says a supported browser is needed when the passkey gives no PRF output", async () => {
+  it("says the passkey can't be used when it gives no PRF output", async () => {
     const { split } = await account();
     fakePasskeys({ prf: false }).add(split.passkeys[0]!.credential_id);
-    await expect(withUnlockedRoot(split, async () => "made")).rejects.toThrow(/can't use split keys/u);
+    await expect(withUnlockedRoot(split, async () => "made")).rejects.toThrow(PASSKEY_USED_WITHOUT_PRF);
+  });
+
+  it("names the password manager that made a passkey without PRF, from its AAGUID, or says it in general", () => {
+    expect(passkeyWithoutPrf("Bitwarden")).toMatch(/^Your passkey was made in Bitwarden, but Bitwarden doesn't support the passkey PRF feature that split keys need\./u);
+    expect(passkeyWithoutPrf(null)).toMatch(/^Your passkey was made, but the place it was saved doesn't support the passkey PRF feature/u);
+  });
+
+  it("says how to confirm a passkey on the system the browser runs on", () => {
+    expect(passkeyConfirmation("apple")).toBe("Use Face ID, Touch ID or a security key.");
+    expect(passkeyConfirmation("android")).toBe("Use your fingerprint, face or screen lock, or a security key.");
+    expect(passkeyConfirmation("other")).toBe("Use a passkey in Google Password Manager, in Chrome, or a security key.");
+  });
+
+  it("suggests where to save a passkey instead, for the system the browser runs on", () => {
+    expect(passkeyWithoutPrf("Bitwarden", "apple")).toContain("save the passkey in iCloud Keychain (the Passwords app) or on a security key instead.");
+    expect(passkeyWithoutPrf("Bitwarden", "android")).toContain("save the passkey in Google Password Manager or on a security key instead.");
+    expect(passkeyWithoutPrf(null, "other")).toContain("Try again in Chrome, and save the passkey in Google Password Manager, or use a security key instead.");
   });
 
   it("refuses a PRF output shorter than 32 bytes (Gemini Neon, #282 round 1)", async () => {

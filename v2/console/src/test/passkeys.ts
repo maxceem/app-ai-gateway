@@ -11,9 +11,11 @@ import { fromBase64Url, toBase64Url } from "@vault/split.js";
  *   when the passkey is used (`enabled: true`, no `results`).
  * - `prf: false` plays one without PRF at all (`enabled: false`).
  * - `short: true` plays one whose PRF output is shorter than 32 bytes.
+ * - `aaguid` puts that AAGUID in a new passkey's authenticator data, as a
+ *   password manager that makes passkeys does.
  * - `refuse` makes the next prompt fail as a closed one does.
  */
-export function fakePasskeys(options: { prfAtCreate?: boolean; prf?: boolean; short?: boolean } = {}) {
+export function fakePasskeys(options: { prfAtCreate?: boolean; prf?: boolean; short?: boolean; aaguid?: string } = {}) {
   const secrets = new Map<string, Uint8Array>();
   const state = { refuse: false, pick: null as string | null };
 
@@ -23,10 +25,19 @@ export function fakePasskeys(options: { prfAtCreate?: boolean; prf?: boolean; sh
     return options.short ? output.slice(0, 16) : output;
   }
 
+  /** rpIdHash, flags with "attested credential data" set, counter, then the AAGUID. */
+  const authenticatorData = () => {
+    const data = new Uint8Array(53);
+    data[32] = 0x45;
+    if (options.aaguid !== undefined) data.set(Uint8Array.from(options.aaguid.replaceAll("-", "").match(/../gu)!, (pair) => parseInt(pair, 16)), 37);
+    return data.buffer;
+  };
+
   const answer = (credentialId: string, prf: AuthenticationExtensionsPRFOutputs) => ({
     type: "public-key",
     id: credentialId,
     rawId: fromBase64Url(credentialId).buffer,
+    response: { getAuthenticatorData: authenticatorData },
     getClientExtensionResults: () => ({ prf }),
   });
 
