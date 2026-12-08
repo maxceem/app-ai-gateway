@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { ArrowLeft, Bug, ChevronsUpDown, CreditCard, Eye, Headset, KeyRound, LayoutGrid, LifeBuoy, LogOut, MessageSquareHeart, Plug, Settings } from "lucide-react";
 import type { SupportMessageKind } from "@contracts/support";
@@ -30,6 +30,7 @@ import { useConsoleSession } from "@/lib/console-session";
 import { READ_ONLY_REASON } from "@/lib/permissions";
 import { useApp, useBillingStatus, useProviders, useSignOut, useSplitKeys } from "@/lib/queries";
 import { PROVIDER_TABS } from "@/pages/provider-detail";
+import { SETTINGS_SECTIONS } from "@/pages/settings";
 import { DisabledBadge } from "@/pages/providers";
 import { useUnsavedDraft } from "@/lib/unsaved-draft";
 import { appTabFor, isAppAttest, tabLabel, visibleAppTabs } from "@/pages/app-detail";
@@ -117,12 +118,12 @@ function SupportMenu({ onChoose }: { onChoose: (kind: SupportMessageKind) => voi
 
 /**
  * The account block. Names the operator and nothing else; opening it reveals
- * the settings and access screens, the accounts they can act in, support
- * where their plan includes it, and sign-out.
+ * Settings (which holds Account access and Billing too), the accounts they can act in,
+ * support where their plan includes it, and sign-out.
  */
 function UserMenu({ onNavigate }: { onNavigate?: () => void }) {
   const navigate = useNavigate();
-  const { session, capabilities } = useConsoleSession();
+  const { session } = useConsoleSession();
   const signOut = useSignOut();
   const supportAvailable = useSupportAvailable();
   const [support, setSupport] = useState<SupportMessageKind | null>(null);
@@ -188,21 +189,6 @@ function UserMenu({ onNavigate }: { onNavigate?: () => void }) {
               Settings
             </Link>
           </DropdownMenuItem>
-          <DropdownMenuItem asChild>
-            <Link to="/access" onClick={onNavigate}>
-              <KeyRound className="size-4" />
-              Access
-            </Link>
-          </DropdownMenuItem>
-          {/* Only where the deployment sells plans: a self-hosted console shows no billing at all. */}
-          {capabilities.billing ? (
-            <DropdownMenuItem asChild>
-              <Link to="/billing" onClick={onNavigate}>
-                <CreditCard className="size-4" />
-                Billing
-              </Link>
-            </DropdownMenuItem>
-          ) : null}
           <AccountMenuItems />
           {supportAvailable ? (
             <>
@@ -426,6 +412,40 @@ function ProviderRail({ providerId, onNavigate }: { providerId: string; onNaviga
   );
 }
 
+/** The addresses Settings' rail holds: its own sections, Account access (`/access`) and Billing. */
+const SETTINGS_PATHS = ["/settings", "/access", "/billing"];
+const inSettings = (pathname: string) => SETTINGS_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
+
+/**
+ * Where Back in Settings goes: the last place outside Settings, so leaving it
+ * returns to the page it was opened from. Module state, so the mobile drawer,
+ * which mounts afresh each time, reads what the desktop rail last saw.
+ */
+let outsideSettings = "/apps";
+
+/**
+ * The rail Settings takes over while one of its pages is open, as an app's:
+ * the way back, its name, then its sections, Account access and Billing.
+ */
+function SettingsRail({ onNavigate }: { onNavigate?: () => void }) {
+  const { capabilities } = useConsoleSession();
+  const location = useLocation();
+  const items = [
+    ...SETTINGS_SECTIONS.map((section) => ({ to: `/settings/${section.slug}`, label: section.label, icon: section.icon })),
+    { to: "/access", label: "Account access", icon: KeyRound },
+    // Only where the deployment sells plans: a self-hosted console shows no billing at all.
+    ...(capabilities.billing ? [{ to: "/billing", label: "Billing", icon: CreditCard }] : []),
+  ];
+  return (
+    <DrillInRail
+      back={{ to: outsideSettings, label: "Back" }}
+      title="Settings"
+      items={items.map((item) => ({ ...item, current: location.pathname === item.to }))}
+      onNavigate={onNavigate}
+    />
+  );
+}
+
 /**
  * Sidebar body, shared by the fixed desktop rail and the mobile drawer.
  * `onNavigate` lets the drawer close itself once a destination is chosen.
@@ -437,6 +457,11 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { readOnly } = useConsoleSession();
   const appMatch = useMatch("/apps/:appId/*");
   const providerMatch = useMatch("/providers/:providerId/*");
+  const location = useLocation();
+  const settings = inSettings(location.pathname);
+  useEffect(() => {
+    if (!settings) outsideSettings = `${location.pathname}${location.search}`;
+  }, [settings, location.pathname, location.search]);
 
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
@@ -447,7 +472,9 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
       {/* The one region that scrolls, so the account block stays put. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {appMatch?.params.appId ? (
+        {settings ? (
+          <SettingsRail onNavigate={onNavigate} />
+        ) : appMatch?.params.appId ? (
           <AppRail appId={appMatch.params.appId} onNavigate={onNavigate} />
         ) : providerMatch?.params.providerId ? (
           <ProviderRail providerId={providerMatch.params.providerId} onNavigate={onNavigate} />

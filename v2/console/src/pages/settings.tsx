@@ -1,15 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { Link, Navigate, useParams } from "react-router-dom";
-import { Loader2 } from "lucide-react";
+import { Navigate, useParams } from "react-router-dom";
+import { Loader2, Lock, ShieldCheck, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/field";
@@ -17,7 +11,6 @@ import { Problem, ProblemArea } from "@/components/problem";
 import { useConsoleSession } from "@/lib/console-session";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { useChangePassword } from "@/lib/queries";
-import { cn } from "@/lib/utils";
 import { CONSOLE_VERSION } from "@/lib/version";
 import { SplitKeysSection } from "@/pages/split-keys";
 
@@ -26,60 +19,47 @@ const MIN_PASSWORD_LENGTH = 8;
 interface SettingsSection {
   slug: string;
   label: string;
+  icon: typeof UserRound;
+  description?: string;
   Component: () => React.ReactElement;
 }
 
 /**
- * Settings is one destination with several subjects, so the subjects live in a
- * second-level menu beside the panel rather than as separate sidebar entries.
- * The order here is the order the operator reads down the menu.
+ * Settings' own sections. The sidebar lists them, followed by Account
+ * access and Billing, while any of them is open (`SettingsRail` in `app-sidebar.tsx`).
  */
-const SECTIONS: SettingsSection[] = [
-  { slug: "account", label: "Account", Component: AccountSection },
-  { slug: "password", label: "Change password", Component: ChangePasswordSection },
-  { slug: "split-keys", label: "Split keys", Component: SplitKeysSection },
+export const SETTINGS_SECTIONS: SettingsSection[] = [
+  { slug: "account", label: "Account", icon: UserRound, Component: AccountSection },
+  {
+    slug: "password",
+    label: "Change password",
+    icon: Lock,
+    description: "Changing your password signs out your other sessions.",
+    Component: ChangePasswordSection,
+  },
+  {
+    slug: "split-keys",
+    label: "Split keys",
+    icon: ShieldCheck,
+    description:
+      "The key that opens your provider keys is split in two halves. One stays in the gateway, the other stays with you and your apps. Without your half, not even the gateway can read your provider keys.",
+    Component: SplitKeysSection,
+  },
 ];
 
-export const DEFAULT_SETTINGS_SECTION = SECTIONS[0]!.slug;
+export const DEFAULT_SETTINGS_SECTION = SETTINGS_SECTIONS[0]!.slug;
 
 export function SettingsPage() {
   const { section = DEFAULT_SETTINGS_SECTION } = useParams();
-  const active = SECTIONS.find((entry) => entry.slug === section);
+  const active = SETTINGS_SECTIONS.find((entry) => entry.slug === section);
 
   // An unknown subject is a stale or hand-typed link, not an error worth a screen.
   if (!active) return <Navigate to={`/settings/${DEFAULT_SETTINGS_SECTION}`} replace />;
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Settings" />
-
-      <div className="flex flex-col gap-6 lg:flex-row">
-        <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto lg:w-56 lg:shrink-0 lg:flex-col">
-          {SECTIONS.map((entry) => {
-            const current = entry.slug === active.slug;
-            return (
-              <Link
-                key={entry.slug}
-                to={`/settings/${entry.slug}`}
-                aria-current={current ? "page" : undefined}
-                className={cn(
-                  "flex h-9 shrink-0 items-center rounded-lg px-3 text-sm font-medium transition-colors",
-                  "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                  current
-                    ? "bg-accent text-accent-foreground"
-                    : "text-muted-foreground hover:bg-accent/60 hover:text-accent-foreground",
-                )}
-              >
-                {entry.label}
-              </Link>
-            );
-          })}
-        </nav>
-
-        <div className="min-w-0 flex-1">
-          <active.Component />
-        </div>
-      </div>
+      <PageHeader title={active.label} description={active.description} />
+      <active.Component />
 
       {/* Pinned to the viewport rather than the page, so it stays in the corner
           however short the active section is. It is reference, not content, so
@@ -97,9 +77,6 @@ function AccountSection() {
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-sm">Account</CardTitle>
-      </CardHeader>
       <CardContent className="space-y-3 text-sm">
         <Row label="Name" value={user.name || "—"} />
         <Row label="Email" value={user.email ?? "—"} />
@@ -149,12 +126,6 @@ function ChangePasswordSection() {
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-sm">Change password</CardTitle>
-        <CardDescription>
-          Changing your password signs out your other sessions.
-        </CardDescription>
-      </CardHeader>
       <CardContent>
         <form onSubmit={(event) => void submit(event)} className="max-w-sm space-y-4">
           <div className="space-y-2">

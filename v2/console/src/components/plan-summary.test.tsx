@@ -6,7 +6,7 @@
  * files.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SidebarContent } from "./app-sidebar";
 import { BillingBanner } from "./plan-summary";
@@ -62,14 +62,14 @@ describe("the sidebar's plan block and Billing entry", () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/billing/"))).toBe(false);
   });
 
-  it("name the plan and this period's allowance, with Billing in the user menu", async () => {
+  it("name the plan and this period's allowance, with Billing in Settings", async () => {
     stubBilling(FREE, allowance(250));
-    renderAuthenticated(<SidebarContent />, { capabilities: { billing: true } });
+    renderAuthenticated(<SidebarContent />, { capabilities: { billing: true }, route: "/settings/account" });
     expect(await screen.findByText("Free plan")).toBeTruthy();
     expect(screen.getByText("250 of 1,000 requests")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Upgrade" })).toBeTruthy();
-    await userEvent.click(screen.getByText("Ada Lovelace"));
-    expect(await screen.findByRole("menuitem", { name: /billing/iu })).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).getByRole("link", { name: "Billing" }).getAttribute("href")).toBe("/billing");
   });
 
   it("offer a member the plan to read rather than an upgrade they cannot buy", async () => {

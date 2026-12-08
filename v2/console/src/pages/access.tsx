@@ -201,8 +201,8 @@ export function AccessPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Access"
-        description="CLI, API and MCP access to your account. Add or revoke it any time."
+        title="Account access"
+        description="Everything that can access your account to manage your apps and providers: CLI sign-ins, MCP connections and management keys for the API. None of them can call your apps."
         action={
           <GuardedButton
             size="sm"

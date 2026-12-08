@@ -58,13 +58,13 @@ The page stays valid for ten minutes.
 | Refresh token (`agw_ort_…`), and so the connection | 30 days, starting again at each renewal |
 
 So a client used at least once a month stays connected until you revoke it. The
-console's **Access** page lists each connection with its client, grant and
+console's **Settings → Account access** page lists each connection with its client, grant and
 account. **Revoke connection** ends it, and the client must be approved again.
 
 ## Connect with a management key
 
-Create a [management key](/automation/api#management-keys) on the **Access**
-page, with the **Read only** or **Manage** grant, and give it to the client as
+Create a [management key](/automation/api#management-keys) on the **Settings →
+Account access** page, with the **Read only** or **Manage** grant, and give it to the client as
 an `Authorization: Bearer` header. Keep it out of the client's settings file
 where you can. A client that reads environment variables, such as Claude Code
 with a project `.mcp.json`, can take it from there:
@@ -82,7 +82,7 @@ with a project `.mcp.json`, can take it from there:
 ```
 
 The server reads only the `Authorization` header, never a console sign-in
-cookie. Revoking the key on the **Access** page ends the client's access.
+cookie. Revoking the key on the **Settings → Account access** page ends the client's access.
 
 ## Reading tools
 

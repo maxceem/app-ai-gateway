@@ -108,7 +108,7 @@ describe("AccessPage", () => {
     ]);
     const { container } = renderAuthenticated(<AccessPage />);
 
-    expect(await screen.findByRole("heading", { name: "Access" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Account access" })).toBeTruthy();
     const keyRow = (await screen.findByText("CI deploy")).closest("tr")!;
     expect(kindOf(keyRow)).toBe("API: …6789");
     expect(within(keyRow).getByText("Never")).toBeTruthy();

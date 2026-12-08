@@ -4,7 +4,7 @@ import { AlertCircle, Clock, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -70,35 +70,30 @@ export function SplitKeysSection() {
   const data = split.data;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm">Split keys</CardTitle>
-        <CardDescription>
-          The key that opens your provider keys is split in two halves. One stays in the gateway, the other stays with you
-          and your apps. Without your half, not even the gateway can read your provider keys.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6 text-sm">
-        <SplitKeysIllustration className="rounded-xl bg-muted/50 px-4 py-6 sm:px-6" />
-        {data.mode === "off" && data.on_by_default === true ? <NotSetUp /> : null}
-        {data.mode === "off" && data.on_by_default !== true ? (
-          <>
-            {data.turned_off_at !== undefined ? <SplitKeysDisabled /> : null}
-            <Button size="sm" asChild>
-              <Link to={SETUP_PATH}>Enable split keys</Link>
-            </Button>
-            {data.turned_off_at === undefined ? <DontUse /> : null}
-          </>
-        ) : null}
-        {data.mode === "migrating" ? <PreparingNotice /> : null}
-        {data.mode !== "off" ? <Passkeys key={`passkeys:${data.mode}`} split={data} /> : null}
-        {rotated !== null ? <RotationDone rotated={rotated} onDismiss={() => setRotated(null)} /> : null}
-        {/* Keyed by the mode and the root: a change unmounts a rotation built on the old state at once. */}
-        {data.mode === "on" ? <Rotate key={`rotate:${data.root_public_key ?? ""}`} split={data} onRotated={setRotated} /> : null}
-        {/* Keyed by the mode: a change unmounts an open confirmation at once, so its button can never act under the new mode. */}
-        {data.mode !== "off" ? <TurnOff key={`turn-off:${data.mode}`} split={data} /> : null}
-      </CardContent>
-    </Card>
+    <div className="space-y-6">
+      <SplitKeysIllustration className="rounded-xl bg-muted/50 px-4 py-6 sm:px-6" />
+      <Card>
+        <CardContent className="space-y-6 text-sm">
+          {data.mode === "off" && data.on_by_default === true ? <NotSetUp /> : null}
+          {data.mode === "off" && data.on_by_default !== true ? (
+            <>
+              {data.turned_off_at !== undefined ? <SplitKeysDisabled /> : null}
+              <Button size="sm" asChild>
+                <Link to={SETUP_PATH}>Enable split keys</Link>
+              </Button>
+              {data.turned_off_at === undefined ? <DontUse /> : null}
+            </>
+          ) : null}
+          {data.mode === "migrating" ? <PreparingNotice /> : null}
+          {data.mode !== "off" ? <Passkeys key={`passkeys:${data.mode}`} split={data} /> : null}
+          {rotated !== null ? <RotationDone rotated={rotated} onDismiss={() => setRotated(null)} /> : null}
+          {/* Keyed by the mode and the root: a change unmounts a rotation built on the old state at once. */}
+          {data.mode === "on" ? <Rotate key={`rotate:${data.root_public_key ?? ""}`} split={data} onRotated={setRotated} /> : null}
+          {/* Keyed by the mode: a change unmounts an open confirmation at once, so its button can never act under the new mode. */}
+          {data.mode !== "off" ? <TurnOff key={`turn-off:${data.mode}`} split={data} /> : null}
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 

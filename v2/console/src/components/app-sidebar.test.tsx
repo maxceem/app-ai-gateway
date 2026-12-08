@@ -68,6 +68,18 @@ describe("the sidebar", () => {
     expect(within(nav).getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
   });
 
+  it("turns into Settings' menu on its pages, Access and Billing included, with the way back", async () => {
+    stub({});
+    renderAuthenticated(<SidebarContent />, { route: "/access" });
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    // Back goes to the last page outside Settings.
+    expect(screen.getByRole("link", { name: "Back" }).getAttribute("href")).not.toMatch(/^\/(settings|access|billing)/u);
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(sectionLinks(nav)).toEqual(["Account", "Change password", "Split keys", "Account access"]);
+    expect(within(nav).getByRole("link", { name: "Account access" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.queryByRole("link", { name: "Providers" })).toBeNull();
+  });
+
   it("keeps the console's places for an address that names no provider, such as v1's /providers/gateways", async () => {
     stub({ "/v2/admin/providers": { body: { providers: [OPENAI] } } });
     renderAuthenticated(<SidebarContent />, { route: "/providers/gateways" });
