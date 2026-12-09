@@ -28,9 +28,8 @@ export function MigrateBanner({ onNavigate }: { onNavigate?: () => void }) {
   const current = location.pathname === MIGRATE_PATH;
   const migrating = mode === "migrating";
   const className = cn(
-    "group block w-full rounded-lg px-3 py-3 text-left transition-colors hover:bg-sidebar-accent",
+    "group block w-full rounded-lg bg-sidebar-accent px-3 py-3 text-left",
     "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-    current && "bg-sidebar-accent",
   );
   const body = (
     <>

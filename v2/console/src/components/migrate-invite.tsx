@@ -81,17 +81,17 @@ export function MigrateInvite() {
     <>
     <DontUseSplitKeysDialog open={asking && choosingOff} onOpenChange={setChoosingOff} onDone={() => answer(false)} />
     <Dialog open={asking && !choosingOff} onOpenChange={(next) => !next && answer(false)}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle className="text-xl">Migrate to V2</DialogTitle>
+          <DialogTitle>Migrate to V2</DialogTitle>
         </DialogHeader>
-        <DialogBody className="space-y-6 text-sm sm:text-base">
-          <DialogDescription className="text-sm text-muted-foreground sm:text-base">
+        <DialogBody className="space-y-4 text-sm">
+          <DialogDescription>
             V2 of App AI Gateway adds split keys, which make your provider API keys much safer. The key that opens your provider keys is
             split into two halves. One half stays in the gateway, and the other half stays with you, inside your apps. Your
             provider keys can be opened only with both halves, so the gateway can't read them without your half.
           </DialogDescription>
-          <SplitKeysIllustration className="rounded-xl bg-muted/50 px-4 py-6 sm:px-6 sm:py-8 sm:text-base" />
+          <SplitKeysIllustration className="rounded-xl bg-muted/50 px-4 py-6 sm:px-6" />
           <p className="text-muted-foreground">
             To keep your apps working, you will need to update each app, so that it uses a new key when it calls the
             gateway. You can start the migration now, or later from the sidebar. Your apps keep working either way.

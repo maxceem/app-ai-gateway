@@ -11,7 +11,7 @@ export function SplitKeysIllustration({ className }: { className?: string }) {
     <div
       role="img"
       aria-label="Half of the key stays in the gateway. Half of the key stays with you, inside your apps. Only together they open your provider keys."
-      className={cn("grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-x-1.5 gap-y-2 text-[11px] sm:gap-x-2.5 sm:text-sm", className)}
+      className={cn("mx-auto grid w-full max-w-2xl grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-x-1.5 gap-y-2 text-[11px] sm:gap-x-2.5 sm:text-sm", className)}
     >
       <Art>
         <HalfKeyGateway />

@@ -75,14 +75,32 @@ export function WaitingForRequest({
   /** What it waits for, without the trailing dots. */
   label?: string;
 }) {
+  // A check can finish in a few milliseconds, too fast to see. A click spins the arrows for at
+  // least one full turn, and they stop only at the end of a turn, once the check is done.
+  const [spinning, setSpinning] = useState(false);
   return (
     <div className="flex items-center gap-1">
       <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status" aria-label={label}>
         <span aria-hidden className="relative inline-flex size-2 rounded-full bg-primary" />
         {label}…
       </p>
-      <Button variant="ghost" size="icon-xs" aria-label="Check again" title="Check again" disabled={checking} onClick={onCheck}>
-        <RefreshCw className={cn(checking && "animate-spin")} />
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label="Check again"
+        title="Check again"
+        disabled={checking || spinning}
+        onClick={() => {
+          setSpinning(true);
+          onCheck();
+        }}
+      >
+        <RefreshCw
+          className={cn((checking || spinning) && "animate-spin")}
+          onAnimationIteration={() => {
+            if (!checking) setSpinning(false);
+          }}
+        />
       </Button>
     </div>
   );

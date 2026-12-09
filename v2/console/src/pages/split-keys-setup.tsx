@@ -429,8 +429,8 @@ const PROGRESS: Record<Progress | "later", { label: string; className: string }>
   done: { label: "Migrated", className: "text-emerald-600 dark:text-emerald-400" },
   todo: { label: "To do", className: "text-amber-600 dark:text-amber-400" },
   waiting: { label: "Waiting for a request with the new key", className: "text-sky-600 dark:text-sky-400" },
-  // A decision made, not a task left: you confirmed the app stops working until you update it.
-  later: { label: "Confirmed", className: "text-emerald-600 dark:text-emerald-400" },
+  // You chose to update it after finishing: it stops working when you finish, until you update it.
+  later: { label: "Will stop working", className: "text-destructive" },
 };
 
 /**
@@ -744,8 +744,10 @@ function NewKeyButton({
   const supported = useSplitKeysSupport(true);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
+  const [failure, setFailure] = useState<string | null>(null);
 
   const submit = async () => {
+    setFailure(null);
     try {
       const key = await create.mutateAsync({ split, name: name.trim() });
       setNaming(false);
@@ -759,7 +761,8 @@ function NewKeyButton({
         onAcknowledge: () => create.reset(),
       });
     } catch (error) {
-      toast.error(messageOf(error, "Could not make the key"));
+      // In the dialog, which stays open: a toast would go before a long reason is read.
+      setFailure(messageOf(error, "Could not make the key"));
     }
   };
 
@@ -770,6 +773,7 @@ function NewKeyButton({
         reason={supported === false ? "This browser can't use split keys." : undefined}
         onClick={() => {
           setName(defaultName.slice(0, 100));
+          setFailure(null);
           setNaming(true);
         }}
       >
@@ -780,6 +784,7 @@ function NewKeyButton({
         open={naming}
         onOpenChange={setNaming}
         title={`New key for ${appName}`}
+        error={failure}
         submitLabel="Make key"
         pending={create.isPending || supported === undefined}
         disabled={!name.trim() || supported === false}
