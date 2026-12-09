@@ -1126,6 +1126,14 @@
     }
   },
   "gemini": {
+    "gemini-nano-banana-3": {
+      "kind": "image",
+      "input": 1.5,
+      "output": 7.5,
+      "image_output": 30.0,
+      "author": "Google",
+      "release_date": "2026-12-09"
+    },
     "gemini-4-neon": {
       "kind": "text",
       "input": 3.0,
