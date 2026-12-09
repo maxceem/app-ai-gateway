@@ -483,8 +483,9 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         )}
 
         {/* Right under whichever rail is up, where it is seen first: the step
-            left after an app is created is finished from inside that app. */}
-        <GettingStarted />
+            left after an app is created is finished from inside that app.
+            Not in Settings, which has nothing to do with these steps. */}
+        {settings ? null : <GettingStarted />}
       </div>
 
       <div className="flex flex-col gap-1 border-t border-sidebar-border p-3">

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
@@ -9,6 +10,9 @@ import { passkeyPublicKey, type SplitKeys } from "@/lib/split-keys";
 import { fakePasskeys } from "@/test/passkeys";
 import { renderAuthenticated } from "@/test/render";
 import { SPLIT_OFF, SPLIT_PASSKEY, SPLIT_SALT, splitAccount } from "@/test/split-keys";
+
+/** Why the open dialog's last try failed: shown in the dialog, not in a toast that goes before it is read. */
+const dialogFailure = () => within(screen.getByRole("dialog")).queryByRole("alert")?.textContent ?? "";
 
 type Answer = { status?: number; body: unknown };
 type Route = Answer | ((body: any) => Answer);
@@ -104,7 +108,6 @@ describe("preparing for split keys, on the Migrate to split keys page", () => {
   });
 
   it("confirms with the same passkey when turning on failed, so a retry makes no second passkey (Fable, #282 round 1)", async () => {
-    const error = vi.spyOn(toast, "error");
     const passkeys = fakePasskeys();
     let refuse = true;
     const api = gateway({
@@ -117,7 +120,7 @@ describe("preparing for split keys, on the Migrate to split keys page", () => {
     await waitFor(() => expect(turnOn.hasAttribute("disabled")).toBe(false));
     await userEvent.click(turnOn);
     await userEvent.click(screen.getByRole("button", { name: "Make a passkey" }));
-    await waitFor(() => expect(error).toHaveBeenCalledWith("The vault is down"));
+    await waitFor(() => expect(dialogFailure()).toBe("The vault is down"));
     await userEvent.click(await screen.findByRole("button", { name: "Confirm with the passkey" }));
     await waitFor(() => expect(api.sent("POST /v2/admin/split-keys/turn-on")).toHaveLength(2));
     const created = (await passkeys.create.mock.results[0]!.value) as { id: string };
@@ -134,7 +137,6 @@ describe("preparing for split keys, on the Migrate to split keys page", () => {
   });
 
   it("turns nothing on when the passkey has no PRF, and names the password manager that saved it", async () => {
-    const error = vi.spyOn(toast, "error");
     fakePasskeys({ prf: false, aaguid: "d548826e-79b4-db40-a3d8-11116f7e8349" });
     const api = gateway({ "GET /v2/admin/split-keys": { body: SPLIT_OFF } });
     renderSetup();
@@ -142,12 +144,11 @@ describe("preparing for split keys, on the Migrate to split keys page", () => {
     await waitFor(() => expect(turnOn.hasAttribute("disabled")).toBe(false));
     await userEvent.click(turnOn);
     await userEvent.click(screen.getByRole("button", { name: "Make a passkey" }));
-    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Your passkey was made in Bitwarden, but Bitwarden doesn't support the passkey PRF feature that split keys need\./u)));
+    await waitFor(() => expect(dialogFailure()).toMatch(/^Your passkey was made in Bitwarden, but Bitwarden doesn't support the passkey PRF feature that split keys need\./u));
     expect(api.sent("POST /v2/admin/split-keys/turn-on")).toHaveLength(0);
   });
 
   it("shows the server's refusal as it is", async () => {
-    const error = vi.spyOn(toast, "error");
     fakePasskeys();
     gateway({
       "GET /v2/admin/split-keys": { body: SPLIT_OFF },
@@ -158,7 +159,7 @@ describe("preparing for split keys, on the Migrate to split keys page", () => {
     await waitFor(() => expect(turnOn.hasAttribute("disabled")).toBe(false));
     await userEvent.click(turnOn);
     await userEvent.click(screen.getByRole("button", { name: "Make a passkey" }));
-    await waitFor(() => expect(error).toHaveBeenCalledWith("Only a person signed in to the console can do this"));
+    await waitFor(() => expect(dialogFailure()).toBe("Only a person signed in to the console can do this"));
   });
 
   it("leads there from Settings while split keys are off, also after they were turned off", async () => {

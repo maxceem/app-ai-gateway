@@ -13,9 +13,10 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
 import { RelativeTime } from "@/components/relative-time";
-import { DontUseSplitKeysDialog, LessSafe, SplitKeysDisabled } from "@/components/split-keys-choice";
+import { DontUseSplitKeysDialog, LessSafe } from "@/components/split-keys-choice";
 import { SplitKeysIllustration } from "@/components/split-keys-illustration";
 import { useConsoleSession } from "@/lib/console-session";
+import { cn } from "@/lib/utils";
 import type { OperationResponse } from "@contracts/catalog";
 import {
   useAddPasskey,
@@ -81,10 +82,16 @@ export function SplitKeysSection() {
           {data.mode === "off" && data.on_by_default === true ? <NotSetUp /> : null}
           {data.mode === "off" && data.on_by_default !== true ? (
             <>
-              {data.turned_off_at !== undefined ? <SplitKeysDisabled /> : null}
-              <Button size="sm" asChild>
-                <Link to={SETUP_PATH}>Enable split keys</Link>
-              </Button>
+              <Row>
+                {data.turned_off_at !== undefined ? (
+                  <Status title="Split keys are disabled" detail="Your provider keys are much safer with split keys. You can enable them at any time." />
+                ) : (
+                  <Status title="Split keys are off" detail="Your apps keep working as they are. Enable split keys when you're ready to migrate." />
+                )}
+                <Button size="sm" className="shrink-0" asChild>
+                  <Link to={SETUP_PATH}>Enable split keys</Link>
+                </Button>
+              </Row>
               {data.turned_off_at === undefined ? <DontUse /> : null}
             </>
           ) : null}
@@ -113,13 +120,13 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 /** Split keys on by default, not set up yet: what happens next, and the way out for someone who can't use a passkey. */
 function NotSetUp() {
   return (
-    <div className="space-y-3">
-      <p className="text-muted-foreground">
-        Split keys are on by default for your account. They are set up the first time you create a secret key or a publishable key:
-        your browser asks you to make a passkey, in the same step.
-      </p>
+    <>
+      <Status
+        title="Split keys are on by default"
+        detail="They are set up the first time you create a secret key or a publishable key: your browser asks you to make a passkey, in the same step."
+      />
       <DontUse />
-    </div>
+    </>
   );
 }
 
@@ -127,11 +134,21 @@ function NotSetUp() {
 function DontUse() {
   const [open, setOpen] = useState(false);
   return (
-    <div className="border-t pt-4">
-      <GuardedButton size="sm" variant="outline" onClick={() => setOpen(true)}>
+    <Row separated>
+      <Status title="Can't use a passkey?" detail="Split keys need one. Without a passkey, disable split keys. You can enable them later." />
+      <GuardedButton size="sm" variant="outline" wrapperClassName="shrink-0" onClick={() => setOpen(true)}>
         Disable split keys
       </GuardedButton>
       <DontUseSplitKeysDialog open={open} onOpenChange={setOpen} />
+    </Row>
+  );
+}
+
+/** A status or an action on the left and its button on the right, the shape every split keys setting uses. */
+function Row({ separated = false, children }: { separated?: boolean; children: ReactNode }) {
+  return (
+    <div className={cn("flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between", separated && "border-t pt-4")}>
+      {children}
     </div>
   );
 }
@@ -179,6 +196,7 @@ export function TurnOn({
   const navigate = useNavigate();
   const [open, setOpen] = useState(defaultOpen);
   const [working, setWorking] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
   const finish = async (credentialId: string, prf: Uint8Array) => {
     let publicKey: string;
@@ -197,10 +215,11 @@ export function TurnOn({
 
   const run = async (step: () => Promise<void>) => {
     setWorking(true);
+    setFailure(null);
     try {
       await step();
     } catch (error) {
-      toast.error(messageOf(error, "Could not start preparing for split keys"));
+      setFailure(messageOf(error, "Could not start preparing for split keys"));
     } finally {
       setWorking(false);
     }
@@ -236,8 +255,12 @@ export function TurnOn({
       <FormDialog
         // Opened at once only in a browser that can use split keys; elsewhere the warning above says why.
         open={open && supported === true}
-        onOpenChange={setOpen}
+        onOpenChange={(next) => {
+          setOpen(next);
+          setFailure(null);
+        }}
         title="Make a passkey"
+        error={failure}
         submitLabel={unconfirmed === null ? "Make a passkey" : "Confirm with the passkey"}
         pending={working}
         className="sm:max-w-lg"
@@ -407,7 +430,7 @@ export function StopMigrationDialog({ open, onOpenChange }: { open: boolean; onO
 // Passkeys (phase 5): more devices, and team members
 
 /** One action at a time: a second click while the first runs does nothing. */
-function useOneAtATime() {
+function useOneAtATime(onError: (message: string) => void = (message) => toast.error(message)) {
   const running = useRef(false);
   const [working, setWorking] = useState(false);
   const run = async (step: () => Promise<void>, failed: string) => {
@@ -417,7 +440,7 @@ function useOneAtATime() {
     try {
       await step();
     } catch (error) {
-      toast.error(messageOf(error, failed));
+      onError(messageOf(error, failed));
     } finally {
       running.current = false;
       setWorking(false);
@@ -520,7 +543,9 @@ function AddPasskey({ split, onClose }: { split: SplitKeys; onClose: () => void 
   const { session, account } = useConsoleSession();
   const supported = useSplitKeysSupport(true);
   const add = useAddPasskey();
-  const { working, run } = useOneAtATime();
+  // Shown in the dialog, which stays open: a toast would go before a long reason is read.
+  const [failure, setFailure] = useState<string | null>(null);
+  const { working, run } = useOneAtATime(setFailure);
   const [name, setName] = useState("");
   // Made, but its PRF output comes only when it is used: one more prompt with it.
   const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
@@ -538,6 +563,7 @@ function AddPasskey({ split, onClose }: { split: SplitKeys; onClose: () => void 
 
   const submit = () =>
     run(async () => {
+      setFailure(null);
       if (made !== null) {
         await add.mutateAsync({ split, passkey: made });
         toast.success(`The passkey "${made.name}" was added.`);
@@ -560,6 +586,7 @@ function AddPasskey({ split, onClose }: { split: SplitKeys; onClose: () => void 
       open
       onOpenChange={(open) => (open ? undefined : onClose())}
       title="Add a passkey"
+      error={failure}
       submitLabel={label}
       pending={working}
       disabled={supported !== true || trimmed === ""}

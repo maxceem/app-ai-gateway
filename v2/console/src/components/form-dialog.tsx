@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Loader2 } from "lucide-react";
+import { AlertCircle, Loader2 } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -34,6 +35,7 @@ export function FormDialog({
   secondaryAction,
   anyRole,
   className,
+  error,
   children,
 }: {
   open: boolean;
@@ -51,6 +53,11 @@ export function FormDialog({
    */
   anyRole?: boolean;
   className?: string;
+  /**
+   * Why the last try failed, shown at the top of the dialog until the caller
+   * clears it: a toast would go before a long reason is read.
+   */
+  error?: string | null;
   children: ReactNode;
 }) {
   // Enter submits the form, which would bypass the guarded button that is the
@@ -98,6 +105,12 @@ export function FormDialog({
           <DialogBody className="space-y-4">
             {description ? (
               <DialogDescription className="text-pretty">{description}</DialogDescription>
+            ) : null}
+            {error ? (
+              <Alert variant="destructive">
+                <AlertCircle />
+                <AlertDescription className="text-pretty">{error}</AlertDescription>
+              </Alert>
             ) : null}
             {/* Every field and action is locked while the form saves, so what
                 the dialog shows is always what was sent. It spaces the fields

@@ -172,7 +172,7 @@ describe("while the account prepares", () => {
 
     await setAside("Phone");
     // The decision is shown alone: the steps are hidden until you untick it.
-    expect(within(phone).getByText("Confirmed")).toBeTruthy();
+    expect(within(phone).getByText("Will stop working")).toBeTruthy();
     expect(within(phone).queryByRole("list", { name: "Steps for Phone" })).toBeNull();
     await setAside("Worker");
     expect(screen.getByRole("button", { name: "Finish migration" }).hasAttribute("disabled")).toBe(true);
@@ -183,7 +183,7 @@ describe("while the account prepares", () => {
     // The choice is remembered in this browser: a new visit shows it still made.
     cleanup();
     renderPage();
-    expect(within(await screen.findByRole("link", { name: "Phone" }).then((link) => link.closest("li") as HTMLElement)).getByText("Confirmed")).toBeTruthy();
+    expect(within(await screen.findByRole("link", { name: "Phone" }).then((link) => link.closest("li") as HTMLElement)).getByText("Will stop working")).toBeTruthy();
     phone = screen.getByRole("link", { name: "Phone" }).closest("li") as HTMLElement;
     // Unticking needs no confirmation, and finishing waits again.
     await userEvent.click(within(phone).getByRole("checkbox"));

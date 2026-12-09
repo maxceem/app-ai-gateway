@@ -1,4 +1,5 @@
 /**
+
  * App keys, of server apps and iOS apps, with split keys on or moving (plan
  * step 8j): made in this browser after the passkey unlocks the account's root,
  * shown once, and never sent anywhere. With split keys off, a server app's
@@ -16,6 +17,9 @@ import { testApp } from "@/test/fixtures";
 import { fakePasskeys } from "@/test/passkeys";
 import { membership, renderAuthenticated, testSession } from "@/test/render";
 import { firstPasskeyGateway, holdsRoot, SPLIT_OFF, splitAccount } from "@/test/split-keys";
+
+/** Why the open dialog's last try failed: shown in the dialog, not in a toast that goes before it is read. */
+const dialogFailure = () => within(screen.getByRole("dialog")).queryByRole("alert")?.textContent ?? "";
 
 const APP_URL = "/v2/admin/apps/my-app";
 const NO_KEYS = { body: { app_id: "my-app", keys: [] } };
@@ -130,13 +134,12 @@ describe("app keys", () => {
   });
 
   it("shows the server's 409 as it is", async () => {
-    const error = vi.spyOn(toast, "error");
     const account = await splitAccount(fakePasskeys());
     const message = "The account's root is not the one this keyslot was sealed to; unlock again and make the credential again";
     stub({ ...account.routes, [`GET ${APP_URL}/keys`]: NO_KEYS, [`POST ${APP_URL}/keys/sealed`]: { status: 409, body: { error: { code: "conflict", message } } } });
     renderTab("keys");
     await createKey();
-    await waitFor(() => expect(error).toHaveBeenCalledWith(message));
+    await waitFor(() => expect(dialogFailure()).toBe(message));
   });
 
   it("are made on the server as before with split keys off, with no passkey prompt", async () => {
@@ -156,7 +159,6 @@ describe("app keys", () => {
   });
 
   it("are not made on the server when another tab turned split keys on meanwhile (Sol, #282 round 1)", async () => {
-    const error = vi.spyOn(toast, "error");
     const passkeys = fakePasskeys();
     const account = await splitAccount(passkeys);
     let state = SPLIT_OFF;
@@ -170,7 +172,7 @@ describe("app keys", () => {
     state = account.state;
     await userEvent.type(screen.getByLabelText(/key name/i), "CI");
     await userEvent.click(screen.getByRole("button", { name: /create key/i }));
-    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Split keys are on for this account now/u)));
+    await waitFor(() => expect(dialogFailure()).toMatch(/^Split keys are on for this account now/u));
     expect(api.calls().some((call) => call.route === `POST ${APP_URL}/keys`)).toBe(false);
     expect(passkeys.get).not.toHaveBeenCalled();
     // The tab now knows: trying again makes the key in this browser, with the passkey.
@@ -180,7 +182,6 @@ describe("app keys", () => {
   });
 
   it("are never made on the server when the split-key state can't be read (Gemini Neon, #282 round 1)", async () => {
-    const error = vi.spyOn(toast, "error");
     const failing = { status: 503, body: { error: { code: "service_unavailable", message: "D1 is down" } } };
     let reads = 0;
     const api = stub({ [`GET ${APP_URL}/keys`]: NO_KEYS });
@@ -195,15 +196,13 @@ describe("app keys", () => {
       });
       const view = renderTab("keys");
       await createKey();
-      await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Could not read whether split keys are on/u)));
+      await waitFor(() => expect(dialogFailure()).toMatch(/^Could not read whether split keys are on/u));
       expect(api.calls().some((call) => call.route === `POST ${APP_URL}/keys`)).toBe(false);
-      error.mockClear();
       view.unmount();
     }
   });
 
   it("are made on the server only when the state read again says off in so many words (Sol, #282 round 2)", async () => {
-    const error = vi.spyOn(toast, "error");
     const api = stub({ [`GET ${APP_URL}/keys`]: NO_KEYS });
     const route = api.fetchMock.getMockImplementation()!;
     // An empty body and an HTML page both read as no answer: one of them is enough.
@@ -216,9 +215,8 @@ describe("app keys", () => {
       });
       const view = renderTab("keys");
       await createKey();
-      await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Could not read whether split keys are on/u)));
+      await waitFor(() => expect(dialogFailure()).toMatch(/^Could not read whether split keys are on/u));
       expect(api.calls().some((call) => call.route === `POST ${APP_URL}/keys`)).toBe(false);
-      error.mockClear();
       view.unmount();
     }
   });

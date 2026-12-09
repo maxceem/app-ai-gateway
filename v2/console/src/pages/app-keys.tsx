@@ -102,17 +102,20 @@ export function AppKeysTab({ app }: { app: App }) {
   // One attempt at a time, locked before the state is read, so a second click can't start another.
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
+  // Why the last try failed, in the dialog, which stays open: a toast would go before a long reason is read.
+  const [failure, setFailure] = useState<string | null>(null);
 
   const submit = async () => {
     if (submitting.current) return;
     submitting.current = true;
     setBusy(true);
+    setFailure(null);
     try {
       const state = split.data;
       // Not knowing is never taken as off: the server would make a key it sees.
       if (state === undefined) {
         void split.refetch();
-        toast.error(unknown);
+        setFailure(unknown);
         return;
       }
       if (keysInBrowser(state)) {
@@ -121,14 +124,14 @@ export function AppKeysTab({ app }: { app: App }) {
       } else if (ios) {
         // Split keys were turned off since the page read them: an iOS app has no keys then.
         void split.refetch();
-        toast.error("Split keys are off for this account, so this iOS app has no publishable keys.");
+        setFailure("Split keys are off for this account, so this iOS app has no publishable keys.");
         return;
       } else {
         // Read again first: another tab may have turned split keys on, and the server would then make a key it sees.
         // Only an answer that says off in so many words lets the server make the key.
         const fresh = await readSplitKeys().catch(() => undefined);
         if (fresh?.mode !== "off" || keysInBrowser(fresh)) {
-          toast.error(keysInBrowser(fresh) ? switched : unknown);
+          setFailure(keysInBrowser(fresh) ? switched : unknown);
           return;
         }
         show((await create.mutateAsync(name.trim())).key);
@@ -141,10 +144,10 @@ export function AppKeysTab({ app }: { app: App }) {
       if (!ios && error instanceof ApiError && error.code === "split_keys_unsupported") {
         // Split keys were turned on since the page read them: the next try makes the key here.
         void split.refetch();
-        toast.error(switched);
+        setFailure(switched);
         return;
       }
-      toast.error(messageOf(error, `Could not create the ${kind}`));
+      setFailure(messageOf(error, `Could not create the ${kind}`));
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -171,6 +174,7 @@ export function AppKeysTab({ app }: { app: App }) {
           onClick={() => {
             setFirstKey(false);
             setName("");
+            setFailure(null);
             setNaming(true);
           }}
         >
@@ -261,6 +265,7 @@ export function AppKeysTab({ app }: { app: App }) {
         open={naming}
         onOpenChange={setNaming}
         title={firstKey ? `Create the app's first ${kind}` : `Create a ${kind}`}
+        error={failure}
         description={
           firstPasskey.needed && ios ? "Your app sends this key when it gets a token. Without it, the app's requests are refused." : undefined
         }

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { App } from "@/lib/types";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Link } from "react-router-dom";
 import { SidebarContent } from "./app-sidebar";
 import { LeaveGuard } from "./leave-guard";
 import { APP_TABS, tabLabel } from "@/pages/app-detail";
@@ -186,6 +187,22 @@ describe("Getting started", () => {
     // The same dialogs the pages use.
     await userEvent.click(within(step("Create app")).getByRole("button", { name: "Create" }));
     expect(await screen.findByRole("dialog", { name: "Create a new application" })).toBeTruthy();
+  });
+
+  it("is not shown in Settings", async () => {
+    stub({ "/v2/admin/usage": accountUsage(null), "/v2/admin/providers": { body: { providers: [] } }, "/v2/admin/apps": { body: { apps: [] } } });
+    // The card is up outside Settings, with its data loaded, so its going is the rule, not missing data.
+    renderAuthenticated(
+      <>
+        <SidebarContent />
+        <Link to="/settings/split-keys">Open settings</Link>
+      </>,
+      { route: "/apps" },
+    );
+    await checklist();
+    await userEvent.click(screen.getByRole("link", { name: "Open settings" }));
+    expect(await screen.findByRole("link", { name: "Back" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Start in 3 steps" })).toBeNull();
   });
 
   it("ticks the done steps, then shows the oldest app's first request and waits for it", async () => {
