@@ -12,12 +12,8 @@ agw 2 manages v2 gateways only. For a v1 gateway, keep using agw 1.x.
 agw account login
 ```
 
-With a browser on this machine, `agw` opens the console, you approve, and the
-browser comes back to the terminal. Over SSH, without a display, or with
-`--device`, it prints a link and a short code instead: open the link in any
-browser, check the code matches, and approve. The sign-in renews itself;
-`agw account logout` ends it. It is listed on the console's **Access** page,
-where you can also revoke it.
+This opens your browser to approve the sign-in; on a machine without a
+browser, add `--device` and follow the instructions.
 
 For your own gateway, connect first:
 
