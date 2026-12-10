@@ -13,12 +13,6 @@ agw account login
 This opens your browser to approve the sign-in; on a machine without a
 browser, add `--device` and follow the instructions.
 
-If you self-host the gateway, first set the URL of your console:
-
-```sh
-agw deployment connect --url https://console.example.com
-```
-
 ## Commands
 
 List every command:
@@ -72,22 +66,3 @@ agents and scripts.
 
 The [CLI guide](https://docs.appaigateway.com/automation/cli/) covers every
 command.
-
-## Self-host the gateway
-
-Install a gateway on your Cloudflare account:
-
-```sh
-agw deployment setup --name my-gateway --email you@example.com
-```
-
-Update your self-hosted gateway to the latest version, after installing the
-latest `agw`:
-
-```sh
-agw deployment update --name my-gateway
-```
-
-Read [Deploy to Cloudflare](https://docs.appaigateway.com/self-hosting/deploy-to-cloudflare/)
-before you install, and [Updating](https://docs.appaigateway.com/self-hosting/updating/)
-before you update.
