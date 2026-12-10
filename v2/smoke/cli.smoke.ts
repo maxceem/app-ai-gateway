@@ -90,7 +90,8 @@ test("agw 2 connects with a management key and manages an app", { skip, timeout:
     expectCli(listed, "agw listed");
     check(Array.isArray(listed.json.result.apps), "Array.isArray(listed.json.result.apps)");
 
-    const added = await agw(home, "app", "add", "--type", "ios", "--name", "agw smoke", "--team-id", "ABCDE12345", "--bundle-id", "com.example.agwsmoke");
+    // --no-open: on an account with split keys on, agw opens the new app's first key step, and only prints its link here.
+    const added = await agw(home, "app", "add", "--type", "ios", "--name", "agw smoke", "--team-id", "ABCDE12345", "--bundle-id", "com.example.agwsmoke", "--no-open");
     expectCli(added, "agw added");
     created = checkId(added.json.result?.app?.id, "the app agw added");
     // An iOS app has no app key: say so without ever printing one that came back.
@@ -131,7 +132,7 @@ test("agw 2 lists provider types, adds an iOS app with the settings its flags na
 
     const added = await agw(
       home, "app", "add", "--type", "ios", "--name", "agw smoke flags", "--team-id", "ABCDE12345", "--bundle-id", "com.example.agwsmokeflags",
-      "--attest-environments", "production,development", "--status", "disabled",
+      "--attest-environments", "production,development", "--status", "disabled", "--no-open",
     );
     expectCli(added, "agw added with flags");
     created = checkId(added.json.result?.app?.id, "the app agw added with flags");

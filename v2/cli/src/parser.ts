@@ -48,10 +48,10 @@ export const commands = {
   "provider rotate-key": { args: 1, flags: secret, summary: "Replace a provider's key, by id or slug" },
   "app add": {
     args: 0,
-    flags: "type name team-id bundle-id attest-environments* user-header providers* status file key-output dry-run!",
-    summary: "Add an iOS or server app; a server app's key goes to a private file",
+    flags: "type name team-id bundle-id attest-environments* user-header providers* status file key-output no-open! dry-run!",
+    summary: "Add an iOS or server app; you make its key in the browser with your passkey",
   },
-  "app key add": { args: 1, flags: "name key-output", summary: "Create a server app key, written to a private file" },
+  "app key add": { args: 1, flags: "name key-output no-open!", summary: "Create an app key; you make it in the browser with your passkey" },
   "app conversations": {
     args: 1,
     flags: "from to output media!",
@@ -236,7 +236,9 @@ export function parse(argv: string[]): ParseResult {
     flags["no-open"] &&
     !flags.browser &&
     command !== "account login" &&
-    command !== "deployment connect"
+    command !== "deployment connect" &&
+    command !== "app add" &&
+    command !== "app key add"
   )
     fail("invalid_input", "--no-open requires --browser.");
   return { command, flags, args };
@@ -283,7 +285,7 @@ Sign-in: account login and deployment connect open a browser on this machine; --
 Self-hosting: deployment setup installs the vault, the gateway and the relay with Wrangler, which reuses an earlier wrangler login or CLOUDFLARE_API_TOKEN. The vault's secrets go only to the vault. In kms vault mode the KMS token comes from a hidden prompt or --key-stdin. deployment update installs this agw's release over them.
 Credentials: ${MANAGEMENT_KEY_ENV}, when set, is the management key for every command and overrides the saved sign-in. Use it in CI and scripts.
 Secrets: hidden prompt by default; --key-stdin reads one line; provider --browser has a person type the key in the console instead. Through Cloudflare AI Gateway (provider add --cloudflare-account-id and --cloudflare-gateway-id, with --browser), the person types the Cloudflare token there too.
-New app keys: written to a private file (--key-output, or one agw picks), never printed.
+New app keys: agw opens a page in the console where you make the key with your passkey and copy it. agw waits, and gets only the key's name and id. If the browser does not open, agw prints the link to open yourself. --no-open only prints it; --json and --no-input answer the waiting step at once.
 Support: support send emails human support for the signed-in person, who gets the reply by email. Without a terminal it needs --yes: show the person the message first. Never put a key or token in it.
 Gateway commands: every command not built into agw comes from the connected gateway, so a new gateway release brings its commands without an agw update. Their flags follow the gateway's arguments; JSON values are inline or @file.
 `;

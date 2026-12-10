@@ -49,8 +49,12 @@ import { addSealedAppKey, createAppKey, listAppKeys, revokeAppKey } from "../adm
 import { callCliTool, listCliTools } from "../admin/cli-tools.ts";
 import {
   createReservedApp,
+  completeAppKeyHandoff,
   createReservedAppKey,
+  denyAppKeyHandoff,
+  getAppKeyHandoff,
   getOperation,
+  openAppKeyHandoff,
   openProviderHandoff,
   openProviderKeyHandoff,
   revealOperation,
@@ -155,6 +159,10 @@ admin.post(path("openProviderHandoff"), openProviderHandoff);
 admin.post(path("openProviderKeyHandoff"), openProviderKeyHandoff);
 admin.post(path("createReservedApp"), createReservedApp);
 admin.post(path("createReservedAppKey"), createReservedAppKey);
+admin.post(path("openAppKeyHandoff"), openAppKeyHandoff);
+admin.post(path("getAppKeyHandoff"), getAppKeyHandoff);
+admin.post(path("completeAppKeyHandoff"), completeAppKeyHandoff);
+admin.post(path("denyAppKeyHandoff"), denyAppKeyHandoff);
 admin.get(path("getOperation"), getOperation);
 admin.post(path("revealOperation"), revealOperation);
 // Human support (deployments with plans and a help desk only; 404 elsewhere).

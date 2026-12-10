@@ -153,6 +153,8 @@ describe("adding a provider connection through a person", () => {
     const shown = await page(`/v2/console/handoffs/${opened.body.id}`, { proof });
     expect(shown.status).toBe(200);
     expect(shown.body.review).toEqual({ type: "openai", name: "OpenAI", slug: "openai-person", baseUrl: null, destinations: ["https://api.openai.com/"] });
+    // Split keys off: the page is not told the key will be locked with them.
+    expect(shown.body.splitKeys).toBeUndefined();
 
     const approved = await page(`/v2/console/handoffs/${opened.body.id}/submit`, { proof, secret: KEY });
     expect(approved.status).toBe(200);
@@ -216,6 +218,8 @@ describe("adding a provider connection through a person", () => {
       cloudflareGateway: { accountId: "acct", gatewayId: "gw" },
     });
     expect(opened.status, opened.text).toBe(201);
+    // The page says the key will be locked with split keys.
+    expect((await page(`/v2/console/handoffs/${opened.body.id}`, { proof: proofOf(opened.body.url) })).body.splitKeys).toBe(true);
     const approved = await page(`/v2/console/handoffs/${opened.body.id}/submit`, { proof: proofOf(opened.body.url), secret: KEY, cloudflareToken: TOKEN });
     expect(approved.body).toEqual({ state: "completed" });
     const status = await send(caller, "GET", `/v2/admin/operations/${opened.body.id}`);
@@ -731,7 +735,7 @@ describe("the tools", () => {
     expect(refused.status).toBe(409);
     expect(refused.body.error).toMatchObject({ code: "split_keys_unsupported", message: expect.stringContaining(keysPage), data: { make_key_at: keysPage } });
     const { MCP_TOOLS } = await import("../src/mcp/tools.ts");
-    expect(MCP_TOOLS.find((entry) => entry.name === "add_app_key")!.next?.split_keys_unsupported).toContain("Send the person to the app's Keys page");
+    expect(MCP_TOOLS.find((entry) => entry.name === "add_app_key")!.next?.split_keys_unsupported).toContain("Call make_app_key");
   });
 
   it("answers an approval link from add_provider, and refuses a key as an argument", async () => {

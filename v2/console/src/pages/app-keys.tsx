@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { AlertCircle, Ban, Plus } from "lucide-react";
+import { Ban, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,14 +10,13 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Field } from "@/components/field";
 import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
+import { MakeKeyNotes, UnsupportedBrowser, useMakeAppKey } from "@/components/make-app-key";
 import { PageAction } from "@/components/page-action";
 import { RelativeTime } from "@/components/relative-time";
 import { RowAction, RowActions } from "@/components/row-actions";
-import { PUBLISHABLE_KEY_NOTE, revealSecret, SECRET_KEY_NOTE } from "@/components/secret-reveal-dialog";
-import { DontUseSplitKeysDialog, FirstPasskeyConfirm, PasskeyWayOut, UnsupportedWayOut, useFirstPasskey } from "@/components/split-keys-choice";
-import { ApiError } from "@/lib/api";
-import { useAppKeys, useCreateAppKey, useCreateAppKeyInBrowser, useReadSplitKeys, useRevokeAppKey, useSplitKeys, useSplitKeysSupport } from "@/lib/queries";
-import { keysInBrowser, UNSUPPORTED_BROWSER } from "@/lib/split-keys";
+import { revealSecret } from "@/components/secret-reveal-dialog";
+import { DontUseSplitKeysDialog } from "@/components/split-keys-choice";
+import { useAppKeys, useRevokeAppKey } from "@/lib/queries";
 import type { App } from "@/lib/types";
 
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
@@ -52,15 +50,14 @@ export function appKeysDescription(app: App): string {
  * With split keys on, preparing, or on by default, a key is made in this
  * browser after the passkey unlocks the account's keys, and the gateway never
  * sees it. The first key of an account with split keys on by default makes
- * its first passkey too, in the same dialog.
+ * its first passkey too, in the same dialog. The making itself is shared
+ * with the page a CLI or agent sends a person to (`useMakeAppKey`).
  */
 export function AppKeysTab({ app }: { app: App }) {
   const ios = app.config.authentication.type === "apple_app_attest";
   const kind = appKeyName(app).one;
   const keysList = useAppKeys(app.id);
-  const create = useCreateAppKey(app.id);
-  const split = useSplitKeys();
-  const inBrowser = useCreateAppKeyInBrowser(app.id, ios ? "ios" : "server");
+  const maker = useMakeAppKey(app.id, ios);
   const revoke = useRevokeAppKey(app.id);
   // A new app arrives here with the dialog for its first key already open, once:
   // the flag leaves the history entry, so a reload or a step back doesn't open it again.
@@ -74,84 +71,36 @@ export function AppKeysTab({ app }: { app: App }) {
   const [naming, setNaming] = useState(arrivedForFirst);
   const [name, setName] = useState(arrivedForFirst ? (ios ? "First version" : "Initial key") : "");
   const [revoking, setRevoking] = useState<string | null>(null);
-  const [dontUse, setDontUse] = useState(false);
   const list = keysList.data?.keys ?? [];
-  // An iOS app's keys are always made here; the page shows them only with split keys.
-  const browserMade = ios || keysInBrowser(split.data);
-  const firstPasskey = useFirstPasskey(split.data);
-  const supported = useSplitKeysSupport(browserMade);
-  const readSplitKeys = useReadSplitKeys();
-  const unsupported = browserMade && supported === false;
-  const switched = "Split keys are on for this account now, so the key is made in this browser with your passkey. Try again.";
-  const unknown = "Could not read whether split keys are on for this account, so no key was made. Try again.";
 
-  /** Shows a new key once, in the console's reveal dialog. */
-  const show = (key: string) =>
-    revealSecret({
-      title: `Copy your new ${kind} now`,
-      description: ios ? PUBLISHABLE_KEY_NOTE : SECRET_KEY_NOTE,
-      label: ios ? "Publishable key" : "Secret key",
-      secret: key,
-      onAcknowledge: () => {
-        // The plaintext also sits in the mutations' cached results; drop it.
-        create.reset();
-        inBrowser.reset();
-      },
-    });
+  /** Opens the dialog for a new key with this name. */
+  const openDialog = (initial: string) => {
+    setFirstKey(false);
+    setName(initial);
+    maker.clearFailure();
+    setNaming(true);
+  };
 
-  // One attempt at a time, locked before the state is read, so a second click can't start another.
-  const submitting = useRef(false);
-  const [busy, setBusy] = useState(false);
-  // Why the last try failed, in the dialog, which stays open: a toast would go before a long reason is read.
-  const [failure, setFailure] = useState<string | null>(null);
+  /** The rare way out of split keys, from inside the dialog: the dialog gives way to its confirmation. */
+  const dontUse = () => {
+    setNaming(false);
+    maker.setDontUse(true);
+  };
 
   const submit = async () => {
-    if (submitting.current) return;
-    submitting.current = true;
-    setBusy(true);
-    setFailure(null);
-    try {
-      const state = split.data;
-      // Not knowing is never taken as off: the server would make a key it sees.
-      if (state === undefined) {
-        void split.refetch();
-        setFailure(unknown);
-        return;
-      }
-      if (keysInBrowser(state)) {
-        show(await inBrowser.mutateAsync({ split: state, name: name.trim(), first: firstPasskey.first }));
-        firstPasskey.done();
-      } else if (ios) {
-        // Split keys were turned off since the page read them: an iOS app has no keys then.
-        void split.refetch();
-        setFailure("Split keys are off for this account, so this iOS app has no publishable keys.");
-        return;
-      } else {
-        // Read again first: another tab may have turned split keys on, and the server would then make a key it sees.
-        // Only an answer that says off in so many words lets the server make the key.
-        const fresh = await readSplitKeys().catch(() => undefined);
-        if (fresh?.mode !== "off" || keysInBrowser(fresh)) {
-          setFailure(keysInBrowser(fresh) ? switched : unknown);
-          return;
-        }
-        show((await create.mutateAsync(name.trim())).key);
-      }
-      setNaming(false);
-      setFirstKey(false);
-      setName("");
-    } catch (error) {
-      if (firstPasskey.caught(error)) return;
-      if (!ios && error instanceof ApiError && error.code === "split_keys_unsupported") {
-        // Split keys were turned on since the page read them: the next try makes the key here.
-        void split.refetch();
-        setFailure(switched);
-        return;
-      }
-      setFailure(messageOf(error, `Could not create the ${kind}`));
-    } finally {
-      submitting.current = false;
-      setBusy(false);
-    }
+    const made = await maker.make(name.trim());
+    if (made === null) return;
+    // Shown once, in the console's reveal dialog.
+    revealSecret({
+      title: `Copy your new ${kind} now`,
+      description: maker.words.note,
+      label: maker.words.label,
+      secret: made.key,
+      onAcknowledge: maker.forget,
+    });
+    setNaming(false);
+    setFirstKey(false);
+    setName("");
   };
 
   const confirmRevoke = async () => {
@@ -170,28 +119,14 @@ export function AppKeysTab({ app }: { app: App }) {
       <PageAction>
         <GuardedButton
           size="sm"
-          reason={unsupported ? "This browser can't use split keys." : undefined}
-          onClick={() => {
-            setFirstKey(false);
-            setName("");
-            setFailure(null);
-            setNaming(true);
-          }}
+          reason={maker.unsupported ? "This browser can't use split keys." : undefined}
+          onClick={() => openDialog("")}
         >
           <Plus className="size-4" />
           New key
         </GuardedButton>
       </PageAction>
-      {unsupported ? (
-        <Alert variant="destructive">
-          <AlertCircle />
-          <AlertTitle>A supported browser is needed</AlertTitle>
-          <AlertDescription>
-            {UNSUPPORTED_BROWSER}
-            {firstPasskey.needed ? <UnsupportedWayOut onDontUse={() => setDontUse(true)} /> : null}
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      {maker.unsupported ? <UnsupportedBrowser maker={maker} onDontUse={() => maker.setDontUse(true)} /> : null}
       <Card className="overflow-hidden py-0">
         <Table>
           <TableHeader>
@@ -265,42 +200,16 @@ export function AppKeysTab({ app }: { app: App }) {
         open={naming}
         onOpenChange={setNaming}
         title={firstKey ? `Create the app's first ${kind}` : `Create a ${kind}`}
-        error={failure}
-        submitLabel={firstPasskey.confirming ? "Confirm with the passkey" : "Create key"}
+        error={maker.failure}
+        submitLabel={maker.actionLabel}
         // Made in this browser, a key needs your passkey; with split keys off, the gateway makes it.
-        passkey={browserMade}
-        pending={busy || create.isPending || inBrowser.isPending || split.isPending || (browserMade && supported === undefined)}
-        disabled={!name.trim() || unsupported}
+        passkey={maker.browserMade}
+        pending={maker.pending}
+        disabled={!name.trim() || maker.unsupported}
         onSubmit={() => void submit()}
       >
         {/* The dialog may open by itself for a new app, over the page's own notice. */}
-        {unsupported ? (
-          <Alert variant="destructive">
-            <AlertCircle />
-            <AlertTitle>A supported browser is needed</AlertTitle>
-            <AlertDescription>
-              {UNSUPPORTED_BROWSER}
-              {firstPasskey.needed ? (
-                <UnsupportedWayOut
-                  onDontUse={() => {
-                    setNaming(false);
-                    setDontUse(true);
-                  }}
-                />
-              ) : null}
-            </AlertDescription>
-          </Alert>
-        ) : null}
-        {/* Making the first passkey is part of creating the key: nothing is said before a try, and the way out only after one fails. */}
-        {firstPasskey.needed && !unsupported && failure !== null && !firstPasskey.confirming ? (
-          <PasskeyWayOut
-            onDontUse={() => {
-              setNaming(false);
-              setDontUse(true);
-            }}
-          />
-        ) : null}
-        {firstPasskey.confirming && !unsupported ? <FirstPasskeyConfirm /> : null}
+        <MakeKeyNotes maker={maker} onDontUse={dontUse} />
         <Field
           label="Key name"
           htmlFor="app-key-name"
@@ -319,7 +228,7 @@ export function AppKeysTab({ app }: { app: App }) {
       </FormDialog>
 
 
-      <DontUseSplitKeysDialog open={dontUse} onOpenChange={setDontUse} />
+      <DontUseSplitKeysDialog open={maker.dontUse} onOpenChange={maker.setDontUse} />
 
       <ConfirmDialog
         open={revoking !== null}

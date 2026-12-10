@@ -92,7 +92,9 @@ export function origin(value: string): string {
     u.protocol !== "https:" &&
     !(
       u.protocol === "http:" &&
-      ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)
+      // The gateway's own loopback rule: `localhost` and names under it (RFC 6761).
+      (["127.0.0.1", "[::1]"].includes(u.hostname) ||
+        /^(?:localhost|(?:[^.]+\.)+localhost)$/u.test(u.hostname))
     )
   )
     fail(

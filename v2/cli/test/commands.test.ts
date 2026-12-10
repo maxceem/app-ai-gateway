@@ -60,6 +60,9 @@ async function run(argv: string[], handler: (path: string, options: RequestOptio
   return { code, out: out.out.text, err: out.err.text, calls: transport.calls, json: () => JSON.parse(out.out.text) };
 }
 
+/** The gateway's answer to a key step while split keys are off. */
+const splitKeysOff = () => new CliError("split_keys_off", "The gateway refused the request (HTTP 409): split keys are off.", "", 3, { status: 409 });
+
 test("a server app's first key is written to a private file and never printed", async () => {
   const dir = await mkdtemp(join(tmpdir(), "agw-v2-"));
   try {
@@ -102,7 +105,8 @@ test("an iOS app needs its team and bundle ids, and is created with no key file"
   assert.equal(missing.json().error.code, "invalid_input");
   const created = await run(
     ["app", "add", "--name", "My App", "--team-id", "ABCDE12345", "--bundle-id", "com.example.app", "--json"],
-    (_path, options) => {
+    (path, options) => {
+      if (path.endsWith("/key-handoffs")) throw splitKeysOff();
       const body = options.body as { config: { authentication: { type: string; app_attest: object } } };
       assert.equal(body.config.authentication.type, "apple_app_attest");
       assert.deepEqual(body.config.authentication.app_attest, { team_id: "ABCDE12345", bundle_id: "com.example.app" });
@@ -121,7 +125,8 @@ test("app add writes only the settings its flags name: environments, status, and
       "--attest-environments", "production,development", "--status", "disabled",
       "--providers", "openai", "--providers", "mine=custom.openai-chat+custom.paths", "--json",
     ],
-    (_path, options) => {
+    (path, options) => {
+      if (path.endsWith("/key-handoffs")) throw splitKeysOff();
       sent.push(options.body);
       return { app: { ...APP, name: "My App" }, api_key: null };
     },
@@ -173,7 +178,8 @@ test("app add writes only the settings its flags name: environments, status, and
     const document = { name: "From file", config: { authentication: { type: "apple_app_attest", end_user: { source: "app_install" }, app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.file" } } } };
     await writeFile(join(dir, "app.json"), JSON.stringify(document));
     const sent: unknown[] = [];
-    const old = await run(["app", "add", "--file", join(dir, "app.json"), "--user-header", "x-user", "--team-id", "ZZZZZ99999", "--json"], (_path, options) => {
+    const old = await run(["app", "add", "--file", join(dir, "app.json"), "--user-header", "x-user", "--team-id", "ZZZZZ99999", "--json"], (path, options) => {
+      if (path.endsWith("/key-handoffs")) throw splitKeysOff();
       sent.push(options.body);
       return { app: { ...APP, name: "From file" }, api_key: null };
     });
@@ -823,6 +829,8 @@ test("the support preview shows control characters as codes and keeps line break
   assert.deepEqual(sent, ["Line one\nLine \u001b[31mtwo"]);
 });
 
+const METADATA = { id: "key_9", name: "Initial key", key_prefix: "sec_abcdefgh", created_at: "2026-11-20T10:01:00.000Z" };
+
 test("with split keys on, app add makes the app with no key unless a key file was asked for, and never a second app", async () => {
   const keysPage = `${URL_}/apps/app_1/keys`;
   const refused = () => {
@@ -833,13 +841,16 @@ test("with split keys on, app add makes the app with no key unless a key file wa
     const store = memoryStore(signedInState(URL_, "agw_oat_1"));
     store.keyOutput = new StateStore(keys).keyOutput.bind(new StateStore(keys));
     const bodies: unknown[] = [];
-    const handler = (_path: string, options: RequestOptions) => {
+    const handler = (path: string, options: RequestOptions) => {
+      if (path === "/v2/admin/apps/app_1/key-handoffs") return { id: "op_k", kind: "app.key.add", url: `${URL_}/app-key/op_k?app=app_1&account_id=acc_1&proof=p`, expiresAt: "2026-11-20T10:15:00.000Z" };
+      if (path === "/v2/admin/operations/op_k") return { id: "op_k", kind: "app.key.add.browser", state: "completed", createdAt: "2026-11-20T10:00:00.000Z", expiresAt: "2026-11-20T10:15:00.000Z", result: { app_id: "app_1", api_key: METADATA } };
       bodies.push(options.body);
       return (options.body as { without_first_key?: boolean }).without_first_key ? { app: APP, api_key: null, make_key_at: keysPage } : refused();
     };
     const made = await run(["app", "add", "--type", "server", "--name", "Backend"], handler, store);
     assert.equal(made.code, 0, made.err);
-    assert.match(made.out, /Make its key at: https:\/\/console\.gw\.example\/apps\/app_1\/keys/);
+    assert.match(made.err, /browser window that opened/);
+    assert.match(made.out, /Key Initial key \(key_9\), starting sec_abcdefgh/);
     assert.deepEqual(bodies, [{ name: "Backend", config: APP.config }, { name: "Backend", config: APP.config, without_first_key: true }]);
 
     // A key file asked for: nothing is created, and the person is told how to go on.
@@ -877,4 +888,105 @@ test("with split keys on, app add makes the app with no key unless a key file wa
   } finally {
     await rm(keys, { recursive: true, force: true });
   }
+});
+
+/** A signed-in store whose new key files go to a fresh private folder. */
+async function keyFileStore() {
+  const store = memoryStore(signedInState(URL_, "agw_oat_1"));
+  const dir = await mkdtemp(join(tmpdir(), "agw-v2-"));
+  store.keyOutput = new StateStore(dir).keyOutput.bind(new StateStore(dir));
+  return store;
+}
+
+test("with split keys on, app key add opens the key's console page, prints its link, and waits for the key's name and id", async () => {
+  const store = await keyFileStore();
+  const stepUrl = `${URL_}/app-key/op_k?app=app_1&account_id=acc_1&proof=p`;
+  const refused = () => {
+    throw new CliError("split_keys_unsupported", "The gateway refused the request (HTTP 409): split keys are on.", "", 3, { status: 409, reason: "app_key" });
+  };
+  const paths: string[] = [];
+  const handler = (path: string, options: RequestOptions) => {
+    paths.push(path);
+    if (path === "/v2/admin/apps/app_1/keys") return refused();
+    if (path === "/v2/admin/apps/app_1/key-handoffs") {
+      assert.deepEqual(options.body, { name: "CI" });
+      return { id: "op_k", kind: "app.key.add", url: stepUrl, expiresAt: "2026-11-20T10:15:00.000Z" };
+    }
+    assert.equal(path, "/v2/admin/operations/op_k");
+    return { id: "op_k", kind: "app.key.add.browser", state: "completed", createdAt: "2026-11-20T10:00:00.000Z", expiresAt: "2026-11-20T10:15:00.000Z", result: { app_id: "app_1", api_key: { ...METADATA, name: "CI" } } };
+  };
+  const made = await run(["app", "key", "add", "app_1", "--name", "CI"], handler, store);
+  assert.equal(made.code, 0, made.err);
+  assert.match(made.err, /browser window that opened, then copy it there\.\nIf your browser didn't open, go to https:\/\/console\.gw\.example\/app-key\/op_k\?app=app_1&account_id=acc_1&proof=p/);
+  assert.match(made.out, /Created a key for app_1\nKey CI \(key_9\), starting sec_abcdefgh/);
+  assert.doesNotMatch(made.out, /Written to/);
+
+  // --json answers the waiting step at once, with its link, for an agent to hand to the person.
+  paths.length = 0;
+  const pending = await run(["app", "key", "add", "app_1", "--name", "CI", "--json"], handler, store);
+  assert.equal(pending.code, 0, pending.err);
+  assert.deepEqual(pending.json().result, { app_id: "app_1", key_step: { id: "op_k", url: stepUrl, expiresAt: "2026-11-20T10:15:00.000Z" } });
+  assert.deepEqual(paths, ["/v2/admin/apps/app_1/keys", "/v2/admin/apps/app_1/key-handoffs"]);
+
+  // --no-open only prints the link.
+  const unopened = await run(["app", "key", "add", "app_1", "--name", "CI", "--no-open", "--no-input"], handler, store);
+  assert.equal(unopened.code, 0, unopened.err);
+  assert.match(unopened.err, /Make the key with your passkey at https:\/\/console\.gw\.example\/app-key\/op_k\?/);
+  assert.match(unopened.out, /Make the key at: .*\nYou make it there with your passkey, by 2026-11-20T10:15:00.000Z\. Run agw operation wait op_k to wait for it\./);
+
+  // A key file asked for: no step is opened.
+  paths.length = 0;
+  const filed = await run(["app", "key", "add", "app_1", "--name", "CI", "--key-output", join(tmpdir(), `agw-${Date.now()}.key`), "--json"], handler, store);
+  assert.equal(filed.json().error.code, "split_keys_unsupported");
+  assert.deepEqual(paths, ["/v2/admin/apps/app_1/keys"]);
+});
+
+test("with split keys on, a new iOS app's first key is made in the browser; an older gateway leaves the app as before", async () => {
+  const names: unknown[] = [];
+  const ios = await run(["app", "add", "--name", "My App", "--team-id", "ABCDE12345", "--bundle-id", "com.example.app", "--json"], (path, options) => {
+    if (path === "/v2/admin/apps/app_1/key-handoffs") {
+      names.push(options.body);
+      return { id: "op_i", kind: "app.key.add", url: `${URL_}/app-key/op_i?app=app_1&account_id=acc_1&proof=p`, expiresAt: "2026-11-20T10:15:00.000Z" };
+    }
+    return { app: { ...APP, name: "My App" }, api_key: null };
+  });
+  assert.equal(ios.code, 0, ios.err);
+  assert.deepEqual(names, [{ name: "First version" }]);
+  assert.equal(ios.json().result.key_step.id, "op_i");
+
+  const notFound = () => {
+    throw new CliError("not_found", "The gateway refused the request (HTTP 404): Nothing is served at this path.", "", 3, { status: 404 });
+  };
+  const olderIos = await run(["app", "add", "--name", "My App", "--team-id", "ABCDE12345", "--bundle-id", "com.example.app", "--json"], (path) =>
+    path.endsWith("/key-handoffs") ? notFound() : { app: { ...APP, name: "My App" }, api_key: null },
+  );
+  assert.equal(olderIos.code, 0, olderIos.err);
+  assert.deepEqual(Object.keys(olderIos.json().result).sort(), ["app", "key"]);
+
+  const olderServer = await run(["app", "add", "--type", "server", "--name", "Backend", "--json"], (path, options) => {
+    if (path.endsWith("/key-handoffs")) return notFound();
+    if ((options.body as { without_first_key?: boolean }).without_first_key) return { app: APP, api_key: null, make_key_at: `${URL_}/apps/app_1/keys` };
+    throw new CliError("split_keys_unsupported", "split keys are on", "", 3, { status: 409, reason: "first_key" });
+  }, await keyFileStore());
+  assert.equal(olderServer.code, 0, olderServer.err);
+  assert.equal(olderServer.json().result.make_key_at, `${URL_}/apps/app_1/keys`);
+});
+
+test("a key step that can't open still answers the app it made, and an older gateway's app key add says what it always said", async () => {
+  const keysPage = `${URL_}/apps/app_1/keys`;
+  const busy = await run(["app", "add", "--type", "server", "--name", "Backend", "--json"], (path, options) => {
+    if (path.endsWith("/key-handoffs")) throw new CliError("rate_limited", "The gateway refused the request (HTTP 429): too many.", "", 3, { status: 429 });
+    if ((options.body as { without_first_key?: boolean }).without_first_key) return { app: APP, api_key: null, make_key_at: keysPage };
+    throw new CliError("split_keys_unsupported", "split keys are on", "", 3, { status: 409, reason: "first_key" });
+  }, await keyFileStore());
+  assert.equal(busy.code, 0, busy.err);
+  assert.equal(busy.json().result.make_key_at, keysPage);
+  assert.match(busy.err, /The app is created, but its key step could not open/);
+
+  const older = await run(["app", "key", "add", "app_1", "--name", "CI", "--json"], (path) => {
+    if (path.endsWith("/key-handoffs")) throw new CliError("not_found", "Nothing is served at this path.", "", 3, { status: 404 });
+    throw new CliError("split_keys_unsupported", `Make the key on the app's Keys page: ${keysPage}`, "", 3, { status: 409, reason: "app_key" });
+  }, await keyFileStore());
+  assert.equal(older.json().error.code, "split_keys_unsupported");
+  assert.match(older.json().error.message, /Keys page/);
 });

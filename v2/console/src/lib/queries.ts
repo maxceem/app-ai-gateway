@@ -391,7 +391,7 @@ export function useCreateAppKeyInBrowser(appId: string, kind: "server" | "ios" =
       // Sealed while the root is unlocked; the root is wiped before anything is sent.
       const made = await withRoot(split, (root, rootPublicKey) => make(root, split.account_id, rootPublicKey, appId, name), first);
       await call("addSealedAppKey", { params: { app: appId }, body: made.body });
-      return made.key;
+      return { key: made.key, id: made.body.id };
     },
     gcTime: 0,
     onSuccess: () => {

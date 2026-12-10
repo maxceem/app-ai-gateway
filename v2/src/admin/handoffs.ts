@@ -24,6 +24,7 @@ import {
   browserKindName,
   browserKindOf,
   isReservedKindName,
+  KEY_STEP_KIND,
   parseEnvelope,
   reservedKindName,
   stageApproval,
@@ -34,6 +35,8 @@ import { consoleOrigin } from "../auth/settings.ts";
 import { generateApiKey } from "../client-auth/api-keys.ts";
 import type { OperationResponse } from "../contracts/catalog.ts";
 import {
+  AppKeyHandoffCompleteRequestSchema,
+  AppKeyHandoffRequestSchema,
   HandoffProofSchema,
   HandoffSubmitRequestSchema,
   ProviderHandoffRequestSchema,
@@ -54,7 +57,8 @@ import { appKeyMode, sealedForWriteSql, sealingRoot, serverKeyRefused, serverKey
 import { vault } from "../vault/client.ts";
 import { requireConsoleSession, requireManage, type AdminVariables } from "./actor.ts";
 import { appRow, checkAppConfig, checkConversations, checkNewConnection, freshAppId, keysPage, parseAppConfig, parseBody } from "./apps.ts";
-import { refuseServerMadeIosKey } from "./app-keys.ts";
+import { appKind, refuseServerMadeIosKey, requireIosKeys } from "./app-keys.ts";
+import { personWhoManages } from "./split-keys.ts";
 import { checkAgents } from "./agents.ts";
 import { capCondition, planCap, planCeiling, type PlanCap } from "./plan-caps.ts";
 import {
@@ -345,6 +349,8 @@ export async function getHandoff(c: PageContext): Promise<Response> {
       // Adding through Cloudflare: the page asks for its token, and the provider key becomes optional.
       ...(kind === "provider.add" && cloudflare !== null ? { cloudflareGateway: cloudflare } : {}),
     },
+    // What submitting seals the key to (`sealingRoot`), so the page promises only what happens.
+    ...((await sealingRoot(c.env, accountId)) === undefined ? {} : { splitKeys: true as const }),
   } satisfies OperationResponse<"getHandoff">);
 }
 
@@ -846,6 +852,169 @@ export async function createReservedAppKey(c: AdminContext): Promise<Response> {
     api_key: executed.record.api_key,
     ...(executed.revealable ? revealLink(c.env, executed.id) : {}),
   } as OperationResponse<"createReservedAppKey">);
+}
+
+// ---------------------------------------------------------------------------
+// The key step: a new app key a person makes with their passkey
+
+/** What a key step asks for. */
+interface KeyStepReview {
+  app_id: string;
+  name: string;
+}
+
+/**
+ * The console page where the person makes the key: the step, its app and
+ * account, and its proof. The proof is in the query, not the fragment, so it
+ * survives signing in on the way. So it also reaches the sign-in page's
+ * `from`, an OAuth callback URL and the console host's request logs. That is
+ * acceptable only because the proof alone does nothing: reading, completing
+ * or declining the step needs the person's own console session as an owner or
+ * admin, and the key needs their passkey.
+ */
+function keyStepUrl(env: Env, accountId: string, appId: string, view: Pick<OperationView, "id" | "browserProof">): string {
+  const origin = consoleOrigin(env);
+  if (origin === null || view.browserProof === null) throw new GatewayError(500, "internal_error", "A key step opened without its page or proof");
+  const query = new URLSearchParams({ app: appId, account_id: accountId, proof: view.browserProof });
+  return `${origin}/app-key/${encodeURIComponent(view.id)}?${query}`;
+}
+
+export async function openAppKeyHandoff(c: AdminContext): Promise<Response> {
+  const actor = c.get("actor");
+  requireManage(actor);
+  const appId = c.req.param("app")!;
+  const { name } = await parseBody(c, AppKeyHandoffRequestSchema);
+  const kind = appKind(await appRow(c.env.DB, actor.accountId, appId));
+  // Only where the console makes the key: an iOS app's keys exist only then, and a server app's key is otherwise made by `createAppKey`.
+  if (kind === "ios") await requireIosKeys(c.env, actor.accountId);
+  else if ((await appKeyMode(c.env, actor.accountId)) === "off") {
+    throw new GatewayError(409, "split_keys_off", "Split keys are off for this account, so the gateway makes this app's key: use createAppKey");
+  }
+  // The ceilings `addSealedAppKey` holds the key to, checked now, before the person unlocks their passkey.
+  await (await planCap(c.env, c.env.DB, actor.accountId, kind === "ios" ? "appKey" : "sealedAppKey", appId)).assertNotReached();
+  if (kind === "server") await (await planCap(c.env, c.env.DB, actor.accountId, "appKeyWithReplacements", appId)).assertNotReached();
+  consoleAt(c.env);
+  const review: KeyStepReview = { app_id: appId, name };
+  const digest = await requestDigest("app.key.add", review);
+  const notice = await recentNotice(c.env, actor.accountId, KEY_STEP_KIND, digest);
+  await enforceRouteRateLimit(c.env, "operation", actor.accountId);
+  const { createOperationToken } = await cfAuth();
+  const view = await (await engineOf(c)).open({
+    kind: KEY_STEP_KIND,
+    // Proves nothing once the operation is open: nobody polls it with it.
+    token: createOperationToken(),
+    payload: { requestHash: digest, review },
+    opener: c.get("authState"),
+  });
+  return c.json(
+    {
+      id: view.id,
+      kind: "app.key.add",
+      url: keyStepUrl(c.env, actor.accountId, appId, view),
+      expiresAt: view.expiresAt,
+      ...(notice === undefined ? {} : { notice }),
+    } satisfies OperationResponse<"openAppKeyHandoff">,
+    201,
+  );
+}
+
+function noKeyStep(): GatewayError {
+  return new GatewayError(404, "not_found", "Nothing is waiting for this app at this address");
+}
+
+/** The key step the Keys page's proof addresses, for this app in the account the person is in. */
+async function keyStep(c: AdminContext, proof: string) {
+  personWhoManages(c);
+  const accountId = c.get("actor").accountId;
+  const appId = c.req.param("app")!;
+  const engine = await engineOf(c);
+  let details;
+  try {
+    details = await engine.details({ id: c.req.param("id") ?? "", proof });
+  } catch (error) {
+    // A wrong proof is answered as no step, so a 403 always means the person's own role.
+    if (engineRefused(error, "operation_not_found") || engineRefused(error, "invalid_proof")) throw noKeyStep();
+    throw error;
+  }
+  if (details.kind !== KEY_STEP_KIND) throw noKeyStep();
+  // Counted only after the proof is judged, as for the approval page.
+  await enforceRouteRateLimit(c.env, "submission", details.id);
+  const row = await c.env.DB.prepare("SELECT organization_id, payload FROM mgmt_operation WHERE id = ?")
+    .bind(details.id)
+    .first<{ organization_id: string | null; payload: string | null }>();
+  const review = row?.payload ? parseEnvelope(JSON.parse(row.payload)).review : undefined;
+  if (row === null || typeof review?.app_id !== "string" || typeof review.name !== "string") {
+    throw new GatewayError(500, "internal_error", "A stored operation does not match its kind");
+  }
+  // Another account's step, or another app's, is not found here.
+  if (row.organization_id !== accountId || review.app_id !== appId) throw noKeyStep();
+  return { engine, details, appId, name: review.name };
+}
+
+export async function getAppKeyHandoff(c: AdminContext): Promise<Response> {
+  const { proof } = await parseBody(c, HandoffProofSchema);
+  const { details, appId, name } = await keyStep(c, proof);
+  return c.json({
+    id: details.id,
+    state: details.state,
+    expiresAt: details.expiresAt,
+    app_id: appId,
+    name,
+  } satisfies OperationResponse<"getAppKeyHandoff">);
+}
+
+/**
+ * Completes a key step with the key the console just made for it. The key is
+ * already stored (`addSealedAppKey`); the step records only its name and id,
+ * which whoever opened the step reads with `getOperation`.
+ */
+export async function completeAppKeyHandoff(c: AdminContext): Promise<Response> {
+  const { proof, key_id: keyId } = await parseBody(c, AppKeyHandoffCompleteRequestSchema);
+  const { engine, details, appId } = await keyStep(c, proof);
+  switch (details.state) {
+    case "pending":
+      break;
+    case "completed":
+      return c.json({ state: "completed" } satisfies OperationResponse<"completeAppKeyHandoff">);
+    case "denied":
+      throw new GatewayError(409, "operation_denied", "This request was declined");
+    case "retired":
+      throw new GatewayError(409, "conflict", "This request was withdrawn");
+    case "expired":
+      throw new GatewayError(410, "operation_expired", "This request has expired");
+  }
+  // An active key of this app, made after the step opened: never an older key passed off as the new one.
+  const key = await c.env.DB.prepare(
+    `SELECT id, name, key_prefix, created_at FROM app_key WHERE id = ?1 AND app_id = ?2 AND status = 'active' AND created_at >= ?3
+     UNION ALL
+     SELECT id, name, substr(id, 1, 12) AS key_prefix, created_at FROM app_key_share WHERE id = ?1 AND app_id = ?2 AND status = 'active' AND created_at >= ?3`,
+  )
+    .bind(keyId, appId, Date.parse(details.createdAt))
+    .first<{ id: string; name: string; key_prefix: string; created_at: number }>();
+  if (key === null) throw new GatewayError(404, "key_not_found", "This key was not made for this request");
+  const unstage = stageApproval(await identityFor(c), details.id, {
+    outcome: { app_id: appId, api_key: KEY_METADATA({ ...key, created_at: iso(key.created_at) }) },
+  });
+  try {
+    await engine.approve({ id: details.id, proof, actor: requireConsoleSession(c.get("authState")) });
+  } catch (error) {
+    // Approved by another tab first: answered as approved.
+    if ((await engine.details({ id: details.id, proof })).state === "completed") {
+      return c.json({ state: "completed" } satisfies OperationResponse<"completeAppKeyHandoff">);
+    }
+    if (engineRefused(error, "operation_expired")) throw new GatewayError(410, "operation_expired", "This request has expired");
+    throw error;
+  } finally {
+    unstage();
+  }
+  return c.json({ state: "completed" } satisfies OperationResponse<"completeAppKeyHandoff">);
+}
+
+export async function denyAppKeyHandoff(c: AdminContext): Promise<Response> {
+  const { proof } = await parseBody(c, HandoffProofSchema);
+  const { engine, details } = await keyStep(c, proof);
+  await engine.deny({ id: details.id, proof, actor: c.get("authState") });
+  return c.json({ state: "denied" } satisfies OperationResponse<"denyAppKeyHandoff">);
 }
 
 // ---------------------------------------------------------------------------

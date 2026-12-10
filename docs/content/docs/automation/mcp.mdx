@@ -36,14 +36,13 @@ Give the client the address and nothing else.
 1. The client's first request is refused with `401` and a challenge naming
    `/.well-known/oauth-protected-resource/mcp` on the console. From there it
    finds the console's sign-in.
-2. The client opens your browser at a page titled **Connect an app to your
-   account**. It shows the client's name, as the client states it, beside the
-   domain that vouches for it, and what it **Asks for**.
+2. The client opens your browser at a page titled **Connect** and the client's
+   domain, such as **Connect claude.ai**: the address the gateway read the
+   client's details from, which the client cannot fake.
 3. You choose:
-   - **Signed in:** which of your accounts the client may use, and what it may
-     do, then **Allow**. **Manage** is everything your role allows. **Read only**
-     lists and inspects, and every change tool refuses it with
-     `grant_insufficient`.
+   - **Signed in:** what the client may do, then **Allow**. **Manage** is
+     everything your role allows. **Read only** lists and inspects, and every
+     change tool refuses it with `grant_insufficient`.
    - **Not signed in:** **Sign in**, or **Create an account**, and you come
      back to the same page.
    - **Deny** sends the client away with nothing.
@@ -98,7 +97,7 @@ These change nothing and never send a request to a provider.
 | `validate_app` | Whether an app document would be accepted, without saving it |
 | `check_app` | Each connection the app names, with its status, and `ready`: a connection-status check that sends no request and does not prove one will serve |
 | `get_app_snippet` | Example requests for the app, with no credential in them |
-| `list_app_keys` | A server app's keys, as metadata |
+| `list_app_keys` | An app's keys, as metadata |
 | `list_app_users`, `list_app_seen_users`, `get_app_user` | An app's end users, the user ids only its usage names, and one user with its usage |
 | `get_usage` | One month's totals, for one app or all of them |
 | `get_usage_breakdown`, `get_usage_timeseries` | An app's usage by one dimension, or by day |
@@ -114,11 +113,12 @@ These change nothing and never send a request to a provider.
 | `add_provider`, `rotate_provider_key` | Answer a console page where a person enters the provider's key |
 | `update_provider` | Rename a connection, change its prices, or turn it off |
 | `remove_provider` | Delete a connection for good |
-| `add_app`, `add_app_key` | Create an app or a server app key, in two calls |
+| `add_app` | Create an app, in two calls |
+| `make_app_key` | Answer a console page where a person makes an app key with their passkey |
 | `patch_app` | Change some of an app's settings |
 | `update_app` | Replace an app's whole document |
 | `remove_app` | Delete an app for good |
-| `revoke_app_key` | Revoke a server app's key |
+| `revoke_app_key` | Revoke an app's key |
 | `block_app_user`, `unblock_app_user` | Block or unblock one of an app's users |
 | `contact_support` | Email human support for you, where the gateway offers it |
 
@@ -139,14 +139,19 @@ agent polls `get_operation` until `completed` or `expired`. A custom provider,
 listed paths and Vercel's pinned serving providers are set in the console. See
 [Providers](/automation/agent-manual#providers) in the agent manual.
 
-### Creating takes two calls
+### Creating an app takes two calls
 
-`add_app` takes `{ config: { name, config, status? }, handle? }` and
-`add_app_key` takes `{ app, name, handle? }`. The first call reserves, the
-second, with the answer's `handle`, creates once. A new key is never in the
-answer: open `reveal_url`, signed in as an owner or admin, and click
-**Reveal the key**. See
+`add_app` takes `{ config: { name, config, status? }, handle? }`. The first call
+reserves, the second, with the answer's `handle`, creates the app once. See
 [Retrying creation safely](/automation/agent-manual#retrying-creation-safely).
+
+### App keys
+
+`make_app_key` takes `{ app, name }` and answers a link to a console page for that key.
+Open it, signed in as an owner or admin, make the key with your passkey and
+copy it. The agent polls `get_operation`, which names the key, never its value.
+The link alone does nothing: making the key, or declining it, needs your
+console sign-in as an owner or admin.
 
 ### What a tool never shows
 

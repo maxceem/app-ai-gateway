@@ -29,10 +29,10 @@ type AdminContext = Context<{ Bindings: Env; Variables: AdminVariables }>;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-type AppKind = "server" | "ios";
+export type AppKind = "server" | "ios";
 
 /** The app's kind, from its authentication. Other kinds have no app keys. */
-function appKind(row: AppRow): AppKind {
+export function appKind(row: AppRow): AppKind {
   const config = JSON.parse(row.config_json) as { authentication?: { type?: unknown } };
   if (config.authentication?.type === "api_key") return "server";
   if (config.authentication?.type === "apple_app_attest") return "ios";
@@ -49,7 +49,7 @@ function iosKeysOff(): GatewayError {
 }
 
 /** An iOS app's keys exist only while split keys are not off for the account. */
-async function requireIosKeys(env: Env, accountId: string): Promise<void> {
+export async function requireIosKeys(env: Env, accountId: string): Promise<void> {
   if ((await appKeyMode(env, accountId)) === "off") throw iosKeysOff();
 }
 

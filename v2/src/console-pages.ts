@@ -14,6 +14,7 @@ const CONSOLE_PAGES = [
   "/device",
   "/approve/:id",
   "/reveal/:id",
+  "/app-key/:id",
   "/access",
   "/settings",
   "/settings/:section",

@@ -1,16 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Loader2, XCircle } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Loader2, TriangleAlert } from "lucide-react";
+import { FormError, HandoffDone, HandoffFailed, HandoffSettled } from "@/components/handoff-message";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AuthLayout } from "@/pages/auth-shell";
 import { ApiError, call } from "@/lib/api";
 import { clearStoredProof, readStoredProof, writeStoredProof } from "@/lib/stored-proof";
 import { SECRET_FIELD } from "@/lib/secret-field";
+import { useSession } from "@/lib/queries";
+import { HandoffShell } from "@/components/handoff-shell";
+import { OrganizationLine } from "@/components/organization-line";
 
 /**
  * Where a person enters a provider key an agent or the CLI asked for (v1's
@@ -37,10 +38,18 @@ function storageKeyFor(id: string): string {
   return `app-ai-gateway:approve:${id}`;
 }
 
-/** v1's headings for the same two steps. */
+/** The card's title, the button, and what it says once done, for each kind of step. */
 const HEADINGS = {
   "provider.add": "Add a provider",
-  "provider.rotate-key": "Rotate the provider credential",
+  "provider.rotate-key": "Replace a provider key",
+} as const;
+const ACTION = {
+  "provider.add": "Add provider",
+  "provider.rotate-key": "Replace key",
+} as const;
+const DONE = {
+  "provider.add": "Provider added",
+  "provider.rotate-key": "Key replaced",
 } as const;
 
 /** What a refusal means to the person, by the gateway's code. */
@@ -120,18 +129,15 @@ export function ApprovePage() {
 
   if (!id || !proof) {
     return (
-      <ApproveShell id={id} title="Approve a request">
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>This link is missing its proof</AlertTitle>
-          <AlertDescription>Open the full link your CLI or agent gave you.</AlertDescription>
-        </Alert>
+      <ApproveShell>
+        <HandoffFailed title="This link is missing its proof">Open the full link your CLI or agent gave you.</HandoffFailed>
       </ApproveShell>
     );
   }
 
   if (details.isPending) {
     return (
-      <ApproveShell id={id} title="Approve a request">
+      <ApproveShell>
         <div className="flex justify-center py-6">
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </div>
@@ -141,47 +147,27 @@ export function ApprovePage() {
 
   if (details.isError || !data) {
     return (
-      <ApproveShell id={id} title="Approve a request">
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>This request can no longer be approved</AlertTitle>
-          <AlertDescription>{refusal(details.error)}</AlertDescription>
-        </Alert>
+      <ApproveShell>
+        <HandoffFailed title="This request can no longer be approved">{refusal(details.error)}</HandoffFailed>
       </ApproveShell>
     );
   }
 
-  const title = HEADINGS[data.kind];
-  const state = answer ?? data.state;
+  const kind = data.kind;
+  const title = HEADINGS[kind];
+  const lines = <ProviderOrganization name={data.account.name} />;
 
-  if (state === "completed") {
+  if (answer === "completed") {
     return (
-      <ApproveShell id={id} title={title} expiresAt={data.expiresAt}>
-        <Alert role="status">
-          <CheckCircle2 className="size-4" />
-          <AlertTitle>Approved</AlertTitle>
-          <AlertDescription>You can close this tab and return to the agent or CLI that asked.</AlertDescription>
-        </Alert>
+      <ApproveShell title={title} lines={lines}>
+        <HandoffDone title={DONE[kind]}>You can close this tab.</HandoffDone>
       </ApproveShell>
     );
   }
-  if (state === "denied") {
+  if (answer === "denied" || data.state !== "pending") {
     return (
-      <ApproveShell id={id} title={title} expiresAt={data.expiresAt}>
-        <Alert role="status">
-          <XCircle className="size-4" />
-          <AlertTitle>Request declined</AlertTitle>
-          <AlertDescription>Nothing was changed. The agent or CLI that asked will be told.</AlertDescription>
-        </Alert>
-      </ApproveShell>
-    );
-  }
-  if (state !== "pending") {
-    return (
-      <ApproveShell id={id} title={title} expiresAt={data.expiresAt}>
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>This request can no longer be approved</AlertTitle>
-          <AlertDescription>Nothing was changed. Ask for a new link.</AlertDescription>
-        </Alert>
+      <ApproveShell title={title} lines={lines}>
+        <Settled state={answer ?? data.state} />
       </ApproveShell>
     );
   }
@@ -189,7 +175,7 @@ export function ApprovePage() {
   const { review } = data;
   const custom = review.baseUrl !== null;
   // Adding through Cloudflare AI Gateway: its token is needed, and the provider key is optional.
-  const cloudflare = data.kind === "provider.add" ? review.cloudflareGateway : undefined;
+  const cloudflare = kind === "provider.add" ? review.cloudflareGateway : undefined;
   const busy = submit.isPending || deny.isPending;
   const ready = cloudflare ? cloudflareToken.trim() !== "" : secret.trim() !== "";
   const onSubmit = (event: FormEvent) => {
@@ -199,29 +185,12 @@ export function ApprovePage() {
   };
 
   return (
-    <ApproveShell id={id} title={title} expiresAt={data.expiresAt}>
-      {custom ? (
-        <Alert role="note">
-          <AlertTitle>This request names its own address</AlertTitle>
-          <AlertDescription>
-            The gateway will send the key to {review.destinations.join(", ")}. Whoever controls that address receives the key. Approve only
-            if you trust it.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      {/* v1's account box; what v2 reviews (name, provider, where the key goes) follows it. */}
-      <div className="rounded-md border bg-muted/40 px-3 py-2">
-        <p className="text-[11px] tracking-wide text-muted-foreground uppercase">Account</p>
-        <p className="text-sm font-medium">{data.account.name}</p>
-        <p className="font-mono text-xs text-muted-foreground break-all">{data.account.id}</p>
-      </div>
+    <ApproveShell title={title} lines={lines}>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Name</dt>
         <dd className="break-all">{review.name}</dd>
         <dt className="text-muted-foreground">Provider</dt>
         <dd className="break-all">{review.type}</dd>
-        <dt className="text-muted-foreground">Slug</dt>
-        <dd className="font-mono break-all">{review.slug}</dd>
         {cloudflare ? (
           <>
             <dt className="text-muted-foreground">Cloudflare account</dt>
@@ -230,12 +199,18 @@ export function ApprovePage() {
             <dd className="font-mono break-all">{cloudflare.gatewayId}</dd>
           </>
         ) : null}
-        <dt className="text-muted-foreground">Key sent to</dt>
+        <dt className="text-muted-foreground">{review.destinations.length > 1 ? "URLs" : "URL"}</dt>
         <dd className="font-mono break-all">
           {review.destinations.map((destination) => (
             <div key={destination}>{destination}</div>
           ))}
         </dd>
+        {custom ? (
+          <dd role="note" className="col-span-2 flex gap-2 text-amber-700 dark:text-amber-400">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+            <span>Make sure this URL is right. Every request through this provider sends your key to it.</span>
+          </dd>
+        ) : null}
         {review.secretHint ? (
           <>
             <dt className="text-muted-foreground">Current key</dt>
@@ -243,7 +218,7 @@ export function ApprovePage() {
           </>
         ) : null}
       </dl>
-      <form className="space-y-3" onSubmit={onSubmit}>
+      <form className="space-y-4" onSubmit={onSubmit}>
         <fieldset disabled={busy} className="space-y-2">
           {cloudflare ? (
             <>
@@ -256,7 +231,7 @@ export function ApprovePage() {
               />
             </>
           ) : null}
-          <Label htmlFor="handoff-secret">{cloudflare ? "Provider credential (optional)" : "Provider credential"}</Label>
+          <Label htmlFor="handoff-secret">{cloudflare ? "Provider key (optional)" : "Provider key"}</Label>
           <Input
             id="handoff-secret"
             {...SECRET_FIELD}
@@ -264,59 +239,59 @@ export function ApprovePage() {
             onChange={(event) => setSecret(event.target.value)}
           />
           {cloudflare ? (
-            <p className="text-xs text-muted-foreground">Leave it empty to use the keys stored in your Cloudflare AI Gateway.</p>
+            <p className="text-sm text-muted-foreground">Leave it empty to use the keys stored in your Cloudflare AI Gateway.</p>
           ) : null}
-          <p className="text-xs text-muted-foreground">
-            Submitted directly to your gateway and stored encrypted. Only a hint of it is
-            ever shown again.
+          <p className="text-sm text-muted-foreground">
+            {data.splitKeys
+              ? "Locked with split keys: the gateway can open it only together with a key you hold, such as an app key or your passkey."
+              : "Stored encrypted."}
           </p>
         </fieldset>
-        {submit.isError || deny.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {refusal(submit.error ?? deny.error)}
-          </p>
-        ) : null}
-        {/* v1's pair: Deny beside Approve. */}
-        <div className="grid grid-cols-2 gap-2">
-          <Button type="button" variant="outline" disabled={busy} onClick={() => deny.mutate()}>
-            {deny.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
-            Deny
-          </Button>
-          <Button type="submit" disabled={busy || !ready}>
-            {submit.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
-            Approve request
-          </Button>
-        </div>
+        <Button type="submit" className="w-full" disabled={busy || !ready}>
+          {submit.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
+          {ACTION[kind]}
+        </Button>
       </form>
+      {submit.isError || deny.isError ? (
+        <FormError>
+          {refusal(submit.error ?? deny.error)}
+        </FormError>
+      ) : null}
+      {/* As on the sign-in and connect pages: declining is offered only while the page asks for something. */}
+      <div className="flex items-center justify-between gap-3 border-t pt-4">
+        <p className="text-sm text-muted-foreground">Did not start this?</p>
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => deny.mutate()}>
+          {deny.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
+          Deny
+        </Button>
+      </div>
     </ApproveShell>
   );
 }
 
-function ApproveShell({
-  id,
-  title,
-  expiresAt,
-  children,
-}: {
-  id: string;
-  title: string;
-  expiresAt?: string;
-  children: React.ReactNode;
-}) {
+/** A request already answered, or past its time: nothing to offer but closing the tab. Worded as the sign-in and connect pages are. */
+function Settled({ state }: { state: string }) {
   return (
-    <AuthLayout>
-      <div className="w-full max-w-sm space-y-3">
-        <Card className="w-full">
-          <CardHeader className="grid-rows-[auto] gap-0">
-            <CardTitle>{title}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">{children}</CardContent>
-        </Card>
-        <div className="space-y-0.5 px-1 text-xs text-muted-foreground">
-          <p className="font-mono break-all">{id}</p>
-          {expiresAt ? <p>Expires {new Date(expiresAt).toLocaleString()}.</p> : null}
-        </div>
-      </div>
-    </AuthLayout>
+    <HandoffSettled
+      state={state}
+      completed={["Already approved", "This request was approved already. You can close this tab."]}
+      denied={["Declined", "Nothing was changed. Start it again from your CLI or agent if that was a mistake."]}
+      expired={["This request has expired", "Nothing was changed. Start it again from your CLI or agent."]}
+    />
+  );
+}
+
+/** The organization the key goes into: the request decides it. The page needs nobody signed in, so it is named only to a signed-in person in several. */
+function ProviderOrganization({ name }: { name: string }) {
+  const session = useSession();
+  return <OrganizationLine name={name} organizations={session.data?.accounts.length ?? 0} />;
+}
+
+/** The card, and under it the organization when that needs saying. Until the details load, a title for either kind of step. */
+function ApproveShell({ title = "Enter a provider key", lines = null, children }: { title?: string; lines?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <HandoffShell title={title} lines={lines}>
+      {children}
+    </HandoffShell>
   );
 }

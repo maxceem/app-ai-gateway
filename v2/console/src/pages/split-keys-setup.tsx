@@ -749,7 +749,7 @@ function NewKeyButton({
   const submit = async () => {
     setFailure(null);
     try {
-      const key = await create.mutateAsync({ split, name: name.trim() });
+      const { key } = await create.mutateAsync({ split, name: name.trim() });
       setNaming(false);
       // Shown at the console's root: once the key exists, this step is done and its button goes away.
       revealSecret({

@@ -1,16 +1,21 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowRight, CheckCircle2, Loader2, XCircle } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { ArrowRight, Loader2 } from "lucide-react";
+import { FormError, HandoffDone, HandoffFailed, HandoffSettled } from "@/components/handoff-message";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardTitle } from "@/components/ui/card";
+import { AccountLine, chosenAccount } from "@/components/account-line";
 import { ChoiceList, type Choice } from "@/components/choice-list";
-import { AuthLayout, GoogleButton } from "@/pages/auth-shell";
+import { SignedInAs } from "@/components/signed-in-as";
+import { UnderCard } from "@/components/under-card";
+import { HandoffShell } from "@/components/handoff-shell";
+import { GoogleButton } from "@/pages/auth-shell";
 import { call } from "@/lib/api";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { loginUrlFor, signupUrlFor } from "@/lib/auth-redirect";
-import { useCapabilities, useSignOut } from "@/lib/queries";
+import { isGatewayCli } from "@/lib/oauth-client";
+import { useCapabilities, useSession } from "@/lib/queries";
 import type { ConsentDetails } from "@/lib/types";
 import { clearStoredProof, readStoredProof, writeStoredProof } from "@/lib/stored-proof";
 
@@ -71,8 +76,6 @@ const GRANTS: Choice<Grant>[] = [
   },
 ];
 
-const ROLE_NAMES = { owner: "Owner", admin: "Admin", member: "Member" } as const;
-
 export function OAuthConsentPage() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -121,20 +124,17 @@ export function OAuthConsentPage() {
 
   if (!id || !token) {
     return (
-      <ConsentShell id={id}>
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>This link is missing its proof</AlertTitle>
-          <AlertDescription>
+      <ConsentShell>
+        <HandoffFailed title="This link is missing its proof">
             Open the full link your app sent you to, or start the connection again from your app.
-          </AlertDescription>
-        </Alert>
+          </HandoffFailed>
       </ConsentShell>
     );
   }
 
   if (details.isPending) {
     return (
-      <ConsentShell id={id}>
+      <ConsentShell>
         <div className="flex justify-center py-6">
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </div>
@@ -144,26 +144,19 @@ export function OAuthConsentPage() {
 
   if (details.isError || !data) {
     return (
-      <ConsentShell id={id}>
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>This connection can no longer be approved</AlertTitle>
-          <AlertDescription>
+      <ConsentShell>
+        <HandoffFailed title="This connection can no longer be approved">
             {authErrorMessage(details.error, "The link has expired or was already used.")} Start the
             connection again from your app.
-          </AlertDescription>
-        </Alert>
+          </HandoffFailed>
       </ConsentShell>
     );
   }
 
   if (leaving) {
     return (
-      <ConsentShell id={id} expiresAt={data.expiresAt}>
-        <Alert role="status">
-          {leaving.denied ? <XCircle className="size-4" /> : <CheckCircle2 className="size-4" />}
-          <AlertTitle>{leaving.denied ? "Connection declined" : "Connection approved"}</AlertTitle>
-          <AlertDescription>Returning you to {data.redirectHost}…</AlertDescription>
-        </Alert>
+      <ConsentShell client={data} viewer={data.viewer} onSignedOut={() => void details.refetch()}>
+        <HandoffDone title={leaving.denied ? "Connection declined" : "Connection approved"}>Returning you to {data.redirectHost}…</HandoffDone>
         {/* The navigation normally leaves this page at once; the link is for a browser that held it back. */}
         <Button asChild variant="outline" className="w-full">
           <a href={leaving.redirect}>
@@ -183,32 +176,31 @@ export function OAuthConsentPage() {
   const busy = allow.isPending || deny.isPending;
 
   return (
-    <ConsentShell id={id} expiresAt={data.expiresAt}>
-      <ClientSummary details={data} />
+    <ConsentShell client={data} viewer={data.viewer} onSignedOut={() => void details.refetch()}>
 
       {data.state !== "pending" ? (
         <Settled state={data.state} />
       ) : data.blockedBy === "sign_in_required" ? (
         <SignedOut id={id} />
       ) : data.blockedBy === "no_account" ? (
-        <NoEligibleAccount viewer={data.viewer} onDone={() => void details.refetch()} />
+        <NoEligibleAccount />
       ) : (
         <AllowForm
           details={data}
           busy={busy}
           allowing={allow.isPending}
           onAllow={(body) => allow.mutate(body)}
-          onSignedOut={() => void details.refetch()}
         />
       )}
 
       {error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <FormError>
           {error}
-        </p>
+        </FormError>
       ) : null}
 
-      {data.state === "pending" ? (
+      {/* Only while the page asks for something (sign in, or decide): an error or a settled request has nothing to decline. */}
+      {data.state === "pending" && data.blockedBy !== "no_account" ? (
         <div className="flex items-center justify-between gap-3 border-t pt-4">
           <p className="text-sm text-muted-foreground">Did not start this?</p>
           <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => deny.mutate()}>
@@ -221,75 +213,52 @@ export function OAuthConsentPage() {
   );
 }
 
-function ConsentShell({ id, expiresAt, children }: { id: string; expiresAt?: string; children: React.ReactNode }) {
+/** The card, and under it who is signed in (in every state while someone is). */
+function ConsentShell({
+  client,
+  viewer,
+  onSignedOut,
+  children,
+}: {
+  /** Who asks, once the details are in: it titles the card (`ConsentTitle`). */
+  client?: Pick<ConsentDetails, "client">;
+  viewer?: ConsentDetails["viewer"];
+  onSignedOut?: () => void;
+  children: React.ReactNode;
+}) {
   return (
-    <AuthLayout>
-      <div className="w-full max-w-sm space-y-3">
-        <Card className="w-full">
-          <CardHeader className="grid-rows-[auto] gap-0">
-            <CardTitle>Connect an app to your account</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">{children}</CardContent>
-        </Card>
-        <div className="space-y-0.5 px-1 text-xs text-muted-foreground">
-          {id ? <p className="font-mono break-all">{id}</p> : null}
-          {expiresAt ? <p>Expires {new Date(expiresAt).toLocaleString()}.</p> : null}
-        </div>
-      </div>
-    </AuthLayout>
-  );
-}
-
-/** A labelled read-only box, as the CLI's approval page draws one. */
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-md border bg-muted/40 px-3 py-2">
-      <p className="text-[11px] tracking-wide text-muted-foreground uppercase">{label}</p>
+    <HandoffShell
+      title={client ? <ConsentTitle details={client} /> : "Connect an app"}
+      lines={viewer ? <SignedInAs user={viewer} onSignedOut={onSignedOut} /> : null}
+    >
       {children}
-    </div>
+    </HandoffShell>
   );
 }
 
 /**
- * Who is asking, as the gateway could verify it. The name is the client's own
- * claim, so it is always paired with what vouches for it: the domain that
- * served its metadata document, or the deployment's own registration.
+ * Who is asking, as the card's title: only what the gateway can vouch for.
+ * A client that identifies itself by a metadata document is named by the
+ * domain that served it, never by the name inside it, which is its own claim:
+ * any page may call itself "Claude". A client the deployment registers
+ * (`OAUTH_CLIENTS`) has no domain, and its name is the deployment's own
+ * configuration. The gateway's own CLI (`isGatewayCli`) is titled as the code
+ * sign-in page is.
  */
-function ClientSummary({ details }: { details: ConsentDetails }) {
-  const asked = GRANTS.find((grant) => grant.value === details.requestedGrant)!;
-  return (
-    <div className="space-y-3">
-      <Field label="App">
-        <p className="text-sm font-medium break-words">{details.client.name}</p>
-        <p className="text-xs text-muted-foreground break-all">
-          {details.client.domain
-            ? `as declared by ${details.client.domain}`
-            : "registered by this gateway"}
-        </p>
-      </Field>
-      <Field label="Asks for">
-        <p className="text-sm font-medium">{asked.label}</p>
-        <p className="text-xs text-muted-foreground">{asked.description}</p>
-      </Field>
-      <p className="text-xs text-muted-foreground">
-        Once you decide, this browser returns to <span className="font-medium">{details.redirectHost}</span>.
-      </p>
-    </div>
-  );
+function ConsentTitle({ details }: { details: Pick<ConsentDetails, "client"> }) {
+  if (isGatewayCli(details.client)) return <CardTitle>Connect a CLI</CardTitle>;
+  return <CardTitle className="break-words">Connect {details.client.domain ?? details.client.name}</CardTitle>;
 }
 
 /** An authorization already decided, or past its ten minutes: nothing to offer but the way back. */
 function Settled({ state }: { state: ConsentDetails["state"] }) {
-  const [title, text] = state === "completed"
-    ? ["Already approved", "This connection was approved already. You can close this tab."]
-    : state === "denied"
-      ? ["Declined", "This connection was declined. Start it again from your app if that was a mistake."]
-      : ["This request has expired", "Start the connection again from your app."];
   return (
-    <Alert role="status">
-      <AlertTitle>{title}</AlertTitle>
-      <AlertDescription>{text}</AlertDescription>
-    </Alert>
+    <HandoffSettled
+      state={state}
+      completed={["Already approved", "This connection was approved already. You can close this tab."]}
+      denied={["Declined", "This connection was declined. Start it again from your app if that was a mistake."]}
+      expired={["This request has expired", "Start the connection again from your app."]}
+    />
   );
 }
 
@@ -302,7 +271,7 @@ function SignedOut({ id }: { id: string }) {
   const back = consentPath(id);
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">Sign in to choose which of your accounts this app may use.</p>
+      <p className="text-sm text-muted-foreground">Sign in to connect this app to your account.</p>
       {capabilities.data?.googleAuth ? <GoogleButton returnPath={back} /> : null}
       <div className="grid gap-2">
         <Button asChild className="w-full">
@@ -319,116 +288,63 @@ function SignedOut({ id }: { id: string }) {
 }
 
 /**
- * A signed-in person with no account this app could use. Nothing here can fix
- * that, so the page says who is signed in and offers signing in as somebody
- * else, on this same page.
+ * A signed-in person with no active organization membership. Every sign-up
+ * makes one, and nothing in the product removes it, so this is an edge case
+ * (a membership removed by hand) and may name organizations. Signing in as
+ * somebody else is "Sign out" under the card, as on every state of this page.
  */
-function NoEligibleAccount({
-  viewer,
-  onDone,
-}: {
-  viewer: ConsentDetails["viewer"];
-  onDone: () => void;
-}) {
-  const signOut = useSignOut();
-  const who = viewer?.name ?? viewer?.email;
+function NoEligibleAccount() {
   return (
-    <Alert role="alert">
-      <AlertTitle>No account to connect</AlertTitle>
-      <AlertDescription className="space-y-3">
-        <span>
-          {who ? `${who} is` : "You are"} not a member of any account this app can use. Ask an owner to add
-          you, then reload this page.
-        </span>
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full"
-          disabled={signOut.isPending}
-          onClick={() => signOut.mutate(undefined, { onSettled: onDone })}
-        >
-          {signOut.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
-          Sign in as someone else
-        </Button>
-      </AlertDescription>
-    </Alert>
+    <HandoffFailed title="No permission">
+        You don't have permission to connect this app. Ask an organization owner to give you access, then reload
+        this page.
+      </HandoffFailed>
   );
 }
 
 /**
- * Which account the app gets, with how much of the person's role, and Allow.
- * One account needs no question and is named; several are offered with none
- * chosen, because a default would choose for a person who did not look. The
- * grant starts at what the app asked for.
+ * How much of the person's role the app gets, and Allow. Under the card, the
+ * account it gets (`UnderCard`), after who is signed in. The account starts as the one the console works
+ * in (`chosenAccount`) and is named in plain text under the card; "Switch" picks
+ * another. The gateway's own CLI is offered no grant (`isGatewayCli`): it
+ * gets what it asked for. Any other app's grant starts at what it asked for.
  */
 function AllowForm({
   details,
   busy,
   allowing,
   onAllow,
-  onSignedOut,
 }: {
   details: ConsentDetails;
   busy: boolean;
   allowing: boolean;
   onAllow: (body: { accountId: string; grant: Grant }) => void;
-  onSignedOut: () => void;
 }) {
-  const signOut = useSignOut();
+  const session = useSession();
   const [chosen, setChosen] = useState<string | null>(null);
   const [grant, setGrant] = useState<Grant>(details.requestedGrant);
   const accounts = details.accounts;
-  const only = accounts.length === 1 ? accounts[0]! : null;
-  const selected = only ? only.id : accounts.some((account) => account.id === chosen) ? chosen : null;
+  const selected = chosenAccount(accounts, chosen, session.data?.account.id);
+  const ownCli = isGatewayCli(details.client);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (selected) onAllow({ accountId: selected, grant });
+    if (selected) onAllow({ accountId: selected, grant: ownCli ? details.requestedGrant : grant });
   };
 
-  const who = details.viewer?.name ?? details.viewer?.email ?? "Signed-in user";
   return (
     <form onSubmit={submit} className="space-y-4">
-      <Field label="Signed in as">
-        <p className="text-sm font-medium">{who}</p>
-        {details.viewer?.email && details.viewer.name ? (
-          <p className="text-xs text-muted-foreground">{details.viewer.email}</p>
-        ) : null}
-        <button
-          type="button"
-          className="mt-1 text-xs text-primary-ink underline underline-offset-4"
-          disabled={signOut.isPending}
-          onClick={() => signOut.mutate(undefined, { onSettled: onSignedOut })}
-        >
-          Use another sign-in
-        </button>
-      </Field>
+      <UnderCard>
+        <AccountLine accounts={accounts} value={selected} onChange={setChosen} />
+      </UnderCard>
 
-      {only ? (
-        <Field label="Account">
-          <p className="text-sm font-medium">{only.name}</p>
-          <p className="text-xs text-muted-foreground">{ROLE_NAMES[only.role]}</p>
-        </Field>
-      ) : (
+
+      {ownCli ? null : (
         <div className="space-y-1">
-          <p className="text-sm font-medium">Which account may this app use?</p>
-          <ChoiceList
-            label="Account for this app"
-            value={selected}
-            onChange={setChosen}
-            choices={accounts.map((account) => ({
-              value: account.id,
-              label: account.name,
-              description: ROLE_NAMES[account.role],
-            }))}
-          />
+          <p className="text-sm font-medium">What may it do?</p>
+          <ChoiceList label="Grant for this app" choices={GRANTS} value={grant} onChange={setGrant} />
         </div>
       )}
-
-      <div className="space-y-1">
-        <p className="text-sm font-medium">What may it do?</p>
-        <ChoiceList label="Grant for this app" choices={GRANTS} value={grant} onChange={setGrant} />
-      </div>
 
       <Button type="submit" className="w-full" disabled={busy || !selected}>
         {allowing ? <Loader2 className="size-4 animate-spin" /> : null}

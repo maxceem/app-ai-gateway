@@ -124,9 +124,25 @@ change anything `agw` reads.
   them — `docs/content/docs/api/` and the machine files under `docs/public/` —
   is gitignored; never edit it. Keep `automation/agent-manual.mdx` free of MDX
   components: it is served verbatim as `/agents.md`.
-- Never write "organization", "tenant" or "operator" in a guide, and do not
-  document billing or plans there. Say "you", "your account" or "all your
-  apps" instead.
+- Belonging to several organizations is not offered to users. The code
+  supports it, but it is never advertised:
+  - Never mention it in guides, READMEs, `--help`, MCP or API descriptions,
+    or console text that a person in one organization sees. Never say that
+    one can create, join or switch organizations.
+  - Show it only to a person who already belongs to several, and only where
+    they must choose one, such as the console's switcher or a sign-in
+    approval page. There, call it an "organization".
+  - Elsewhere, speak to the reader as "you", "your account" or "all your
+    apps".
+  - In code and the API, `account` (`accountId`, `account_id`) names an
+    organization, and so does `org` in billing code. Never rename an API
+    field for this.
+- Do not document billing or plans in a guide.
+- Write static text as if split keys are on: guides, READMEs, `--help`, and
+  MCP tool and API descriptions. They are the default, and turning them off is
+  not recommended. Mention turning them off only in the split keys guide's
+  "Turn split keys off" section. Output a command or tool gives at run time
+  follows the account's real mode instead.
 
 ## Security
 

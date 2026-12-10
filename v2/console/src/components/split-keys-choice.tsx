@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, ShieldOff } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { useConsoleSession } from "@/lib/console-session";
@@ -125,9 +126,9 @@ export function PasskeyWayOut({ onDontUse }: { onDontUse: () => void }) {
   return (
     <p className="text-xs text-muted-foreground">
       Can't make a passkey at all?{" "}
-      <button type="button" className="underline underline-offset-4 hover:text-foreground" onClick={onDontUse}>
+      <Button type="button" variant="link" className="h-auto p-0 text-xs font-normal text-muted-foreground underline underline-offset-4 hover:text-foreground" onClick={onDontUse}>
         Disable split keys
-      </button>
+      </Button>
     </p>
   );
 }
@@ -137,9 +138,9 @@ export function UnsupportedWayOut({ onDontUse }: { onDontUse: () => void }) {
   return (
     <p className="mt-2">
       Or{" "}
-      <button type="button" className="font-medium underline underline-offset-4" onClick={onDontUse}>
+      <Button type="button" variant="link" className="h-auto p-0 text-[length:inherit] text-inherit underline underline-offset-4" onClick={onDontUse}>
         disable split keys
-      </button>
+      </Button>
       , which is less safe.
     </p>
   );

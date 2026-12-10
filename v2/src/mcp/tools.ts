@@ -76,6 +76,7 @@ export const MCP_WRITE_OPERATIONS = [
   "openProviderKeyHandoff",
   "createReservedApp",
   "createReservedAppKey",
+  "openAppKeyHandoff",
   "sendSupportMessage",
 ] as const satisfies readonly OperationName[];
 
@@ -353,7 +354,10 @@ const REVEAL_NOTE = "Give reveal_url to the person: signed in to the console as 
 
 /** With split keys on, the gateway makes no key (plan step 8j): the person makes it on the app's Keys page. */
 const MAKE_KEY_NOTE =
-  "The account has split keys on, so the gateway made no key. Send the person to the app's Keys page (make_key_at): signed in to the console, they make the key there with their passkey and see it once. Never ask them to paste it into this conversation.";
+  "The account has split keys on, so the gateway made no key. Call make_app_key with the app's id and a key name: it answers a URL to give the person, who makes the key there with their passkey and copies it. Never ask them to paste it into this conversation.";
+
+const KEY_STEP_NEXT =
+  "Give the URL to the person: signed in to the console, they make the key there with their passkey and copy it. Then call get_operation with this answer's id until it completes: its result names the key, never its value. Never ask the person to paste the key into this conversation, and do not open the URL yourself.";
 
 /** The summary of a reserved create: what was reserved, or what was created. */
 function reservedSummary(tool: string, reserving: (input: Record<string, unknown>) => string, created: (result: Record<string, unknown>) => string) {
@@ -865,7 +869,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "add_app",
     title: "Create an app",
     description:
-      "Creates an app from a document {name, config, status?}, the same one validate_app judges: call validate_app first. An endpoint the gateway does not support is listed per provider, in config.routing.providers.<slug>.passthrough ({method, path} each); leaving operations out or all_providers never includes one. Two calls: without handle it checks the document and reserves the creation, creating nothing; with the same document and the answer's handle it creates the app, once. Repeating that call answers the same app again rather than creating another. The gateway assigns the app's id. An app-key app's first key is never in the answer: reveal_url names the page where a person signed in as an owner or admin sees it once. With split keys on, no key is made: make_key_at names the app's Keys page, where the person makes it with their passkey.",
+      "Creates an app from a document {name, config, status?}, the same one validate_app judges: call validate_app first. An endpoint the gateway does not support is listed per provider, in config.routing.providers.<slug>.passthrough ({method, path} each); leaving operations out or all_providers never includes one. Two calls: without handle it checks the document and reserves the creation, creating nothing; with the same document and the answer's handle it creates the app, once. Repeating that call answers the same app again rather than creating another. The gateway assigns the app's id. No key is made with the app: call make_app_key with the new app's id for a person to make its first key with their passkey. When the answer has reveal_url instead, the gateway made the key itself, and a person signed in as an owner or admin sees it once on that page.",
     operations: ["createReservedApp"],
     input: z.object({
       config: APP_DOCUMENT.meta({
@@ -998,7 +1002,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "add_app_key",
     title: "Create an app key",
     description:
-      "Creates another key for an app-key app. Two calls: without handle it reserves the key, creating nothing; with the same arguments and the answer's handle it creates it, once. Repeating that call answers the same key again rather than creating another. The key's value is never in the answer: reveal_url names the page where a person signed in as an owner or admin sees it once. With split keys on, it is refused with split_keys_unsupported, whose make_key_at names the app's Keys page, where the person makes the key with their passkey.",
+      "Use make_app_key for a new app key: a person makes it with their passkey. add_app_key works only where the gateway makes keys itself, and is otherwise refused with split_keys_unsupported; then call make_app_key. Two calls: without handle it reserves the key, creating nothing; with the same arguments and the answer's handle it creates it, once. Repeating that call answers the same key again rather than creating another. The key's value is never in the answer: reveal_url names the page where a person signed in as an owner or admin sees it once.",
     operations: ["createReservedAppKey"],
     input: z.object({
       app: PATH_ARGUMENTS.app!,
@@ -1018,6 +1022,29 @@ export const MCP_TOOLS: readonly McpTool[] = [
         return `Created key "${key?.name}" (${key?.id}) for ${String(result.app_id)}.`;
       },
     ),
+  },
+  {
+    name: "make_app_key",
+    title: "Have a person make an app key",
+    description:
+      "Asks a person for a new key of an app, and answers a URL: a console page for that key. They open it, make the key there with their passkey and copy it; the key never passes through you. Works for a server app's secret key and an iOS app's publishable key. Call get_operation with the answer's id until it completes: its result names the key (app_id and api_key, without its value). If the person declines, it is expired with denied. Refused with split_keys_off where the gateway makes keys itself: use add_app_key there. Answers a notice when an identical request was made in the last hour.",
+    operations: ["openAppKeyHandoff"],
+    input: z.object({
+      app: PATH_ARGUMENTS.app!,
+      name: CATALOG.openAppKeyHandoff.request.shape.name.meta({ description: "A name to tell the key apart by in list_app_keys. The person may change it." }),
+    }),
+    annotations: writes({ destructive: false, idempotent: false }),
+    // Hidden from agw, which waits for the key itself through agw app key add; as a
+    // plain gateway command, its output would cut the link, and its proof, short.
+    cli: { command: "app key make", args: ["app"], requires: ["browser-step"] },
+    next: { split_keys_off: "The gateway makes this account's keys itself: call add_app_key instead. An iOS app has no keys then." },
+    request: ({ app, ...body }) => ({ operation: "openAppKeyHandoff", params: { app: asText(app) }, body }),
+    result: (body) => ({ ...(body as object), next: KEY_STEP_NEXT }),
+    summary: (raw, input) => {
+      const result = raw as OperationResponse<"openAppKeyHandoff">;
+      const notice = result.notice === undefined ? "" : ` ${result.notice}`;
+      return `Opened operation ${result.id} for a key named "${String(input.name)}" for ${String(input.app)}. A person opens ${result.url} before ${result.expiresAt}, makes the key there with their passkey and copies it; then call get_operation.${notice}`;
+    },
   },
   tool({
     name: "revoke_app_key",

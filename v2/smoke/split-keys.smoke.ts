@@ -14,7 +14,10 @@
  *   the root (phase 5);
  * - an agent's app create that asks for no first key still gets its key from
  *   the server, with no Keys page to send the person to: that happens only
- *   once split keys are on (phase 5b).
+ *   once split keys are on (phase 5b);
+ * - a key step, where a person makes an app key with their passkey, is
+ *   refused with `split_keys_off`, for both kinds of app: the server makes
+ *   keys itself then.
  *
  *   V2_BASE_URL=https://gateway.example.com \
  *   V2_MANAGEMENT_KEY=agw_mgmt_… \
@@ -153,4 +156,17 @@ test("with split keys off, an app an agent creates with no first key asked for s
   made.push(checkId(created.body?.app?.id, "the app id"));
   check(typeof created.body?.api_key?.id === "string", "the server made no first key while split keys are off");
   same(created.body?.make_key_at, undefined, "a Keys page is named while split keys are off");
+});
+
+test("with split keys off, a key step a person would make an app key on is refused with split_keys_off", { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const server = await createApp("Smoke split keys (key step)", { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: {} } });
+  const ios = await createApp("Smoke split keys (key step, App Attest)", {
+    authentication: { type: "apple_app_attest", end_user: { source: "app_install" }, app_attest: { team_id: "AAAAAAAAAA", bundle_id: "com.example.smoke" } },
+    routing: { providers: {} },
+  });
+  for (const app of [server, ios]) {
+    const refused = await admin("POST", `/v2/admin/apps/${app}/key-handoffs`, { name: "Smoke" });
+    expectStatus(refused, 409, "a key step with split keys off");
+    expectCode(refused.body, "split_keys_off", "a key step with split keys off");
+  }
 });
