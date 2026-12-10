@@ -4,8 +4,6 @@
 terminal or a coding agent: providers, apps, their keys, limits and end
 users. It needs Node.js 22.19 or newer.
 
-agw 2 manages v2 gateways only. For a v1 gateway, keep using agw 1.x.
-
 ## Sign in
 
 ```sh
@@ -23,84 +21,73 @@ agw deployment connect --url https://console.example.com
 
 ## Commands
 
+List every command:
+
 ```sh
-agw --help                          # every command, including the gateway's
-agw provider add --type openai      # the key goes in a hidden prompt
-agw provider add --type openai --browser   # a person types the key in the console
+agw --help
+```
+
+Add an OpenAI provider:
+
+```sh
+# Type the key in a hidden prompt
+agw provider add --type openai
+
+# Or type the key in your browser, so it never passes through the terminal
+agw provider add --type openai --browser
+```
+
+Add an iOS app. Your browser opens to make its first key:
+
+```sh
 agw app add --type ios --name "My App" --team-id ABCDE12345 --bundle-id com.example.app
-agw app add --type server --name "Backend"  # opens the browser to make its first key
-agw app key add <app> --name ci             # another key, made in the browser too
+```
+
+Add a server app. Your browser opens to make its first key:
+
+```sh
+agw app add --type server --name "Backend"
+```
+
+Update an app, for example to turn it off:
+
+```sh
 agw app update <app> --status disabled
-agw app conversations <app> --from 2026-11-01 --media   # stored conversations, into a folder
+```
+
+Save an app's stored conversations into a folder:
+
+```sh
+agw app conversations <app> --from 2026-11-01 --media
+```
+
+List your apps:
+
+```sh
 agw app list
 ```
 
-Most commands come from the gateway itself, as its tools, so a new gateway
-release brings its commands without an `agw` update. `--json` prints one
-document for agents and scripts.
+Add `--json` to any command to get one JSON document back, which suits
+agents and scripts.
 
-What newer gateways promise to an installed `agw` is in
-[COMPATIBILITY.md](./COMPATIBILITY.md).
+The [CLI guide](https://docs.appaigateway.com/automation/cli/) covers every
+command.
 
-## Run your own gateway
+## Self-host the gateway
 
-`agw` installs v2 on your Cloudflare account as three Workers:
-
-- the gateway, `<name>`;
-- the vault, `<name>-vault`, the only Worker that opens provider keys. Only it
-  holds the vault's secrets;
-- the relay, `<name>-relay`, for live sessions. It holds no secrets.
+Install a gateway on your Cloudflare account:
 
 ```sh
 agw deployment setup --name my-gateway --email you@example.com
 ```
 
-- It uses Wrangler, which reuses an earlier `wrangler login` or
-  `CLOUDFLARE_API_TOKEN`. It opens a browser only when it finds neither.
-- `--email` says who may sign up; separate several with commas.
-- It deploys the vault first, then the database migrations and the gateway,
-  then the relay. Then it checks each Worker's secrets by name, the health
-  check and the relay.
-- Your account's workers.dev subdomain must be on.
-- If it stops halfway, run the same command again: it goes on from where it
-  stopped.
-- `--dry-run` shows what it would do and changes nothing.
-
-Then open `https://<name>.<subdomain>.workers.dev/`, sign up with that
-email, and run `agw deployment connect --url` with the same address.
-
-**Vault modes.**
-
-- `local` (the default): `agw` makes the vault key and keeps a copy in a
-  private file in its state folder. Back that file up: without it, stored
-  provider keys cannot be opened if the vault Worker is lost.
-- `kms`: the vault asks your own [cf-kms](https://github.com/maxceem/cf-kms)
-  Worker instead. Pass `--vault-mode kms --kms-url <its address>`. The token
-  comes from a hidden prompt, or from stdin with `--key-stdin` (then add
-  `--yes`). `agw` hands it to Wrangler on stdin and never writes it to disk.
-  Save one provider key afterwards: that is the real check that the vault
-  reaches the KMS.
-
-**Updates.**
+Update your self-hosted gateway to the latest version, after installing the
+latest `agw`:
 
 ```sh
 agw deployment update --name my-gateway
 ```
 
-This installs the release of this `agw` over the three Workers. Each Worker
-keeps its variables, secrets, custom domains and `workers.dev` setting, and the
-gateway its optional `CONVERSATIONS`, `EMAIL`, `MANAGEMENT_ANALYTICS` and
-`ANALYTICS` bindings. If it stops halfway, run it again. It refuses:
-
-- a v1 gateway. v2 is installed as new Workers beside it, and you move your
-  apps;
-- three Workers that are not one installation `agw` made;
-- a gateway that holds a vault secret, a relay that holds any secret, or a
-  vault that holds the other mode's secrets;
-- a Worker with other bindings this release does not declare.
-
-The gateway's code comes from one archive published with the GitHub release
-that matches `agw --version`. It is checked against a SHA-256 built into
-`agw` before anything is unpacked. On a machine with no route to GitHub,
-download `gateway-<version>.tar.gz` elsewhere and pass it with
-`--release-archive`.
+Read [Deploy to Cloudflare](https://docs.appaigateway.com/self-hosting/deploy-to-cloudflare/)
+before you install, and [Updating](https://docs.appaigateway.com/self-hosting/updating/)
+before you update.
