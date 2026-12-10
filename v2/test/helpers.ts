@@ -362,12 +362,17 @@ export interface SeededHuman {
  * signing up: a password hash costs about two and a half seconds. Tests
  * whose subject is signing up still sign up.
  */
-export async function seedHuman(email?: string): Promise<SeededHuman> {
+export async function seedHuman(email?: string, options: { splitKeysByDefault?: boolean } = {}): Promise<SeededHuman> {
   const { createIdentity } = await import("../src/auth/identity.ts");
   const { createTestSessions } = await import("@maxceem/cf-auth/testing");
   // As a deployment that admits anyone: a self-hosted one admits only listed emails.
   const sessions = createTestSessions(await createIdentity({ ...env, ALLOWED_REGISTRATION_EMAILS: "*" } as Env, "https://console.gateway.test"));
   const human = await sessions.human(email === undefined ? {} : { email });
+  // A new account has split keys on by default. Most tests need an account
+  // from before that, whose keys the gateway makes, so the mark goes unless asked for.
+  if (options.splitKeysByDefault !== true) {
+    await env.DB.prepare("DELETE FROM account_split_keys_default WHERE account_id = ?").bind(human.organizationId).run();
+  }
   return { userId: human.userId, accountId: human.organizationId, cookie: human.cookie, email: human.user.email! };
 }
 

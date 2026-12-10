@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
+  ArrowRight,
   ChevronDown,
   ChevronRight,
   CircleCheck,
@@ -26,6 +27,7 @@ import { CloudflareGatewayIcon, ProviderIcon, ProviderName } from "@/components/
 import { EmptyState, Field, PageHeader } from "@/components/field";
 import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
+import { useConsoleSession } from "@/lib/console-session";
 import { Problem, ProblemArea } from "@/components/problem";
 import { PLAIN_FIELD, SECRET_FIELD } from "@/lib/secret-field";
 import { cloudflareCapable, keyDestinationText, PROVIDER_TYPES, providerLabel, suggestedPath, type ConnectionRoute } from "@/lib/providers";
@@ -123,8 +125,23 @@ export function ReferencingApps({ names }: { names: string[] }) {
  */
 export function ProvidersPage() {
   const list = useProviders();
-  const [adding, setAdding] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const { readOnly } = useConsoleSession();
+  // Arriving from an app's "Add provider" ({@link ADD_PROVIDER_PATH}): the add dialog is already open.
+  const [adding, setAdding] = useState(() => params.has(ADD) && !readOnly);
   const providers = list.data?.providers ?? [];
+
+  // The address loses the request at once, so a reload or Back doesn't open the dialog again.
+  useEffect(() => {
+    if (!params.has(ADD)) return;
+    setParams(
+      (current) => {
+        current.delete(ADD);
+        return current;
+      },
+      { replace: true },
+    );
+  }, [params, setParams]);
 
   return (
     <div className="space-y-6">
@@ -208,6 +225,26 @@ export function ProvidersPage() {
 
       <AddProviderDialog open={adding} onOpenChange={setAdding} providers={providers} />
     </div>
+  );
+}
+
+const ADD = "add";
+
+/** The Providers page, with the add dialog open. */
+export const ADD_PROVIDER_PATH = `/providers?${ADD}`;
+
+/**
+ * An app's "Add provider": it goes to the Providers page and opens the add
+ * dialog there, so it is clear that a provider is added for all your apps,
+ * not only for this one.
+ */
+export function GoAddProvider() {
+  const navigate = useNavigate();
+  return (
+    <GuardedButton size="sm" variant="outline" onClick={() => navigate(ADD_PROVIDER_PATH)}>
+      Add provider
+      <ArrowRight className="size-4" />
+    </GuardedButton>
   );
 }
 
@@ -407,16 +444,14 @@ function CloudflareFields({
 
 /**
  * A button that opens the add-provider dialog wherever it is placed, as v1's
- * did: the Getting started panel in the sidebar uses it, and so does an app's
- * provider list.
+ * did: the Getting started panel in the sidebar uses it.
  */
-export function AddProviderButton({ label = "Add provider", size = "sm", plus = false }: { label?: string; size?: "sm" | "xs"; plus?: boolean }) {
+export function AddProviderButton({ label = "Add provider", size = "sm" }: { label?: string; size?: "sm" | "xs" }) {
   const [open, setOpen] = useState(false);
   const list = useProviders();
   return (
     <>
       <GuardedButton size={size} onClick={() => setOpen(true)}>
-        {plus ? <Plus className="size-4" /> : null}
         {label}
       </GuardedButton>
       <AddProviderDialog open={open} onOpenChange={setOpen} providers={list.data?.providers ?? []} />

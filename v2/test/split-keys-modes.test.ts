@@ -66,8 +66,8 @@ async function send(caller: Caller, method: string, path: string, body?: unknown
   return { status: response.status, body: (text ? JSON.parse(text) : null) as Record<string, any> };
 }
 
-async function person() {
-  const human = await seedHuman();
+async function person(splitKeysByDefault = false) {
+  const human = await seedHuman(undefined, { splitKeysByDefault });
   return { accountId: human.accountId, userId: human.userId, caller: { cookie: human.cookie } as Caller };
 }
 
@@ -867,26 +867,27 @@ describe("turning split keys off after Finish", () => {
 });
 
 describe("split keys on by default", () => {
-  /** A gateway where every account created from 2000 on has split keys on by default. */
-  const byDefault = { ...env, SPLIT_KEYS_DEFAULT_FROM: "2000-01-01" } as Env;
-  const as = (caller: Caller, method: string, path: string, body?: unknown) => send(caller, method, path, body, byDefault);
+  const as = (caller: Caller, method: string, path: string, body?: unknown) => send(caller, method, path, body);
 
-  it("leaves accounts created before the date, and every account without it, off", async () => {
+  it("is on for an account made by sign-up", async () => {
+    const human = await seedHuman(undefined, { splitKeysByDefault: true });
+    const state = await as({ cookie: human.cookie } as Caller, "GET", "/v2/admin/split-keys");
+    expect(state.body).toMatchObject({ mode: "off", on_by_default: true });
+  });
+
+  it("leaves an account from before split keys off, and the gateway makes its keys", async () => {
     const { caller } = await person();
-    const later = { ...env, SPLIT_KEYS_DEFAULT_FROM: "2999-01-01" } as Env;
-    for (const environment of [env, later, { ...env, SPLIT_KEYS_DEFAULT_FROM: "not a date" } as Env]) {
-      const state = await send(caller, "GET", "/v2/admin/split-keys", undefined, environment);
-      expect(state.body.mode).toBe("off");
-      expect(state.body).not.toHaveProperty("on_by_default");
-    }
+    const state = await as(caller, "GET", "/v2/admin/split-keys");
+    expect(state.body.mode).toBe("off");
+    expect(state.body).not.toHaveProperty("on_by_default");
     const connection = await openaiConnection(caller);
-    const app = await send(caller, "POST", "/v2/admin/apps", { name: "Old account app", config: apiKeyConfig(connection.slug) }, later);
+    const app = await as(caller, "POST", "/v2/admin/apps", { name: "Old account app", config: apiKeyConfig(connection.slug) });
     expect(app.status).toBe(201);
     expect(app.body.api_key).not.toBeNull();
   });
 
   it("makes no app key on the server, and refuses an iOS app without a share, until it is set up", async () => {
-    const { accountId, caller } = await person();
+    const { accountId, caller } = await person(true);
     const state = await as(caller, "GET", "/v2/admin/split-keys");
     expect(state.body).toMatchObject({ mode: "off", on_by_default: true });
     expect(state.body).not.toHaveProperty("turned_off_at");
@@ -907,7 +908,7 @@ describe("split keys on by default", () => {
 
     const iosApp = (await as(caller, "POST", "/v2/admin/apps", { name: "iOS app", config: tokenAttestConfig })).body.app.id as string;
     const install = await registerTestInstall(iosApp);
-    expect(await exchangeFor(caller, iosApp, install, undefined, byDefault)).toMatchObject({ status: 401, body: { error: { code: "auth_required" } } });
+    expect(await exchangeFor(caller, iosApp, install, undefined)).toMatchObject({ status: 401, body: { error: { code: "auth_required" } } });
 
     // The console's first key: prepare with a passkey and turn on at once, then make the key with the root.
     const { root } = await turnOn(caller, accountId);
@@ -920,12 +921,12 @@ describe("split keys on by default", () => {
 
     const share = await newShare(root, accountId, { appId: iosApp });
     expect((await as(caller, "POST", `/v2/admin/apps/${iosApp}/keys/sealed`, share.body)).status).toBe(201);
-    expect((await exchangeFor(caller, iosApp, install, share.share, byDefault)).status).toBe(200);
+    expect((await exchangeFor(caller, iosApp, install, share.share)).status).toBe(200);
     expect((await as(caller, "GET", "/v2/admin/split-keys")).body).not.toHaveProperty("on_by_default");
   });
 
   it("turns off on request, and the gateway makes keys again", async () => {
-    const { accountId, caller } = await person();
+    const { accountId, caller } = await person(true);
     const off = await as(caller, "POST", "/v2/admin/split-keys/turn-off", {});
     expect(off).toMatchObject({ status: 200, body: { mode: "off", turned_off_at: expect.any(String) } });
     expect(off.body).not.toHaveProperty("on_by_default");
@@ -936,7 +937,7 @@ describe("split keys on by default", () => {
     fetchSpy.mockImplementation(() => Promise.resolve(answered()));
     expect((await chat(app.body.app.id, connection.slug, app.body.api_key.key)).status).toBe(200);
     const iosApp = (await as(caller, "POST", "/v2/admin/apps", { name: "iOS app", config: tokenAttestConfig })).body.app.id as string;
-    expect((await exchangeFor(caller, iosApp, await registerTestInstall(iosApp), undefined, byDefault)).status).toBe(200);
+    expect((await exchangeFor(caller, iosApp, await registerTestInstall(iosApp), undefined)).status).toBe(200);
 
     // Changing their mind: preparing writes over the remembered choice.
     const again = await turnOn(caller, accountId);

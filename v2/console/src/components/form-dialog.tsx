@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { PasskeyLabel } from "@/components/passkey-label";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ export function FormDialog({
   title,
   description,
   submitLabel,
+  passkey = false,
   pending,
   disabled,
   onSubmit,
@@ -43,6 +45,8 @@ export function FormDialog({
   title: string;
   description?: ReactNode;
   submitLabel: string;
+  /** The submit asks for your passkey: it shows the passkey icon before its label. */
+  passkey?: boolean;
   pending?: boolean;
   disabled?: boolean;
   onSubmit: () => void;
@@ -131,8 +135,14 @@ export function FormDialog({
               Cancel
             </Button>
             <Submit type="submit" disabled={disabled || pending}>
-              {pending ? <Loader2 className="size-4 animate-spin" /> : null}
-              {submitLabel}
+              {passkey ? (
+                <PasskeyLabel pending={pending}>{submitLabel}</PasskeyLabel>
+              ) : (
+                <>
+                  {pending ? <Loader2 className="size-4 animate-spin" /> : null}
+                  {submitLabel}
+                </>
+              )}
             </Submit>
           </DialogFooter>
         </form>

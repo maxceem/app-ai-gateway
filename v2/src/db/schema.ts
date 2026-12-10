@@ -243,8 +243,8 @@ export interface SplitKeyMove {
 /**
  * An account's split-key root (plan step 8j): only its public key. The root
  * key itself exists only inside keyslots. No row means split keys were never
- * set up: off, or on by default for an account created on or after
- * `SPLIT_KEYS_DEFAULT_FROM` (`../vault/split-keys.ts`). A row with mode `off`
+ * set up: off, or on by default for an account in `account_split_keys_default`
+ * (`../vault/split-keys.ts`). A row with mode `off`
  * only remembers that someone turned them off: its public key is empty, and
  * it holds nothing else.
  */
@@ -270,6 +270,20 @@ export const accountKeyRoot = sqliteTable(
   },
   (table) => [check("account_key_root_mode", oneOf(table.mode, ["off", "migrating", "on"]))],
 );
+
+/**
+ * Accounts with split keys on by default: every account this gateway creates
+ * gets a row as it is made (`../auth/identity.ts`). An account without one
+ * existed before split keys, or was brought over from v1, and keeps split
+ * keys off until someone starts the move. Once the account has a row in
+ * `account_key_root`, that row decides, and this one no longer matters.
+ */
+export const accountSplitKeysDefault = sqliteTable("account_split_keys_default", {
+  accountId: text("account_id")
+    .primaryKey()
+    .references(() => mgmtOrganization.id),
+  createdAt: integer("created_at").notNull(),
+});
 
 /**
  * A passkey that unlocks an account's split keys in the console (plan step

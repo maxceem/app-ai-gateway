@@ -55,8 +55,8 @@ import { AllOrSelected } from "@/components/all-or-selected";
 import { ScopeSwitch } from "@/components/scope-switch";
 import { TagsInput } from "@/components/tags-input";
 import {
-  AddProviderButton,
   fieldsOf,
+  GoAddProvider,
   LiveTokenNotice,
   PathRowFields,
   pathKey,
@@ -935,9 +935,9 @@ function ProvidersTab({ app }: { app: App }) {
     <ProblemsShown all={shown.all}>
     <div className="space-y-4">
       <LeaveGuard dirty={dirty} />
-      {/* Beside the section's title, like every other section's create button. */}
+      {/* Beside the section's title. Providers are shared by all your apps, so it goes to the Providers page to add one. */}
       <PageAction>
-        <AddProviderButton plus />
+        <GoAddProvider />
       </PageAction>
       {/* The section's subtitle asks the question, so the switch needs no label of its own. */}
       <div className="flex justify-center pb-2">

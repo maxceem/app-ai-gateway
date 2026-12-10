@@ -107,25 +107,28 @@ export function useFirstPasskey(split: SplitKeys | undefined) {
   };
 }
 
-/** What a first key or share dialog says before it makes the passkey, with the way out for someone who can't use one. */
-export function FirstPasskeyNote({ confirming, onDontUse }: { confirming: boolean; onDontUse: () => void }) {
-  if (confirming) {
-    return <p className="text-sm text-muted-foreground">The passkey was made. Confirm with the same passkey to go on.</p>;
-  }
+/**
+ * The one extra click a first key may need: some passkeys give what split
+ * keys need only when they are used, so the person confirms with the new one.
+ * Nothing is said before the first try: making the passkey is part of
+ * creating the key, the way every new account works.
+ */
+export function FirstPasskeyConfirm() {
+  return <p className="text-sm text-muted-foreground">One more step: confirm with the passkey you just made.</p>;
+}
+
+/**
+ * After a first key's passkey failed: the rare way out, behind its warning.
+ * Never shown before a try, so the usual path has nothing extra.
+ */
+export function PasskeyWayOut({ onDontUse }: { onDontUse: () => void }) {
   return (
-    <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm">
-      <p className="font-medium">First, your browser asks you to make a passkey</p>
-      <p className="text-muted-foreground">
-        It protects your keys: your provider keys open only together with a key you hold, so not even the gateway can
-        read them. The passkey unlocks your keys in this console. It isn't a way to sign in.
-      </p>
-      <p className="text-xs text-muted-foreground">
-        Can't use a passkey?{" "}
-        <button type="button" className="underline underline-offset-4 hover:text-foreground" onClick={onDontUse}>
-          Disable split keys
-        </button>
-      </p>
-    </div>
+    <p className="text-xs text-muted-foreground">
+      Can't make a passkey at all?{" "}
+      <button type="button" className="underline underline-offset-4 hover:text-foreground" onClick={onDontUse}>
+        Disable split keys
+      </button>
+    </p>
   );
 }
 

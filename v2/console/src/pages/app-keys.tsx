@@ -15,7 +15,7 @@ import { PageAction } from "@/components/page-action";
 import { RelativeTime } from "@/components/relative-time";
 import { RowAction, RowActions } from "@/components/row-actions";
 import { PUBLISHABLE_KEY_NOTE, revealSecret, SECRET_KEY_NOTE } from "@/components/secret-reveal-dialog";
-import { DontUseSplitKeysDialog, FirstPasskeyNote, UnsupportedWayOut, useFirstPasskey } from "@/components/split-keys-choice";
+import { DontUseSplitKeysDialog, FirstPasskeyConfirm, PasskeyWayOut, UnsupportedWayOut, useFirstPasskey } from "@/components/split-keys-choice";
 import { ApiError } from "@/lib/api";
 import { useAppKeys, useCreateAppKey, useCreateAppKeyInBrowser, useReadSplitKeys, useRevokeAppKey, useSplitKeys, useSplitKeysSupport } from "@/lib/queries";
 import { keysInBrowser, UNSUPPORTED_BROWSER } from "@/lib/split-keys";
@@ -266,10 +266,9 @@ export function AppKeysTab({ app }: { app: App }) {
         onOpenChange={setNaming}
         title={firstKey ? `Create the app's first ${kind}` : `Create a ${kind}`}
         error={failure}
-        description={
-          firstPasskey.needed && ios ? "Your app sends this key when it gets a token. Without it, the app's requests are refused." : undefined
-        }
-        submitLabel={firstPasskey.confirming ? "Confirm with the passkey" : firstPasskey.needed ? "Make a passkey and create key" : "Create key"}
+        submitLabel={firstPasskey.confirming ? "Confirm with the passkey" : "Create key"}
+        // Made in this browser, a key needs your passkey; with split keys off, the gateway makes it.
+        passkey={browserMade}
         pending={busy || create.isPending || inBrowser.isPending || split.isPending || (browserMade && supported === undefined)}
         disabled={!name.trim() || unsupported}
         onSubmit={() => void submit()}
@@ -292,15 +291,16 @@ export function AppKeysTab({ app }: { app: App }) {
             </AlertDescription>
           </Alert>
         ) : null}
-        {firstPasskey.needed && !unsupported ? (
-          <FirstPasskeyNote
-            confirming={firstPasskey.confirming}
+        {/* Making the first passkey is part of creating the key: nothing is said before a try, and the way out only after one fails. */}
+        {firstPasskey.needed && !unsupported && failure !== null && !firstPasskey.confirming ? (
+          <PasskeyWayOut
             onDontUse={() => {
               setNaming(false);
               setDontUse(true);
             }}
           />
         ) : null}
+        {firstPasskey.confirming && !unsupported ? <FirstPasskeyConfirm /> : null}
         <Field
           label="Key name"
           htmlFor="app-key-name"

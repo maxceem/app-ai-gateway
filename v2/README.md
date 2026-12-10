@@ -149,13 +149,13 @@ All optional, as Worker variables (see `src/auth/settings.ts`):
 - Set secrets with `wrangler secret put <NAME>`, never in a file that is committed. `.dev.vars.example`
   lists every secret.
 
-## Split keys setting
+## Split keys for new accounts
 
-- `SPLIT_KEYS_DEFAULT_FROM`: optional, a date such as `2027-01-15`. Accounts created on or after it
-  have split keys on by default (`src/vault/split-keys.ts`): the gateway makes them no secret key, an
-  iOS app's token exchange needs its publishable key, and the console sets split keys up with a
-  passkey at the first key. Older accounts are offered the move. Set it to the day it is deployed,
-  never earlier.
+- Every account the gateway creates has split keys on by default: sign-up writes its row in
+  `account_split_keys_default` (`src/auth/identity.ts`, `src/vault/split-keys.ts`). The gateway makes
+  it no secret key, an iOS app's token exchange needs its publishable key, and the console sets split
+  keys up with a passkey at the first key. Accounts without a row, made before split keys or moved
+  from v1, keep them off and are offered the move. Nothing is configured.
 
 ## Hosted billing settings
 

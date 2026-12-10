@@ -311,7 +311,8 @@ describe("rotating the root (phase 5)", () => {
     return { passkeys, account, planted, credentials };
   }
 
-  async function unlockForRotation() {
+  /** Opens the confirmation: nothing is asked for yet. */
+  async function openRotation() {
     const open = await screen.findByRole("button", { name: "Rotate the root" });
     await waitFor(() => expect(open.hasAttribute("disabled")).toBe(false));
     await userEvent.click(open);
@@ -319,7 +320,7 @@ describe("rotating the root (phase 5)", () => {
     return { confirm, dialog: confirm.closest<HTMLElement>('[role="dialog"]')! };
   }
 
-  it("asks for the passkey at once, lists what it leaves out, and sends once only after the destructive confirmation", async () => {
+  it("asks for the passkey only once confirmed, lists what it leaves out, and sends once after a second yes", async () => {
     const { passkeys, account, planted, credentials } = await rotating();
     let answer: (value: Response) => void = () => undefined;
     const api = gateway({ ...account.routes, "GET /v2/admin/split-keys/credentials": { body: { credentials } } });
@@ -328,15 +329,19 @@ describe("rotating the root (phase 5)", () => {
     api.fetchMock.mockImplementation(async (input, init) => (`${init?.method} ${String(input)}` === "POST /v2/admin/split-keys/rotate" ? send() : fetchMock(input, init)));
     renderSection();
 
-    const { confirm, dialog } = await unlockForRotation();
-    expect(passkeys.get).toHaveBeenCalledOnce();
-    expect(send).not.toHaveBeenCalled();
+    const { confirm, dialog } = await openRotation();
+    expect(passkeys.get).not.toHaveBeenCalled();
     expect(within(dialog).getByText("You must enter every provider key again.")).toBeTruthy();
     expect(within(dialog).getByText(/revoke or remove it first, then rotate/u)).toBeTruthy();
+
+    await userEvent.click(confirm);
+    const again = await within(dialog).findByRole("button", { name: "Rotate without them" });
+    expect(passkeys.get).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
     expect(within(within(dialog).getByRole("list", { name: "Credentials the rotation leaves out" })).getByText(planted.id)).toBeTruthy();
 
     // Two clicks send one request.
-    await userEvent.dblClick(confirm);
+    await userEvent.dblClick(again);
     await waitFor(() => expect(send).toHaveBeenCalledOnce());
     const body = JSON.parse(String(api.fetchMock.mock.calls.find(([input, init]) => init?.method === "POST" && String(input).endsWith("/rotate"))![1]!.body));
     expect(body).toMatchObject({ root_public_key: account.rootPublicKey, remove_provider_keys: true, dropped: [{ kind: "api_key", id: planted.id, app_id: "backend", public_key: planted.public_key }] });
@@ -357,6 +362,21 @@ describe("rotating the root (phase 5)", () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
+  it("rotates in the same click as the passkey when nothing is left out", async () => {
+    const { passkeys, account, credentials } = await rotating();
+    const api = gateway({
+      ...account.routes,
+      "GET /v2/admin/split-keys/credentials": { body: { credentials: credentials.filter((credential) => credential.kind === "passkey") } },
+      "POST /v2/admin/split-keys/rotate": { body: { root_public_key: "C".repeat(43), signing_public_key: null, dropped_credentials: [], provider_connections_without_key: [] } },
+    });
+    renderSection();
+    const { confirm } = await openRotation();
+    await userEvent.click(confirm);
+    expect(await screen.findByText("Your root was rotated")).toBeTruthy();
+    expect(passkeys.get).toHaveBeenCalledOnce();
+    expect(api.sent("POST /v2/admin/split-keys/rotate")).toHaveLength(1);
+  });
+
   it("drops the rotation, sending nothing, when the root changed after the unlock (Sol and Gemini Neon, #284 round 1)", async () => {
     const error = vi.spyOn(toast, "error");
     const { account, credentials } = await rotating();
@@ -367,17 +387,18 @@ describe("rotating the root (phase 5)", () => {
       "GET /v2/admin/split-keys/credentials": { body: { credentials } },
     });
     renderSection();
-    const { confirm } = await unlockForRotation();
+    const { confirm, dialog } = await openRotation();
+    await userEvent.click(confirm);
+    const again = await within(dialog).findByRole("button", { name: "Rotate without them" });
     // Another tab rotated meanwhile.
     state = { ...state, root_public_key: "B".repeat(43) };
-    await userEvent.click(confirm);
+    await userEvent.click(again);
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/changed, or could not be read/u)));
     expect(api.sent("POST /v2/admin/split-keys/rotate")).toHaveLength(0);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove provider keys and rotate" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Rotate without them" })).toBeNull());
   });
 
   it("sends nothing when the prompt is closed, and a refused rotation is never sent again", async () => {
-    const error = vi.spyOn(toast, "error");
     const { passkeys, account, credentials } = await rotating();
     const message = "Something changed since the credentials were read; read them again and retry";
     const api = gateway({
@@ -386,18 +407,18 @@ describe("rotating the root (phase 5)", () => {
       "POST /v2/admin/split-keys/rotate": { status: 409, body: { error: { code: "conflict", message } } },
     });
     renderSection();
-    const open = await screen.findByRole("button", { name: "Rotate the root" });
-    await waitFor(() => expect(open.hasAttribute("disabled")).toBe(false));
+    const { confirm, dialog } = await openRotation();
     passkeys.state.refuse = true;
-    await userEvent.click(open);
-    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/closed or timed out/u)));
+    await userEvent.click(confirm);
+    await waitFor(() => expect(dialogFailure()).toMatch(/closed or timed out/u));
     expect(api.sent("GET /v2/admin/split-keys/credentials")).toHaveLength(0);
 
-    const { confirm } = await unlockForRotation();
+    passkeys.state.refuse = false;
     await userEvent.click(confirm);
-    await waitFor(() => expect(error).toHaveBeenCalledWith(message));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove provider keys and rotate" })).toBeNull());
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Rotate without them" }));
+    await waitFor(() => expect(dialogFailure()).toBe(message));
     expect(api.sent("POST /v2/admin/split-keys/rotate")).toHaveLength(1);
+    expect(within(dialog).getByRole("button", { name: "Remove provider keys and rotate" })).toBeTruthy();
   });
 
   it("is offered only once split keys are on", async () => {

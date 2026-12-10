@@ -240,9 +240,13 @@ describe("the first key of an account with split keys on by default", () => {
     const api = stub({ [`GET ${APP_URL}/keys`]: NO_KEYS, [`POST ${APP_URL}/keys/sealed`]: SEALED_KEY_ANSWER }, testApp(), gateway);
     renderTab("keys");
     await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
-    expect(screen.getByText("First, your browser asks you to make a passkey")).toBeTruthy();
+    // Making the passkey is part of creating the key: only the button's passkey icon says so, and nothing offers a way out.
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Create key" }).querySelector("svg[aria-hidden]")).not.toBeNull();
+    expect(within(dialog).queryAllByText(/passkey|split keys/iu)).toHaveLength(0);
+    expect(within(dialog).queryByRole("button", { name: "Disable split keys" })).toBeNull();
     await userEvent.type(screen.getByLabelText(/key name/i), "CI");
-    await userEvent.click(screen.getByRole("button", { name: "Make a passkey and create key" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create key" }));
 
     const key = ((await screen.findByLabelText("Secret key")) as HTMLInputElement).value;
     expect(passkeys.create).toHaveBeenCalledOnce();
@@ -265,7 +269,7 @@ describe("the first key of an account with split keys on by default", () => {
     renderTab("keys");
     await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
     await userEvent.type(screen.getByLabelText(/key name/i), "CI");
-    await userEvent.click(screen.getByRole("button", { name: "Make a passkey and create key" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create key" }));
     await userEvent.click(await screen.findByRole("button", { name: "Confirm with the passkey" }));
     expect(((await screen.findByLabelText("Secret key")) as HTMLInputElement).value).toMatch(/^sec_/u);
     expect(passkeys.create).toHaveBeenCalledOnce();
@@ -289,7 +293,7 @@ describe("the first key of an account with split keys on by default", () => {
     await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
     await userEvent.click(screen.getByLabelText(/key name/i));
     await userEvent.paste("First version");
-    await userEvent.click(screen.getByRole("button", { name: "Make a passkey and create key" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create key" }));
     const share = ((await screen.findByLabelText("Publishable key")) as HTMLInputElement).value;
     expect(screen.getByText(/so it.s safe to put in your iOS app\./u)).toBeTruthy();
     const [body] = api.sent(`POST ${APP_URL}/keys/sealed`);
@@ -298,8 +302,8 @@ describe("the first key of an account with split keys on by default", () => {
     expect(api.sent("POST /v2/admin/split-keys/finish")).toHaveLength(1);
   });
 
-  it("offers not to use split keys, behind its warning, and makes no key then", async () => {
-    fakePasskeys();
+  it("offers not to use split keys only after the passkey failed, behind its warning, and makes no key then", async () => {
+    fakePasskeys({ prf: false });
     const api = stub({
       [`GET ${APP_URL}/keys`]: NO_KEYS,
       "GET /v2/admin/split-keys": { body: { ...SPLIT_OFF, on_by_default: true } },
@@ -307,6 +311,9 @@ describe("the first key of an account with split keys on by default", () => {
     });
     renderTab("keys");
     await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
+    await userEvent.type(screen.getByLabelText(/key name/i), "CI");
+    await userEvent.click(screen.getByRole("button", { name: "Create key" }));
+    await waitFor(() => expect(within(screen.getByRole("dialog")).queryByRole("alert")).not.toBeNull());
     await userEvent.click(screen.getByRole("button", { name: "Disable split keys" }));
     const confirm = await screen.findByRole("dialog", { name: "Disable split keys?" });
     expect(within(confirm).getByText(/less safe, and we strongly recommend against it/u)).toBeTruthy();

@@ -786,6 +786,7 @@ function NewKeyButton({
         title={`New key for ${appName}`}
         error={failure}
         submitLabel="Make key"
+        passkey
         pending={create.isPending || supported === undefined}
         disabled={!name.trim() || supported === false}
         onSubmit={() => void submit()}
