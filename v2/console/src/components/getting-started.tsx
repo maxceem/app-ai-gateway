@@ -1,20 +1,14 @@
 import { useState, type ReactNode } from "react";
 import { Check, ExternalLink, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { GuardedButton } from "@/components/guarded-button";
-import { SnippetExamples } from "@/pages/app-detail";
+import { FirstRequestDialog, QUICKSTART_URL } from "@/components/first-request";
 import { NewAppDialog } from "@/pages/apps";
 import { AddProviderButton } from "@/pages/providers";
 import { currentMonth } from "@/lib/format";
 import { useAccountUsage, useApps, useProviders } from "@/lib/queries";
-import type { App } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-/** Where the docs walk through the first request end to end. */
-export const QUICKSTART_URL = "https://docs.appaigateway.com/quickstart/";
-/** The Swift package guide: adding it, choosing an auth mode, sending a request. */
-const IOS_GUIDE_URL = "https://docs.appaigateway.com/integrate/ios/";
 
 /**
  * One row of the checklist: its number, what to do, and the control that does
@@ -106,11 +100,6 @@ export function WaitingForRequest({
   );
 }
 
-/** The oldest app: the one the first request is most likely to come from. */
-function oldestApp(apps: readonly App[]): App | undefined {
-  return apps.reduce<App | undefined>((first, app) => (!first || app.created_at < first.created_at ? app : first), undefined);
-}
-
 /** The steps, read only while the panel is up. */
 function Checklist({ checking, onCheck }: { checking: boolean; onCheck: () => void }) {
   const providers = useProviders();
@@ -119,9 +108,8 @@ function Checklist({ checking, onCheck }: { checking: boolean; onCheck: () => vo
   const [exampleOpen, setExampleOpen] = useState(false);
 
   const hasProvider = (providers.data?.providers.length ?? 0) > 0;
-  const firstApp = oldestApp(apps.data?.apps ?? []);
-  const ready = hasProvider && firstApp !== undefined;
-  const ios = firstApp?.config.authentication.type === "apple_app_attest";
+  const hasApp = (apps.data?.apps.length ?? 0) > 0;
+  const ready = hasProvider && hasApp;
 
   return (
     // A card rather than a section of the rail: the rail's sections are permanent, and this one is passing through.
@@ -132,7 +120,7 @@ function Checklist({ checking, onCheck }: { checking: boolean; onCheck: () => vo
         <Step
           index={2}
           label="Create app"
-          done={firstApp !== undefined}
+          done={hasApp}
           completedLabel="App created"
           action={
             <GuardedButton size="xs" onClick={() => setCreating(true)}>
@@ -161,31 +149,7 @@ function Checklist({ checking, onCheck }: { checking: boolean; onCheck: () => vo
 
       <NewAppDialog open={creating} onOpenChange={setCreating} />
 
-      {firstApp ? (
-        <Dialog open={exampleOpen} onOpenChange={setExampleOpen}>
-          <DialogContent className="sm:max-w-2xl" dismissOnOutsideInteraction aria-describedby={undefined}>
-            <DialogHeader>
-              <DialogTitle>Send your first request</DialogTitle>
-            </DialogHeader>
-            <DialogBody className="space-y-3 text-sm">
-              {/* The gateway's own examples for this app, the same ones its Overview shows. */}
-              <SnippetExamples appId={firstApp.id} />
-              <p className="text-sm text-muted-foreground">
-                <a
-                  href={ios ? IOS_GUIDE_URL : QUICKSTART_URL}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  className="inline-flex items-center gap-0.5 underline decoration-border underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground"
-                >
-                  {ios ? "iOS integration guide" : "Quickstart guide"}
-                  <ExternalLink className="size-3" />
-                </a>
-              </p>
-            </DialogBody>
-            <DialogFooter showCloseButton />
-          </DialogContent>
-        </Dialog>
-      ) : null}
+      <FirstRequestDialog apps={apps.data?.apps ?? []} open={exampleOpen} onOpenChange={setExampleOpen} />
     </section>
   );
 }
