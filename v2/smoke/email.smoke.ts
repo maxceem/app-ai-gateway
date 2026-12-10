@@ -93,6 +93,10 @@ test("a sign-up is sent a verification link, and its apps serve requests once it
   same(before.account.verificationPending, true, "the session does not say verification is pending");
   same(before.user.emailVerified, false, "the new sign-in is already verified");
 
+  // A new account has split keys on by default, and a smoke check can't make a passkey:
+  // it turns them off, so the gateway makes the app's key, as for an account from before.
+  await expectResponse(await asConsole(cookie, "/v2/admin/split-keys/turn-off", { json: {} }), 200, "turning split keys off");
+
   const created = await asConsole(cookie, "/v2/admin/apps", {
     json: { name: "Smoke email", config: { authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } } } },
   });

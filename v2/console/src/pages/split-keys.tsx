@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { FormDialog } from "@/components/form-dialog";
 import { GuardedButton } from "@/components/guarded-button";
+import { PasskeyIcon } from "@/components/passkey-label";
 import { RelativeTime } from "@/components/relative-time";
 import { DontUseSplitKeysDialog, LessSafe } from "@/components/split-keys-choice";
 import { SplitKeysIllustration } from "@/components/split-keys-illustration";
@@ -108,22 +109,26 @@ export function SplitKeysSection() {
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, icon, children }: { title: string; icon?: ReactNode; children: ReactNode }) {
   return (
     <section className="space-y-2">
-      <h2 className="text-sm font-medium">{title}</h2>
+      <h2 className="flex items-center gap-2 text-sm font-medium">
+        {icon}
+        {title}
+      </h2>
       {children}
     </section>
   );
 }
 
-/** Split keys on by default, not set up yet: what happens next, and the way out for someone who can't use a passkey. */
+/** Split keys on by default, not set up yet: on, as for every new account, and the rare way out. */
 function NotSetUp() {
   return (
     <>
       <Status
-        title="Split keys are on by default"
-        detail="They are set up the first time you create a secret key or a publishable key: your browser asks you to make a passkey, in the same step."
+        icon={<Check className="size-4 text-primary" />}
+        title="Split keys are on"
+        detail="Your passkey is made when you create your first key."
       />
       <DontUse />
     </>
@@ -262,6 +267,7 @@ export function TurnOn({
         title="Make a passkey"
         error={failure}
         submitLabel={unconfirmed === null ? "Make a passkey" : "Confirm with the passkey"}
+        passkey
         pending={working}
         className="sm:max-w-lg"
         onSubmit={() => void (unconfirmed === null ? submit() : confirm())}
@@ -320,7 +326,7 @@ function TurnOff({ split }: { split: SplitKeys }) {
     <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
       {finished ? (
         <Status
-          icon={<Check className="size-4 text-emerald-600 dark:text-emerald-400" />}
+          icon={<Check className="size-4 text-primary" />}
           title="Split keys are on"
           detail="Your provider keys open only together with a key you hold."
         />
@@ -470,7 +476,7 @@ function Passkeys({ split }: { split: SplitKeys }) {
   };
 
   return (
-    <Section title="Passkeys">
+    <Section title="Passkeys" icon={<PasskeyIcon className="size-4" />}>
       <p className="text-muted-foreground">
         Each passkey here unlocks your keys in this console. Add a second one as a backup, such as a security key or a passkey
         in another password manager. If you lose every passkey, you can recover, but it takes work: you enter all your provider
@@ -588,6 +594,7 @@ function AddPasskey({ split, onClose }: { split: SplitKeys; onClose: () => void 
       title="Add a passkey"
       error={failure}
       submitLabel={label}
+      passkey
       pending={working}
       disabled={supported !== true || trimmed === ""}
       className="sm:max-w-lg"
@@ -636,38 +643,68 @@ type Rotated = OperationResponse<"rotateSplitKeyRoot">;
 const KIND_LABELS: Record<SplitKeyCredential["kind"], string> = { api_key: "Secret key", ios_share: "Publishable key", passkey: "Passkey" };
 
 /**
- * Rotating the root, once Finish has run, in two steps:
+ * Rotating the root, once Finish has run:
  *
- * 1. The button asks for the passkey at once. It unlocks the root, and this
- *    browser reads every credential that holds it, checks each one's tag,
- *    makes a new root and seals it to the ones that pass. Nothing is sent
- *    yet, and both roots are wiped.
- * 2. A destructive confirmation lists what the rotation removes and the
- *    credentials it leaves out. On confirm, the state is read once more: the
- *    request is sent only if split keys are still on with the same root.
- *    Otherwise it is dropped, and the section shows the new state.
+ * 1. The button opens a destructive confirmation of what the rotation
+ *    removes. Nothing is asked for yet.
+ * 2. Confirming asks for the passkey, first in that click, as the browser
+ *    requires. It unlocks the root, and this browser reads every credential
+ *    that holds it, checks each one's tag, makes a new root and seals it to
+ *    the ones that pass. Both roots are wiped.
+ * 3. If a credential fails its check, which only happens when the stored data
+ *    was changed, the dialog lists the ones left out and asks once more.
+ *    Otherwise the rotation is sent at once.
+ *
+ * Before sending, the state is read once more: the request goes only if split
+ * keys are still on with the same root. Otherwise it is dropped, and the
+ * section shows the new state.
  */
 function Rotate({ split, onRotated }: { split: SplitKeys; onRotated: (rotated: Rotated) => void }) {
   const supported = useSplitKeysSupport(true);
   const prepare = usePlanRotation();
   const rotate = useRotateSplitKeyRoot();
   const readSplitKeys = useReadSplitKeys();
-  const { working, run } = useOneAtATime();
-  const [plan, setPlan] = useState<RotationPlan | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const { working, run } = useOneAtATime(setFailure);
+  const [open, setOpen] = useState(false);
+  // A rotation that leaves credentials out waits for a second yes, with them listed.
+  const [held, setHeld] = useState<RotationPlan | null>(null);
 
-  const unlock = () => run(async () => setPlan(await prepare.mutateAsync(split)), "Could not prepare the rotation");
+  const close = () => {
+    setOpen(false);
+    setHeld(null);
+    setFailure(null);
+  };
+
+  const send = async (plan: RotationPlan) => {
+    // Reading the state also updates this page, which then shows the current root.
+    const current = await readSplitKeys().catch(() => null);
+    if (current?.mode !== "on" || current.root_public_key !== plan.body.root_public_key) {
+      // The section shows the new state and this dialog closes with it, so the reason goes in a toast.
+      close();
+      toast.error("Your split keys changed, or could not be read, since your passkey unlocked them. Nothing was changed. Try again.");
+      return;
+    }
+    const rotated = await rotate.mutateAsync(plan.body);
+    close();
+    onRotated(rotated);
+  };
 
   const confirm = () =>
     run(async () => {
-      if (plan === null) return;
-      // Sent at most once: whatever happens, a new rotation is built from a fresh read.
-      setPlan(null);
-      // Reading the state also updates this page, which then shows the current root.
-      const current = await readSplitKeys().catch(() => null);
-      if (current?.mode !== "on" || current.root_public_key !== plan.body.root_public_key) {
-        throw new Error("Your split keys changed, or could not be read, since your passkey unlocked them. Nothing was changed. Try again.");
+      setFailure(null);
+      if (held !== null) {
+        // Sent at most once: whatever happens, the next try unlocks again and builds a fresh rotation.
+        setHeld(null);
+        await send(held);
+        return;
       }
-      onRotated(await rotate.mutateAsync(plan.body));
+      const plan = await prepare.mutateAsync(split);
+      if (plan.dropped.length > 0) {
+        setHeld(plan);
+        return;
+      }
+      await send(plan);
     }, "Could not rotate the root");
 
   return (
@@ -683,18 +720,22 @@ function Rotate({ split, onRotated }: { split: SplitKeys; onRotated: (rotated: R
           className={DANGER_OUTLINE}
           wrapperClassName="shrink-0"
           disabled={supported !== true || working}
-          onClick={() => void unlock()}
+          onClick={() => {
+            setFailure(null);
+            setOpen(true);
+          }}
         >
           Rotate the root
         </GuardedButton>
       </div>
 
       <ConfirmDialog
-        open={plan !== null}
-        onOpenChange={(open) => (open ? undefined : setPlan(null))}
+        open={open}
+        onOpenChange={(next) => (next ? setOpen(true) : close())}
         title="Rotate your root"
+        error={failure}
         description={
-          plan === null ? null : (
+          held === null ? (
             <>
               <p className="font-medium text-foreground">You must enter every provider key again.</p>
               <p>
@@ -709,30 +750,31 @@ function Rotate({ split, onRotated }: { split: SplitKeys; onRotated: (rotated: R
                 Every secret key, publishable key and passkey your keys made keeps working. If one of them may have leaked, revoke or
                 remove it first, then rotate.
               </p>
-              {plan.dropped.length > 0 ? (
-                <div>
-                  These credentials have no valid tag from your root, so they are left out. Secret keys and publishable keys are revoked,
-                  and passkeys removed:
-                  <ul className="mt-1 list-[circle] pl-5" aria-label="Credentials the rotation leaves out">
-                    {plan.dropped.map((credential) => (
-                      <li key={`${credential.kind}:${credential.id}`}>
-                        {KIND_LABELS[credential.kind]}{" "}
-                        {credential.kind === "passkey" ? (
-                          (split.passkeys.find((passkey) => passkey.id === credential.id)?.name ?? <span className="font-mono text-xs">{credential.id}</span>)
-                        ) : (
-                          <>
-                            <span className="font-mono text-xs">{credential.id}</span> (app {credential.app_id})
-                          </>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
             </>
+          ) : (
+            <div>
+              These credentials have no valid tag from your root, so they are left out. Secret keys and publishable keys are revoked,
+              and passkeys removed:
+              <ul className="mt-1 list-[circle] pl-5" aria-label="Credentials the rotation leaves out">
+                {held.dropped.map((credential) => (
+                  <li key={`${credential.kind}:${credential.id}`}>
+                    {KIND_LABELS[credential.kind]}{" "}
+                    {credential.kind === "passkey" ? (
+                      (split.passkeys.find((passkey) => passkey.id === credential.id)?.name ?? <span className="font-mono text-xs">{credential.id}</span>)
+                    ) : (
+                      <>
+                        <span className="font-mono text-xs">{credential.id}</span> (app {credential.app_id})
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )
         }
-        confirmLabel="Remove provider keys and rotate"
+        confirmLabel={held === null ? "Remove provider keys and rotate" : "Rotate without them"}
+        // The second yes sends the rotation the passkey already unlocked: it asks for nothing.
+        passkey={held === null}
         destructive
         pending={working}
         onConfirm={() => void confirm()}

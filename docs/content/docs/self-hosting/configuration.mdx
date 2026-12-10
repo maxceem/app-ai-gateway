@@ -171,22 +171,11 @@ A deployment with a stable hostname leaves it unset.
 
 ## Split keys
 
-### `SPLIT_KEYS_DEFAULT_FROM`
-
-Gateway variable, unset by default. A date such as `2027-01-15`, or a date and
-time. Accounts created on or after it have [split keys](/providers/split-keys)
-on by default:
-
-- the gateway makes them no secret key;
-- an iOS app's token requests need its publishable key;
-- the first key made in the console sets split keys up, with
-  a passkey, in the same step.
-
-Accounts created before it keep split keys off, and the console offers them
-the move to split keys. Unset, every account starts with split keys off.
-
-Set it to the day you deploy it, or later. An earlier date also covers accounts
-made before that day, and their iOS apps that send no publishable key would stop working.
+There is nothing to set. Every account the gateway creates has
+[split keys](/providers/split-keys) on by default. An account that existed
+before you updated to a gateway with split keys, or that you moved from an
+older gateway, keeps split keys off. The console offers it the move to split
+keys, and it keeps working as it is until someone starts it.
 
 ## Email verification
 

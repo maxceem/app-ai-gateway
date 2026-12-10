@@ -536,13 +536,13 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "get_app_snippet",
     title: "Get first requests for an app",
     description:
-      "Returns example requests the app can send today, built by the gateway from its routes and Custom Endpoints: one per API style each provider route serves, and one per Custom Endpoint, each with its URL, headers, model and body or upload, and a model serving admits. An app called with an app key gets each as a curl command that sends the key in a header, read from $APP_AI_GATEWAY_KEY; no key is ever in the answer. An iOS app gets each request described in full: it signs them with App Attest through the Swift SDK. Use it to show someone how to make an app's first call.",
+      "Returns example requests the app can send today, built by the gateway from its routes and Custom Endpoints: one per API style each provider route serves, and one per Custom Endpoint, each with its URL, headers, model and body or upload, and a model serving admits. An app called with an app key gets each as a curl command, a Node.js script and a Python script, each sending the key in a header read from $APP_AI_GATEWAY_KEY; no key is ever in the answer. An iOS app gets each request described in full, and as Swift: it signs them with App Attest through the Swift SDK. Use it to show someone how to make an app's first call.",
     operation: "getAppSnippet",
     cli: {
       command: "app snippet",
-      summary: "Show first requests for an app, as curl where it can send them",
+      summary: "Show first requests for an app: curl for an app called with a key, Swift for an iOS app",
       args: ["app"],
-      view: { rows: "examples", columns: ["provider", "endpoint=Custom Endpoint", "operation", "model"], notes: ["notes"], blocks: ["examples.*.text"], blockTitle: ["provider", "endpoint", "operation", "model"] },
+      view: { rows: "examples", columns: ["provider", "endpoint=Custom Endpoint", "operation", "model"], notes: ["notes"], blocks: ["examples.*.curl", "examples.*.swift"], blockTitle: ["provider", "endpoint", "operation", "model"] },
     },
     summary: ({ app_id, examples }) =>
       examples.length === 0

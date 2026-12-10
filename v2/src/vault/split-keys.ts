@@ -5,7 +5,6 @@
  */
 import { eq, sql, type SQL } from "drizzle-orm";
 import { GatewayError } from "../core/errors.ts";
-import { log } from "../core/log.ts";
 import { database } from "../db/index.ts";
 import { accountKeyRoot, type SplitKeyMode } from "../db/schema.ts";
 
@@ -24,43 +23,28 @@ export async function splitKeyMode(env: Env, accountId: string): Promise<SplitKe
 }
 
 /**
- * `SPLIT_KEYS_DEFAULT_FROM`, an ISO date or time: accounts created from then
- * on have split keys on by default. Null when unset, or when it is not a date,
- * which is logged: every account then starts with split keys off, as before.
+ * Marks a new account as having split keys on by default. Called as the
+ * account is created. If it fails, the account starts with split keys off,
+ * as an older one does, and is offered the move: nothing breaks.
  */
-export function splitKeysDefaultFrom(env: Env): number | null {
-  const value = (env as { SPLIT_KEYS_DEFAULT_FROM?: string }).SPLIT_KEYS_DEFAULT_FROM?.trim();
-  if (value === undefined || value === "") return null;
-  const from = Date.parse(value);
-  if (Number.isNaN(from)) {
-    log("error", "split_keys_default_from_invalid", {});
-    return null;
-  }
-  return from;
-}
-
-/** Whether an account created at `createdAt` (ISO) has split keys on by default. */
-export function onByDefaultFor(env: Env, createdAt: string | null | undefined): boolean {
-  const from = splitKeysDefaultFrom(env);
-  if (from === null || createdAt === null || createdAt === undefined) return false;
-  const created = Date.parse(createdAt);
-  return !Number.isNaN(created) && created >= from;
+export async function markSplitKeysDefault(db: D1Database, accountId: string, now = Date.now()): Promise<void> {
+  await db.prepare("INSERT OR IGNORE INTO account_split_keys_default (account_id, created_at) VALUES (?, ?)").bind(accountId, now).run();
 }
 
 /**
  * Whether the account has split keys on by default and has not set them up
- * yet: it was created on or after `SPLIT_KEYS_DEFAULT_FROM` and has no
- * split-key row. Its first app key or iOS share, made in the console, sets
- * them up. Turning split keys off writes a row, so it then counts as off.
+ * yet: it was created with them on by default (`account_split_keys_default`)
+ * and has no split-key row. Its first app key or iOS share, made in the
+ * console, sets them up. Turning split keys off writes a row, so it then
+ * counts as off.
  */
 export async function onByDefault(env: Env, accountId: string): Promise<boolean> {
-  if (splitKeysDefaultFrom(env) === null) return false;
   const row = await env.DB.prepare(
-    "SELECT o.created_at FROM mgmt_organization o WHERE o.id = ? AND NOT EXISTS (SELECT 1 FROM account_key_root r WHERE r.account_id = o.id)",
+    "SELECT 1 AS yes FROM account_split_keys_default d WHERE d.account_id = ? AND NOT EXISTS (SELECT 1 FROM account_key_root r WHERE r.account_id = d.account_id)",
   )
     .bind(accountId)
-    .first<{ created_at: string }>();
-  return onByDefaultFor(env, row?.created_at);
+    .first<{ yes: number }>();
+  return row !== null;
 }
 
 /**

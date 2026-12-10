@@ -9,6 +9,7 @@ import { APP_TABS, tabLabel } from "@/pages/app-detail";
 import { UnsavedDraftProvider } from "@/lib/unsaved-draft";
 import { testApp } from "@/test/fixtures";
 import { renderAuthenticated, stubApi, type StubRoute } from "@/test/render";
+import { chooseOption } from "@/test/select";
 import { SPLIT_OFF } from "@/test/split-keys";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -205,20 +206,37 @@ describe("Getting started", () => {
     expect(screen.queryByRole("region", { name: "Start in 3 steps" })).toBeNull();
   });
 
-  it("ticks the done steps, then shows the oldest app's first request and waits for it", async () => {
+  it("ticks the done steps, then shows the newest app's simplest request as code, any app's on request, and waits for it", async () => {
     const older = testApp({ id: "older", name: "Older", created_at: "2026-10-01T00:00:00.000Z" });
+    const ios = testApp({
+      id: "ios",
+      name: "iOS app",
+      created_at: "2026-09-01T00:00:00.000Z",
+      config: { ...testApp().config, authentication: { type: "apple_app_attest", end_user: { source: "app_install" }, app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.app", environments: ["production"], verify_on: "every_request" } } } as App["config"],
+    });
+    const chat = { provider: "openai", operation: "openai.chat", style: "openai-chat", method: "POST", model: "gpt-4o-mini", headers: {} };
     const fetchMock = stub({
       "/v2/admin/usage": accountUsage(null),
       "/v2/admin/providers": { body: { providers: [OPENAI] } },
-      "/v2/admin/apps/older/snippet": {
+      "/v2/admin/apps/my-app/snippet": {
         body: {
-          app_id: "older",
+          app_id: "my-app",
           base_url: "https://gateway.test",
-          examples: [{ provider: "openai", operation: "openai.chat", style: "openai-chat", method: "POST", url: "https://gateway.test/v2/apps/older/proxy/openai/v1/chat/completions", model: "gpt-4o-mini", headers: {}, text: "curl https://gateway.test/older" }],
-          notes: ["Set APP_AI_GATEWAY_KEY to one of this app's keys."],
+          examples: [
+            { ...chat, operation: "openai.embeddings", style: "openai-embeddings", model: "text-embedding-3-small", url: "https://gateway.test/embeddings", text: "curl embeddings", curl: "curl embeddings", node: "node embeddings", python: "python embeddings" },
+            { ...chat, url: "https://gateway.test/v2/apps/my-app/proxy/openai/v1/chat/completions", text: "curl newest", curl: "curl newest", node: "node newest", python: "python newest" },
+          ],
+          notes: ["Set APP_AI_GATEWAY_KEY to one of this app's keys.", "openai: openai.speech has no example here."],
+          setup: ["Set APP_AI_GATEWAY_KEY to one of this app's keys."],
         },
       },
-      "/v2/admin/apps": { body: { apps: [testApp(), older] } },
+      "/v2/admin/apps/older/snippet": {
+        body: { app_id: "older", base_url: "https://gateway.test", examples: [{ ...chat, url: "https://gateway.test/older", text: "curl older", curl: "curl older", node: "node older", python: "python older" }], notes: [] },
+      },
+      "/v2/admin/apps/ios/snippet": {
+        body: { app_id: "ios", base_url: "https://gateway.test", examples: [{ ...chat, url: "https://gateway.test/ios", text: "POST https://gateway.test/ios", swift: "swift ios" }], notes: ["Use the Swift SDK."] },
+      },
+      "/v2/admin/apps": { body: { apps: [ios, testApp(), older] } },
     });
     renderAuthenticated(<SidebarContent />, { route: "/apps" });
     await checklist();
@@ -228,9 +246,24 @@ describe("Getting started", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Show code example" }));
     const dialog = await screen.findByRole("dialog", { name: "Send your first request" });
-    expect(await within(dialog).findByText("curl https://gateway.test/older")).toBeTruthy();
+    // The newest app first, its chat request only, as cURL, with how to send it and nothing about other requests.
+    expect(within(dialog).getByRole("combobox", { name: "App" }).textContent).toBe("My app");
+    expect(await within(dialog).findByText("curl newest")).toBeTruthy();
+    expect(within(dialog).queryByText("curl embeddings")).toBeNull();
+    expect(within(dialog).queryByRole("combobox", { name: "Request" })).toBeNull();
     expect(within(dialog).getByText("Set APP_AI_GATEWAY_KEY to one of this app's keys.")).toBeTruthy();
+    expect(within(dialog).queryByText("openai: openai.speech has no example here.")).toBeNull();
     expect(within(dialog).getByRole("link", { name: /quickstart guide/i }).getAttribute("href")).toBe("https://docs.appaigateway.com/quickstart/");
+    await userEvent.click(within(dialog).getByRole("tab", { name: "Python" }));
+    expect(within(dialog).getByText("python newest")).toBeTruthy();
+    // Another app keeps the language.
+    await chooseOption(within(dialog).getByRole("combobox", { name: "App" }), "Older");
+    expect(await within(dialog).findByText("python older")).toBeTruthy();
+    // An iOS app gets Swift only, and the iOS guide.
+    await chooseOption(within(dialog).getByRole("combobox", { name: "App" }), "iOS app");
+    expect(await within(dialog).findByText("swift ios")).toBeTruthy();
+    expect(within(dialog).queryByRole("tab")).toBeNull();
+    expect(within(dialog).getByRole("link", { name: /ios integration guide/i })).toBeTruthy();
     await userEvent.click(within(dialog).getAllByRole("button", { name: "Close" })[0]!);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 

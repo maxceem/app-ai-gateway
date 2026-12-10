@@ -21,8 +21,7 @@ import {
 } from "../contracts/auth.ts";
 import type { AppAttestEndUser, AppAttestEnvironment, IssuerAuthentication } from "../contracts/app-config.ts";
 import { database } from "../db/index.ts";
-import { accountKeyRoot, appAttestKey, appAuthChallenge, appEndUser, appKeyShare, mgmtOrganization } from "../db/schema.ts";
-import { onByDefaultFor } from "../vault/split-keys.ts";
+import { accountKeyRoot, accountSplitKeysDefault, appAttestKey, appAuthChallenge, appEndUser, appKeyShare } from "../db/schema.ts";
 import { lookupApiKeyUncached } from "./api-keys.ts";
 import type { ExchangeType, TokenExchange } from "./client-auth.ts";
 import { issueGatewayToken } from "./gateway-token.ts";
@@ -310,19 +309,19 @@ const APP_ATTEST: ExchangeHandler<"app_attest"> = {
       }),
       // The account's split-key mode comes with the key, in the same query,
       // so an account with split keys off pays no extra read (plan step 8j).
-      // So does when the account was created: one with split keys on by
-      // default needs a share from the start, even before it sets them up.
+      // So does whether it has split keys on by default: such an account
+      // needs a share from the start, even before it sets them up.
       db
         .select({
           publicKey: appAttestKey.publicKey,
           environment: appAttestKey.environment,
           userId: appAttestKey.userId,
           splitKeyMode: accountKeyRoot.mode,
-          accountCreatedAt: mgmtOrganization.createdAt,
+          splitKeysByDefault: accountSplitKeysDefault.accountId,
         })
         .from(appAttestKey)
         .leftJoin(accountKeyRoot, eq(accountKeyRoot.accountId, accountId ?? ""))
-        .leftJoin(mgmtOrganization, eq(mgmtOrganization.id, accountId ?? ""))
+        .leftJoin(accountSplitKeysDefault, eq(accountSplitKeysDefault.accountId, accountId ?? ""))
         .where(and(eq(appAttestKey.appId, appId), eq(appAttestKey.keyId, body.key_id)))
         .limit(1),
     ]);
@@ -354,7 +353,7 @@ const APP_ATTEST: ExchangeHandler<"app_attest"> = {
     let keyShare: string | undefined;
     // Split keys on by default, not set up yet: no share exists, so none can open anything. Refused as with
     // them on, so an iOS app never works without a share and then stops once they are set up.
-    const required = key.splitKeyMode === "on" || (key.splitKeyMode === null && onByDefaultFor(env, key.accountCreatedAt));
+    const required = key.splitKeyMode === "on" || (key.splitKeyMode === null && key.splitKeysByDefault !== null);
     if (required && accountId !== null) {
       if (typeof body.publishable_key !== "string" || body.publishable_key === "") {
         throw new GatewayError(401, "auth_required", "This app needs its publishable key: split keys are on for its account");

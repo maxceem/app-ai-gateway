@@ -22,9 +22,10 @@
  *   cap to (`applyOutputCap`).
  * - An endpoint is resolved to the operation its connection actually runs, and
  *   judged the same way.
- * - An app called with a key gets curl that reads the credential from an
- *   environment variable (`./snippet-request.ts`). An iOS app gets each
- *   request described in full: the Swift SDK sends it.
+ * - An app called with a key gets curl, Node.js and Python that read the
+ *   credential from an environment variable (`./snippet-request.ts`,
+ *   `./snippet-code.ts`). An iOS app gets each request described in full,
+ *   and as Swift: the Swift SDK sends it.
  */
 import type { Context } from "hono";
 import { parseServedAppConfig, routeAllows, type AppConfig, type ProviderRouting } from "../contracts/app-config.ts";
@@ -42,6 +43,8 @@ import { PRICE_FILE } from "../pricing/price-file.ts";
 import type { AdminVariables } from "./actor.ts";
 import { appRow } from "./apps.ts";
 import type { ConnectionRow } from "./providers.ts";
+import { appKeyMode } from "../vault/split-keys.ts";
+import { nodeCode, pythonCode, swiftCode, type SwiftTarget } from "./snippet-code.ts";
 import { curlCommand, requestText, type SnippetCredential, type SnippetRequest, type TokenExchange } from "./snippet-request.ts";
 
 export { shellWord } from "./snippet-request.ts";
@@ -232,6 +235,8 @@ function callerOf(
   /** Headers the gateway requires of this kind of caller, besides its credential. */
   required: Record<string, string>;
   notes: string[];
+  /** For an iOS app: whether its users sign in with an issuer. */
+  issuer?: boolean;
 } {
   const authentication = config.authentication;
   if (authentication.type === "apple_app_attest") {
@@ -242,8 +247,9 @@ function callerOf(
       // A request with a gateway token names the app's version (`X-App-Version`).
       required: { "X-App-Version": APP_VERSION },
       notes: [
-        `This iOS app signs every request with App Attest, which curl cannot do. Send these requests from the app with the Swift SDK, which comes with Swift examples: ${SWIFT_SDK}`,
+        `This iOS app signs every request with App Attest, which curl cannot do. Send these requests from the app with the Swift SDK, as the Swift examples do. Add the package to your app first: ${SWIFT_SDK}`,
       ],
+      issuer: authentication.end_user.source === "issuer",
     };
   }
   const endUser = authentication.end_user;
@@ -294,7 +300,8 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
   const accountId = c.get("actor").accountId;
   const row = await appRow(c.env.DB, accountId, c.req.param("app")!);
   const origin = new URL(c.req.url).origin;
-  const answer = (examples: Example[], notes: string[]) => c.json({ app_id: row.id, base_url: origin, examples, notes } satisfies Snippet);
+  const answer = (examples: Example[], notes: string[], setup?: string[]) =>
+    c.json({ app_id: row.id, base_url: origin, examples, notes, ...(setup === undefined ? {} : { setup }) } satisfies Snippet);
   // A disabled app's requests are all refused: nothing to run until it is turned on.
   if (row.status !== "active") {
     return answer([], ["This app is disabled: every request to it is refused. Turn it on in the console, or with agw app update --status active, to get examples."]);
@@ -308,6 +315,9 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
   const { results } = await c.env.DB.prepare("SELECT * FROM provider_connection WHERE account_id = ?").bind(accountId).all<ConnectionRow>();
   const connections = new Map(results.map((connection) => [connection.slug, connection]));
   const caller = callerOf(config, origin, row.id);
+  // An iOS app sends its publishable key while split keys are on or being set up for the account.
+  const swiftClient =
+    caller.credential === null ? { appId: row.id, baseUrl: origin, issuer: caller.issuer === true, publishableKey: (await appKeyMode(c.env, accountId)) !== "off" } : null;
   const notes = [...caller.notes];
   const examples: Example[] = [];
   /**
@@ -316,7 +326,7 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
    * character gets no command at all, only a note. A caveat is plain text
    * beside the command, never part of it.
    */
-  const add = (example: Pick<Example, "provider" | "endpoint" | "operation" | "style" | "model" | "caveat">, built: SnippetRequest) => {
+  const add = (example: Pick<Example, "provider" | "endpoint" | "operation" | "style" | "model" | "caveat">, built: SnippetRequest, target: SwiftTarget) => {
     const who = example.endpoint === undefined ? `${example.provider}: ${example.operation}` : `The Custom Endpoint ${example.endpoint}`;
     // The end user's header must not be one the example itself sends. The gateway refuses the credential's and the content type as an end-user header.
     const own = new Set(Object.keys(built.headers).map((name) => name.toLowerCase()));
@@ -340,6 +350,13 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
       ...(request.form === undefined ? {} : { form: { ...request.form } }),
       ...(request.file === undefined ? {} : { file: { ...request.file } }),
       text: caller.credential === null ? requestText(request, caller.line) : curlCommand(request, caller.credential, caller.exchange),
+      ...(caller.credential === null
+        ? { swift: swiftCode(request, target, swiftClient!) }
+        : {
+            curl: curlCommand(request, caller.credential, caller.exchange),
+            node: nodeCode(request, caller.credential, caller.exchange),
+            python: pythonCode(request, caller.credential, caller.exchange),
+          }),
     });
   };
   /** The connection a route or endpoint names, when it can serve; otherwise a note says why. */
@@ -391,6 +408,7 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
           ...(configured ? { caveat: `Uses this app's configured model ${as}: it works if ${sent} supports this provider endpoint.` } : {}),
         },
         requestFor(`${origin}/v2/apps/${row.id}/proxy/${slug}/${filledPath(operation, model)}`, operation, model, route.max_output_tokens),
+        { provider: slug, providerPath: filledPath(operation, model) },
       );
     }
     // Passthrough endpoints are sent as they are: there is no request to show, only where it goes.
@@ -437,11 +455,12 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
     add(
       { endpoint: slug, operation: operation.name, style: operation.style!, model: null },
       requestFor(`${origin}/v2/apps/${row.id}/endpoints/${slug}`, { ...operation, match: { ...operation.match, method: "POST" } }, null, endpoint.max_output_tokens),
+      { endpoint: slug },
     );
   }
 
   if (routes.length === 0 && Object.keys(config.endpoints ?? {}).length === 0) {
     notes.push("This app has no provider routes yet. Add one in the console, or with agw app update, to get an example.");
   }
-  return answer(examples, notes);
+  return answer(examples, notes, caller.notes);
 }

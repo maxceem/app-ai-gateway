@@ -10,9 +10,10 @@ The gateway's own data is not enough. Someone who steals a copy of it, with its
 secrets, still can't use your provider keys. The two exceptions are listed under
 [What split keys protect](#what-split-keys-protect).
 
-A new account may have split keys on from the start (see
-[On by default](#on-by-default)). Otherwise they are off until you turn them
-on. You find them under **Settings → Split keys** in the console.
+A new account has split keys on from the start (see
+[On by default](#on-by-default)). An account made before split keys existed
+keeps them off until you turn them on. You find them under
+**Settings → Split keys** in the console.
 
 ## What split keys protect
 
@@ -74,11 +75,11 @@ and signing in does not change.
 
 ## On by default
 
-On a gateway that turns split keys on for new accounts, there is nothing to set
-up in advance:
+A new account has split keys on by default. There is nothing to set up in
+advance:
 
-- The first time you create a secret key or a publishable key, the same dialog asks
-  you to make a passkey. Split keys are then on, and the provider keys you
+- The first time you create a secret key or a publishable key, your browser
+  asks you to make a passkey as part of creating it. The provider keys you
   saved before are locked in that step. You enter nothing again.
 - Creating an app goes straight on to its first key: a secret key for a server
   app, a publishable key for an iOS app.
@@ -87,9 +88,9 @@ up in advance:
   get a link to the app's keys in the console instead of a key.
 
 If you absolutely can't use a passkey, choose **Disable split keys** in that
-dialog or in **Settings → Split keys**. This is less safe, and not
-recommended: without split keys, the gateway can open your provider keys on
-its own. The gateway then makes secret keys as before, and you can turn split
+dialog after making the passkey fails, or in **Settings → Split keys**. This
+is less safe, and not recommended: without split keys, the gateway can open
+your provider keys on its own. The gateway then makes secret keys as before, and you can turn split
 keys on later.
 
 ## Turn split keys on
@@ -262,12 +263,12 @@ Rotating keeps every secret key, publishable key and passkey your keys made.
 So first revoke any key that may have leaked, and remove any passkey
 that may have, then rotate.
 
-1. Click **Rotate the root**, and confirm with your passkey. Your browser
-   makes a new root, the secret your split keys hang on. It checks every app
-   key, publishable key and passkey, and leaves out any that your own keys did not
-   make. Nothing changes yet.
-2. The confirmation says what rotating removes, and lists the credentials it
-   leaves out. Click **Remove provider keys and rotate**.
+1. Click **Rotate the root**. The confirmation says what rotating removes.
+2. Click **Remove provider keys and rotate**, and confirm with your passkey.
+   Your browser makes a new root, the secret your split keys hang on, and the
+   gateway switches to it. Your browser also checks every app key, publishable
+   key and passkey, and leaves out any that your own keys did not make. If it
+   leaves any out, it lists them first, and you click **Rotate without them**.
 3. Enter each listed provider key again on the **Providers** page. Requests
    through those connections fail until you do.
 

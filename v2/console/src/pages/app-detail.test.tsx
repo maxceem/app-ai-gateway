@@ -9,7 +9,7 @@ import { testApp } from "@/test/fixtures";
 import { renderAuthenticated, settled } from "@/test/render";
 import { chooseOption } from "@/test/select";
 import { emptyPathRow } from "@/lib/path-rows";
-import { pathKey } from "@/pages/providers";
+import { pathKey, ProvidersPage } from "@/pages/providers";
 import { operationsOf, suggestedPath } from "@/lib/providers";
 
 const APP_URL = "/v2/admin/apps/my-app";
@@ -383,12 +383,20 @@ describe("AppDetailPage", () => {
     for (const box of screen.getAllByRole("checkbox")) expect(box.getAttribute("aria-checked")).toBe("true");
   });
 
-  it("adds a provider from the app's provider list", async () => {
+  it("adds a provider on the Providers page, since a provider is for all your apps", async () => {
     stub();
-    renderTab("providers");
+    renderAuthenticated(
+      <Routes>
+        <Route path="/apps/:appId/:tab" element={<AppDetailPage />} />
+        <Route path="/providers" element={<ProvidersPage />} />
+      </Routes>,
+      { route: "/apps/my-app/providers" },
+    );
 
     await userEvent.click(await screen.findByRole("button", { name: "Add provider" }));
     expect(await screen.findByRole("dialog", { name: "Add a provider" })).toBeTruthy();
+    // The Providers page is behind it; the open dialog hides it from role queries.
+    expect(screen.getByText("Set up the AI providers your apps use.")).toBeTruthy();
   });
 
   it("drops a provider's entry under All providers once its limits are removed", async () => {

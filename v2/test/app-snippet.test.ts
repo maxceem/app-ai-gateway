@@ -10,6 +10,7 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import worker from "../src/index.ts";
 import { SAMPLE_MODELS } from "../src/admin/app-snippet.ts";
+import { markSplitKeysDefault } from "../src/vault/split-keys.ts";
 import { PRICE_FILE } from "../src/pricing/price-file.ts";
 import { clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedManagementKey } from "./helpers.ts";
 
@@ -140,7 +141,20 @@ describe("first requests for an app", () => {
     // A form, by the proxy's rule: the model as a text field, the file apart.
     expect(transcription).toMatchObject({ form: { model: SAMPLE_MODELS["openai.transcription"] }, file: { field: "file", name: "audio.mp3" } });
     expect(transcription!.text).toContain(`--form-string 'model=${SAMPLE_MODELS["openai.transcription"]}' \\\n  -F 'file=@audio.mp3'`);
+    // The same request as code to run: the curl again, Node.js and Python, each reading the key from the same variable.
+    expect(chat!.curl).toBe(chat!.text);
+    expect(chat!.node).toContain(`const response = await fetch("${ORIGIN}/v2/apps/${appId}/proxy/${slug}/v1/chat/completions", {`);
+    expect(chat!.node).toContain("Authorization: `Bearer ${process.env.APP_AI_GATEWAY_KEY}`,");
+    expect(chat!.node).toContain(`"x-end-user-id": "user-123",`);
+    expect(chat!.python).toContain(`"Authorization": f"Bearer {os.environ['APP_AI_GATEWAY_KEY']}",`);
+    expect(chat!.python).toContain(`"max_completion_tokens": 256,`);
+    expect(transcription!.node).toContain(`form.append("file", await openAsBlob("audio.mp3"), "audio.mp3");`);
+    expect(transcription!.python).toContain(`files={"file": open("audio.mp3", "rb")},`);
+    expect(chat!.swift).toBeUndefined();
     expect(notes).toContainEqual(expect.stringContaining("Set APP_AI_GATEWAY_KEY to one of this app's keys"));
+    // The notes for every example, apart from those about one route.
+    const { setup } = (await request(key, "GET", `/v2/admin/apps/${appId}/snippet`)).body;
+    expect(setup).toEqual(["Set APP_AI_GATEWAY_KEY to one of this app's keys. Keep the key on your server: anyone who has it can call the app.", "Each request names its end user in x-end-user-id; user-123 stands for yours."]);
     expect(notes).toContainEqual(`${slug}: openai.speech and openai.realtime have no example here. Send them as the provider's own API reference describes, to ${ORIGIN}/v2/apps/${appId}/proxy/${slug}/.`);
     expect(JSON.stringify(examples)).not.toContain(PROVIDER_KEY);
   });
@@ -491,6 +505,32 @@ describe("first requests for an app", () => {
     expect(transcription!.text).toContain("Content-Type: multipart/form-data");
     expect(transcription!.text.endsWith(`\nmodel: ${SAMPLE_MODELS["openai.transcription"]}\nfile: the file audio.mp3`)).toBe(true);
     expect(notes[0]).toMatch(/App Attest, which curl cannot do.*Swift SDK/u);
+    // As Swift for the SDK, which signs it; never as curl or a script that sends a key.
+    expect(chat!.swift).toContain(`appID: "${appId}",\n    baseURL: URL(string: "${ORIGIN}")!,\n    authMode: .appAttestInstall\n)`);
+    expect(chat!.swift).toContain(`provider: "${slug}",\n        providerPath: "v1/chat/completions",`);
+    expect(chat!.swift).not.toContain("publishableKey");
+    expect(transcription!.swift).toContain(`contentType: "multipart/form-data; boundary=\\(boundary)"`);
+    expect([chat!.curl, chat!.node, chat!.python]).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("gives an iOS app whose users sign in the issuer's token in Swift, and its publishable key once split keys are on", async () => {
+    const accountId = `acct_${crypto.randomUUID().slice(0, 8)}`;
+    const key = await seedManagementKey({ accountId });
+    const slug = await provider(key);
+    const issuer = { jwks_url: "https://issuer.example.com/jwks", issuer: ["https://issuer.example.com"], audience: ["snippet"], user_id_claim: "sub", required_claims: [], max_token_lifetime_seconds: 3600 };
+    const app = await request(key, "POST", "/v2/admin/apps", {
+      name: "Snippet",
+      config: {
+        authentication: { type: "apple_app_attest", end_user: { source: "issuer", issuer }, app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.snippet" } },
+        routing: { providers: { [slug]: { operations: ["openai.chat"] } } },
+      },
+    });
+    expect(app.status, JSON.stringify(app.body)).toBe(201);
+    await markSplitKeysDefault(env.DB, accountId);
+    const answer = await request(key, "GET", `/v2/admin/apps/${app.body.app.id}/snippet`);
+    const swift = answer.body.examples[0].swift as string;
+    expect(swift).toContain("authMode: .appAttest(issuerTokenProvider: { forceRefresh in");
+    expect(swift).toContain(`    }),\n    publishableKey: "<this app's publishable key>"\n)`);
   });
 
   it("exchanges for a gateway token in each example where users sign in with an issuer, and sends the request with it", async () => {
@@ -511,6 +551,11 @@ describe("first requests for an app", () => {
       `  -H "Authorization: Bearer $APP_AI_GATEWAY_TOKEN" \\`,
     ]);
     expect(notes[0]).not.toContain("curl");
+    // The scripts exchange the same way, and send the gateway token they get.
+    expect(examples[0]!.node).toContain("body: JSON.stringify({ api_key: process.env.APP_AI_GATEWAY_KEY, issuer_token: process.env.ISSUER_TOKEN }),");
+    expect(examples[0]!.node).toContain("Authorization: `Bearer ${token}`,");
+    expect(examples[0]!.python).toContain(`token = exchange.json()["access_token"]`);
+    expect(examples[0]!.python).toContain(`"Authorization": f"Bearer {token}",`);
   });
 
   it("runs an issuer app's example through the Worker: the exchange gives a token, and the request with X-App-Version is served", async () => {

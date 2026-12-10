@@ -786,7 +786,7 @@ export const CATALOG = {
     tags: ["Admin applications"],
     summary: "Get first requests for an app",
     description:
-      "Example requests the app can send today, built from its routes and Custom Endpoints and the operation descriptions: one per API style each provider route serves, and one per Custom Endpoint. An app called with an app key gets each as a curl command that reads the key from `$APP_AI_GATEWAY_KEY`; it never holds a key. An iOS app signs every request with App Attest, which curl cannot do: it gets the requests without curl, and the Swift SDK comes with Swift examples.",
+      "Example requests the app can send today, built from its routes and Custom Endpoints and the operation descriptions: one per API style each provider route serves, and one per Custom Endpoint. An app called with an app key gets each as a curl command, a Node.js script and a Python script, each reading the key from `$APP_AI_GATEWAY_KEY`; none holds a key. An iOS app signs every request with App Attest, which curl cannot do: it gets each request described, and as Swift for the Swift SDK.",
     security: "management",
     response: AppSnippetResponseSchema,
     responseDescription: "The example requests, and notes on sending them.",

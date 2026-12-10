@@ -55,8 +55,8 @@ import { AllOrSelected } from "@/components/all-or-selected";
 import { ScopeSwitch } from "@/components/scope-switch";
 import { TagsInput } from "@/components/tags-input";
 import {
-  AddProviderButton,
   fieldsOf,
+  GoAddProvider,
   LiveTokenNotice,
   PathRowFields,
   pathKey,
@@ -78,7 +78,6 @@ import { dollarsToNano, nanoToDollarText, nanoToDollars } from "@/lib/money";
 import { CAPABILITIES, capabilitiesOf, capabilityOfKind, everythingOf, operationsOf, suggestedPath, type Capability, type ConnectionRoute, type OperationChoice } from "@/lib/providers";
 import {
   useApp,
-  useAppSnippet,
   useAppJobs,
   JOBS_REFRESH_MS,
   useAppSeenUsers,
@@ -90,7 +89,7 @@ import {
   useUserAction,
   useSelectAccount,
 } from "@/lib/queries";
-import type { App, AppConfig, AppSnippetExample, EndUser, JobSummary } from "@/lib/types";
+import type { App, AppConfig, EndUser, JobSummary } from "@/lib/types";
 import { call } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { keysInBrowser, type SplitKeys } from "@/lib/split-keys";
@@ -295,77 +294,6 @@ export function AppDetailPage() {
         </Fragment>
       </PageActionProvider>
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Example requests
-
-/**
- * The example requests and their notes, as the gateway wrote them, for the
- * Getting started panel's code example.
- */
-export function SnippetExamples({ appId }: { appId: string }) {
-  const snippet = useAppSnippet(appId);
-  if (snippet.isPending) return <Skeleton className="h-16 w-full" />;
-  if (snippet.isError || !snippet.data) return <p className="text-destructive">Could not load the example requests.</p>;
-  return (
-    <>
-      {snippet.data.examples.map((example) => (
-        <SnippetExample key={`${example.provider ?? ""}/${example.endpoint ?? ""}/${example.style ?? example.operation}`} example={example} />
-      ))}
-      {snippet.data.notes.map((note) => (
-        <p key={note} className="text-xs break-words text-muted-foreground">{note}</p>
-      ))}
-    </>
-  );
-}
-
-function SnippetExample({ example }: { example: AppSnippetExample }) {
-  // The gateway's own text: curl for an app called with a key, the whole request for an iOS app.
-  const kind = example.style ?? example.operation;
-  const title = example.endpoint !== undefined ? `Custom Endpoint ${example.endpoint}` : example.provider ?? "";
-  return (
-    <CommandBlock
-      label={`${title} ${kind}`}
-      text={example.text}
-      caveat={example.caveat}
-      heading={
-        <>
-          <span className="font-mono">{title}</span> · {kind}
-          {example.model === null ? null : (
-            <>
-              {" "}· <span className="font-mono">{example.model}</span>
-            </>
-          )}
-        </>
-      }
-    />
-  );
-}
-
-/** A command or request to copy, as the gateway wrote it, with its heading. */
-function CommandBlock({ label, text, heading, caveat }: { label: string; text: string; heading?: React.ReactNode; caveat?: string | undefined }) {
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.success("Copied");
-    } catch {
-      toast.error("Could not copy. Select the text and copy it manually.");
-    }
-  };
-  return (
-    <section aria-label={label} className="space-y-1">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs">{heading ?? label}</p>
-        <Button type="button" variant="ghost" size="icon-xs" aria-label={`Copy: ${label}`} title="Copy" onClick={() => void copy()}>
-          <Copy />
-        </Button>
-      </div>
-      {/* Plain text beside the command, never part of what is copied. */}
-      {caveat === undefined ? null : <p className="text-xs text-muted-foreground">{caveat}</p>}
-      <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre">{text}</pre>
-    </section>
   );
 }
 
@@ -935,9 +863,9 @@ function ProvidersTab({ app }: { app: App }) {
     <ProblemsShown all={shown.all}>
     <div className="space-y-4">
       <LeaveGuard dirty={dirty} />
-      {/* Beside the section's title, like every other section's create button. */}
+      {/* Beside the section's title. Providers are shared by all your apps, so it goes to the Providers page to add one. */}
       <PageAction>
-        <AddProviderButton plus />
+        <GoAddProvider />
       </PageAction>
       {/* The section's subtitle asks the question, so the switch needs no label of its own. */}
       <div className="flex justify-center pb-2">

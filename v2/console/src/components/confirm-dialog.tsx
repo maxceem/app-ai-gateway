@@ -1,4 +1,7 @@
 import { useState, type ReactNode } from "react";
+import { AlertCircle } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { PasskeyLabel } from "@/components/passkey-label";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,6 +24,8 @@ export function ConfirmDialog({
   confirmWord,
   destructive,
   pending,
+  passkey = false,
+  error,
   onConfirm,
 }: {
   open: boolean;
@@ -32,6 +37,10 @@ export function ConfirmDialog({
   confirmWord?: string;
   destructive?: boolean;
   pending?: boolean;
+  /** The confirm asks for your passkey: it shows the passkey icon before its label. */
+  passkey?: boolean;
+  /** Why the last try failed, shown in the dialog, which stays open: a toast would go before a long reason is read. */
+  error?: string | null;
   onConfirm: () => void;
 }) {
   const [typed, setTyped] = useState("");
@@ -53,6 +62,12 @@ export function ConfirmDialog({
           <DialogDescription asChild>
             <div className="space-y-2 text-sm text-muted-foreground">{description}</div>
           </DialogDescription>
+          {error ? (
+            <Alert variant="destructive">
+              <AlertCircle />
+              <AlertDescription className="text-pretty">{error}</AlertDescription>
+            </Alert>
+          ) : null}
           {confirmWord ? (
             <div className="space-y-2">
               <Label htmlFor="confirm-word" className="text-xs">
@@ -77,7 +92,7 @@ export function ConfirmDialog({
             disabled={!ready || pending}
             onClick={onConfirm}
           >
-            {confirmLabel}
+            {passkey ? <PasskeyLabel pending={pending}>{confirmLabel}</PasskeyLabel> : confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

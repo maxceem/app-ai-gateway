@@ -342,6 +342,8 @@ test("moved accounts start with split keys off, and keep their App Attest keys a
   const db = emptyV2Database(V2_MIGRATIONS);
   for (const statement of [...insertStatements(run1.result.rows), ...endUserStatements(run1.history.endUsers)]) db.exec(statement.sql);
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM account_key_root").get() as { n: number }).n, 0);
+  // Not on by default either: that is only for accounts the gateway creates.
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM account_split_keys_default").get() as { n: number }).n, 0);
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM key_slot").get() as { n: number }).n, 0);
   assert.deepEqual(db.prepare("SELECT key_id FROM app_attest_key").all().map((row) => row.key_id), ["kid1"]);
   assert.deepEqual(db.prepare("SELECT id FROM retired_app_id ORDER BY id").all().map((row) => row.id), ["app_tmp", "gone"]);

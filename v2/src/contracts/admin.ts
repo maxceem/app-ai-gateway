@@ -750,6 +750,14 @@ export const AppSnippetExampleSchema = z
      * method, URL, headers, body or upload.
      */
     text: z.string(),
+    /** For an app called with a key: the same curl command as `text`. Optional: a gateway from before it leaves it out. */
+    curl: z.string().optional(),
+    /** For an app called with a key: the request as a Node.js script, the key read from the same environment variable. */
+    node: z.string().optional(),
+    /** For an app called with a key: the request as a Python script with `requests`, the key read from the same environment variable. */
+    python: z.string().optional(),
+    /** For an iOS app: the request as Swift, sent with the Swift SDK, which adds the gateway token and the App Attest proof. */
+    swift: z.string().optional(),
   })
   .meta({ id: "AppSnippetExample" });
 
@@ -761,6 +769,12 @@ export const AppSnippetResponseSchema = z
     examples: z.array(AppSnippetExampleSchema),
     /** What to know before sending them, such as how this app's users sign in, or why a route has no example. */
     notes: z.array(z.string()),
+    /**
+     * The notes that apply to every example: how this app's requests prove
+     * who calls, such as which environment variable holds the key. Also in
+     * `notes`. Optional: a gateway from before it leaves it out.
+     */
+    setup: z.array(z.string()).optional(),
   })
   .meta({ id: "AppSnippetResponse" });
 

@@ -17,6 +17,7 @@ import { emailVerificationRequired } from "../core/account-standing.ts";
 import { errorFacts } from "../core/error-facts.ts";
 import { GatewayError, type ErrorCode } from "../core/errors.ts";
 import { log } from "../core/log.ts";
+import { markSplitKeysDefault } from "../vault/split-keys.ts";
 import { BETTER_AUTH_MESSAGES } from "./better-auth-messages.ts";
 import { gatewayOperationKinds, OPERATION_LIMITS } from "./operation-kinds.ts";
 import { oauthClients } from "./oauth-clients.ts";
@@ -199,17 +200,17 @@ export async function createIdentity(
     // the API: written at most once an hour, after the response.
     memberActivity: true,
     cookies: { prefix: IDENTITY_COOKIE_PREFIX },
-    // cf-auth calls this after the account is saved, and reports a failure to
-    // `onError` rather than undoing anything; the notifier itself only hands
-    // the call to `waitUntil`, so a bound Worker never holds a sign-up up.
-    ...(options.notifyAccount
-      ? {
-          onEvent: (event: CfAuthEvent) => {
-            if (event.type !== "organization.created") return;
-            options.notifyAccount?.({ accountId: event.organizationId, userId: event.userId, kind: "created" });
-          },
-        }
-      : {}),
+    // cf-auth calls this after the account is saved, and waits for it before
+    // it answers. A failure goes to `onError` and undoes nothing: the account
+    // then starts with split keys off, as an older one does. The notifier
+    // only hands its call to `waitUntil`, so a bound Worker never holds a
+    // sign-up up.
+    onEvent: async (event: CfAuthEvent) => {
+      if (event.type !== "organization.created") return;
+      options.notifyAccount?.({ accountId: event.organizationId, userId: event.userId, kind: "created" });
+      // Every new account has split keys on by default (owner, 2026-12-09).
+      await markSplitKeysDefault(env.DB, event.organizationId);
+    },
     onError: (error, { scope }) =>
       log("error", "identity_internal_error", { ray: requestId ?? undefined, scope, error: errorFacts(error) }),
     logger: { log: (level, message, ...args) => reportBetterAuthLog(requestId, level, message, ...args) },
