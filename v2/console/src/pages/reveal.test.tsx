@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RevealPage } from "./reveal";
-import { renderPublic, stubApi } from "@/test/render";
+import { renderAuthenticated, stubApi } from "@/test/render";
 
 const OPERATION_ID = "5ee48248-54f1-4fa5-9bf1-b69d702bceb5";
 const STATUS_URL = `/v2/admin/operations/${OPERATION_ID}`;
@@ -36,7 +36,7 @@ const REVEALED = {
 };
 
 function renderReveal() {
-  return renderPublic(<RevealPage />, { route: `/reveal/${OPERATION_ID}`, path: "/reveal/:id" });
+  return renderAuthenticated(<RevealPage />, { route: `/reveal/${OPERATION_ID}`, path: "/reveal/:id" });
 }
 
 /** Whether the page has asked the gateway to hand the key over. */
@@ -54,18 +54,18 @@ describe("RevealPage", () => {
     const fetchMock = stubApi({ [REVEAL_URL]: REVEALED, [STATUS_URL]: status() });
     renderReveal();
 
-    expect(await screen.findByText(/the key of the new app "weather"/i)).toBeTruthy();
-    expect(screen.getByText("weather-k3j9")).toBeTruthy();
+    expect(await screen.findByText("Weather")).toBeTruthy();
+    expect(screen.getByText("Default key")).toBeTruthy();
     expect(screen.queryByDisplayValue(PLAINTEXT)).toBeNull();
     expect(revealed(fetchMock)).toBe(false);
 
-    await userEvent.click(screen.getByRole("button", { name: /reveal the key/i }));
+    await userEvent.click(screen.getByRole("button", { name: /reveal key/i }));
     expect(await screen.findByDisplayValue(PLAINTEXT)).toBeTruthy();
     const call = fetchMock.mock.calls.find(([url]) => String(url).startsWith(REVEAL_URL));
     expect(call![1]!.method).toBe("POST");
 
     await userEvent.click(screen.getByRole("button", { name: /saved this key/i }));
-    expect(await screen.findByText(/key revealed/i)).toBeTruthy();
+    expect(await screen.findByText(/key saved/i)).toBeTruthy();
     expect(screen.queryByDisplayValue(PLAINTEXT)).toBeNull();
   });
 
@@ -76,9 +76,9 @@ describe("RevealPage", () => {
     });
     renderReveal();
 
-    await userEvent.click(await screen.findByRole("button", { name: /reveal the key/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /reveal key/i }));
     expect(await screen.findByText(/already revealed\. it is shown only once/i)).toBeTruthy();
-    expect((screen.getByRole("button", { name: /reveal the key/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /reveal key/i }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("refuses a person without the role in the gateway's words", async () => {
@@ -88,7 +88,7 @@ describe("RevealPage", () => {
     });
     renderReveal();
 
-    await userEvent.click(await screen.findByRole("button", { name: /reveal the key/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /reveal key/i }));
     expect(await screen.findByText(/only an owner or admin/i)).toBeTruthy();
   });
 
@@ -97,7 +97,7 @@ describe("RevealPage", () => {
     renderReveal();
 
     expect(await screen.findByText(/nothing to reveal/i)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /reveal the key/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /reveal key/i })).toBeNull();
     await waitFor(() => expect(revealed(fetchMock)).toBe(false));
   });
 
@@ -110,7 +110,7 @@ describe("RevealPage", () => {
     expect(await screen.findByText(/no longer available/i)).toBeTruthy();
     expect(screen.getByText(/can no longer be revealed here/i)).toBeTruthy();
     expect(screen.queryByText(/already revealed/i)).toBeNull();
-    expect(screen.queryByRole("button", { name: /reveal the key/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /reveal key/i })).toBeNull();
     expect(revealed(fetchMock)).toBe(false);
   });
 
@@ -121,7 +121,7 @@ describe("RevealPage", () => {
     });
     renderReveal();
 
-    await userEvent.click(await screen.findByRole("button", { name: /reveal the key/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /reveal key/i }));
     expect(await screen.findByDisplayValue(PLAINTEXT)).toBeTruthy();
     expect(revealed(fetchMock)).toBe(true);
   });
@@ -133,7 +133,7 @@ describe("RevealPage", () => {
     });
     renderReveal();
 
-    await userEvent.click(await screen.findByRole("button", { name: /reveal the key/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /reveal key/i }));
     expect(await screen.findByText(/signed in to the account the key was created in/i)).toBeTruthy();
   });
 });

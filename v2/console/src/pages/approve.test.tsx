@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApprovePage } from "./approve";
-import { renderPublic, stubApi } from "@/test/render";
+import { membership, renderPublic, stubApi, testSession } from "@/test/render";
 
 const ID = "5ee48248-54f1-4fa5-9bf1-b69d702bceb5";
 const PROOF = "p".repeat(43);
@@ -43,18 +43,17 @@ describe("ApprovePage", () => {
     const { router } = renderApprove();
 
     expect(await screen.findByText("OpenAI production")).toBeTruthy();
-    expect(screen.getByText("openai-prod")).toBeTruthy();
     // The proof leaves the address bar on arrival.
     await waitFor(() => expect(router.location.hash).toBe(""));
     const [, init] = calls(fetchMock, DETAILS_URL)[0]!;
     expect(JSON.parse(String(init!.body))).toEqual({ proof: PROOF });
 
     // Pasted, as a person enters a key, and much faster than typing it.
-    await userEvent.click(screen.getByLabelText(/provider credential/i));
+    await userEvent.click(screen.getByLabelText(/provider key/i));
     await userEvent.paste(KEY);
-    await userEvent.click(screen.getByRole("button", { name: /approve/i }));
+    await userEvent.click(screen.getByRole("button", { name: /add provider/i }));
 
-    expect(await screen.findByText(/^approved$/i)).toBeTruthy();
+    expect(await screen.findByText(/^provider added$/i)).toBeTruthy();
     const [, sent] = calls(fetchMock, SUBMIT_URL)[0]!;
     expect(JSON.parse(String(sent!.body))).toEqual({ proof: PROOF, secret: KEY });
     expect(screen.queryByDisplayValue(KEY)).toBeNull();
@@ -78,28 +77,51 @@ describe("ApprovePage", () => {
     renderApprove();
     expect(await screen.findByText("acct")).toBeTruthy();
     expect(screen.getByText("gw")).toBeTruthy();
-    const approve = screen.getByRole("button", { name: /approve/i }) as HTMLButtonElement;
+    const approve = screen.getByRole("button", { name: /add provider/i }) as HTMLButtonElement;
     // The provider key is optional; the token is not.
-    expect(screen.getByLabelText(/provider credential \(optional\)/i)).toBeTruthy();
+    expect(screen.getByLabelText(/provider key \(optional\)/i)).toBeTruthy();
     expect(approve.disabled).toBe(true);
     await userEvent.click(screen.getByLabelText(/cloudflare token/i));
     await userEvent.paste(TOKEN);
     expect(approve.disabled).toBe(false);
     await userEvent.click(approve);
-    expect(await screen.findByText(/^approved$/i)).toBeTruthy();
+    expect(await screen.findByText(/^provider added$/i)).toBeTruthy();
     const [, sent] = calls(fetchMock, SUBMIT_URL)[0]!;
     expect(JSON.parse(String(sent!.body))).toEqual({ proof: PROOF, cloudflareToken: TOKEN });
     expect(screen.queryByDisplayValue(TOKEN)).toBeNull();
   });
 
-  it("names the account the key goes into and where it is sent", async () => {
+  it("says where the key is sent, and never names one organization or its id", async () => {
     stubApi({ [DETAILS_URL]: details() });
     renderApprove();
 
+    expect(await screen.findByText("https://api.openai.com/")).toBeTruthy();
+    expect(screen.getByText(/^stored encrypted\.$/i)).toBeTruthy();
+    expect(screen.queryByText("Acme")).toBeNull();
+    expect(screen.queryByText("acc_1234")).toBeNull();
+  });
+
+  it("says the key is locked with split keys only when it will be", async () => {
+    stubApi({ [DETAILS_URL]: details({ splitKeys: true }) });
+    renderApprove();
+
+    expect(await screen.findByText(/locked with split keys/i)).toBeTruthy();
+    expect(screen.queryByText(/^stored encrypted\.$/i)).toBeNull();
+  });
+
+  it("names the organization the key goes into to a person in several", async () => {
+    stubApi({
+      "/v2/auth/get-session": { body: { session: { id: "s" }, user: { id: "user-1" } } },
+      "/v2/admin/session": {
+        body: { session: testSession({ accounts: [membership("acc_1234", "Acme", "owner"), membership("acc_5678", "Globex", "admin")] }) },
+      },
+      [DETAILS_URL]: details(),
+    });
+    renderApprove();
+
     expect(await screen.findByText("Acme")).toBeTruthy();
-    expect(screen.getByText("acc_1234")).toBeTruthy();
-    expect(screen.getByText("https://api.openai.com/")).toBeTruthy();
-    expect(screen.getByText(/submitted directly to your gateway and stored encrypted/i)).toBeTruthy();
+    expect(screen.getByText(/^organization/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /switch/i })).toBeNull();
   });
 
   it("warns that a custom address receives the key, and promises nothing", async () => {
@@ -110,8 +132,8 @@ describe("ApprovePage", () => {
     });
     renderApprove();
 
-    expect(await screen.findByText(/names its own address/i)).toBeTruthy();
-    expect(screen.getByText(/whoever controls that address receives the key/i)).toBeTruthy();
+    expect(await screen.findByText(/make sure this url is right/i)).toBeTruthy();
+    expect(screen.getByRole("note").textContent).toMatch(/sends your key to it/i);
   });
 
   it("locks the key field while the approval is sent", async () => {
@@ -124,13 +146,13 @@ describe("ApprovePage", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderApprove();
 
-    const field = await screen.findByLabelText(/provider credential/i);
+    const field = await screen.findByLabelText(/provider key/i);
     await userEvent.click(field);
     await userEvent.paste(KEY);
-    await userEvent.click(screen.getByRole("button", { name: /approve/i }));
+    await userEvent.click(screen.getByRole("button", { name: /add provider/i }));
     await waitFor(() => expect(field.closest("fieldset")!.disabled).toBe(true));
     answer(new Response(JSON.stringify({ state: "completed" }), { status: 200 }));
-    expect(await screen.findByText(/^approved$/i)).toBeTruthy();
+    expect(await screen.findByText(/^provider added$/i)).toBeTruthy();
   });
 
   it("denies without a key", async () => {
@@ -148,9 +170,9 @@ describe("ApprovePage", () => {
     stubApi({ [DETAILS_URL]: details({ kind: "provider.rotate-key", review: { type: "openai", name: "Prod", slug: "openai", baseUrl: null, destinations: ["https://api.openai.com/"], secretHint: "wxyz" } }) });
     renderApprove();
 
-    expect(await screen.findByText(/rotate the provider credential/i)).toBeTruthy();
+    expect(await screen.findByText(/replace a provider key/i)).toBeTruthy();
     expect(screen.getByText("…wxyz")).toBeTruthy();
-    expect(screen.getByLabelText(/provider credential/i)).toBeTruthy();
+    expect(screen.getByLabelText(/provider key/i)).toBeTruthy();
   });
 
   it("says why the request cannot be answered", async () => {
@@ -158,7 +180,7 @@ describe("ApprovePage", () => {
     renderApprove();
 
     expect(await screen.findByText(/this link has expired\. ask for a new one/i)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /add provider/i })).toBeNull();
   });
 
   it("keeps the proof for a reload before the details have loaded", async () => {
@@ -180,7 +202,8 @@ describe("ApprovePage", () => {
     stubApi({ [DETAILS_URL]: details({ state: "completed" }) });
     renderApprove();
 
-    expect(await screen.findByText(/^approved$/i)).toBeTruthy();
-    expect(screen.queryByLabelText(/provider credential/i)).toBeNull();
+    expect(await screen.findByText(/^already approved$/i)).toBeTruthy();
+    expect(screen.queryByLabelText(/provider key/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^deny$/i })).toBeNull();
   });
 });

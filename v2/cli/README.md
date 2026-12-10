@@ -28,8 +28,8 @@ agw --help                          # every command, including the gateway's
 agw provider add --type openai      # the key goes in a hidden prompt
 agw provider add --type openai --browser   # a person types the key in the console
 agw app add --type ios --name "My App" --team-id ABCDE12345 --bundle-id com.example.app
-agw app add --type server --name "Backend"  # its first key goes to a private file
-agw app key add <app> --name ci             # another key, also to a private file
+agw app add --type server --name "Backend"  # opens the browser to make its first key
+agw app key add <app> --name ci             # another key, made in the browser too
 agw app update <app> --status disabled
 agw app conversations <app> --from 2026-11-01 --media   # stored conversations, into a folder
 agw app list

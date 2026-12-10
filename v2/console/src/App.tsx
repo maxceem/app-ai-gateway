@@ -1,6 +1,4 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { Loader2 } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Toaster } from "@/components/ui/sonner";
 import { SecretReveals } from "@/components/secret-reveal-dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -22,53 +20,22 @@ import { DEFAULT_SETTINGS_SECTION, SettingsPage } from "@/pages/settings";
 import { SplitKeysSetupPage } from "@/pages/split-keys-setup";
 import { SignupPage } from "@/pages/signup";
 import { VerifyEmailPage } from "@/pages/verify-email";
-import { ConsoleSessionProvider } from "@/lib/console-session";
-import { DEFAULT_LANDING, loginUrlFor, postAuthPath } from "@/lib/auth-redirect";
+import { FullPageSpinner, SignedInOnly } from "@/components/signed-in-only";
+import { DEFAULT_LANDING, postAuthPath } from "@/lib/auth-redirect";
 import { useCapabilities, useSession } from "@/lib/queries";
-
-function FullPageSpinner() {
-  return (
-    <div className="flex h-dvh items-center justify-center">
-      <Loader2 className="size-5 animate-spin text-muted-foreground" />
-    </div>
-  );
-}
+import { AppKeyPage } from "@/pages/app-key";
 
 /**
  * The authenticated half of the console.
  *
- * Session and capabilities are resolved once here so every screen below can
- * read role and feature flags synchronously instead of guarding on loading
- * states of its own.
+ * Session and capabilities are resolved once (`SignedInOnly`) so every screen
+ * below can read role and feature flags synchronously instead of guarding on
+ * loading states of its own.
  */
 function AuthenticatedConsole() {
   const capabilities = useCapabilities();
-  const session = useSession();
-  const location = useLocation();
-
-  if (session.isPending || capabilities.isPending) return <FullPageSpinner />;
-
-  if (session.isError || !session.data) {
-    // Same query-string contract the global 401 handler uses, so both paths
-    // return the operator to where they were headed.
-    return <Navigate to={loginUrlFor(`${location.pathname}${location.search}`)} replace />;
-  }
-
-  if (!capabilities.data) {
-    return (
-      <div className="mx-auto max-w-lg px-4 py-16">
-        <Alert variant="destructive">
-          <AlertTitle>Could not reach the gateway</AlertTitle>
-          <AlertDescription>
-            The console could not load deployment capabilities. Reload to try again.
-          </AlertDescription>
-        </Alert>
-      </div>
-    );
-  }
-
   return (
-    <ConsoleSessionProvider session={session.data} capabilities={capabilities.data}>
+    <SignedInOnly>
       <AppShell>
         <Routes>
           <Route path="/" element={<Navigate to={DEFAULT_LANDING} replace />} />
@@ -83,7 +50,7 @@ function AuthenticatedConsole() {
           <Route path="/providers/:providerId/:tab" element={<ProviderPage />} />
           <Route path="/keys" element={<Navigate to="/access" replace />} />
           <Route path="/access" element={<AccessPage />} />
-          {capabilities.data.billing ? <Route path="/billing" element={<BillingPage />} /> : null}
+          {capabilities.data?.billing ? <Route path="/billing" element={<BillingPage />} /> : null}
           {/* Whatever the deployment sells: without billing it sends the person on to the apps. */}
           <Route path="/checkout" element={<CheckoutPage />} />
           <Route
@@ -95,7 +62,7 @@ function AuthenticatedConsole() {
           <Route path="*" element={<Navigate to={DEFAULT_LANDING} replace />} />
         </Routes>
       </AppShell>
-    </ConsoleSessionProvider>
+    </SignedInOnly>
   );
 }
 
@@ -145,7 +112,23 @@ export default function App() {
           it created, once (the person's own sign-in is the authority).
         */}
         <Route path="/approve/:id" element={<ApprovePage />} />
-        <Route path="/reveal/:id" element={<RevealPage />} />
+        <Route
+          path="/reveal/:id"
+          element={
+            <SignedInOnly>
+              <RevealPage />
+            </SignedInOnly>
+          }
+        />
+        {/* Making an app key a CLI or agent asked for, with the person's passkey (split keys on). */}
+        <Route
+          path="/app-key/:id"
+          element={
+            <SignedInOnly>
+              <AppKeyPage />
+            </SignedInOnly>
+          }
+        />
         {/* Where the link in a verification email lands. The link is the proof, so no sign-in. */}
         <Route path="/verify-email" element={<VerifyEmailPage />} />
         {/* Where a Paddle payment link lands. Paddle's own emails link here too, so no sign-in. */}

@@ -74,7 +74,7 @@ the account, the person, their role and the grant.
   to the person: they open it, enter the provider key there and approve. Then
   call \`get_operation\` with the answer's \`id\` until it completes. Never open
   the link yourself.
-- \`add_app\` and \`add_app_key\` take two calls. The first, without
+- \`add_app\` takes two calls. The first, without
   \`handle\`, checks the request and reserves it: nothing is created. The
   second, with the same arguments and the answer's \`handle\`, creates it
   once. If you lose the second call's answer, send that call again within 15
@@ -82,14 +82,15 @@ the account, the person, their role and the grant.
   refused with \`already_completed\`: read \`get_operation\` with the
   operation's \`id\` for what was created. If you reserve again, inspect the
   operation named in any \`notice\` the new reservation answers before you
-  send its \`handle\`: sending it can create a duplicate. A new key is never in
-  the answer: when the answer has \`reveal_url\`, give it to the person, who
-  sees the key once, signed in to the console. After the reveal window closes,
-  it is left out. When the account has split keys on, the gateway makes no
-  key: \`add_app\` creates the app with none and answers \`make_key_at\`, and
-  \`add_app_key\` is refused with \`split_keys_unsupported\` and the same
-  field. Send the person to that page: they make the key there with their
-  passkey.
+  send its \`handle\`: sending it can create a duplicate. It makes no key.
+- \`make_app_key\` asks the person for a new app key, the first one of a new
+  app included, and answers a console link to a page for that key. Give it to
+  the person: signed in to the console, they make the key there with their
+  passkey and copy it. Then call \`get_operation\` with the answer's \`id\`
+  until it completes: it names the key, never its value. Never open the link
+  yourself. Where it is refused with \`split_keys_off\`, the gateway makes
+  keys itself: use \`add_app_key\` (two calls, as \`add_app\`), and give the
+  person the answer's \`reveal_url\`, where they see the key once.
 
 ## Secrets
 

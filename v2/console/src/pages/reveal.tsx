@@ -1,15 +1,17 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCircle2, KeyRound, Loader2 } from "lucide-react";
+import { KeyRound, Loader2 } from "lucide-react";
 import type { OperationResponse } from "@contracts/catalog";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { FormError, HandoffDone, HandoffFailed } from "@/components/handoff-message";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { revealSecret } from "@/components/secret-reveal-dialog";
-import { AuthLayout } from "@/pages/auth-shell";
+import { HandoffShell } from "@/components/handoff-shell";
+import { KeyShownOnce } from "@/components/key-shown-once";
+import { OrganizationLine } from "@/components/organization-line";
+import { SECRET_KEY_NOTE } from "@/components/secret-reveal-dialog";
+import { SignedInAs } from "@/components/signed-in-as";
 import { ApiError, call } from "@/lib/api";
-import { DEFAULT_LANDING } from "@/lib/auth-redirect";
+import { useConsoleSession } from "@/lib/console-session";
 
 /**
  * Where a person sees, once, a key an agent created for them.
@@ -22,9 +24,9 @@ import { DEFAULT_LANDING } from "@/lib/auth-redirect";
  * prefetched, previewed or opened by something other than them must not spend
  * the one delivery there is.
  *
- * Outside the console's shell, like the CLI's approval page, because it is a
- * page a person is sent to rather than one they navigate to. Without a session
- * the console's global handling of `401` sends them to sign in, and back here.
+ * Outside the console's shell, like the other handoff pages, because it is a
+ * page a person is sent to rather than one they navigate to. It needs the
+ * person signed in (`SignedInOnly`), who is sent to sign in and back here.
  * It is never framed by the console-wide rule in `v2/console/public/_headers`,
  * which covers it however it is reached, client-side navigation included.
  */
@@ -44,18 +46,16 @@ function refusal(error: unknown): string {
   return error instanceof Error ? error.message : "The key could not be revealed.";
 }
 
-/** What the operation created, in a person's words. */
-function described(status: OperationResponse<"getOperation">): { what: string; name: string | null } {
-  const app = status.result?.app;
-  const key = status.result?.api_key;
-  if (status.kind.startsWith("app.key.add")) {
-    return { what: "A new API key", name: key?.name ?? null };
-  }
-  return { what: app ? `The key of the new app "${app.name}"` : "The key of a new app", name: app?.id ?? null };
+/** What the operation created: its app and key, by name, where the status says. */
+function described(status: OperationResponse<"getOperation">): { app: string | null; key: string | null } {
+  return { app: status.result?.app?.name ?? null, key: status.result?.api_key?.name ?? null };
 }
+
+const TITLE = "Reveal a secret key";
 
 export function RevealPage() {
   const { id = "" } = useParams();
+  const { session, account, accounts } = useConsoleSession();
   const status = useQuery({
     queryKey: ["operation", id],
     queryFn: () => call("getOperation", { params: { id } }),
@@ -67,133 +67,108 @@ export function RevealPage() {
     mutationFn: () => call("revealOperation", { params: { id } }),
     // The answer holds the only copy of a live key.
     gcTime: 0,
-    onSuccess: (result) =>
-      revealSecret({
-        title: "Copy your new secret key now",
-        description: (
-          <>
-            This is the only time the plaintext of{" "}
-            <span className="font-medium text-foreground">{result.result.api_key?.name ?? "this key"}</span> is available — you
-            will not see it again. The gateway stores only a hash.
-          </>
-        ),
-        label: "Secret key",
-        secret: result.result.api_key?.key ?? "",
-        onAcknowledge: () => {
-          setSaved(true);
-          // The plaintext also sits in the mutation's cached result; drop it
-          // so the only copy of a live credential is the person's.
-          reveal.reset();
-        },
-      }),
   });
+  // The status is read in the account the console has selected, so an
+  // operation of another of the person's accounts is not found there. The
+  // reveal itself is judged in the operation's own account: let it decide,
+  // and name no organization then.
+  const elsewhere = status.isError && status.error instanceof ApiError && status.error.status === 404;
+  const lines = (
+    <>
+      <SignedInAs user={session.user} />
+      {elsewhere ? null : <OrganizationLine name={account.name} organizations={accounts.length} />}
+    </>
+  );
 
   if (status.isPending) {
     return (
-      <RevealShell id={id}>
+      <HandoffShell title={TITLE} lines={lines}>
         <div className="flex justify-center py-6">
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </div>
-      </RevealShell>
+      </HandoffShell>
     );
   }
 
-  // The status is read in the account the console has selected, so an
-  // operation of another of the person's accounts is not found there. The
-  // reveal itself is judged in the operation's own account: let it decide.
-  const elsewhere = status.isError && status.error instanceof ApiError && status.error.status === 404;
-
   if (!elsewhere && (status.isError || !status.data)) {
     return (
-      <RevealShell id={id}>
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>This key cannot be revealed</AlertTitle>
-          <AlertDescription>{refusal(status.error)}</AlertDescription>
-        </Alert>
-      </RevealShell>
+      <HandoffShell title={TITLE} lines={lines}>
+        <HandoffFailed title="This key cannot be revealed">{refusal(status.error)}</HandoffFailed>
+      </HandoffShell>
+    );
+  }
+
+  if (saved) {
+    return (
+      <HandoffShell title={TITLE} lines={lines}>
+        <HandoffDone title="Key saved">It won't be shown again. You can close this tab.</HandoffDone>
+      </HandoffShell>
+    );
+  }
+
+  const shown = reveal.data?.result.api_key?.key;
+  if (shown !== undefined) {
+    return (
+      <HandoffShell title={TITLE} lines={lines}>
+        <KeyShownOnce
+          note={SECRET_KEY_NOTE}
+          label="Secret key"
+          secret={shown}
+          onSaved={() => {
+            setSaved(true);
+            // The plaintext also sits in the mutation's cached result; drop it
+            // so the only copy of a live credential is the person's.
+            reveal.reset();
+          }}
+        />
+      </HandoffShell>
     );
   }
 
   const data = status.data;
-  const { what, name } = data === undefined ? { what: "A key created for one of your accounts", name: null } : described(data);
-
-  if (saved) {
-    return (
-      <RevealShell id={id}>
-        <Alert role="status">
-          <CheckCircle2 className="size-4" />
-          <AlertTitle>Key revealed</AlertTitle>
-          <AlertDescription>
-            It was shown once and will not be shown again. You can close this tab.
-          </AlertDescription>
-        </Alert>
-        <Button asChild variant="outline" className="w-full">
-          <Link to={DEFAULT_LANDING}>Go to your console</Link>
-        </Button>
-      </RevealShell>
-    );
-  }
+  const { app, key } = data === undefined ? { app: null, key: null } : described(data);
 
   return (
-    <RevealShell id={id}>
-      <div className="space-y-1 text-sm">
-        <p className="font-medium">{what}</p>
-        {name ? <p className="font-mono text-xs text-muted-foreground break-all">{name}</p> : null}
-      </div>
+    <HandoffShell title={TITLE} lines={lines}>
+      {app !== null || key !== null ? (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+          {app !== null ? (
+            <>
+              <dt className="text-muted-foreground">App</dt>
+              <dd className="break-all">{app}</dd>
+            </>
+          ) : null}
+          {key !== null ? (
+            <>
+              <dt className="text-muted-foreground">Name</dt>
+              <dd className="break-all">{key}</dd>
+            </>
+          ) : null}
+        </dl>
+      ) : null}
 
       {data !== undefined && data.reveal_url === undefined ? (
-        <Alert role="status">
-          <AlertTitle>{data.state === "completed" ? "No longer available" : "Nothing to reveal"}</AlertTitle>
-          <AlertDescription>
-            {/*
-              Neutral on purpose: the status says only that nothing is held,
-              which is as true of a key revealed already as of one whose
-              window passed with nobody revealing it.
-            */}
-            {data.state === "completed"
-              ? "This key can no longer be revealed here. A key is shown once, within 15 minutes of its creation; if it was not saved, create a new key."
-              : "This operation has not created a key that can be revealed."}
-          </AlertDescription>
-        </Alert>
+        // The status says only that nothing is held, which is as true of a key revealed already
+        // as of one whose window passed with nobody revealing it: the words stay neutral.
+        <HandoffFailed title={data.state === "completed" ? "No longer available" : "Nothing to reveal"}>
+          {data.state === "completed"
+            ? "This key can no longer be revealed here. A key is shown once, within 15 minutes of its creation; if it was not saved, create a new key."
+            : "This operation has not created a key that can be revealed."}
+        </HandoffFailed>
       ) : (
         <>
-          <p className="text-sm text-muted-foreground">
-            The key is shown once, here, and never to the agent that created it. Reveal it when you
-            are ready to copy it somewhere safe.
-          </p>
+          <p className="text-sm text-muted-foreground">It's shown once, here, and never to the agent that asked for it.</p>
           {reveal.isError ? (
-            <Alert variant="destructive" role="alert">
-              <AlertTitle>The key was not revealed</AlertTitle>
-              <AlertDescription>{refusal(reveal.error)}</AlertDescription>
-            </Alert>
+            <FormError>
+              {refusal(reveal.error)}
+            </FormError>
           ) : null}
-          <Button
-            className="w-full"
-            disabled={reveal.isPending || reveal.isError}
-            onClick={() => reveal.mutate()}
-          >
+          <Button className="w-full" disabled={reveal.isPending || reveal.isError} onClick={() => reveal.mutate()}>
             {reveal.isPending ? <Loader2 className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
-            Reveal the key
+            Reveal key
           </Button>
         </>
       )}
-
-    </RevealShell>
-  );
-}
-
-function RevealShell({ id, children }: { id: string; children: React.ReactNode }) {
-  return (
-    <AuthLayout>
-      <div className="w-full max-w-sm space-y-3">
-        <Card className="w-full">
-          <CardHeader className="grid-rows-[auto] gap-0">
-            <CardTitle>Reveal a key</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">{children}</CardContent>
-        </Card>
-        <p className="px-1 font-mono text-xs break-all text-muted-foreground">{id}</p>
-      </div>
-    </AuthLayout>
+    </HandoffShell>
   );
 }

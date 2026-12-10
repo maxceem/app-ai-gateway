@@ -1,8 +1,9 @@
 /**
  * The built-in commands that change things: the ones that need this machine,
  * because a provider key comes from a hidden prompt, stdin or a browser, or a
- * new app key goes to a private file. Every other change is a gateway command,
- * built from its tool list.
+ * new app key is made in the browser with a passkey (with split keys off, it
+ * goes to a private file). Every other change is a gateway command, built
+ * from its tool list.
  */
 import { readFile, unlink } from "node:fs/promises";
 import { APP_STATUSES, CUSTOM_PROVIDER_TYPE } from "../../src/contracts/admin.ts";
@@ -17,6 +18,15 @@ import type { KeyOutput } from "./state.ts";
 type Provider = OperationResponse<"getProvider">["provider"];
 type CreatedKey = NonNullable<OperationResponse<"createApp">["api_key"]>;
 type OperationStatus = OperationResponse<"getOperation">;
+/** A key a person made in the browser: its name and id, never the key. */
+type BrowserKey = NonNullable<NonNullable<OperationStatus["result"]>["api_key"]>;
+
+/** A key step not waited for (`--json`, `--no-input`): where a person makes the key, and the operation to wait on. */
+export interface KeyStep {
+  id: string;
+  url: string;
+  expiresAt: string;
+}
 
 /** What a new app key looks like once it is in its file: everything but the key. */
 export interface StoredKey {
@@ -34,9 +44,13 @@ export interface ProviderResult {
 
 export interface AppAddResult {
   app: OperationResponse<"createApp">["app"];
-  /** The first key of a server app, in its file. Null for an iOS app, and with split keys on. */
+  /** The first key of a server app, in its file, with split keys off. Null otherwise. */
   key: StoredKey | null;
-  /** With split keys on: the app's Keys page in the console, where the person makes its key with their passkey. */
+  /** With split keys on: the first key the person made in the browser, by name and id. */
+  browser_key?: BrowserKey;
+  /** With split keys on, when not waited for: where the person makes the first key. */
+  key_step?: KeyStep;
+  /** With split keys on, when the key step could not be opened: the app's Keys page, where the person makes its key. */
   make_key_at?: string;
 }
 
@@ -47,7 +61,12 @@ export interface AppValidateResult {
 
 export interface AppKeyAddResult {
   app_id: string;
-  key: StoredKey;
+  /** With split keys off: the key, in its file. */
+  key?: StoredKey;
+  /** With split keys on: the key the person made in the browser, by name and id. */
+  browser_key?: BrowserKey;
+  /** With split keys on, when not waited for: where the person makes the key. */
+  key_step?: KeyStep;
 }
 
 export interface AppUpdateResult {
@@ -338,7 +357,74 @@ async function storeKey(output: KeyOutput, minted: CreatedKey, appId: string): P
   return { id: minted.id, name: minted.name, key_prefix: minted.key_prefix, created_at: minted.created_at, storagePath: output.path };
 }
 
-/** `agw app add`: an iOS or server app; a server app's first key goes to a private file. */
+/**
+ * A key step: its console page opens in the browser, where the person
+ * makes the key with their passkey and copies it. Its link is printed too:
+ * the link alone does nothing, since the page needs the person's own sign-in
+ * as an owner or admin, and the key their passkey. The command waits unless asked not to, and then gets the
+ * key's name and id, never the key.
+ */
+async function keyStep(ctx: Context, app: string, name: string): Promise<{ browser_key: BrowserKey } | { key_step: KeyStep }> {
+  return waitForKey(ctx, app, (await ctx.call("openAppKeyHandoff", { params: { app }, body: { name } })).data);
+}
+
+/** The rest of a key step, once it is open: the browser, the link, and the wait. */
+async function waitForKey(ctx: Context, app: string, opened: OperationResponse<"openAppKeyHandoff">): Promise<{ browser_key: BrowserKey } | { key_step: KeyStep }> {
+  assertOwnPage(ctx, opened.url);
+  if (opened.notice) ctx.say(`Note: ${opened.notice.replace(/[\p{Cc}\p{Cf}]/gu, " ")}`);
+  const url = new URL(opened.url).href;
+  const shown = !ctx.flags["no-open"] && (await ctx.io.openBrowser(url));
+  ctx.say(
+    shown
+      ? `Make the key with your passkey in the browser window that opened, then copy it there.\nIf your browser didn't open, go to ${url}`
+      : `Make the key with your passkey at ${url}, then copy it there.`,
+  );
+  if (ctx.flags.json || ctx.flags["no-input"]) return { key_step: { id: opened.id, url, expiresAt: opened.expiresAt } };
+  const done = await waitFor(ctx, opened.id, 900);
+  const key = done.result?.api_key;
+  if (!key) fail("invalid_response", "The key step completed without naming the key it made.", `Check the app's keys with agw app key list ${app}.`, 3, { id: opened.id });
+  return { browser_key: key };
+}
+
+/**
+ * A new app's first key step. The app exists already, so a step that can't
+ * open still answers the app, with its Keys page and a note why: running the
+ * command again would make a second app. A gateway without key steps (older
+ * than this agw) leaves the app as it did: a server app with its Keys page,
+ * an iOS app with none. So does split keys being off, for an iOS app, which
+ * then has no keys. Once the step is open, a decline or a lapse is an error
+ * that names the app.
+ */
+async function firstKeyStep(
+  ctx: Context,
+  app: OperationResponse<"createApp">["app"],
+  name: string,
+  makeKeyAt: string | undefined,
+): Promise<{ browser_key: BrowserKey } | { key_step: KeyStep } | { make_key_at?: string }> {
+  const ios = makeKeyAt === undefined;
+  const where = makeKeyAt ?? `${ctx.url}/apps/${encodeURIComponent(app.id)}/keys`;
+  let opened: OperationResponse<"openAppKeyHandoff">;
+  try {
+    opened = (await ctx.call("openAppKeyHandoff", { params: { app: app.id }, body: { name } })).data;
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    if (ios && error.code === "split_keys_off") return {};
+    if (error.code === "not_found" && error.details?.status === 404) return ios ? {} : { make_key_at: where };
+    ctx.say(`The app is created, but its key step could not open: ${error.message.replace(/[\p{Cc}\p{Cf}]/gu, " ")}`);
+    return { make_key_at: where };
+  }
+  try {
+    return await waitForKey(ctx, app.id, opened);
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    fail(error.code, `Created app ${app.name} (${app.id}), but its key was not made: ${error.message}`, `Make its key in the console at ${where}.`, error.exitCode, {
+      ...error.details,
+      appId: app.id,
+    });
+  }
+}
+
+/** `agw app add`: an iOS or server app. With split keys on, the person makes its first key in the browser. */
 export async function appAdd(ctx: Context, flags: Flags): Promise<AppAddResult | AppValidateResult> {
   const document = await appDocument(flags);
   if (flags["dry-run"]) {
@@ -354,6 +440,10 @@ export async function appAdd(ctx: Context, flags: Flags): Promise<AppAddResult |
   try {
     const { data } = await ctx.call("createApp", { body: document as never });
     const key = data.api_key && output ? await storeKey(output, data.api_key, data.app.id) : null;
+    if (!isServer && isAppAttest(document)) {
+      // An iOS app has keys only with split keys; with them on, the person makes its first one now.
+      return { app: data.app, key: null, ...(await firstKeyStep(ctx, data.app, "First version", undefined)) };
+    }
     // A document that asked for no first key, with split keys on: where the person makes it.
     return { app: data.app, key, ...(data.make_key_at === undefined ? {} : { make_key_at: data.make_key_at }) };
   } catch (error) {
@@ -362,17 +452,24 @@ export async function appAdd(ctx: Context, flags: Flags): Promise<AppAddResult |
     // never makes a second app.
     if (!(error instanceof CliError) || error.code !== "split_keys_unsupported" || error.details?.reason !== "first_key" || !isServer) throw error;
     if (flags["key-output"] !== undefined)
-      fail(error.code, error.message, `Run agw app add again without --key-output: the app is made with no key, and you make it in the console at ${ctx.url}/apps.`, error.exitCode);
+      fail(error.code, error.message, "Run agw app add again without --key-output: you make the key in the browser with your passkey, and copy it there.", error.exitCode);
     const { data } = await ctx.call("createApp", { body: { ...(document as object), without_first_key: true } as never });
     // Split keys turned off meanwhile: the gateway made the key after all, so it is kept as on the first try.
-    const key = data.api_key && output ? await storeKey(output, data.api_key, data.app.id) : null;
-    return { app: data.app, key, ...(data.make_key_at === undefined ? {} : { make_key_at: data.make_key_at }) };
+    if (data.api_key) return { app: data.app, key: output ? await storeKey(output, data.api_key, data.app.id) : null };
+    // No key file is needed while the person makes the key, which may take minutes.
+    await output?.cancel();
+    return { app: data.app, key: null, ...(await firstKeyStep(ctx, data.app, "Initial key", data.make_key_at ?? `${ctx.url}/apps/${encodeURIComponent(data.app.id)}/keys`)) };
   } finally {
     await output?.cancel();
   }
 }
 
-/** `agw app key add <app>`. */
+/** Whether an app document is an iOS app's. */
+function isAppAttest(document: { config?: unknown }): boolean {
+  return (document.config as { authentication?: { type?: unknown } } | null)?.authentication?.type === "apple_app_attest";
+}
+
+/** `agw app key add <app>`. With split keys on, the person makes the key in the browser. */
 export async function appKeyAdd(ctx: Context, app: string, flags: Flags): Promise<AppKeyAddResult> {
   const name = flags.name?.trim();
   if (!name) fail("invalid_input", "--name is required, to tell the key apart in agw app key list.");
@@ -380,6 +477,20 @@ export async function appKeyAdd(ctx: Context, app: string, flags: Flags): Promis
   try {
     const { data } = await ctx.call("createAppKey", { params: { app }, body: { name } });
     return { app_id: app, key: await storeKey(output, data, app) };
+  } catch (error) {
+    // Split keys on, or an iOS app: the gateway makes no key, so the person makes it in the browser.
+    if (!(error instanceof CliError) || error.code !== "split_keys_unsupported" || error.details?.reason !== "app_key") throw error;
+    if (flags["key-output"] !== undefined)
+      fail(error.code, error.message, "Run agw app key add again without --key-output: you make the key in the browser with your passkey, and copy it there.", error.exitCode);
+    // No key file is needed while the person makes the key, which may take minutes.
+    await output.cancel();
+    try {
+      return { app_id: app, ...(await keyStep(ctx, app, name)) };
+    } catch (stepError) {
+      // A gateway without key steps (older than this agw): its own refusal, which names the Keys page.
+      if (stepError instanceof CliError && stepError.code === "not_found" && stepError.details?.status === 404) throw error;
+      throw stepError;
+    }
   } finally {
     await output.cancel();
   }

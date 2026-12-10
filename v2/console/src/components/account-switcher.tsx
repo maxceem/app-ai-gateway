@@ -35,7 +35,7 @@ export function AccountMenuItems() {
     try {
       await select.mutateAsync(accountId);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not switch account");
+      toast.error(error instanceof Error ? error.message : "Could not switch organization");
     }
   };
 
@@ -43,7 +43,7 @@ export function AccountMenuItems() {
     <>
       <DropdownMenuSeparator />
       <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-        Accounts
+        Organizations
       </DropdownMenuLabel>
       {accounts.map((membership) => {
         const active = membership.id === account.id;

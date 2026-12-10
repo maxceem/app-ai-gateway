@@ -91,10 +91,14 @@ import {
 } from "./billing.ts";
 import { CLIENT_CATALOG } from "./client-catalog.ts";
 import {
+  AppKeyHandoffCompleteRequestSchema,
+  AppKeyHandoffDetailsResponseSchema,
+  AppKeyHandoffRequestSchema,
   HandoffAnswerResponseSchema,
   HandoffDetailsResponseSchema,
   HandoffProofSchema,
   HandoffSubmitRequestSchema,
+  OpenedAppKeyHandoffResponseSchema,
   OpenedHandoffResponseSchema,
   OperationStatusResponseSchema,
   ProviderHandoffRequestSchema,
@@ -364,7 +368,7 @@ export const CATALOG = {
     summary: "Create an app key",
     security: "management",
     description:
-      "The server makes a server app's secret key. On an account with split keys on it is made in the console instead (`addSealedAppKey`), and an iOS app's publishable key always is.",
+      "A person makes each app key in the console with their passkey (`addSealedAppKey`), and an agent asks them for one with `openAppKeyHandoff`. This route makes a server app's secret key only where the gateway makes keys itself; otherwise it is refused with `split_keys_unsupported`.",
     request: AppKeyCreateRequestSchema,
     status: 201,
     response: CreatedAppKeySchema,
@@ -954,12 +958,82 @@ export const CATALOG = {
     tags: ["Admin app keys"],
     summary: "Create an app key once, in two calls",
     description:
-      "As `createReservedApp`, for another key of an app-key app. The key's value is never in the answer: `reveal_url` names the page where a person sees it once. On an account with split keys on, it is refused with `split_keys_unsupported`, whose `make_key_at` names the app's Keys page in the console, where a person makes the key with their passkey.",
+      "As `createReservedApp`, for another key of an app-key app. The key's value is never in the answer: `reveal_url` names the page where a person sees it once. Where the gateway does not make keys itself, it is refused with `split_keys_unsupported`: ask a person for the key with `openAppKeyHandoff` instead.",
     security: "management",
     request: ReservedAppKeyRequestSchema,
     response: ReservedAppKeyResponseSchema,
     responseDescription: "The reservation, or the key it created, without its value.",
     errors: { ...ADMIN_ERRORS, ...PLAN_CAP_ERRORS, ...RESERVATION_ERRORS, 409: `${RESERVATION_ERRORS[409]} ${SERVER_KEY_REFUSED}` },
+  },
+
+  openAppKeyHandoff: {
+    method: "POST",
+    path: "/v2/admin/apps/{app}/key-handoffs",
+    params: APP_PARAM,
+    tags: ["Admin app keys"],
+    summary: "Open making an app key, which a person makes with their passkey",
+    description:
+      "For an account with split keys on, where a person makes each app key in the console and the gateway never sees it. Send the key's `name`. The answer's `url` is the console page for this step: a person signed in as an owner or admin makes the key there with their passkey, within 15 minutes, and copies it from the page. Read the operation with `getOperation` until it completes: its `result` names the key (`app_id` and `api_key`), never its value. A person who declines makes it `expired` with `denied: true`. With split keys off for the account, a server app's key is made with `createAppKey` instead, and this is refused with `split_keys_off`. Answers a `notice` when an identical request was made in the last hour.",
+    security: "management",
+    request: AppKeyHandoffRequestSchema,
+    status: 201,
+    response: OpenedAppKeyHandoffResponseSchema,
+    responseDescription: "The operation and the page where a person makes the key.",
+    errors: {
+      ...ADMIN_ERRORS,
+      ...PLAN_CAP_ERRORS,
+      409: `${PLAN_CAP_ERRORS[409]} \`split_keys_off\`: split keys are off for this account, so a server app's key is made with \`createAppKey\`, and an iOS app has no keys.`,
+      429: "Too many operations started by this account. Carries Retry-After.",
+    },
+  },
+
+  getAppKeyHandoff: {
+    method: "POST",
+    path: "/v2/admin/apps/{app}/key-handoffs/{id}",
+    params: { ...APP_PARAM, ...OPERATION_PARAM },
+    tags: ["Admin app keys"],
+    summary: "Read a step that asks for a new app key",
+    description: "For the console's key step page. The proof comes from the page's address.",
+    security: "session",
+    request: HandoffProofSchema,
+    response: AppKeyHandoffDetailsResponseSchema,
+    responseDescription: "The step and the name it asks for.",
+    errors: { ...SESSION_ONLY_ERRORS, 404: "Nothing is waiting for this app at this address, or the proof is wrong." },
+  },
+
+  completeAppKeyHandoff: {
+    method: "POST",
+    path: "/v2/admin/apps/{app}/key-handoffs/{id}/complete",
+    params: { ...APP_PARAM, ...OPERATION_PARAM },
+    tags: ["Admin app keys"],
+    summary: "Tell a step which app key a person made for it",
+    description:
+      "For the console's key step page, right after it adds the key with `addSealedAppKey`. Only an active key of the app made after the step opened completes it. Completing one already completed answers `completed` again.",
+    security: "session",
+    request: AppKeyHandoffCompleteRequestSchema,
+    response: HandoffAnswerResponseSchema,
+    responseDescription: "Completed: whoever opened the step can now read the key's name and id.",
+    errors: {
+      ...SESSION_ONLY_ERRORS,
+      404: "Nothing is waiting for this app at this address, the proof is wrong, or the key is not one made for it.",
+      409: "It was declined or withdrawn.",
+      410: "It lapsed.",
+      429: "Too many answers to this step. Carries Retry-After.",
+    },
+  },
+
+  denyAppKeyHandoff: {
+    method: "POST",
+    path: "/v2/admin/apps/{app}/key-handoffs/{id}/deny",
+    params: { ...APP_PARAM, ...OPERATION_PARAM },
+    tags: ["Admin app keys"],
+    summary: "Decline a step that asks for a new app key",
+    description: "Whoever opened the step is told on its next read. No key is made.",
+    security: "session",
+    request: HandoffProofSchema,
+    response: HandoffAnswerResponseSchema,
+    responseDescription: "Declined.",
+    errors: { ...SESSION_ONLY_ERRORS, 404: "Nothing is waiting for this app at this address, or the proof is wrong." },
   },
 
   getOperation: {

@@ -224,9 +224,59 @@ export const HandoffDetailsResponseSchema = z
        */
       cloudflareGateway: z.object({ accountId: z.string(), gatewayId: z.string() }).optional(),
     }),
+    /**
+     * `true` when the key will be locked with split keys: the gateway opens it
+     * only together with a credential the customer holds. Absent otherwise.
+     */
+    splitKeys: z.literal(true).optional(),
   })
   .meta({ id: "HandoffDetailsResponse" });
 
 export const HandoffAnswerResponseSchema = z
   .object({ state: z.enum(["completed", "denied"]) })
   .meta({ id: "HandoffAnswerResponse" });
+
+// ---------------------------------------------------------------------------
+// A new app key a person makes with their passkey
+
+/** Making a new app key in the console: what to name it. The person may change the name there. */
+export const AppKeyHandoffRequestSchema = z
+  .object({ name: z.string().trim().min(1).max(100) })
+  .strict()
+  .meta({ id: "AppKeyHandoffRequest" });
+
+/** A key step an agent or `agw` opened: the console page where a person makes the key. */
+export const OpenedAppKeyHandoffResponseSchema = z
+  .object({
+    /** The operation's id, which `getOperation` reads. Once completed, its `result` names the key, never its value. */
+    id: z.string(),
+    kind: z.literal("app.key.add"),
+    /**
+     * The console page where the person makes this key, with the step in its address. Give
+     * it to the person. Making the key, or declining, needs their console
+     * sign-in as an owner or admin, so the link alone does nothing.
+     */
+    url: z.string(),
+    expiresAt: z.string(),
+    notice: z.string().optional(),
+  })
+  .meta({ id: "OpenedAppKeyHandoffResponse" });
+
+export const AppKeyHandoffDetailsResponseSchema = z
+  .object({
+    id: z.string(),
+    state: z.enum(["pending", "completed", "denied", "expired", "retired"]),
+    expiresAt: z.string(),
+    app_id: z.string(),
+    /** The name asked for. */
+    name: z.string(),
+  })
+  .meta({ id: "AppKeyHandoffDetailsResponse" });
+
+export const AppKeyHandoffCompleteRequestSchema = z
+  .object({
+    proof: z.string().min(16).max(512),
+    /** The key the console just made for this step, with `addSealedAppKey`. */
+    key_id: z.string().min(1).max(64),
+  })
+  .strict();

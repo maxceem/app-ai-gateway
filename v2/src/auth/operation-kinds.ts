@@ -15,6 +15,12 @@
  *   (`approver: "proof"`), and the write runs as the credential that opened
  *   it, which the engine rechecks when it commits. The key is the approval's
  *   `input`, which the engine never stores.
+ * - **The key step** (`app.key.add.browser`): an agent or `agw` asks for a
+ *   new app key of an account with split keys on, and a person makes it with
+ *   their passkey on the console's `/app-key/:id` page. Reading, approving or declining it
+ *   needs that person's console session as an owner or admin
+ *   (`approver: "session"`), so the link alone does nothing. The step records
+ *   which key was made, never the key.
  * - **Reserved creates** (`app.add.reserved`, `app.key.add.reserved`): one call
  *   reserves, a second executes it once, and a repeat answers what the first
  *   did. A key one creates reaches nobody but a person on the reveal page.
@@ -32,6 +38,9 @@ export type BrowserKind = (typeof BROWSER_KINDS)[number];
 /** The creates an agent makes under a reservation. */
 export const RESERVED_KINDS = ["app.add", "app.key.add"] as const;
 export type ReservedKind = (typeof RESERVED_KINDS)[number];
+
+/** The step that asks a person for a new app key, made in their browser. Not a `BrowserKind`: its page acts as the signed-in person. */
+export const KEY_STEP_KIND = "app.key.add.browser";
 
 const BROWSER_SUFFIX = ".browser";
 const RESERVED_SUFFIX = ".reserved";
@@ -167,5 +176,21 @@ export function gatewayOperationKinds(identity: () => CfAuth): OperationKind[] {
       return typeof keyId === "string" ? sql`exists (select 1 from app_key where id = ${keyId} and status = 'active')` : sql`0`;
     },
   }));
-  return [...browser, ...reserved];
+  const keyStep: OperationKind = {
+    name: KEY_STEP_KIND,
+    payload: parseEnvelope,
+    showPayload: (payload: OperationEnvelope | null) => payload?.review ?? {},
+    open: { minRole: "admin" },
+    browser: true,
+    // `agw app add` opens one for every new app, and many may wait unanswered:
+    // they must not use up the pending slots provider steps need.
+    countsTowardPending: false,
+    // A person signed in as an owner or admin makes the key with their
+    // passkey; the link alone is not enough.
+    approver: "session",
+    approverMinRole: "admin",
+    recordTtlMs: OPERATION_RECORD_TTL_MS,
+    approve: ({ operation }) => stagedApproval(identity(), operation.id),
+  };
+  return [...browser, keyStep, ...reserved];
 }

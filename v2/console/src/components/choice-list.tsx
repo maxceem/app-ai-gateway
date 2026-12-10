@@ -1,4 +1,5 @@
-import { useRef, type KeyboardEvent } from "react";
+import { useId } from "react";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { cn } from "@/lib/utils";
 
 export interface Choice<T extends string> {
@@ -12,12 +13,12 @@ export interface Choice<T extends string> {
  * than cards: the answers are short and the question is asked once, so there
  * is nothing for a border to separate.
  *
+ * Built on the console's `RadioGroup`, so its radios look and behave like
+ * every other radio in the console: one tab stop, and the arrow keys move
+ * both focus and the choice. The whole row chooses.
+ *
  * `describedBy` names the reason the list cannot be operated, for a read-only
  * member, so assistive tech announces the question and then why it is inert.
- *
- * Keyboard behaviour is the WAI-ARIA radio group's: the group is one tab stop
- * (the chosen answer, or the first when none is), and the arrow keys, Home and
- * End move both focus and the choice, wrapping at either end.
  */
 export function ChoiceList<T extends string>({
   label,
@@ -34,69 +35,45 @@ export function ChoiceList<T extends string>({
   describedBy?: string;
   onChange: (next: T) => void;
 }) {
-  const buttons = useRef<Array<HTMLButtonElement | null>>([]);
-  const selectedIndex = choices.findIndex((choice) => choice.value === value);
-  const tabStop = selectedIndex === -1 ? 0 : selectedIndex;
-
-  const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    const last = choices.length - 1;
-    const target =
-      event.key === "ArrowDown" || event.key === "ArrowRight"
-        ? index === last ? 0 : index + 1
-        : event.key === "ArrowUp" || event.key === "ArrowLeft"
-          ? index === 0 ? last : index - 1
-          : event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? last
-              : null;
-    if (target === null) return;
-    event.preventDefault();
-    buttons.current[target]?.focus();
-    onChange(choices[target]!.value);
-  };
-
+  const group = useId();
   return (
-    <div role="radiogroup" aria-label={label} aria-describedby={describedBy} className="space-y-1">
-      {choices.map((choice, index) => {
-        const selected = choice.value === value;
+    <RadioGroup
+      aria-label={label}
+      aria-describedby={describedBy}
+      value={value ?? ""}
+      disabled={disabled}
+      onValueChange={(next) => onChange(next as T)}
+      className="gap-1"
+    >
+      {choices.map((choice) => {
+        const id = `${group}-${choice.value}`;
         return (
-          <button
+          <label
             key={choice.value}
-            ref={(element) => {
-              buttons.current[index] = element;
-            }}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            tabIndex={index === tabStop ? 0 : -1}
-            disabled={disabled}
-            onClick={() => onChange(choice.value)}
-            onKeyDown={(event) => move(event, index)}
+            htmlFor={id}
             className={cn(
-              "flex w-full items-start gap-3.5 rounded-lg px-3 py-3 text-left transition-colors",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              disabled ? "cursor-not-allowed opacity-60" : "hover:bg-muted/50",
+              "flex w-full items-start gap-3.5 rounded-lg px-3 py-3 transition-colors",
+              disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-muted/50",
             )}
           >
-            <span
-              aria-hidden="true"
-              className={cn(
-                "mt-0.5 flex size-4.5 shrink-0 items-center justify-center rounded-full border transition-colors",
-                selected ? "border-primary" : "border-muted-foreground/50",
-              )}
-            >
-              {selected ? <span className="size-2.5 rounded-full bg-primary" /> : null}
-            </span>
+            <RadioGroupItem
+              id={id}
+              value={choice.value}
+              aria-labelledby={`${id}-label`}
+              aria-describedby={`${id}-description`}
+              className="mt-0.5"
+            />
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium">{choice.label}</span>
-              <span className="mt-0.5 block text-sm text-muted-foreground">
+              <span id={`${id}-label`} className="block text-sm font-medium">
+                {choice.label}
+              </span>
+              <span id={`${id}-description`} className="mt-0.5 block text-sm text-muted-foreground">
                 {choice.description}
               </span>
             </span>
-          </button>
+          </label>
         );
       })}
-    </div>
+    </RadioGroup>
   );
 }

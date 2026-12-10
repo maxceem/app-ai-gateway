@@ -5,7 +5,7 @@
 import type { SupportResult } from "./support.ts";
 import type { CommandName } from "./parser.ts";
 import type { CommandResult, DeploymentStatusResult, OperationStatus } from "./results.ts";
-import type { AppAddResult, AppKeyAddResult, AppUpdateResult, ProviderResult, StoredKey } from "./commands.ts";
+import type { AppAddResult, AppKeyAddResult, AppUpdateResult, KeyStep, ProviderResult, StoredKey } from "./commands.ts";
 import type { LoginResult, LogoutResult } from "./context.ts";
 import type { SetupResult, UpdateResult } from "./deployment.ts";
 import { plain, type Style } from "./style.ts";
@@ -24,6 +24,22 @@ function keyLines(key: StoredKey, style: Style): string[] {
     `Key ${clean(key.name)} (${clean(key.id)}), starting ${clean(key.key_prefix)}`,
     `${style.headline("Written to:")} ${clean(key.storagePath)} (readable only by you)`,
     style.dim("The gateway never shows this key again. Move it to where your server reads its secrets."),
+  ];
+}
+
+/** A key the person made in the browser: what agw knows of it. */
+function browserKeyLines(key: NonNullable<AppKeyAddResult["browser_key"]>, style: Style): string[] {
+  return [
+    `Key ${clean(key.name)} (${clean(key.id)}), starting ${clean(key.key_prefix)}`,
+    style.dim("You copied it in the browser. The gateway never shows it again."),
+  ];
+}
+
+/** A key step not waited for: where the person makes the key, and how to wait. */
+function keyStepLines(step: KeyStep, style: Style): string[] {
+  return [
+    `${style.headline("Make the key at:")} ${clean(step.url)}`,
+    style.dim(`You make it there with your passkey, by ${clean(step.expiresAt)}. Run agw operation wait ${clean(step.id)} to wait for it.`),
   ];
 }
 
@@ -56,9 +72,10 @@ function operation(result: OperationStatus, style: Style): string[] {
     ];
   if (result.state === "expired") return [`Operation ${clean(result.id)} ${result.denied ? "was declined" : "lapsed"}.`];
   const provider = result.result?.provider;
-  return provider
-    ? [`Operation ${clean(result.id)} completed: provider ${clean(provider.slug)} (${clean(provider.id)}) is saved.`]
-    : [`Operation ${clean(result.id)} completed.`];
+  const key = result.result?.api_key;
+  if (provider) return [`Operation ${clean(result.id)} completed: provider ${clean(provider.slug)} (${clean(provider.id)}) is saved.`];
+  if (key && !result.reveal_url) return [`Operation ${clean(result.id)} completed: key ${clean(key.name)} (${clean(key.id)}) is made.`];
+  return [`Operation ${clean(result.id)} completed.`];
 }
 
 function setup(result: SetupResult, style: Style): string[] {
@@ -106,12 +123,20 @@ export function humanResult(command: CommandName, result: CommandResult, _contex
       lines = [
         `${style.headline("Created app")} ${clean(out.app.name)} (${clean(out.app.id)})`,
         ...(out.key ? keyLines(out.key, style) : []),
-        ...(out.make_key_at ? [`${style.headline("Make its key at:")} ${clean(out.make_key_at)}`, style.dim("Split keys are on: you make the key there with your passkey.")] : []),
+        ...(out.browser_key ? browserKeyLines(out.browser_key, style) : []),
+        ...(out.key_step ? keyStepLines(out.key_step, style) : []),
+        ...(out.make_key_at ? [`${style.headline("Make its key at:")} ${clean(out.make_key_at)}`, style.dim("You make the key there with your passkey.")] : []),
       ];
     }
   } else if (command === "app key add") {
     const out = result as AppKeyAddResult;
-    lines = [`${style.headline("Created a key")} for ${clean(out.app_id)}`, ...keyLines(out.key, style)];
+    lines = out.key_step
+      ? [`A key for ${clean(out.app_id)} is waiting for you.`, ...keyStepLines(out.key_step, style)]
+      : [
+          `${style.headline("Created a key")} for ${clean(out.app_id)}`,
+          ...(out.key ? keyLines(out.key, style) : []),
+          ...(out.browser_key ? browserKeyLines(out.browser_key, style) : []),
+        ];
   } else if (command === "support send") {
     const out = result as SupportResult;
     lines = [

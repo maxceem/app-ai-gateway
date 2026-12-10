@@ -1,20 +1,22 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Loader2, XCircle } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Loader2 } from "lucide-react";
+import { FormError, HandoffDone, HandoffFailed, HandoffSettled } from "@/components/handoff-message";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ChoiceList, type Choice } from "@/components/choice-list";
-import { AuthLayout, GoogleButton } from "@/pages/auth-shell";
+import { AccountLine, chosenAccount } from "@/components/account-line";
+import { SignedInAs } from "@/components/signed-in-as";
+import { UnderCard } from "@/components/under-card";
+import { HandoffShell } from "@/components/handoff-shell";
+import { GoogleButton } from "@/pages/auth-shell";
 import { ApiError, call } from "@/lib/api";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { loginUrlFor, signupUrlFor } from "@/lib/auth-redirect";
-import { ROLE_LABELS } from "@/lib/permissions";
 import { useCapabilities, useSession } from "@/lib/queries";
-import type { DeviceDetails } from "@/lib/types";
+import type { DeviceDetails, Session } from "@/lib/types";
 
 /**
  * Where a person approves a CLI sign-in that started on a machine without a
@@ -23,9 +25,11 @@ import type { DeviceDetails } from "@/lib/types";
  * their terminal, picks an account, and allows or denies.
  *
  * The CLI may also print the address with the code already filled in
- * (`?user_code=`). The code is then only put in the box: it is never sent on
- * its own, so a link someone else sent cannot sign a stranger's CLI in. The
- * person still compares the code with their terminal before allowing.
+ * (`?user_code=`). The page then looks it up at once and goes straight to the
+ * approval; the box is shown only for a link without a code, or a code that
+ * matches nothing. Looking a code up approves nothing: a link someone else
+ * sent still needs the person to tick that the code matches their terminal
+ * and press Allow.
  *
  * Outside the authenticated shell, so a person who is not signed in yet is
  * offered sign-in here and brought back to this page. Never framed, by the
@@ -47,22 +51,18 @@ export function DevicePage() {
   }
 
   return (
-    <DeviceShell>
+    <DeviceShell user={session.data?.user}>
       {session.data ? <DeviceFlow prefilled={prefilled} /> : <SignedOut back={`${location.pathname}${location.search}`} />}
     </DeviceShell>
   );
 }
 
-function DeviceShell({ children }: { children: React.ReactNode }) {
+/** The card, and under it who is signed in, in every state while someone is, and the account the approval step applies to. */
+function DeviceShell({ user, children }: { user?: Session["user"] | undefined; children: React.ReactNode }) {
   return (
-    <AuthLayout>
-      <Card className="w-full max-w-sm">
-        <CardHeader className="grid-rows-[auto] gap-0">
-          <CardTitle>Connect a CLI</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">{children}</CardContent>
-      </Card>
-    </AuthLayout>
+    <HandoffShell title="Connect a CLI" lines={user ? <SignedInAs user={user} /> : null}>
+      {children}
+    </HandoffShell>
   );
 }
 
@@ -113,23 +113,50 @@ function DeviceFlow({ prefilled }: { prefilled: string }) {
 function CodeEntry({ prefilled, onFound }: { prefilled: string; onFound: (found: Found) => void }) {
   const [input, setInput] = useState(prefilled);
   const [invalid, setInvalid] = useState(false);
+  // A code from the link is looked up once, on arrival; the box waits meanwhile.
+  const [fromLink, setFromLink] = useState(() => normalizeUserCode(prefilled) !== null);
+  const started = useRef(false);
+  // Kept here rather than read from the mutation: the lookup a code from the
+  // link starts may finish after a development remount has replaced it.
+  const [failure, setFailure] = useState<unknown>(null);
 
   const lookup = useMutation({
     mutationFn: (userCode: string) => call("lookupDeviceCode", { body: { userCode } }),
   });
+
+  const find = async (userCode: string) => {
+    setFailure(null);
+    try {
+      const result = await lookup.mutateAsync(userCode);
+      onFound({ id: result.id, userCode });
+    } catch (error) {
+      setFailure(error);
+    }
+  };
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    const userCode = normalizeUserCode(prefilled);
+    if (userCode !== null) void find(userCode).finally(() => setFromLink(false));
+    // Only the code the page arrived with, once: typing never starts a lookup.
+  }, []);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const userCode = normalizeUserCode(input);
     setInvalid(userCode === null);
     if (userCode === null) return;
-    try {
-      const result = await lookup.mutateAsync(userCode);
-      onFound({ id: result.id, userCode });
-    } catch {
-      // Rendered inline below; the mutation keeps the error.
-    }
+    await find(userCode);
   };
+
+  if (fromLink) {
+    return (
+      <div className="flex justify-center py-6">
+        <Loader2 className="size-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
 
   return (
     <>
@@ -154,60 +181,36 @@ function CodeEntry({ prefilled, onFound }: { prefilled: string; onFound: (found:
             onChange={(event) => {
               setInput(event.target.value);
               setInvalid(false);
-              lookup.reset();
+              setFailure(null);
             }}
           />
         </div>
         {invalid ? (
-          <p role="alert" className="text-sm text-destructive">
+          <FormError>
             A pairing code is eight letters and digits, like ABCD-EFGH.
-          </p>
-        ) : lookup.error instanceof ApiError && lookup.error.status === 404 ? (
-          <Alert role="alert">
-            <AlertTitle>No request matches that code</AlertTitle>
-            <AlertDescription>
-              Check it against your terminal. If the command has finished or timed out, run
-              it again for a new code.
-            </AlertDescription>
-          </Alert>
-        ) : lookup.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {authErrorMessage(lookup.error, "Could not look up the code")}
-          </p>
+          </FormError>
+        ) : failure instanceof ApiError && failure.status === 404 ? (
+          <FormError>
+            No request matches that code. Check it against your terminal. If the command has finished or timed out, run
+            it again for a new code.
+          </FormError>
+        ) : failure !== null ? (
+          <FormError>
+            {authErrorMessage(failure, "Could not look up the code")}
+          </FormError>
         ) : null}
         <Button type="submit" className="w-full" disabled={lookup.isPending || !input.trim()}>
           {lookup.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
           Continue
         </Button>
       </form>
+      {/* No request is known before a code finds one, so there is nothing to decline: leaving is enough. */}
+      <p className="border-t pt-4 text-sm text-muted-foreground">Did not start this? Close this tab.</p>
     </>
   );
 }
 
 type Grant = DeviceDetails["requestedGrant"];
-
-const GRANTS: Choice<Grant>[] = [
-  {
-    value: "manage",
-    label: "Manage",
-    description: "Everything your role allows: create, change and delete apps, providers and keys.",
-  },
-  {
-    value: "read",
-    label: "Read only",
-    description: "Lists and inspects apps, providers and usage, but cannot change them.",
-  },
-];
-
-/** A labelled read-only box, as the consent page draws one. */
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-md border bg-muted/40 px-3 py-2">
-      <p className="text-[11px] tracking-wide text-muted-foreground uppercase">{label}</p>
-      {children}
-    </div>
-  );
-}
 
 /**
  * The request the code found: the code to compare with the terminal, the
@@ -244,13 +247,10 @@ function Decision({ found, onRestart }: { found: Found; onRestart: () => void })
   if (details.isError || !details.data) {
     return (
       <>
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>This request can no longer be approved</AlertTitle>
-          <AlertDescription>
+        <HandoffFailed title="This request can no longer be approved">
             {authErrorMessage(details.error, "It has expired or was already answered.")} Run the command
             again for a new code.
-          </AlertDescription>
-        </Alert>
+          </HandoffFailed>
         <Button type="button" variant="outline" className="w-full" onClick={onRestart}>
           Enter another code
         </Button>
@@ -260,15 +260,11 @@ function Decision({ found, onRestart }: { found: Found; onRestart: () => void })
 
   if (answer !== null) {
     return (
-      <Alert role="status">
-        {answer === "denied" ? <XCircle className="size-4" /> : <CheckCircle2 className="size-4" />}
-        <AlertTitle>{answer === "denied" ? "Request declined" : "Return to your terminal"}</AlertTitle>
-        <AlertDescription>
+      <HandoffDone title={answer === "denied" ? "Request declined" : "Return to your terminal"}>
           {answer === "denied"
             ? "The CLI was told no. You can close this tab."
             : "Go back to your terminal: it continues by itself. You can close this tab."}
-        </AlertDescription>
-      </Alert>
+        </HandoffDone>
     );
   }
 
@@ -285,12 +281,10 @@ function Decision({ found, onRestart }: { found: Found; onRestart: () => void })
       {data.state !== "pending" ? (
         <Settled state={data.state} />
       ) : data.accounts.length === 0 ? (
-        <Alert role="alert">
-          <AlertTitle>No account to connect</AlertTitle>
-          <AlertDescription>
-            You are not a member of any account the CLI can use. Ask an owner to add you, then try again.
-          </AlertDescription>
-        </Alert>
+        <HandoffFailed title="No permission">
+            You don't have permission to connect the CLI. Ask an organization owner to give you access, then try
+            again.
+          </HandoffFailed>
       ) : (
         <AllowForm
           details={data}
@@ -301,12 +295,13 @@ function Decision({ found, onRestart }: { found: Found; onRestart: () => void })
       )}
 
       {error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <FormError>
           {error}
-        </p>
+        </FormError>
       ) : null}
 
-      {data.state === "pending" ? (
+      {/* Only while the page asks for a decision: an error or a settled request has nothing to decline. */}
+      {data.state === "pending" && data.accounts.length > 0 ? (
         <div className="flex items-center justify-between gap-3 border-t pt-4">
           <p className="text-sm text-muted-foreground">Did not start this?</p>
           <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => deny.mutate()}>
@@ -321,16 +316,13 @@ function Decision({ found, onRestart }: { found: Found; onRestart: () => void })
 
 /** A request already answered, or past its ten minutes: nothing to offer. */
 function Settled({ state }: { state: DeviceDetails["state"] }) {
-  const [title, text] = state === "completed"
-    ? ["Already approved", "This sign-in was approved already. You can close this tab."]
-    : state === "denied"
-      ? ["Declined", "This sign-in was declined. Run the command again if that was a mistake."]
-      : ["This code has expired", "Run the command again for a new code."];
   return (
-    <Alert role="status">
-      <AlertTitle>{title}</AlertTitle>
-      <AlertDescription>{text}</AlertDescription>
-    </Alert>
+    <HandoffSettled
+      state={state}
+      completed={["Already approved", "This sign-in was approved already. You can close this tab."]}
+      denied={["Declined", "This sign-in was declined. Run the command again if that was a mistake."]}
+      expired={["This code has expired", "Run the command again for a new code."]}
+    />
   );
 }
 
@@ -348,10 +340,13 @@ function PairingCode({ code }: { code: string }) {
 }
 
 /**
- * The code to compare, the client, the account and the grant. One account
- * needs no question and is named; several are offered with none chosen,
- * because a default would choose for a person who did not look. The grant
- * starts at what the CLI asked for.
+ * The code to compare, and under the card, the account the CLI gets
+ * (`UnderCard`), after who is signed in. The account starts as the one the console works in (`chosenAccount`); with
+ * several, it is named under the card and "Switch" picks another.
+ *
+ * Only the gateway's own CLI signs in with a code: the device flow is on for
+ * it alone, never for a client `OAUTH_CLIENTS` registers. So the page names
+ * no client and offers no grant: the CLI gets what it asked for.
  */
 function AllowForm({
   details,
@@ -364,63 +359,28 @@ function AllowForm({
   approving: boolean;
   onAllow: (body: { accountId: string; grant: Grant }) => void;
 }) {
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [grant, setGrant] = useState<Grant>(details.requestedGrant);
+  const session = useSession();
   const [matches, setMatches] = useState(false);
   const accounts = details.accounts;
-  const only = accounts.length === 1 ? accounts[0]! : null;
-  const selected = only ? only.id : accounts.some((account) => account.id === chosen) ? chosen : null;
+  const [chosen, setChosen] = useState<string | null>(null);
+  const selected = chosenAccount(accounts, chosen, session.data?.account.id);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (selected && matches) onAllow({ accountId: selected, grant });
+    if (selected && matches) onAllow({ accountId: selected, grant: details.requestedGrant });
   };
 
   return (
     <form onSubmit={submit} className="space-y-4">
+      <UnderCard>
+        <AccountLine accounts={accounts} value={selected} onChange={setChosen} />
+      </UnderCard>
       {details.userCode ? <PairingCode code={details.userCode} /> : null}
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={matches}
-          onChange={(event) => setMatches(event.target.checked)}
-        />
-        <span>This is the code on my terminal.</span>
-      </label>
-
-      <Field label="App">
-        {/* The client's name is its own claim: shown as text only. */}
-        <p className="text-sm font-medium break-words">{details.client.name}</p>
-        <p className="text-xs text-muted-foreground break-all">
-          {details.client.domain ? `as declared by ${details.client.domain}` : "registered by this gateway"}
-        </p>
-      </Field>
-
-      {only ? (
-        <Field label="Account">
-          <p className="text-sm font-medium">{only.name}</p>
-          <p className="text-xs text-muted-foreground">{ROLE_LABELS[only.role]}</p>
-        </Field>
-      ) : (
-        <div className="space-y-1">
-          <p className="text-sm font-medium">Which account should this CLI use?</p>
-          <ChoiceList
-            label="Account for this CLI"
-            value={selected}
-            onChange={setChosen}
-            choices={accounts.map((account) => ({
-              value: account.id,
-              label: account.name,
-              description: ROLE_LABELS[account.role],
-            }))}
-          />
-        </div>
-      )}
-
-      <div className="space-y-1">
-        <p className="text-sm font-medium">What may it do?</p>
-        <ChoiceList label="Grant for this CLI" choices={GRANTS} value={grant} onChange={setGrant} />
+      <div className="flex items-center gap-2">
+        <Checkbox id="device-code-matches" checked={matches} onCheckedChange={(value) => setMatches(value === true)} />
+        <Label htmlFor="device-code-matches" className="font-normal">
+          This is the code on my terminal.
+        </Label>
       </div>
 
       <Button type="submit" className="w-full" disabled={busy || !selected || !matches}>

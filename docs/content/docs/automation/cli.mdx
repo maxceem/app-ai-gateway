@@ -5,8 +5,8 @@ description: Use agw to sign in, add providers, create and change apps, and read
 
 `agw` manages your account from a terminal: provider connections, apps, their
 keys, limits and users, and usage. It is made for people and coding agents
-alike. Secrets never reach its output: a provider key comes from a hidden
-prompt, stdin or the console, and a new app key goes to a private file.
+alike. Secrets never reach it: a provider key comes from a hidden prompt, stdin
+or the console, and you make a new app key in the console with your passkey.
 
 ## Install
 
@@ -62,7 +62,7 @@ argument.
 ## Commands
 
 A few commands are built into `agw`, because they need this machine: a
-browser, a hidden prompt, a private file or a wait. Every other command comes
+browser, a hidden prompt or a wait. Every other command comes
 from the gateway you are connected to, so a new gateway release brings its
 commands without an `agw` update. `agw --help` lists both, once it can reach
 the gateway, and `agw <command> --help` lists a command's flags.
@@ -115,9 +115,8 @@ agw app remove <app>
   operations.
 - `app add --dry-run` checks the app without creating it. `--file` reads the
   whole app document, `{ name, config, status? }`, from a file.
-- A server app's first key is written to a private file, never printed. The
-  answer names the file. `--key-output <path>` chooses it; an existing file is
-  never overwritten.
+- `app add` opens the new app's first key in the console: see
+  [App keys](#app-keys).
 - `app update --operations` applies a JSON Patch to the app, with `--revision`
   from `app show`. See [Changing an app](/automation/api#changing-an-app).
 - `app replace` saves a whole document, with the `revision` inside it.
@@ -134,7 +133,7 @@ agw app remove <app>
 ### Keys, users and usage
 
 ```sh
-agw app key add <app> --name ci      # written to a private file
+agw app key add <app> --name ci      # you make it in the browser with your passkey
 agw app key list <app>
 agw app key revoke <app> <key>
 agw app user list <app>
@@ -148,16 +147,27 @@ agw app auth-event summary <app>
 agw app conversations <app> --from 2026-11-01 --media
 ```
 
-With [split keys](/providers/split-keys) finished, the gateway makes no app
-key. `app key add` is refused, and names the app's keys section in the
-console, where you make the key with your passkey. `app add` makes a server app
-with no key and prints that page, unless you asked for `--key-output`: then it
-creates nothing, so running it again never makes a second app.
+### App keys
+
+The gateway never sees an app key: you make it in the console with your
+passkey (see [Split keys](/providers/split-keys)). `app key add`, and `app add`
+for the new app's first key, open a page in the console for that key. You
+make the key there with your passkey and copy it from the page. `agw` waits,
+and then prints the key's name and id, never the key.
+
+- If the browser doesn't open, `agw` prints the page's link: open it yourself,
+  in any browser where you are signed in to the console. `--no-open` only
+  prints it.
+- The link alone does nothing: making the key, or declining it, needs your
+  console sign-in as an owner or admin.
+- With `--json` or `--no-input`, `agw` answers at once with the link and the
+  step's id (`key_step`). Run `agw operation wait <id>` to wait for the key.
+- The step lasts 15 minutes. If you decline it, or it lapses, `agw` says so.
 
 `app conversations` downloads an app's [stored conversations](/applications/conversations)
 into a folder, `--output`, with their media when you add `--media`.
 
-### Browser steps
+### Provider browser steps
 
 `provider add --browser` and `provider rotate-key --browser` open a console page
 where a person types the key and approves, within 15 minutes. The page's link
@@ -207,8 +217,7 @@ output adds a notice saying which side to update.
 `$XDG_STATE_HOME/agw/v2`), and `%LOCALAPPDATA%\agw\v2` on Windows. It holds:
 
 - `connection.json`: the gateway and the sign-in;
-- `handoffs/`: a browser step's link, saved only when no browser opened;
-- `app-keys/`: the app keys `agw` writes without `--key-output`.
+- `handoffs/`: a provider browser step's link, saved only when no browser opened.
 
 A pending browser step is not kept there: `agw operation wait <id>` takes its
 ID, so keep the ID the command answered.

@@ -186,6 +186,13 @@ teammate chooses it.
 
 Turning off is also the way back if you lose every passkey.
 
+While split keys are off, an iOS app has no publishable keys, and App Attest alone
+checks each install. The console doesn't show the section then. The
+management API and `agw` refuse to list, make or revoke an iOS app's keys with
+`409 split_keys_off`, which says why. The gateway makes a server app's secret
+keys itself again: `agw` writes a new one to a private file, and an agent's
+create shows it to you once on a reveal page.
+
 ## Secret keys and publishable keys
 
 Each app has its keys first in its menu:
@@ -202,12 +209,11 @@ makes new keys this way. Your passkey unlocks your keys, your
 browser makes the key, and the console shows it once. The gateway never sees
 the key itself.
 
-Once split keys are on, an agent or `agw` can still create an app for you, with
-no key.
-It then sends you to the app's keys section in the console, where you make the
-key with your passkey and copy it. The agent and `agw` never see the key. When
-an agent or `agw` asks for another key of an app, the gateway makes none and
-names that page instead.
+An agent or `agw` that creates an app, or asks for another key, opens the app's
+keys section in your browser, or gives you its link. You make the key there
+with your passkey and copy it. The agent and `agw` learn only the key's name and
+ID, never the key. The link alone does nothing: making the key, or declining
+it, needs your console sign-in as an owner or admin.
 
 ## Publishable keys
 
@@ -229,11 +235,6 @@ each key with when it was made and last used.
 
 To replace a key, make a new one, release an app version with it, and revoke
 the old one once few installs still use it.
-
-While split keys are off, an iOS app has no publishable keys, and App Attest alone
-checks each install. The console doesn't show the section then. The
-management API and `agw` refuse to list, make or revoke an iOS app's keys with
-`409 split_keys_off`, which says why.
 
 ## Passkeys
 

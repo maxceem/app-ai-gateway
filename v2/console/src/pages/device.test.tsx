@@ -40,12 +40,12 @@ function details(overrides: Record<string, unknown> = {}) {
  * The stub matches by prefix, and the details path is a prefix of the approve
  * and deny paths, so those are listed first.
  */
-function stubDevice(extra: Record<string, { status?: number; body: unknown }> = {}) {
+function stubDevice(extra: Record<string, { status?: number; body: unknown }> = {}, request = details()) {
   return stubApi({
     ...extra,
     ...SIGNED_IN,
     [LOOKUP_URL]: { body: { id: ID, expiresAt: new Date(Date.now() + 600_000).toISOString() } },
-    [DETAILS_URL]: details(),
+    [DETAILS_URL]: request,
   });
 }
 
@@ -82,7 +82,7 @@ describe("DevicePage", () => {
     expect(signIn.getAttribute("href")).toBe(`/login?from=${encodeURIComponent(`/device?user_code=${CODE}`)}`);
   });
 
-  it("finds the sign-in by its code and allows it with the chosen account and grant", async () => {
+  it("finds the sign-in by its code and allows the CLI into the chosen account, with what it asked for", async () => {
     const fetchMock = stubDevice({ [APPROVE_URL]: { body: { state: "completed" } } });
     renderDevice();
 
@@ -92,29 +92,73 @@ describe("DevicePage", () => {
     expect(screen.getByText(/check that it matches the code in your terminal/i)).toBeTruthy();
     expect(bodyOf(fetchMock, DETAILS_URL)).toEqual({ userCode: CODE });
 
-    // Nothing is allowed until the person says the code matches and picks an account.
+    // Who is signed in is shown; the CLI is neither named nor offered a grant.
+    expect(screen.getByText("ada@example.test")).toBeTruthy();
+    expect(screen.queryByText("App AI Gateway CLI")).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: /grant/i })).toBeNull();
+
+    // The account starts as the one the console works in, named in plain text; Switch picks another.
+    expect(screen.getByText("Acme")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /^switch$/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /globex/i }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("Globex")).toBeTruthy();
+
+    // Nothing is allowed until the person says the code matches.
     const allow = screen.getByRole("button", { name: /^allow$/i });
     expect(allow).toHaveProperty("disabled", true);
-    await userEvent.click(screen.getByRole("radio", { name: /globex/i }));
-    expect(allow).toHaveProperty("disabled", true);
     await userEvent.click(screen.getByRole("checkbox", { name: /code on my terminal/i }));
-    await userEvent.click(screen.getByRole("radio", { name: /read only/i }));
     await userEvent.click(allow);
 
     expect(await screen.findByText(/return to your terminal/i)).toBeTruthy();
-    expect(bodyOf(fetchMock, APPROVE_URL)).toEqual({ userCode: CODE, accountId: "acct-2", grant: "read" });
+    expect(bodyOf(fetchMock, APPROVE_URL)).toEqual({ userCode: CODE, accountId: "acct-2", grant: "manage" });
   });
 
-  it("only fills in a code from the link, and sends nothing until the person continues", async () => {
+  it("asks nothing about the account when there is only one", async () => {
+    const fetchMock = stubDevice(
+      { [APPROVE_URL]: { body: { state: "completed" } } },
+      details({ accounts: [{ id: "acct-1", name: "Acme", role: "owner" }] }),
+    );
+    renderDevice();
+
+    await enterCode();
+    await userEvent.click(await screen.findByRole("checkbox", { name: /code on my terminal/i }));
+    expect(screen.queryByText(/connects to/i)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /^allow$/i }));
+
+    expect(await screen.findByText(/return to your terminal/i)).toBeTruthy();
+    expect(bodyOf(fetchMock, APPROVE_URL)).toEqual({ userCode: CODE, accountId: "acct-1", grant: "manage" });
+  });
+
+  it("goes straight to the approval for a code from the link, approving nothing until the person allows", async () => {
     const fetchMock = stubDevice();
+    renderDevice(`/device?user_code=${CODE.toLowerCase()}`);
+
+    expect(await screen.findByRole("button", { name: /^allow$/i })).toHaveProperty("disabled", true);
+    expect(screen.queryByLabelText(/^pairing code$/i)).toBeNull();
+    expect(bodyOf(fetchMock, LOOKUP_URL)).toEqual({ userCode: CODE });
+    expect(screen.getByText(CODE)).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === APPROVE_URL)).toBe(false);
+  });
+
+  it("shows the box with the link's code when that code matches nothing", async () => {
+    stubApi({ ...SIGNED_IN, [LOOKUP_URL]: { status: 404, body: { error: { code: "not_found", message: "No." } } } });
     renderDevice(`/device?user_code=${CODE}`);
 
-    const input = await screen.findByLabelText(/^pairing code$/i);
-    expect((input as HTMLInputElement).value).toBe(CODE);
-    expect(fetchMock.mock.calls.some(([url]) => String(url) === LOOKUP_URL)).toBe(false);
+    expect(await screen.findByText(/no request matches that code/i)).toBeTruthy();
+    expect((screen.getByLabelText(/^pairing code$/i) as HTMLInputElement).value).toBe(CODE);
+    // No request is known yet, so there is nothing to decline: leaving is the way out.
+    expect(screen.getByText("Did not start this? Close this tab.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^deny$/i })).toBeNull();
+  });
 
-    await userEvent.click(screen.getByRole("button", { name: /continue/i }));
-    expect(await screen.findByRole("button", { name: /^allow$/i })).toBeTruthy();
+  it("offers no Deny when the person has no permission: nothing is asked", async () => {
+    stubDevice({}, details({ accounts: [] }));
+    renderDevice(`/device?user_code=${CODE}`);
+
+    expect(await screen.findByText(/no permission/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^deny$/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /^sign out$/i })).toBeTruthy();
   });
 
   it("locks the code while its lookup runs, so the answer is for the code shown", async () => {
