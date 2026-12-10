@@ -15,14 +15,11 @@ agw account login
 This opens your browser to approve the sign-in; on a machine without a
 browser, add `--device` and follow the instructions.
 
-For your own gateway, connect first:
+If you self-host the gateway, first set the URL of your console:
 
 ```sh
 agw deployment connect --url https://console.example.com
 ```
-
-The URL is the gateway's console address. In CI and scripts, set
-`AGW_MANAGEMENT_KEY` to a management key instead; nothing is stored then.
 
 ## Commands
 
