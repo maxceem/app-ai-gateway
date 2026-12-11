@@ -45,7 +45,7 @@ before(async () => {
     name: "Smoke first call",
     config: {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } },
     },
   });
   expectStatus(app, 201, "app");

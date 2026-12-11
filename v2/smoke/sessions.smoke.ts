@@ -46,7 +46,7 @@ before(async () => {
     name: `Smoke ${slug}`,
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: ["openai.realtime"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["WS /v1/realtime"] } } },
     },
   });
   same(app.status, 201, "the session app could not be made");
@@ -216,7 +216,7 @@ test("an xAI voice session is billed by its clock from the first audio, plus eac
     name: `Smoke ${xaiSlug}`,
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [xaiSlug]: { operations: ["xai.realtime"] } } },
+      routing: { providers: { [xaiSlug]: { provider_endpoints: ["WS /v1/realtime"] } } },
     },
   });
   same(app.status, 201, "the xAI app could not be made");
@@ -265,7 +265,7 @@ test("a Gemini Live session is billed by its turns' tokens, audio at its own rat
     name: `Smoke ${geminiSlug}`,
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [geminiSlug]: { operations: ["gemini.live.v1beta"] } } },
+      routing: { providers: { [geminiSlug]: { provider_endpoints: ["WS /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"] } } },
     },
   });
   same(app.status, 201, "the Gemini app could not be made");
@@ -314,7 +314,7 @@ test("a GPT-Live session locks its model, and books each backend call apart at t
     name: `Smoke live ${slug}`,
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: ["openai.live"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["WS /v1/live/sessions"] } } },
     },
   });
   same(app.status, 201, "the GPT-Live app could not be made");
@@ -386,7 +386,7 @@ test("an observed OpenAI session: the relay creates the call from the app's offe
     name: `Smoke ${slug} observed`,
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: ["openai.realtime.calls"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/realtime/calls"] } } },
     },
   });
   same(app.status, 201, "the observed session app could not be made");

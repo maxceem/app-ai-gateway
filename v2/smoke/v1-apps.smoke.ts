@@ -48,7 +48,7 @@ before(async () => {
   const provider = await admin("POST", "/v2/admin/providers", { type: "openai", name: "Smoke v1 apps", slug, secret: "sk-mock-smoke-key", baseUrl: mockUrl });
   expectStatus(provider, 201, "provider");
   providerIds.push(checkId(provider.body.provider?.id, "the provider"));
-  const routing = { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } };
+  const routing = { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } };
   const server = await admin("POST", "/v2/admin/apps", {
     name: "Smoke v1 server app",
     config: { authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, routing },

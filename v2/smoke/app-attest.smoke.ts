@@ -36,7 +36,7 @@ before(async () => {
     name: "Smoke App Attest",
     config: {
       authentication: { type: "apple_app_attest", end_user: { source: "app_install" }, app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.agwsmoke" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } },
     },
   });
   expectStatus(app, 201, "app");

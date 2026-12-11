@@ -15,7 +15,7 @@ MCP tool list and `agw://guide` come from the gateway you are connected to.
 App AI Gateway sits between a person's apps and AI providers such as OpenAI,
 Anthropic and Gemini. The person adds each provider key once, as a **provider
 connection** with a slug. Each **app** has a permanent ID and its own settings:
-how it signs in, which connections, provider operations and models it may use,
+how it signs in, which connections, provider endpoints and models it may use,
 Custom Endpoints, limits on its users, and whether its conversations are kept. With
 `{API}` as the API address from the table below, apps call:
 
@@ -25,10 +25,13 @@ Custom Endpoints, limits on its users, and whether its conversations are kept. W
 
 See [Apps and providers](/how-it-works/apps-and-providers).
 
-"Operation" names three different things here:
+A **provider endpoint** is one request a provider serves, named by its method
+and path as the provider documents it, such as `POST /v1/responses`. An app
+allows provider endpoints. A live session's endpoint starts with `WS`, such as
+`WS /v1/realtime`.
 
-- a **provider operation** is one kind of request a provider serves, such as
-  `openai.responses`, which an app allows;
+"Operation" names two different things here:
+
 - a **pending step** is a browser step or a reserved create, which
   `agw operation wait` and `get_operation` follow;
 - a **patch operation** is one `add`, `replace` or `remove` in a JSON Patch.
@@ -132,9 +135,11 @@ These apply however you connect: CLI, MCP or API.
    the page's `url` and the step's `id`. Give the URL to the person, then wait
    with `agw operation wait <id> --json`, which names the key, never its value.
    Never ask the person for the key.
-4. To allow a provider on a new app, use `--providers <slug>` (its first
-   provider operation) or `--providers <slug>=<op>+<op>`. `agw provider types`
-   lists each provider's operations, and `agw model list` the priced models.
+4. To allow a provider on a new app, use `--provider <slug>` (every endpoint
+   it offers), or name one endpoint each time:
+   `--provider <slug>="POST /v1/responses" --provider <slug>="POST /v1/embeddings"`.
+   `agw provider types` lists each provider's endpoints, and `agw model list`
+   the priced models.
 5. To change an existing app:
    - `agw app update <app> --name … --status …` changes only those.
    - For any other setting, `agw app update <app> --patch @patch.json
@@ -202,7 +207,7 @@ bearer token works too.
   `grant_insufficient`.
 - Read before you write: `list_providers`, `list_apps`, `get_app`.
   `list_models` and `list_provider_types` name the priced models and each
-  provider's operations.
+  provider's endpoints.
 - For a small change, use `patch_app`. With `operations` and the revision
   `get_app` answered, it changes only the paths you name. It also takes
   `name`, `status`, `team_id`, `bundle_id`, `attest_environments` and
@@ -294,7 +299,7 @@ The errors apps get on their requests are in [Errors and limits](/integrate/erro
 
 | Call | Body | Notes |
 | --- | --- | --- |
-| `GET /v2/admin/provider-types` | | Each type, its provider operations, and whether it can go through Cloudflare |
+| `GET /v2/admin/provider-types` | | Each type, its `provider_endpoints`, and whether it can go through Cloudflare |
 | `GET /v2/admin/providers` | | `providers[]`: `id`, `type`, `slug`, `name`, `status`, `secretHint`, `baseUrl`, `cloudflareGateway`, `passthrough`, `pricing`, `revision` |
 | `POST /v2/admin/provider-handoffs` | `type` and `name`; optional `slug`, `baseUrl`, `pricing`, `cloudflareGateway: { accountId, gatewayId }` | Answers a link where the person types the key: through Cloudflare, the Cloudflare token (required) and the provider key (optional). Other fields are refused: a custom provider, listed paths and `servingProviders` are set in the console |
 | `POST /v2/admin/providers/test` | `type`, `secret`, `baseUrl`, `cloudflareGateway`, `auth` | Tries a key without saving. Only `reason: "rejected"` says the key is probably wrong |
@@ -415,8 +420,9 @@ see [Subscription check](/applications/auth-policy/subscription-check).
 | Key | Meaning |
 | --- | --- |
 | `providers` | Keyed by connection slug. A slug not listed is not allowed |
-| `providers.<slug>.operations` | Required. The provider operations the app may use on that connection, such as `["openai.responses"]`. `passthrough` allows its listed paths |
-| `providers.<slug>.models` | Optional. Allowed models. Left out, every priced model |
+| `providers.<slug>.provider_endpoints` | Optional. The provider endpoints the app may use on that connection, each with its method, such as `["POST /v1/responses"]`. Left out, every endpoint the connection offers, a custom provider's listed paths included. `[]` allows only the app's `passthrough` endpoints, so it needs at least one |
+| `providers.<slug>.passthrough` | Optional. The app's own passthrough endpoints on that connection, such as `[{ "method": "GET", "path": "v1/files/{file_id}" }]`: paths the gateway does not support, sent as they are and never priced |
+| `providers.<slug>.models` | Optional. Allowed models. Left out, every priced model. ElevenLabs' agents need their agent ids listed here |
 | `providers.<slug>.max_output_tokens` | Optional. A positive whole number: the most output tokens a request may ask for |
 | `model_rewrites` | Optional. A model name the app sends, mapped to the model sent. The target needs a price |
 
@@ -446,11 +452,11 @@ Keyed by name. A Custom Endpoint serves without an entry for its connections in
 | Key | Meaning |
 | --- | --- |
 | `provider` | A connection slug |
-| `operation` | The provider operation it sends, such as `openai.responses`. `agw provider types`, `list_provider_types` and `GET /v2/admin/provider-types` list candidates, but not every operation suits a Custom Endpoint (a job does not): validate the draft before choosing one |
+| `provider_endpoint` | The provider endpoint it sends to, such as `POST /v1/responses`. `agw provider types`, `list_provider_types` and `GET /v2/admin/provider-types` list candidates, but not every endpoint suits a Custom Endpoint (a job or a live session does not): validate the draft before choosing one |
 | `model` | The model. Needs a price, unless the provider reports its cost |
 | `params` | Optional. Merged into each JSON request, winning over the app's values. Refused on a Custom Endpoint that takes an upload, such as transcription |
-| `max_output_tokens` | Optional. Refused where the operation has no output to cap |
-| `fallback` | Optional. A list of `{ provider, model, operation? }` tried in order after no answer, a `429` or a `5xx`. Each speaks the same format. Left out, `operation` is the connection's first operation of that format that a Custom Endpoint can use |
+| `max_output_tokens` | Optional. Refused where the endpoint has no output to cap |
+| `fallback` | Optional. A list of `{ provider, model, provider_endpoint? }` tried in order after no answer, a `429` or a `5xx`. Each speaks the same format. Left out, `provider_endpoint` is the connection's first endpoint of that format that a Custom Endpoint can use |
 
 See [Custom Endpoints](/applications/custom-endpoints).
 
@@ -473,9 +479,9 @@ policy. See [Conversation history](/applications/conversations).
 | --- | --- |
 | Connection slugs | `^[a-z0-9][a-z0-9-]{0,62}$` |
 | Custom Endpoint names | `^[a-z0-9-]{1,64}$` |
-| Provider operation names | Not empty after trimming, at most 100 characters |
+| Provider endpoints | A method, a space and a path starting with `/`, at most 512 characters, as `agw provider types` lists them |
 | Model names | Not empty after trimming, at most 200 characters |
-| `operations`, `models` | When present, not empty, and no value twice |
+| `provider_endpoints`, `models` | No value twice. `models`, when present, is not empty |
 
 ### Examples
 
@@ -488,7 +494,7 @@ A server app whose backend names its users, with one OpenAI model:
     "authentication": { "type": "api_key", "end_user": { "source": "header", "header": "x-end-user-id" } },
     "routing": {
       "providers": {
-        "openai": { "operations": ["openai.responses"], "models": ["gpt-5.4-mini"], "max_output_tokens": 4096 }
+        "openai": { "provider_endpoints": ["POST /v1/responses"], "models": ["gpt-5.4-mini"], "max_output_tokens": 4096 }
       }
     },
     "limits": {
@@ -528,7 +534,7 @@ An iOS app with Firebase sign-in, a RevenueCat check and a Custom Endpoint:
     "custom_endpoints": {
       "chat": {
         "provider": "openai",
-        "operation": "openai.responses",
+        "provider_endpoint": "POST /v1/responses",
         "model": "gpt-5.4-mini",
         "params": { "reasoning": { "effort": "low" } },
         "fallback": [{ "provider": "xai", "model": "grok-4.5" }]

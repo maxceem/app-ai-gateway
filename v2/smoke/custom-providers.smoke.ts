@@ -3,7 +3,7 @@
  * a provider the gateway does not know, at a base URL with the key in the
  * header its connection names. An endpoint with an API style is metered by
  * that style at the connection's rates; a plain endpoint is passed through
- * to an app that allows `custom.paths`. An app may list extra passthrough
+ * to an app that allows it by its text, such as `GET /v1/echo/{id}`. An app may list extra passthrough
  * endpoints of its own, which never take the provider's own endpoints'
  * requests. Saving refuses a `{name}` part where a provider endpoint's name
  * is, and an address the origin guard does not allow. Everything is made through the management API and removed
@@ -65,7 +65,8 @@ before(async () => {
       routing: {
         providers: {
           [slug]: {
-            operations: ["custom.openai-chat", "custom.paths"],
+            // Each path the provider lists is a provider endpoint of its own.
+            provider_endpoints: ["POST /v1/chat/completions", "GET /v1/echo/{id}", "POST /v1/echo/priced"],
             // An extra endpoint for this app only: sent as it is, with no price.
             passthrough: [{ method: "DELETE", path: "v1/echo/{id}" }],
           },
@@ -159,11 +160,11 @@ test("an app's passthrough endpoint may not take the requests of the provider's 
   const read = await admin("GET", `/v2/admin/apps/${appId}`);
   expectStatus(read, 200, "read");
   const config = read.body.app.config;
-  // It would match `POST v1/echo/priced`, which has a price.
+  // It would match `POST /v1/echo/priced`, which has a price.
   config.routing.providers[slug].passthrough = [{ method: "POST", path: "v1/echo/{name}" }];
   const refused = await admin("PUT", `/v2/admin/apps/${appId}`, { name: read.body.app.name, config, revision: read.body.app.revision });
   expectStatus(refused, 400, "an app endpoint over the provider's own");
-  check(JSON.stringify(refused.body).includes("POST v1/echo/priced"), "the refusal does not name the provider's endpoint");
+  check(JSON.stringify(refused.body).includes("POST /v1/echo/priced"), "the refusal does not name the provider's endpoint");
 });
 
 test("a path the custom provider does not list is refused, and nothing is sent", { skip, timeout: TEST_TIMEOUT_MS }, async () => {

@@ -74,7 +74,7 @@ value is written inline or read from a file with `@path`.
 ### Providers
 
 ```sh
-agw provider types                              # every provider and its operations
+agw provider types                              # every provider and its endpoints
 agw model list                                  # the priced models
 agw provider add --type openai                  # the key goes in a hidden prompt
 agw provider add --type openai --key-stdin < key.txt
@@ -97,9 +97,9 @@ Cloudflare token in the console. See [Add a provider key](/providers/add-a-provi
 ### Apps
 
 ```sh
-agw app add --type server --name "Backend" --providers openai
+agw app add --type server --name "Backend" --provider openai
 agw app add --type ios --name "My App" --team-id ABCDE12345 --bundle-id com.example.app \
-  --providers openai=openai.responses+openai.chat
+  --provider openai="POST /v1/responses" --provider openai="POST /v1/chat/completions"
 agw app list
 agw app show <app>
 agw app check <app>            # connection status; sends no provider request
@@ -110,9 +110,9 @@ agw app replace <app> --config @app.json
 agw app remove <app>
 ```
 
-- `--providers` allows a connection on the new app. A slug alone allows the
-  connection's first operation, as the console does; `slug=op+op` names the
-  operations.
+- `--provider` allows a connection on the new app. A slug alone allows every
+  endpoint the connection offers, as the console does. `slug="METHOD /path"`
+  allows one provider endpoint; repeat the flag for more.
 - `app add --dry-run` checks the app without creating it. `--file` reads the
   whole app document, `{ name, config, status? }`, from a file.
 - `app add` opens the new app's first key in the console: see

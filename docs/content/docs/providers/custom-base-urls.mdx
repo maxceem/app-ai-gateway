@@ -19,7 +19,7 @@ the connection's **Host** action. Leave it empty to use the provider's own host.
 custom provider. To change a custom provider's base URL, send `baseUrl` with
 its key through `PUT /v2/admin/providers/{id}`.
 
-Everything else stays the provider's: the operations, the paths, the header the
+Everything else stays the provider's: the provider endpoints, the header the
 key is sent in, and the prices. The path your app sends after the slug is
 joined onto the base URL:
 
@@ -186,7 +186,7 @@ Through the API, a custom provider needs `type: "custom"`, `baseUrl` and
 ### Paths with an API style
 
 A path you list on a custom provider may name an API style. The gateway then
-serves it like a built-in provider's operation of that style: it reads the
+serves it like a built-in provider's endpoint of that style: it reads the
 model, checks it against the app's models list, measures the usage, and prices
 it at your prices for the connection. Add a price for each model, or requests
 are refused with `400 pricing_not_configured`.
@@ -202,9 +202,11 @@ are refused with `400 pricing_not_configured`.
 | `openai-transcription` | Speech to text |
 | `openai-speech` | Text to speech |
 
-Each style is an operation named `custom.<style>`, such as `custom.openai-chat`,
-which an app allows on its **Providers** tab. List one path per style; each is a
-`POST`. A path with no style is passed through, as on a built-in provider.
+List one path per style; each is a `POST`. A path with no style is sent as it
+is, unmetered. Every path you list is a provider endpoint of this connection,
+written with its method, such as `POST /chat/completions` or
+`GET /models/{model_id}`; a WebSocket path is written with `WS`. An app allows
+them on its **Providers** tab, like a built-in provider's endpoints.
 
 ### A WebSocket path for live sessions
 
@@ -217,13 +219,14 @@ A WebSocket path without a price per minute is refused when you save it. See
 
 ## Listing paths
 
-On a built-in provider, **Passthrough paths** lists paths the gateway has no
-operation for, such as OpenAI's `v1/files`. On a custom provider, **Paths**
-lists every path it serves. The app reaches them as described under
-[Passthrough](/applications/provider-access#passthrough).
+On a custom provider, **Paths** lists every path it serves. A built-in provider
+lists none: each app lists its own
+[passthrough endpoints](/applications/provider-access#passthrough-endpoints),
+the paths the gateway does not support, such as OpenAI's `v1/files`. Both are
+written the same way.
 
-Write one path per line: the method, the path, then a price or, on a custom
-provider, an API style, or `websocket` and a price per minute:
+Write one path per line: the method and the path. On a custom provider, a
+price, an API style, or `websocket` and a price per minute may follow:
 
 ```text
 GET v1/files/{file_id} $0.001
@@ -239,23 +242,22 @@ GET v1/live websocket $0.06/min
   `v1/files/{file_id}` can be listed, and so can `predictions/{id}` on a custom
   provider whose base URL ends in `/v1/`. `v1/{id}` cannot.
 - A price, such as `$0.002`, is charged for each answer the provider accepts.
-  Without one, the path is not priced, and budgets do not limit it.
-- On a built-in provider, a path that could match requests of one of its
-  operations is refused: it would take them without counting them. Allow that
-  operation on the app instead. On a custom provider, a path that could match
-  another API-style path is refused the same way.
+  Without one, the path is not priced, and budgets do not limit it. An app's
+  passthrough endpoints take no price.
+- An app's passthrough endpoint that could match requests of one of the
+  provider's endpoints is refused: it would take them without counting them.
+  Allow that endpoint on the app instead. On a custom provider, a path that
+  could match another API-style path is refused the same way.
 - On a custom provider whose base URL is a built-in provider's host, a path
-  that matches one of that provider's operations cannot be listed with no API
-  style, or with a style other than that operation's. Other paths on that host,
+  that matches one of that provider's endpoints cannot be listed with no API
+  style, or with a style other than that endpoint's. Other paths on that host,
   such as OpenAI's `GET v1/models`, can be listed.
 - The same pattern listed twice is refused. Otherwise paths with no API style may overlap,
   and the more specific one wins: `GET v1/files/search` serves that request,
   at its own price, ahead of `GET v1/files/{file_id}`.
 - A connection lists up to 100 paths.
 
-The first time you list paths on a built-in provider, the dialog shows what
-passing paths through gives up, and asks you to tick **I understand, and want
-these paths passed through**. **Save paths** stays off until you do:
+A path passed through gives up some things:
 
 - a path without a price is not priced, so budgets do not limit it, though
   request limits still apply;

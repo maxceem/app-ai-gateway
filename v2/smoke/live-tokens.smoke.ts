@@ -49,7 +49,7 @@ async function connection(slug: string): Promise<{ status: number; body: any }> 
 async function newApp(slug: string, passthrough: unknown[]): Promise<{ id: string; key: string }> {
   const app = await admin("POST", "/v2/admin/apps", {
     name: `Smoke ${slug}`,
-    config: { authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, routing: { providers: { [slug]: { operations: [], passthrough } } } },
+    config: { authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, routing: { providers: { [slug]: { provider_endpoints: [], passthrough } } } },
   });
   assert.equal(app.status, 201, JSON.stringify(app.body));
   appIds.push(app.body.app.id);

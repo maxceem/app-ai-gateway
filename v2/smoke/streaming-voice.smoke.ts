@@ -35,8 +35,8 @@ after(async () => {
   }
 });
 
-/** A connection of `type` on the mock and an app that allows only `operation`: its id and key. */
-async function streamApp(type: string, operation: string): Promise<{ app: string; key: string; slug: string }> {
+/** A connection of `type` on the mock and an app that allows only `endpoint`: its id and key. */
+async function streamApp(type: string, endpoint: string): Promise<{ app: string; key: string; slug: string }> {
   const slug = uniqueSlug(`smoke-${type}-stream`);
   const entry = { provider: "", app: "" };
   made.push(entry);
@@ -47,7 +47,7 @@ async function streamApp(type: string, operation: string): Promise<{ app: string
     name: `Smoke ${slug}`,
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: [operation] } } },
+      routing: { providers: { [slug]: { provider_endpoints: [endpoint] } } },
     },
   });
   same(app.status, 201, "the stream's app could not be made");
@@ -71,7 +71,7 @@ async function chargesOf(app: string, sessionId: string, ready: (charges: Charge
 }
 
 test("an ElevenLabs stream is billed by the characters of the text the client sends, at the list price (step 10a)", { skip, timeout: 120_000 }, async () => {
-  const { app, key, slug } = await streamApp("elevenlabs", "elevenlabs.tts_websocket");
+  const { app, key, slug } = await streamApp("elevenlabs", "WS /v1/text-to-speech/{voice_id}/stream-input");
   const response = await send(`/v2/apps/${app}/sessions/${slug}`, base, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "x-end-user-id": "smoke-tts-user" },
@@ -94,7 +94,7 @@ test("an ElevenLabs stream is billed by the characters of the text the client se
 });
 
 test("a Deepgram stream is billed by time at the streaming price, from the first audio to the close (step 10a)", { skip, timeout: 120_000 }, async () => {
-  const { app, key, slug } = await streamApp("deepgram", "deepgram.listen_stream");
+  const { app, key, slug } = await streamApp("deepgram", "WS /v1/listen");
   const response = await send(`/v2/apps/${app}/sessions/${slug}`, base, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "x-end-user-id": "smoke-stt-user" },

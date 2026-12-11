@@ -120,7 +120,7 @@ Content-Type: application/json
 }
 ```
 
-Each price must suit the connection's operations, so a price per job goes on a
+Each price must suit the connection's provider endpoints, so a price per job goes on a
 fal connection instead: `{ "fal-ai/some-model": { "per_request": 0.02 } }`.
 
 `pricing` takes the same rate names as the price list. Two more fields:
@@ -132,7 +132,7 @@ fal connection instead: `{ "fal-ai/some-model": { "per_request": 0.02 } }`.
 
 Saving checks every price:
 
-- A price none of the connection's operations could charge, such as a per-image
+- A price none of the connection's provider endpoints could charge, such as a per-image
   price on a text-only provider, is refused with `400 invalid_request`.
 - On a provider that runs [jobs](/applications/jobs), such as fal, each model
   takes exactly one unit rate, because a job settles at the rate it started with.
@@ -157,10 +157,10 @@ Those models need no price.
 | Provider | Answers that report a cost |
 | --- | --- |
 | xAI | Chat Completions, Responses, legacy completions, and images |
-| OpenRouter | Chat Completions, the only operation it has |
+| OpenRouter | Chat Completions, the only provider endpoint it has |
 | ElevenLabs | Speech to text |
 
-Their other operations, such as xAI's Messages API, use prices.
+Their other provider endpoints, such as xAI's Messages API, use prices.
 
 A reported cost comes through a direct connection and through Cloudflare AI
 Gateway. It does not come through Vercel AI Gateway, which answers in its own

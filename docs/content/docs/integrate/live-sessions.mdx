@@ -34,7 +34,8 @@ Text to speech and speech to text streams have their own limit on open
 sessions, apart from voice conversations. See
 [Limits on sessions](#limits-on-sessions).
 
-The app's settings must allow the operation, as for any call. See
+The app's settings must allow the session's provider endpoint, such as
+`WS /v1/realtime`, as for any call. See
 [Provider access](/applications/provider-access). Live sessions need a
 connection that goes straight to the provider: a connection set up through
 Cloudflare AI Gateway gets `502 provider_unavailable`.
@@ -324,8 +325,7 @@ For ElevenLabs agents, a lost link ends the call. Start a new conversation.
 ## OpenAI Realtime over WebRTC
 
 With WebRTC, the audio goes between the device and OpenAI directly, and the
-relay only watches the call. Turn on the `openai.realtime.calls` operation for
-the app, and ask for a session with `{"path": "v1/realtime/calls", "model": "gpt-realtime-2.1"}`.
+relay only watches the call. Allow `POST /v1/realtime/calls` for the app, and ask for a session with `{"path": "v1/realtime/calls", "model": "gpt-realtime-2.1"}`.
 The answer's `relay_url` is an `https` address. There is no WebSocket to the
 relay:
 
@@ -357,8 +357,8 @@ right after the start.
 An ElevenLabs agent call connects the app to one of your ElevenLabs agents,
 through the relay.
 
-- **List the agents in the app's settings.** Turn on `elevenlabs.agent` for the
-  ElevenLabs connection, and list the agents the app may start, by their ids, in
+- **List the agents in the app's settings.** Allow `WS /v1/convai/conversation`
+  on the ElevenLabs connection, and list the agents the app may start, by their ids, in
   the connection's `models`. The agent is the session's model: the app names it
   as `agent_id` in the path's query, or as `model`. Of the query's other
   options, only `branch_id` and `environment` go on.
@@ -563,9 +563,9 @@ ElevenLabs' limit.
 
 **If the voice client doesn't suit your app,** use ElevenLabs' official SDK
 over WebRTC instead. List ElevenLabs' token path,
-`GET v1/convai/conversation/token`, as a
-[passthrough](/applications/provider-access#passthrough) path on the
-ElevenLabs connection, and have the app get its token through the gateway.
+`GET v1/convai/conversation/token`, as one of the app's
+[passthrough endpoints](/applications/provider-access#passthrough-endpoints) on
+the ElevenLabs connection, and have the app get its token through the gateway.
 The call itself then runs between the app and ElevenLabs directly: the gateway
 checks who asks for the token, but the call's minutes are outside the app's
 budgets and usage, and no time cap applies. A token can also start more calls
@@ -586,8 +586,9 @@ as `GET v1/live websocket $0.06/min`.
 - The path is a `GET`, with no API style, price per request or field settings.
   A path without a price per minute is refused when you save it. A provider
   lists one such path.
-- An app reaches it once it allows
-  [passthrough](/applications/provider-access#passthrough) on that provider.
+- An app reaches it once it allows it as a
+  [provider endpoint](/applications/provider-access#provider-endpoints), written
+  with `WS`, such as `WS /v1/live`, or allows every endpoint of that provider.
   Start the session as above, with the path and no model, such as
   `{"path": "v1/live?voice=alloy"}`.
 - The query goes to the provider as it is, except fields that carry a

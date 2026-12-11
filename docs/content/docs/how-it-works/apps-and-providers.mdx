@@ -30,14 +30,16 @@ own, such as `openai-dev`, so an app can name one key or the other. See
 [Add a provider key](/providers/add-a-provider).
 
 A new app may call nothing. On its **Providers** tab you choose which
-connections it may use. For each one you choose which **operations** it may use,
-such as `openai.chat` or `anthropic.messages`, and, if you want, which models.
+connections it may use. For each one you choose which **provider endpoints** it
+may use, named by their method and path, such as OpenAI's
+`POST /v1/chat/completions` or Anthropic's `POST /v1/messages`, and, if you
+want, which models.
 
 Each app has its own settings, one tab each:
 
 - **Sign-in**: how the app proves it is your app, whether calls belong to
   signed-in users, and whether those users must have paid.
-- **Providers**: which connections, operations and models it may use, and the
+- **Providers**: which connections, provider endpoints and models it may use, and the
   most output tokens a request may ask for.
 - **Rewrites**: model names the gateway changes to others on the way through.
 - **Custom Endpoints**: named requests whose connection, model and settings live on the
@@ -65,7 +67,7 @@ app key still has to pass.
 2. It works out which user the call belongs to, if the app has users, and
    refuses a user you blocked.
 3. It checks what the call asks for. On the provider proxy: is this connection
-   allowed, this operation, this model? On a Custom Endpoint: does it exist? And
+   allowed, this provider endpoint, this model? On a Custom Endpoint: does it exist? And
    does the model have a price, so the cost can be counted?
 4. It checks the app's limits: each user's first, then the app's.
 5. It adds your provider key and sends the request to the provider. The body

@@ -128,7 +128,7 @@ test("agw 2 lists provider types, adds an iOS app with the settings its flags na
     const types = await agw(home, "provider", "types");
     expectCli(types, "agw provider types");
     const openai = types.json.result.types.find((entry: { type: string }) => entry.type === "openai");
-    check(Array.isArray(openai?.operations) && openai.operations.includes("openai.chat"), "agw provider types names no openai.chat operation");
+    check(Array.isArray(openai?.provider_endpoints) && openai.provider_endpoints.includes("POST /v1/chat/completions"), "agw provider types names no POST /v1/chat/completions endpoint");
 
     const added = await agw(
       home, "app", "add", "--type", "ios", "--name", "agw smoke flags", "--team-id", "ABCDE12345", "--bundle-id", "com.example.agwsmokeflags",
@@ -210,7 +210,7 @@ function everyOption(slug: string, mock: string, storage: Storage): Record<strin
     all_providers: true,
     providers: {
       [slug]: {
-        operations: ["openai.chat", "openai.responses"],
+        provider_endpoints: ["POST /v1/chat/completions", "POST /v1/responses"],
         models: ["gpt-4o-mini"],
         max_output_tokens: 512,
         // The app's own passthrough endpoints, one with a field setting.
@@ -225,11 +225,11 @@ function everyOption(slug: string, mock: string, storage: Storage): Record<strin
   const customEndpoints = {
     "smoke-endpoint": {
       provider: slug,
-      operation: "openai.chat",
+      provider_endpoint: "POST /v1/chat/completions",
       model: "gpt-4o-mini",
       params: { temperature: 0 },
       max_output_tokens: 256,
-      fallback: [{ provider: slug, operation: "openai.chat", model: "gpt-4o-mini" }],
+      fallback: [{ provider: slug, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini" }],
     },
   };
   // Each away from its default: every kind is kept, and kept 180 days, by default

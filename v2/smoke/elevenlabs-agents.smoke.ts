@@ -63,7 +63,7 @@ async function saveApp(agents: string[]): Promise<{ status: number; body: any }>
     name: `Smoke ${route}`,
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [route]: { operations: ["elevenlabs.agent"], models: agents } } },
+      routing: { providers: { [route]: { provider_endpoints: ["WS /v1/convai/conversation"], models: agents } } },
     },
   });
   if (app.status === 201) made.apps.push(checkId(app.body?.app?.id, "the agents' app id"));

@@ -53,8 +53,8 @@ before(async () => {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
       routing: {
         providers: {
-          [deepgramSlug]: { operations: ["deepgram.listen"], models: ["nova-3"] },
-          [falSlug]: { operations: ["fal.run"], models: ["fal-ai/flux/dev"] },
+          [deepgramSlug]: { provider_endpoints: ["POST /v1/listen"], models: ["nova-3"] },
+          [falSlug]: { provider_endpoints: ["POST /run/{model...}"], models: ["fal-ai/flux/dev"] },
         },
       },
     },

@@ -3,8 +3,8 @@ title: Calling Custom Endpoints
 description: Send a request to a Custom Endpoint, and let the gateway choose the connection, model and settings.
 ---
 
-A [Custom Endpoint](/applications/custom-endpoints) is a URL whose connection, operation
-and model are set on the gateway:
+A [Custom Endpoint](/applications/custom-endpoints) is a URL whose connection, provider
+endpoint and model are set on the gateway:
 
 ```text
 POST https://api.appaigateway.com/v2/apps/{app}/endpoints/{name}
@@ -28,7 +28,7 @@ Limits, usage and errors work the same way.
 A Custom Endpoint may have [fallbacks](/applications/custom-endpoints#fallbacks): other
 connections and models tried in turn. Each one tried is an **attempt**.
 
-Send a body in the format of the Custom Endpoint's operation, as its provider documents
+Send a body in the format of the Custom Endpoint's provider endpoint, as its provider documents
 it. Leave out `model`: the gateway sets the Custom Endpoint's model for each attempt,
 in the body, the form, or Gemini's path. A model you send is replaced.
 
@@ -101,7 +101,7 @@ what is left of it. See [Limits on one request](/integrate/proxy#limits-on-one-r
 | `404 not_found` | The method was not `POST`. |
 | `502 provider_not_configured` | The Custom Endpoint's first connection was removed, or none of its connections is left to serve it. |
 | `502 provider_disabled` | The Custom Endpoint's connection is turned off and it has no fallback left. |
-| `502 provider_unavailable` | The Custom Endpoint's first connection cannot serve its operation, or its key cannot be opened. |
+| `502 provider_unavailable` | The Custom Endpoint's first connection cannot serve its provider endpoint, or its key cannot be opened. |
 
 When every attempt fails, your app gets the result of the last attempt actually
 sent: that provider's own error, `502 provider_error` if the connection failed,

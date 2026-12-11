@@ -57,7 +57,7 @@ before(async () => {
     name: "Smoke units",
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: ["openai.speech", "openai.transcription"], models: ["tts-1", "whisper-house"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/audio/speech", "POST /v1/audio/transcriptions"], models: ["tts-1", "whisper-house"] } } },
     },
   });
   assert.equal(app.status, 201, JSON.stringify(app.body));

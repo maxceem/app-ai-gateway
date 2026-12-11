@@ -24,13 +24,13 @@ proxy selects, wherever it is chosen:
 
 - in the body, or a form field;
 - in the query;
-- in the path, as on Gemini and `fal.run`;
+- in the path, as on Gemini and fal's `POST /run/{model...}`;
 - by the provider's default when the request names none, as on Deepgram.
 
 It does not apply to:
 
-- operations whose model is fixed;
-- jobs, such as `fal.queue`, which run the model they name;
+- provider endpoints whose model is fixed;
+- jobs, such as fal's `POST /queue/{model...}`, which run the model they name;
 - Custom Endpoints, which name their models themselves.
 
 It is one step only: its target is never rewritten again.

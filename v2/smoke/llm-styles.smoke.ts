@@ -23,10 +23,10 @@ const skip = managementKey === "" || mockUrl === "" || base === "" ? "V2_MANAGEM
 
 /** One connection per provider type, all pointed at the mock. */
 const CONNECTIONS = {
-  openai: ["openai.chat", "openai.responses"],
-  anthropic: ["anthropic.messages"],
-  gemini: ["gemini.generate.v1beta", "gemini.stream.v1beta"],
-  openrouter: ["openrouter.chat"],
+  openai: ["POST /v1/chat/completions", "POST /v1/responses"],
+  anthropic: ["POST /v1/messages"],
+  gemini: ["POST /v1beta/models/{model}:generateContent", "POST /v1beta/models/{model}:streamGenerateContent"],
+  openrouter: ["POST /v1/chat/completions"],
 } as const;
 type Type = keyof typeof CONNECTIONS;
 
@@ -46,7 +46,7 @@ before(async () => {
     providerIds.push(checkId(created.body.provider?.id, "the provider"));
     slugs[type] = slug;
   }
-  const providers = Object.fromEntries((Object.keys(CONNECTIONS) as Type[]).map((type) => [slugs[type], { operations: [...CONNECTIONS[type]] }]));
+  const providers = Object.fromEntries((Object.keys(CONNECTIONS) as Type[]).map((type) => [slugs[type], { provider_endpoints: [...CONNECTIONS[type]] }]));
   const app = await admin("POST", "/v2/admin/apps", {
     name: "Smoke LLM styles",
     config: { authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, routing: { providers } },
@@ -147,7 +147,7 @@ test("an OpenRouter fallback model or router the app does not list is refused be
     name: "Smoke OpenRouter models",
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slugs.openrouter!]: { operations: ["openrouter.chat"], models: ["mock-lab/unlisted-model"] } } },
+      routing: { providers: { [slugs.openrouter!]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["mock-lab/unlisted-model"] } } },
     },
   });
   expectStatus(listed, 201, "app");

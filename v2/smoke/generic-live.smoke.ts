@@ -2,8 +2,8 @@
  * A live provider the gateway does not know, on a live v2 deployment (step 10b; plan D4, D10), against the
  * mock's plain echo WebSocket in `smoke/mock/`, so nothing is billed:
  *
- * - a custom provider lists one WebSocket path with a price a minute; an app that allows `custom.paths` starts
- *   a session on it through the session endpoint;
+ * - a custom provider lists one WebSocket path with a price a minute; an app that allows it as `WS /v1/live-echo`
+ *   starts a session on it through the session endpoint;
  * - the relay sends the key only in the connection's own header, the app's query goes on without its
  *   credential fields, and frames go both ways as they are;
  * - the session is billed by its connection time at the listing's price a minute.
@@ -35,7 +35,7 @@ after(async () => {
   if (made.provider !== "") await admin("DELETE", `/v2/admin/providers/${made.provider}`);
 });
 
-type Charge = { kind: string; operation: string; cost_nano: number | null; price_source: string; unit: string | null; units: number | null };
+type Charge = { kind: string; provider_endpoint: string | null; cost_nano: number | null; price_source: string; unit: string | null; units: number | null };
 
 test("a custom provider's WebSocket path is relayed as it is and billed by its connection time at its price a minute (step 10b)", { skip, timeout: 120_000 }, async () => {
   const slug = uniqueSlug("smoke-live");
@@ -64,7 +64,7 @@ test("a custom provider's WebSocket path is relayed as it is and billed by its c
     name: `Smoke ${slug}`,
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: ["custom.paths"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["WS /v1/live-echo"] } } },
     },
   });
   same(app.status, 201, "the app could not be made");
@@ -100,7 +100,7 @@ test("a custom provider's WebSocket path is relayed as it is and billed by its c
   }
   check(charges.length > 0, "the session was not billed");
   check(
-    charges.every((charge) => charge.operation === "websocket" && charge.unit === "session_seconds" && charge.price_source === "customer_rate"),
+    charges.every((charge) => charge.provider_endpoint === "WS /v1/live-echo" && charge.unit === "session_seconds" && charge.price_source === "customer_rate"),
     "the session was not billed by its connection time at the listing's price",
   );
   const billedMs = charges.reduce((sum, charge) => sum + (charge.units ?? 0), 0);

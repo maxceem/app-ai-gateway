@@ -56,7 +56,7 @@ before(async () => {
     name: "Smoke fal queue",
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [falSlug]: { operations: ["fal.queue"], models: ["fal-ai/flux/dev", "fal-ai/smoke-flat", "fal-ai/ltx-video"] } } },
+      routing: { providers: { [falSlug]: { provider_endpoints: ["POST /queue/{model...}"], models: ["fal-ai/flux/dev", "fal-ai/smoke-flat", "fal-ai/ltx-video"] } } },
     },
   });
   assert.equal(app.status, 201, JSON.stringify(app.body));

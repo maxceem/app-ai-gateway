@@ -3,7 +3,7 @@ title: Custom Endpoints
 description: Keep the provider connection, model, settings and fallbacks on the gateway behind a stable name, so you can change them without an app release.
 ---
 
-A Custom Endpoint is a URL of your own whose connection, operation and model are set on
+A Custom Endpoint is a URL of your own whose connection, provider endpoint and model are set on
 the gateway, in the app's settings, not in your app's code:
 
 ```text
@@ -24,7 +24,7 @@ On the app's **Custom Endpoints** tab, click **Add Custom Endpoint** and fill in
   `transcribe`, not for the model behind it.
 - **Provider**: one of your provider connections.
 - **Provider endpoint**: where it sends the request at the provider, such as
-  `/v1/responses` or `/v1/audio/transcriptions`. Your app's request must be in
+  `POST /v1/responses` or `POST /v1/audio/transcriptions`. Your app's request must be in
   that endpoint's format.
 - **Model**: change it at any time; the app keeps calling the same name. Saving
   is refused unless the model's cost can be counted: a price for it, or a
@@ -61,9 +61,10 @@ itself.
 
 A Custom Endpoint's **targets** are its own connection and model, then each fallback in
 order. When a target gets no answer, a `429` or a `5xx`, the next one is tried.
-Each fallback must speak the same format as the Custom Endpoint's operation, such as
-`xai.responses` behind `openai.responses`. Leave a fallback's operation empty to
-use the connection's first operation in that format.
+Each fallback must speak the same format as the Custom Endpoint's provider
+endpoint, such as xAI's `POST /v1/responses` behind OpenAI's
+`POST /v1/responses`. Leave a fallback's provider endpoint empty to use the
+connection's first endpoint in that format.
 
 Because targets name a connection, a fallback can be a second connection of the
 same provider: `openai` falling back to `openai-dev` moves traffic to a second
@@ -71,7 +72,7 @@ key with no change to the request.
 
 The first target is special:
 
-- If it cannot work, because its connection is gone, cannot serve the operation,
+- If it cannot work, because its connection is gone, cannot serve the endpoint,
   or its key cannot be opened, the request is refused before anything is spent.
 - If you turned its connection off, it is skipped, so its fallbacks can serve.
 
@@ -88,7 +89,7 @@ The app's **Usage** tab can group charges by Custom Endpoint.
 "custom_endpoints": {
   "chat": {
     "provider": "openai",
-    "operation": "openai.responses",
+    "provider_endpoint": "POST /v1/responses",
     "model": "gpt-5.4-mini",
     "params": { "reasoning": { "effort": "low" } },
     "max_output_tokens": 4096,
@@ -96,11 +97,13 @@ The app's **Usage** tab can group charges by Custom Endpoint.
   },
   "transcribe": {
     "provider": "openai",
-    "operation": "openai.transcription",
+    "provider_endpoint": "POST /v1/audio/transcriptions",
     "model": "gpt-transcribe"
   }
 }
 ```
 
 The keys of `custom_endpoints` are the names in the URL. `params`, `max_output_tokens` and
-`fallback` may be left out. A fallback's `operation` may be left out.
+`fallback` may be left out. A fallback's `provider_endpoint` may be left out.
+`provider_endpoint` names the method and path, as `agw provider types` lists
+them.
