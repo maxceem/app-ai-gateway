@@ -143,7 +143,24 @@ the gateway's `workers.dev` address.
   too.
 
 It must be `https`, or `http` on a loopback host for local development. When you
-move the gateway to a custom domain, change it to that domain.
+move the gateway to a custom domain, change it to that domain. Passkeys stay
+with the old address unless [`PASSKEY_DOMAIN`](#passkey_domain) covers the new
+one.
+
+### `PASSKEY_DOMAIN`
+
+Gateway variable, unset by default: the domain that split-key passkeys belong
+to, such as `example.com`. It must be the console's host name or a domain above
+it.
+
+- Unset, a passkey belongs to the console's own host name. Moving the console
+  to another address then leaves every passkey behind.
+- Set to a domain above the console, such as `example.com` for
+  `https://console.example.com`, a passkey works on any console address under
+  that domain.
+
+Set it before anyone makes a passkey. Passkeys made before you set or change it
+stop working, and their split keys must be set up again.
 
 ### `DEPLOYMENT_ID`
 
@@ -541,6 +558,7 @@ signed requests and limits. A few things differ from v1:
 | `RELAY_URL` | Gateway | Variable | Set by the deploy |
 | `CONSOLE_ORIGIN` | Gateway | Variable | Set by `agw`; otherwise unset (no OAuth) |
 | `DEPLOYMENT_ID` | Gateway | Variable | Set by `agw`; otherwise the OAuth address |
+| `PASSKEY_DOMAIN` | Gateway | Variable | Unset (the console's host name) |
 | `ALLOWED_REGISTRATION_EMAILS` | Gateway | Variable | Empty |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Gateway | Secret | Unset |
 | `OAUTH_RELAY_URL` | Gateway | Variable | Unset |
