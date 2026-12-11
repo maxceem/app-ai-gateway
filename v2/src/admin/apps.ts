@@ -555,7 +555,8 @@ export interface ConnectionState {
  * Endpoint or a fallback) that the connection had before and would not have
  * after is refused, naming the apps. Its exact text is compared
  * (`compiled(…).has`), so renaming a path part, such as `{id}` to `{item}`,
- * is caught too. An endpoint the connection did not have before is not
+ * is caught too, and so is a custom path that keeps its text but loses its
+ * API style: it is then only a listed path, served without metering. An endpoint the connection did not have before is not
  * judged again, so a change of rates alone never fails on one.
  */
 export async function checkConnectionChange(
@@ -596,7 +597,9 @@ export async function checkConnectionChange(
     if (config === null) continue;
     if (had !== null) {
       for (const endpoint of storedEndpoints(config, connection.slug)) {
-        if (had.has(endpoint) && !has.has(endpoint)) removed.set(endpoint, (removed.get(endpoint) ?? new Set()).add(app.name));
+        // Gone, or kept only as a listed path: a path that loses its API style is no longer the endpoint the app named.
+        const lost = (had.has(endpoint) && !has.has(endpoint)) || (had.declaration(endpoint) !== null && has.declaration(endpoint) === null);
+        if (lost) removed.set(endpoint, (removed.get(endpoint) ?? new Set()).add(app.name));
       }
     }
     if (config.routing.all_providers !== true && !Object.hasOwn(config.routing.providers, connection.slug) && !Object.values(config.custom_endpoints ?? {}).some((customEndpoint) =>

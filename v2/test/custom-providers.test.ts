@@ -441,6 +441,9 @@ describe("saving a custom provider", () => {
     expect(dropped.status).toBe(400);
     expect(dropped.body.error).toMatchObject({ code: "invalid_request", data: { slug, provider_endpoint: "POST /chat/completions" } });
     expect(dropped.body.error.message).toContain("Chat");
+    const unstyled = await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, passthrough: [{ method: "POST", path: "chat/completions" }, { method: "GET", path: "models" }] });
+    expect(unstyled.status).toBe(400);
+    expect(unstyled.body.error).toMatchObject({ code: "invalid_request", data: { slug, provider_endpoint: "POST /chat/completions" } });
     // Moving another path keeps it: only the endpoint the app names counts.
     expect((await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, passthrough: [chat, { method: "GET", path: "v1/models" }] })).status).toBe(200);
     const other = { ...config, routing: { providers: { [slug]: { provider_endpoints: ["GET /v1/models"] } } } };
