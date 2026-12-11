@@ -44,6 +44,7 @@ import type { FieldSetting, HttpMethod, ProviderEndpointDeclaration, ProviderAut
  * declaration: it is never matched, and its charge carries the listed path's own endpoint.
  */
 export const LISTED_CALL: ProviderEndpointDeclaration = {
+  // Never read: it is here only because billing and call building take a declaration's type.
   match: { method: "POST", path: "" },
   lifecycle: "call",
   transport: "http",
@@ -59,6 +60,7 @@ export const LISTED_CALL: ProviderEndpointDeclaration = {
  * fields. A behaviour, not a declaration: it is never matched.
  */
 export const LISTED_WEBSOCKET: ProviderEndpointDeclaration = {
+  // Never read: it is here only because the relay's session code takes a declaration's type.
   match: { method: "WS", path: "" },
   lifecycle: "session",
   transport: "websocket",

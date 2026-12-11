@@ -190,7 +190,7 @@ function literalFits(value: string, part: Extract<TemplateSegment, { kind: "part
 
 /**
  * How a connection's requests reach its provider, as far as their paths go
- * (`upstreamRoute`). Declared declarations are written as the provider reads
+ * (`upstreamRoute`). Declarations are written as the provider reads
  * its paths, so whether a listing could take a declaration's requests is
  * judged on the upstream target both reach (`upstreamTargets`).
  */
@@ -206,7 +206,7 @@ export interface UpstreamRoute {
   readonly cloudflarePrefix: readonly string[] | null;
   /**
    * The host a passthrough request reaches, when the base URL is exactly one of the provider's own hosts:
-   * its key. Declared declarations then keep their own hosts, but passthrough goes to the base URL
+   * its key. Declarations then keep their own hosts, but passthrough goes to the base URL
    * (`directOrigin`). Left out: the main host.
    */
   readonly passthroughHost?: string;

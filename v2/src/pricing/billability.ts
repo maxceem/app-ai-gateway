@@ -545,8 +545,8 @@ export function backendModelAllowed(route: RouteModels, sources: PriceSources, d
  * rewrite applies, and it is always admitted. Serving calls it for each
  * request, and saving a custom provider checks each listed price with it
  * (`callGap`), so the two cannot disagree. A request that reaches a
- * live-session token path (plan D4) is billed the same way, as a
- * `live_token` call.
+ * live-session token path (plan D4) is billed the same way, as one call of
+ * its listed endpoint.
  */
 export function resolvePassthrough(listed: PassthroughPath): ReachableCall {
   const declaration = LISTED_CALL;

@@ -3,7 +3,7 @@
  * D13), as in v1.
  *
  * The app sends only its request's own content. The Custom Endpoint names the
- * provider connection, the declaration, the model, fixed parameters and an
+ * provider connection, the provider endpoint, the model, fixed parameters and an
  * output cap, and a fallback chain of more connections and models to try.
  *
  * In order:

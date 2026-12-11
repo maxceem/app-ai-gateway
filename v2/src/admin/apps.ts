@@ -426,7 +426,7 @@ function judgeApp(
     if (skipped.has(slug) || connection === null) continue;
     const listedBefore = new Set(before.routing.providers[slug]?.models ?? []);
     const provider = compiled(connection.description);
-    const declarations = connection.description.endpoints.filter((declaration) => routeAllows(route, provider.endpointOf(declaration), declaration));
+    const declarations = connection.description.endpoints.filter((declaration) => routeAllows(route, providerEndpointOf(declaration), declaration));
     // A session's backend endpoint (GPT-Live's Responses), which need not be allowed itself: GPT-Live
     // calls it, not the app (Sol, #272 round 2).
     const backends = declarations.flatMap((declaration) => {
@@ -449,7 +449,7 @@ function judgeApp(
         400,
         "pricing_not_configured",
         `config.routing.providers.${slug}.models: ${listed}${model === listed ? "" : ` (rewritten to ${model})`} has no price that any of ${declarations
-          .map((declaration) => provider.endpointOf(declaration))
+          .map(providerEndpointOf)
           .join(", ")} can bill; add one to the provider connection first`,
         undefined,
         { data: { slug, model } },

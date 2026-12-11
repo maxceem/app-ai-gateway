@@ -43,7 +43,7 @@ import {
 } from "../providers/matcher.ts";
 import type { FieldSetting, ProviderDescription } from "../providers/operation.ts";
 import { readCustomAuth, readPassthrough } from "../providers/passthrough.ts";
-import { listedEndpointOf, providerEndpointOf } from "../providers/provider-endpoint.ts";
+import { compiled, listedEndpointOf, providerEndpointOf } from "../providers/provider-endpoint.ts";
 import { TemplateError } from "../providers/path.ts";
 
 /** The most seconds a `time_from_now` value may hold: 30 days. */
@@ -135,7 +135,7 @@ export type PassthroughTarget =
     }
   | {
       readonly kind: "custom";
-      /** Its API-style endpoints, as operations (`customDescription`). */
+      /** Its API-style endpoints, as declarations (`customDescription`). */
       readonly description: ProviderDescription;
       readonly baseUrl: string;
       /** Everything it lists: its plain endpoints are judged too. */
@@ -173,7 +173,7 @@ interface Judge {
 }
 
 function judgeOf(target: PassthroughTarget): Judge {
-  const matcher = new ProviderMatcher(target.description);
+  const matcher = compiled(target.description).matcher;
   if (target.kind === "builtIn") {
     return { target, matcher, route: upstreamRoute(target.description, target), plain: [], owner: null };
   }
@@ -197,7 +197,7 @@ function judgeOf(target: PassthroughTarget): Judge {
         ? null
         : {
             description: ownerDescription,
-            matcher: new ProviderMatcher(ownerDescription),
+            matcher: compiled(ownerDescription).matcher,
             route: upstreamRoute(ownerDescription, { baseUrl: target.baseUrl, cloudflareGateway: null }),
           },
   };

@@ -84,7 +84,7 @@ import {
   type UpstreamRoute,
 } from "../providers/matcher.ts";
 import type { FieldSetting, ProviderEndpointDeclaration, ProviderAuth, ProviderDescription } from "../providers/operation.ts";
-import { providerEndpointOf } from "../providers/provider-endpoint.ts";
+import { compiled, providerEndpointOf } from "../providers/provider-endpoint.ts";
 import { readCustomAuth, readPassthrough, storedPassthrough } from "../providers/passthrough.ts";
 import { TemplateError } from "../providers/path.ts";
 import { cloudflareIdProblem, normalizedBaseUrl } from "../providers/destinations.ts";
@@ -283,7 +283,7 @@ export interface CustomSubject {
   readonly auth: ProviderAuth;
 }
 
-/** A custom provider's endpoints, checked: what to store, and the description they make (its operations). */
+/** A custom provider's endpoints, checked: what to store, and the description they make (its declarations). */
 interface CheckedListing {
   readonly stored: string | null;
   readonly description: ProviderDescription;
@@ -411,7 +411,7 @@ export function passthroughJson(
   // declared endpoints are never listed as plain endpoints, which would serve them unmetered, and an API-style
   // endpoint reads answers by that provider's rules (`./providers/custom.ts`). Nothing else: no prices, regions or headers.
   const owner = knownHostOwner(subject.baseUrl);
-  const ownerMatcher = owner === null ? null : new ProviderMatcher(owner);
+  const ownerMatcher = owner === null ? null : compiled(owner).matcher;
   const ownerRoute = owner === null ? null : upstreamRoute(owner, { baseUrl: subject.baseUrl, cloudflareGateway: null });
   for (const { where, key, listed, compiled, isNew } of checked) {
     // An endpoint new or changed in this save is judged for its style: one already listed keeps working.

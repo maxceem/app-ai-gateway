@@ -2,7 +2,7 @@
  * Job ids the gateway hands to apps (plan D9).
  *
  * A job id is signed by the gateway and carries everything a poll needs: the
- * provider connection, the declaration, the model, the provider's request id,
+ * provider connection, the provider endpoint, the model, the provider's request id,
  * and the account, app and end user the job belongs to. So:
  *
  * - checking who owns a job needs no D1 lookup;

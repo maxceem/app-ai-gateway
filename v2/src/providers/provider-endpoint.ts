@@ -75,7 +75,6 @@ export type ResolvedEndpoint = { readonly ok: true; readonly endpoint: ProviderE
 
 /** A provider description, compiled once: its matcher, and its endpoints by text. */
 export interface CompiledProvider {
-  readonly description: ProviderDescription;
   /** The matcher, for the save checks that judge a listing against the declarations (`overlappingDeclaration`). */
   readonly matcher: ProviderMatcher;
   /** A request: what it reaches, or nothing. */
@@ -156,7 +155,6 @@ function compile(description: ProviderDescription): CompiledProvider {
   ];
 
   return {
-    description,
     matcher,
     match(method, path, context = {}) {
       const app = context.app ?? [];

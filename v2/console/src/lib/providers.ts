@@ -135,7 +135,7 @@ interface ConnectionShape {
 /**
  * The provider endpoints an app may allow on a connection, in order: its type's own declared ones,
  * or a custom provider's API-style paths, then its plain and WebSocket paths, as the gateway reads
- * them (`connectionEndpoints`). v1's other paths to the same endpoints come marked `alias`.
+ * them. v1's other paths to the same endpoints come marked `alias`.
  */
 export function endpointChoicesOf(connection: ConnectionShape): EndpointChoice[] {
   if (Object.hasOwn(BUILT_IN_PROVIDERS, connection.type)) {

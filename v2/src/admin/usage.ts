@@ -10,7 +10,7 @@
  * `usage_day` alone: a month row has no day to place.
  *
  * The charges are the ledger's own rows, kept 90 days. A breakdown by a
- * dimension the rollups do not carry (the user, the operation, the price
+ * dimension the rollups do not carry (the user, the provider endpoint, the price
  * source) is read from them, so it reaches back only 90 days.
  *
  * Every query is bound to the caller's account as well as the app: an app id

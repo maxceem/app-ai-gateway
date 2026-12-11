@@ -601,7 +601,7 @@ async function moveConnection(
     hadBaseUrl: baseUrl !== null && knownHostOwner(baseUrl)?.type !== description.type,
     v1,
     record: { baseUrl, cloudflareGateway: ids === null ? null : { ...ids, tokenBlob: "", tokenHint: null } } as unknown as ConnectionRecord,
-    matcher: new ProviderMatcher(description),
+    matcher: compiled(description).matcher,
     target: { kind: "builtIn", description, cloudflareGateway: ids, baseUrl },
     row: {
       id: provider.id,
@@ -661,7 +661,7 @@ interface Route {
 }
 
 /** Matchers for every built-in type, to tell another provider's API from a plain passthrough path. */
-const MATCHERS = new Map(Object.values(BUILT_IN_PROVIDERS).map((description) => [description.type, new ProviderMatcher(description)]));
+const MATCHERS = new Map(Object.values(BUILT_IN_PROVIDERS).map((description) => [description.type, compiled(description).matcher]));
 
 /**
  * A v1 passthrough path added to an app's list on one connection, judged as
@@ -814,9 +814,9 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
   if (allowed === null) return null;
   const v1Type = (connection.v1Description ?? connection.description).type;
   const endpoints = new Set<string>();
-  /** Operations a listed path named the model of, with those models. */
+  /** Provider endpoints a listed path named the model of, with those models. */
   const pinned = new Map<string, Set<string>>();
-  /** Operations a listed path left open to any model. */
+  /** Provider endpoints a listed path left open to any model. */
   const open = new Set<string>();
   /** The app's own passthrough endpoints on this connection, as v2 stores them. */
   let passthrough: PassthroughEndpoint[] = [];

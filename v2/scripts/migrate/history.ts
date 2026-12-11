@@ -42,8 +42,7 @@ import type { ImportRow, LedgerImport } from "../../src/ledger/import.ts";
 import { knownModel, priceSources } from "../../src/pricing/billability.ts";
 import { reportedUnits } from "../../src/pricing/tokens.ts";
 import { BUILT_IN_PROVIDERS } from "../../src/providers/index.ts";
-import { ProviderMatcher } from "../../src/providers/matcher.ts";
-import { providerEndpointOf } from "../../src/providers/provider-endpoint.ts";
+import { compiled, providerEndpointOf } from "../../src/providers/provider-endpoint.ts";
 import { usageMeasures } from "../../src/usage/measures.ts";
 import type { ModalityTokens, TokenVariants, UsageObservation } from "../../src/usage/observation.ts";
 import { STANDARD_MODE } from "../../src/usage/service-modes.ts";
@@ -128,7 +127,7 @@ function utcDay(ms: number): string {
 }
 
 /** Matchers for every built-in type, to name the provider endpoint a v1 route used. */
-const MATCHERS = new Map(Object.values(BUILT_IN_PROVIDERS).map((description) => [description.type, new ProviderMatcher(description)]));
+const MATCHERS = new Map(Object.values(BUILT_IN_PROVIDERS).map((description) => [description.type, compiled(description).matcher]));
 
 /**
  * The v2 provider endpoint a v1 route (`slug/path`) used on a provider type, or null. v1 never stored a
