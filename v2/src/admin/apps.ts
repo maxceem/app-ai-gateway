@@ -733,6 +733,12 @@ async function checkCustomEndpoint(
     return row === null ? null : { type: row.type, description: rowDescription(row) };
   });
   if (!shape.ok) throw invalid(`${where}.${shape.path}: ${shape.message}`, { slug });
+  // Saved as the canonical text each target resolved to: serving and pricing look the endpoint up exactly.
+  for (const [index, target] of shape.targets.entries()) {
+    if (target.named === undefined) continue;
+    if (index === 0) customEndpoint.provider_endpoint = target.named;
+    else customEndpoint.fallback![index - 1]!.provider_endpoint = target.named;
+  }
   const { declared } = shape;
   for (const [index, target] of shape.targets.entries()) {
     const label = target.where === "" ? where : `${where}.${target.where}`;

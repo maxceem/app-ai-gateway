@@ -173,6 +173,41 @@ describe("validate and check", () => {
     }
   });
 
+  it("stores a Custom Endpoint's and its fallback's provider endpoint in the one form, and serves both", async () => {
+    const key = await seedManagementKey();
+    const first = (await createProvider(key)).body.provider.slug as string;
+    const second = (await createProvider(key)).body.provider.slug as string;
+    const { status, body } = await createApp(key, {
+      ...apiKeyConfig(),
+      custom_endpoints: {
+        support: { provider: first, provider_endpoint: "post v1/chat/completions", model: "gpt-4o-mini", fallback: [{ provider: second, provider_endpoint: "post  /v1/chat/completions", model: "gpt-4o-mini" }] },
+      },
+    });
+    expect(status).toBe(201);
+    const saved = body.app.config.custom_endpoints.support;
+    expect([saved.provider_endpoint, saved.fallback[0].provider_endpoint]).toEqual(["POST /v1/chat/completions", "POST /v1/chat/completions"]);
+    // Served by the exact lookup: the first target answers 503, the fallback answers.
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    fetchSpy
+      .mockResolvedValueOnce(Response.json({ error: { message: "busy" } }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ id: "x", choices: [], usage: { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 } }));
+    const ctx = createExecutionContext();
+    const served = await worker.fetch(
+      new Request(`${ORIGIN}/v2/apps/${body.app.id}/endpoints/support`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${body.api_key.key}`, "content-type": "application/json" },
+        body: JSON.stringify({ messages: [] }),
+      }),
+      env,
+      ctx,
+    );
+    // The charge is written once the answer is read.
+    await served.text();
+    await waitOnExecutionContext(ctx);
+    expect(served.status).toBe(200);
+    expect(fetchSpy.mock.calls.map(([url]) => String(url))).toEqual(["https://api.openai.com/v1/chat/completions", "https://api.openai.com/v1/chat/completions"]);
+  });
+
   it("validates with only the read grant, as a create or an update would be judged", async () => {
     const key = await seedManagementKey();
     const reader = await seedManagementKey({ grant: "read" });
