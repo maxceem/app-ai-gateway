@@ -818,9 +818,13 @@ export function reachableCalls(
   return { calls, unreadable };
 }
 
-/** A call's identity across a save: where it comes in, the connection, the declaration, the model the request names, the one it is sent as, and the mode it selects. */
+/**
+ * A call's identity across a save: where it comes in, the connection, the provider endpoint and its API
+ * style, the model the request names, the one it is sent as, and the mode it selects. A custom path that
+ * keeps its text but changes its style is a new call, judged again.
+ */
 export function callKey(call: AppCall): string {
-  return [call.entry, call.slug, providerEndpointOf(call.declaration), call.requested, call.model, call.mode === undefined ? "" : serviceModeName(call.mode)].join("\u0000");
+  return [call.entry, call.slug, providerEndpointOf(call.declaration), call.declaration.style ?? "", call.requested, call.model, call.mode === undefined ? "" : serviceModeName(call.mode)].join("\u0000");
 }
 
 /**

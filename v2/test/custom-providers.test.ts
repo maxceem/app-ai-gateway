@@ -451,6 +451,24 @@ describe("saving a custom provider", () => {
     expect((await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 2, passthrough: [{ method: "GET", path: "v1/models" }] })).status).toBe(200);
   });
 
+  it("judges a path that keeps its text but changes its API style as a new call: a rate the new style cannot bill is refused", async () => {
+    const key = await seedManagementKey();
+    const run = { method: "POST", path: "v1/run", style: "openai-chat" };
+    const created = await createCustom(key, { passthrough: [run], pricing: PRICING });
+    const id = created.body.provider.id as string;
+    const slug = created.body.provider.slug as string;
+    const config = {
+      authentication: { type: "api_key", end_user: { source: "none" } },
+      routing: { providers: {} },
+      custom_endpoints: { run: { provider: slug, provider_endpoint: "POST /v1/run", model: "local-llm" } },
+    };
+    expect((await admin(key, "POST", "/v2/admin/apps", { name: "Run", config })).status).toBe(201);
+    // Speech is billed by its characters: the model's token rates cannot bill it.
+    const swapped = await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, passthrough: [{ ...run, style: "openai-speech" }] });
+    expect(swapped.status, JSON.stringify(swapped.body)).toBe(400);
+    expect(swapped.body.error.code).toBe("pricing_not_configured");
+  });
+
   it("judges the calls a change makes reachable again: an API style re-listed for a model with no rate is refused", async () => {
     const key = await seedManagementKey();
     const chatPath = { method: "POST", path: "chat/completions", style: "openai-chat" };
