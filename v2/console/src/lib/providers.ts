@@ -4,7 +4,9 @@ import { BUILT_IN_PROVIDERS } from "@providers/index";
 import { providerTypes } from "@providers/provider-types";
 import { AGENT_OPERATION } from "@contracts/app-config";
 import { connectionOperations, CUSTOM_PATHS_OPERATION } from "@contracts/connection-operations";
+import { declaredOperation } from "@providers/endpoints";
 import { compilePassthrough, ProviderMatcher, upstreamRoute } from "@providers/matcher";
+import { LIVE_TOKEN, PASSTHROUGH, WEBSOCKET } from "@providers/passthrough";
 import type { HttpMethod, SuggestedPath } from "@providers/operation";
 
 /** What people call each built-in provider, and a custom one. A type this build does not know shows as itself. */
@@ -189,4 +191,28 @@ export function capabilityOfKind(kind: string | undefined, capabilities: readonl
 /** Every operation "everything" allows on a connection now: all of them, but agents only once models are listed (`routeAllows`). */
 export function everythingOf(operations: readonly OperationChoice[], modelsListed: boolean): string[] {
   return operations.filter((operation) => modelsListed || operation.name !== AGENT_OPERATION).map((operation) => operation.name);
+}
+
+/** Words for the requests that have no single path of their own. */
+const OTHER_ENDPOINTS: Readonly<Record<string, string>> = {
+  [PASSTHROUGH]: "Passthrough endpoint",
+  [LIVE_TOKEN]: "Live session token",
+  [WEBSOCKET]: "WebSocket endpoint",
+};
+
+/**
+ * Where a request went at its provider, such as `/v1/chat/completions`: what
+ * the console shows for an operation, since its internal name (`openai.chat`)
+ * means nothing to a person. One this build does not know keeps its name.
+ */
+export function endpointLabel(operation: string): string {
+  const declared = declaredOperation(operation);
+  if (declared !== null) return `/${declared.match.path}`;
+  return OTHER_ENDPOINTS[operation] ?? operation;
+}
+
+/** The built-in provider type an operation belongs to, from its name (`openai.chat`), for its mark. */
+export function endpointProvider(operation: string): string | undefined {
+  const type = operation.split(".")[0]!;
+  return operation.includes(".") && Object.hasOwn(BUILT_IN_PROVIDERS, type) ? type : undefined;
 }

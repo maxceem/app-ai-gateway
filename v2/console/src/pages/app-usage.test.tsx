@@ -169,6 +169,10 @@ describe("Usage tab", () => {
     const user = userEvent.setup();
     const { fetchMock } = renderUsage({ charges: [charge()], nextBefore: "cursor-1" });
     await screen.findByText("gpt-4o-mini");
+    // The provider's endpoint, not the operation's internal name.
+    expect(screen.getByRole("columnheader", { name: "Endpoint" })).toBeTruthy();
+    expect(screen.getByText("/v1/chat/completions")).toBeTruthy();
+    expect(screen.queryByText("openai.chat")).toBeNull();
     const older = screen.getByRole("button", { name: "Older" });
     await waitFor(() => expect(older.hasAttribute("disabled")).toBe(false));
     await user.click(older);

@@ -36,7 +36,7 @@ const REFUSALS: Record<string, string> = {
   already_revealed: "This key was already revealed. It is shown only once; create a new key if it was not saved.",
   operation_expired:
     "This key can no longer be revealed: the 15 minutes to reveal it have passed, or it was revoked. Create a new key instead.",
-  operation_not_found: "No operation of this account has this id. Check that you are signed in to the account the key was created in.",
+  operation_not_found: "This link matches no request of this account. Check that you are signed in to the account the key was created in.",
   session_required: "Revealing a key needs you signed in to the console in this browser.",
   forbidden: "Only an owner or admin of the account can reveal a key.",
 };
@@ -153,7 +153,7 @@ export function RevealPage() {
         <HandoffFailed title={data.state === "completed" ? "No longer available" : "Nothing to reveal"}>
           {data.state === "completed"
             ? "This key can no longer be revealed here. A key is shown once, within 15 minutes of its creation; if it was not saved, create a new key."
-            : "This operation has not created a key that can be revealed."}
+            : "This request has not created a key that can be revealed."}
         </HandoffFailed>
       ) : (
         <>

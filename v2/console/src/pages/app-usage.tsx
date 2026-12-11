@@ -39,6 +39,7 @@ import { usePagedList } from "@/lib/paged-list";
 import { RangePicker } from "@/components/pickers";
 import { AuthOutcomeBadge } from "@/components/status-badge";
 import { ProviderIcon, ProviderName } from "@/components/brand-icon";
+import { endpointLabel, endpointProvider } from "@/lib/providers";
 import {
   cachedInputRate,
   daysAgo,
@@ -63,19 +64,24 @@ import { CHARGE_STATUS_FILTERS, USAGE_CHARGE_DIMENSIONS, USAGE_CHARGE_RANGE_MAX_
 /** The categorical slots, in their validated order; `pivot` folds anything past the last into `OTHER`. */
 const CHART_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--chart-6)", "var(--chart-7)"];
 
-const BREAKDOWNS: { value: UsageDimension; label: string }[] = [
-  { value: "model", label: "By model" },
-  { value: "provider", label: "By provider" },
-  { value: "connection", label: "By connection" },
-  { value: "user", label: "By user" },
-  { value: "install", label: "By install" },
-  { value: "status", label: "By status" },
-  { value: "price_source", label: "By price source" },
-  { value: "measured", label: "By measurement" },
-  { value: "operation", label: "By operation" },
-  { value: "endpoint", label: "By endpoint" },
-  { value: "unit", label: "By unit" },
-  { value: "app_version", label: "By app version" },
+/**
+ * Each breakdown, and its table's first column. `operation` reads as the
+ * provider's endpoint, which a person knows; `endpoint` is the app's own
+ * custom endpoint.
+ */
+const BREAKDOWNS: { value: UsageDimension; label: string; column: string }[] = [
+  { value: "model", label: "By model", column: "Model" },
+  { value: "provider", label: "By provider", column: "Provider" },
+  { value: "connection", label: "By connection", column: "Connection" },
+  { value: "user", label: "By user", column: "User" },
+  { value: "install", label: "By install", column: "Install" },
+  { value: "status", label: "By status", column: "Status" },
+  { value: "price_source", label: "By price source", column: "Price source" },
+  { value: "measured", label: "By measurement", column: "Measurement" },
+  { value: "operation", label: "By endpoint", column: "Endpoint" },
+  { value: "endpoint", label: "By custom endpoint", column: "Custom endpoint" },
+  { value: "unit", label: "By unit", column: "Unit" },
+  { value: "app_version", label: "By app version", column: "App version" },
 ];
 
 /** Breakdowns read from the charges themselves: kept 90 days, over at most 31 at a time. */
@@ -231,7 +237,7 @@ export function UsageTab({ app }: { app: App }) {
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead>{dimension}</TableHead>
+                <TableHead>{BREAKDOWNS.find((item) => item.value === dimension)?.column ?? dimension}</TableHead>
                 <TableHead className="text-right">Charges</TableHead>
                 {/* Every prompt token, cached and cache-written ones included: the two columns after it are shares of it. */}
                 <TableHead className="text-right">Total input</TableHead>
@@ -270,7 +276,8 @@ export function UsageTab({ app }: { app: App }) {
                         <span className="inline-flex items-center gap-1.5">
                           {/* By provider, each key is a provider type: led by its mark, as v1 did. */}
                           {dimension === "provider" ? <ProviderIcon type={row.key} /> : null}
-                          {row.label ?? row.key}
+                          {dimension === "operation" && endpointProvider(row.key) !== undefined ? <ProviderIcon type={endpointProvider(row.key)!} /> : null}
+                          {dimension === "operation" ? endpointLabel(row.key) : (row.label ?? row.key)}
                         </span>
                       )}
                     </TableCell>
@@ -338,7 +345,7 @@ export function UsageTab({ app }: { app: App }) {
                 <TableHead>When</TableHead>
                 <TableHead>{installs ? "User / install" : "User"}</TableHead>
                 <TableHead>Model</TableHead>
-                <TableHead>Operation</TableHead>
+                <TableHead>Endpoint</TableHead>
                 <TableHead className="text-right">Tokens</TableHead>
                 <TableHead className="text-right">Latency</TableHead>
                 <TableHead className="text-right">Cost</TableHead>
@@ -459,7 +466,7 @@ function ChargeRow({ charge, installs }: { charge: Charge; installs: boolean }) 
       </TableCell>
       <TableCell className="max-w-56 font-mono text-xs whitespace-normal text-muted-foreground">
         {charge.endpoint ? <span className="block">{charge.endpoint} →</span> : null}
-        <span className="block">{charge.operation}</span>
+        <span className="block">{endpointLabel(charge.operation)}</span>
         {charge.kind === "correction" ? (
           <Hint content={`Corrects charge ${charge.corrects_charge_id ?? "of its owner"}: a later figure changed its cost.`}>
             <span className="block font-sans text-amber-600 dark:text-amber-400">correction{charge.correction_kind ? ` (${charge.correction_kind})` : ""}</span>

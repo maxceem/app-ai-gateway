@@ -29,7 +29,7 @@ A table over the same days, grouped one way:
 | **By status** | Calls the provider served, and those that failed |
 | **By price source** | Where each cost came from (see below) |
 | **By measurement** | How the gateway measured the usage |
-| **By operation** | Which kinds of request, such as `openai.responses` |
+| **By endpoint** | Which provider endpoints were called, such as `/v1/responses` |
 | **By Custom Endpoint** | Each [Custom Endpoint](/applications/custom-endpoints) |
 | **By unit** | Tokens, images, seconds of audio and other units |
 | **By app version** | The `X-App-Version` header, so you can see whether a problem is one release |
@@ -51,7 +51,7 @@ How far back each grouping reaches:
 ## Recent charges
 
 Every charge, newest first, with **When**, **User** (on an iOS app,
-**User / install**), **Model**, **Operation**, **Tokens**, **Latency** and
+**User / install**), **Model**, **Endpoint**, **Tokens**, **Latency** and
 **Cost**. Filter by status:
 
 | Status | Meaning |

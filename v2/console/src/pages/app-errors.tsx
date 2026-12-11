@@ -32,6 +32,7 @@ import { AuthOutcomeBadge } from "@/components/status-badge";
 import { foldOutcomes } from "@/lib/auth-events";
 import { formatDateTime, formatDuration, formatNumber, formatPercent } from "@/lib/format";
 import { isAppleNetwork, networkLabel } from "@/lib/networks";
+import { endpointLabel } from "@/lib/providers";
 import { useAuthEventSummary, useAuthEvents, useRejectionEvents, type AuthEventQuery, type RejectionQuery } from "@/lib/queries";
 import { AUTH_EVENT_OUTCOMES, REJECTION_SCOPES } from "@contracts/diagnostics";
 
@@ -277,7 +278,7 @@ export function ErrorsTab({ appId }: { appId: string }) {
                 <TableHead>User / API key</TableHead>
                 <TableHead>Reason</TableHead>
                 <TableHead>Scope</TableHead>
-                <TableHead>Attempted operation</TableHead>
+                <TableHead>Endpoint</TableHead>
                 <TableHead>Model</TableHead>
                 <TableHead>Version</TableHead>
                 <TableHead className="text-right">Latency</TableHead>
@@ -324,7 +325,7 @@ export function ErrorsTab({ appId }: { appId: string }) {
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       {event.provider_slug ? <span className="block text-muted-foreground">{event.provider_slug}</span> : null}
-                      {event.operation ?? "—"}
+                      {event.operation ? endpointLabel(event.operation) : "—"}
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       {event.model === "unrecognized" ? (

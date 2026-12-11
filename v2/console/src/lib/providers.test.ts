@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CAPABILITIES, capabilitiesOf, operationsOf, PROVIDER_TYPES, providerLabel, suggestedPath } from "./providers";
+import { CAPABILITIES, capabilitiesOf, endpointLabel, endpointProvider, operationsOf, PROVIDER_TYPES, providerLabel, suggestedPath } from "./providers";
 
 describe("provider types", () => {
   it("lists every built-in provider with its label", () => {
@@ -74,5 +74,16 @@ describe("suggestedPath", () => {
     // A connection that leaves the fields out goes straight to the provider.
     expect(suggestedPath("openai", "POST", "realtime/client_secrets", {})).toBeNull();
     expect(suggestedPath("openai", "POST", "realtime/client_secrets", { baseUrl: null, cloudflareGateway: undefined })).toBeNull();
+  });
+});
+
+describe("endpointLabel", () => {
+  it("shows the path an operation calls at its provider, or words for requests with no single path", () => {
+    expect(endpointLabel("openai.chat")).toBe("/v1/chat/completions");
+    expect(endpointProvider("openai.chat")).toBe("openai");
+    expect(endpointLabel("passthrough")).toBe("Passthrough endpoint");
+    expect(endpointProvider("passthrough")).toBeUndefined();
+    // One this build does not know keeps its name.
+    expect(endpointLabel("future.thing")).toBe("future.thing");
   });
 });
