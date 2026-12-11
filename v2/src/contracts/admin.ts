@@ -138,7 +138,7 @@ const PRICE_KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/u;
  *
  * - `modes`: prices in service modes other than standard. Left out, the price
  *   list's mode factors apply to these rates (v1).
- * - `by`: rates that depend on a request field an operation names as a price
+ * - `by`: rates that depend on a request field a provider endpoint names as a price
  *   key, such as `{ "size": { "1024x1024": { "per_image": 0.04 } } }`.
  */
 export const ModelPricingSchema = z
@@ -235,9 +235,9 @@ const ProviderPricingInputSchema = z.preprocess((value, context) => {
 }, ProviderPricingSchema);
 
 /**
- * The built-in API styles a custom provider's path may name. Each is served
- * as an operation named `custom.<style>`, metered by that style's usage
- * reader at the connection's own rates. One path per style.
+ * The built-in API styles a custom provider's path may name. A path with a
+ * style is served as that style, metered by its usage reader at the
+ * connection's own rates. One path per style.
  */
 export const CUSTOM_PATH_STYLES = [
   "openai-chat",
@@ -257,9 +257,9 @@ export { FieldSettingSchema };
 
 /**
  * One endpoint of a custom provider (plan section 4.5): a method and a path
- * relative to its base URL. A plain endpoint is forwarded as it is to apps
- * that allow `custom.paths`; one that names an API style is served as that
- * style. Parts in braces, such as `{file_id}`, are filled in by the app's
+ * relative to its base URL. Each is a provider endpoint apps can allow, such
+ * as `POST /v1/rerank`. A plain endpoint is forwarded as it is; one that
+ * names an API style is served as that style. Parts in braces, such as `{file_id}`, are filled in by the app's
  * request: each matches exactly one segment, and stands only where an id is:
  * one fixed segment comes before the first, and no two stand next to each
  * other. A built-in provider has none: each app lists the passthrough
@@ -276,16 +276,16 @@ export const PassthroughPathSchema = z
      */
     per_request: z.number().finite().nonnegative().optional(),
     /**
-     * The built-in API style the endpoint speaks. It is then served as the
-     * operation `custom.<style>`, metered by that style and priced at the
-     * connection's rates for its models, not passed through.
+     * The built-in API style the endpoint speaks. It is then served as that
+     * style, metered by it and priced at the connection's rates for its
+     * models, not passed through.
      */
     style: z.enum(CUSTOM_PATH_STYLES).optional(),
     /** Request fields set on every request to the endpoint, over what the app sends. Shown only when it sets some. */
     set_fields: z.array(FieldSettingSchema).max(20).optional(),
     /**
-     * A `GET`: a live WebSocket session, not an HTTP endpoint. An app that allows `custom.paths` starts
-     * it through the session endpoint, and the relay forwards its frames as they are. It needs
+     * A `GET`: a live WebSocket session, not an HTTP endpoint. Its provider endpoint is `WS /<path>`.
+     * An app that allows it starts it through the session endpoint, and the relay forwards its frames as they are. It needs
      * `per_minute`. One per provider.
      */
     websocket: z.literal(true).optional(),
@@ -651,7 +651,7 @@ export const JobSummarySchema = z
   .object({
     id: z.string().meta({ description: "The job's id in the ledger." }),
     provider_slug: z.string().nullable(),
-    operation: z.string(),
+    provider_endpoint: z.string().nullable().meta({ description: "The provider endpoint the job was sent to, such as POST /queue/{model...}." }),
     model: z.string().nullable(),
     end_user_id: z.string().nullable(),
     submitted_at: z.string().meta({ description: "When the job was submitted, ISO 8601." }),
@@ -721,9 +721,9 @@ export const AppSnippetExampleSchema = z
     provider: z.string().optional(),
     /** The Custom Endpoint's slug, for a request to a Custom Endpoint. */
     custom_endpoint: z.string().optional(),
-    /** The operation it is served as, such as `openai.chat`. */
-    operation: z.string(),
-    /** The operation's API style, such as `openai-chat`. */
+    /** The provider endpoint it is served as, such as `POST /v1/chat/completions`. */
+    provider_endpoint: z.string(),
+    /** The endpoint's API style, such as `openai-chat`. */
     style: z.string(),
     method: z.string(),
     url: z.string(),
@@ -785,21 +785,21 @@ export const PriceListResponseSchema = z
 
 /**
  * A provider type a connection can be added for: what the console and the CLI
- * call it, and the API styles its operations speak, read from its provider
+ * call it, and the API styles its provider endpoints speak, read from its provider
  * description. A custom provider speaks the styles its listed paths name.
  */
 export const ProviderTypeSchema = z
   .object({
     type: z.string(),
     label: z.string(),
-    /** The API styles of its operations, in the order it declares them. */
+    /** The API styles of its provider endpoints, in the order it declares them. */
     styles: z.array(z.string()),
     /**
-     * The names of its operations, which an app's routing allows, in the order
-     * it declares them. A custom provider's are one per API style its paths
-     * may name. Optional: a gateway from before it leaves it out.
+     * Its documented provider endpoints, which an app's routing allows, in the order it declares
+     * them, such as `POST /v1/chat/completions`. Empty for a custom provider: its endpoints are the
+     * paths each connection lists.
      */
-    operations: z.array(z.string()).optional(),
+    provider_endpoints: z.array(z.string()),
     /** Whether a connection of this type may go through Cloudflare AI Gateway. */
     cloudflareGateway: z.boolean(),
     /** A custom provider: it needs `baseUrl` and `auth`, and speaks the styles its paths name. */

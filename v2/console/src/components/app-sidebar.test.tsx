@@ -214,7 +214,7 @@ describe("Getting started", () => {
       created_at: "2026-09-01T00:00:00.000Z",
       config: { ...testApp().config, authentication: { type: "apple_app_attest", end_user: { source: "app_install" }, app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.app", environments: ["production"], verify_on: "every_request" } } } as App["config"],
     });
-    const chat = { provider: "openai", operation: "openai.chat", style: "openai-chat", method: "POST", model: "gpt-4o-mini", headers: {} };
+    const chat = { provider: "openai", provider_endpoint: "POST /v1/chat/completions", style: "openai-chat", method: "POST", model: "gpt-4o-mini", headers: {} };
     const fetchMock = stub({
       "/v2/admin/usage": accountUsage(null),
       "/v2/admin/providers": { body: { providers: [OPENAI] } },
@@ -223,7 +223,7 @@ describe("Getting started", () => {
           app_id: "my-app",
           base_url: "https://gateway.test",
           examples: [
-            { ...chat, operation: "openai.embeddings", style: "openai-embeddings", model: "text-embedding-3-small", url: "https://gateway.test/embeddings", text: "curl embeddings", curl: "curl embeddings", node: "node embeddings", python: "python embeddings" },
+            { ...chat, provider_endpoint: "POST /v1/embeddings", style: "openai-embeddings", model: "text-embedding-3-small", url: "https://gateway.test/embeddings", text: "curl embeddings", curl: "curl embeddings", node: "node embeddings", python: "python embeddings" },
             { ...chat, url: "https://gateway.test/v2/apps/my-app/proxy/openai/v1/chat/completions", text: "curl newest", curl: "curl newest", node: "node newest", python: "python newest" },
           ],
           notes: ["Set APP_AI_GATEWAY_KEY to one of this app's keys.", "openai: openai.speech has no example here."],

@@ -1,6 +1,6 @@
 /**
  * ElevenLabs agents' setup, checked when an app lists them (plan step 11, 11a). An app that allows
- * `elevenlabs.agent` lists the agents it may start, by id, in its route's `models`: the agent's id is the
+ * `WS /v1/convai/conversation` (an agent call) lists the agents it may start, by id, in its route's `models`: the agent's id is the
  * session's model, locked. Each agent the save newly lists is read from ElevenLabs
  * (`GET v1/convai/agents/{id}`, with the connection's key, through the vault) and must have:
  *
@@ -12,22 +12,22 @@
  *
  * Saving is strict (`AGENTS.md`): an agent that fails is refused, and one whose settings can't be read is
  * a `503`, never a guess. On an account with split keys on, no save can read them (the key needs an app's
- * share): that is a `409 split_keys_unsupported`, since a retry never helps. Only what the save newly lists is read: an agent listed before was checked
- * when it was. A model not named as an agent (`agent_…`: a voice model, listed for another operation of
- * the route) is not one (`listedByPrefix` in `../providers/elevenlabs.ts`).
+ * share): that is a `409 split_keys_unsupported`, since a retry never helps. Only what the save newly lists is read: an agent listed before, while
+ * the route allowed agent calls, was checked when it was. A model not named as an agent (`agent_…`: a
+ * voice model, listed for another endpoint of the route) is not one (`listedByPrefix` in `../providers/elevenlabs.ts`).
  */
 import { errorFacts } from "../core/error-facts.ts";
 import { GatewayError } from "../core/errors.ts";
 import { log } from "../core/log.ts";
-import { AGENT_OPERATION, routeAllows, type AppConfig } from "../contracts/app-config.ts";
+import { routeAllows, type AppConfig, type ProviderRouting } from "../contracts/app-config.ts";
+import type { ProviderDescription } from "../providers/declaration.ts";
+import { compiled } from "../providers/provider-endpoint.ts";
 import { listedAs } from "../providers/listing.ts";
 import { connectionDescription, readConnection, sealedCredentials } from "../providers/connections.ts";
 import { sealedUpstreamRequest } from "../providers/route.ts";
 import { vault } from "../vault/client.ts";
 import { splitKeyMode } from "../vault/split-keys.ts";
 
-/** The operation whose models are agents. */
-export { AGENT_OPERATION };
 /** How long reading one agent's settings may take. */
 const AGENT_READ_MS = 5_000;
 
@@ -50,26 +50,33 @@ function refused(slug: string, agent: string, message: string): GatewayError {
   return new GatewayError(400, "invalid_request", `config.routing.providers.${slug}.models: ${agent} ${message}`, undefined, { data: { slug, model: agent } });
 }
 
+/** Whether a route allows an endpoint whose models are agents (`modelListRequired`, ElevenLabs agents). */
+function allowsAgents(description: ProviderDescription, route: Pick<ProviderRouting, "provider_endpoints" | "models">): boolean {
+  const provider = compiled(description);
+  return description.endpoints.some((declaration) => declaration.modelListRequired === true && routeAllows(route, provider.endpointOf(declaration), declaration));
+}
+
 /**
  * Checks every agent the save newly lists (`current`: the app as stored, null for a new app). A route that
- * allows agents must list them: none listed would let any agent of the key through unchecked.
+ * allows agents must list them: saving the route refuses one that names the agents' endpoint and lists no
+ * models (`../admin/apps.ts`), and one that names no endpoints allows agents only with a model list.
  */
 export async function checkAgents(env: Env, accountId: string, config: AppConfig, current: AppConfig | null): Promise<void> {
   for (const [slug, route] of Object.entries(config.routing.providers)) {
-    if (!routeAllows(route, AGENT_OPERATION)) continue;
-    const before = current?.routing.providers[slug];
-    if (route.models === undefined) {
-      throw new GatewayError(400, "invalid_request", `config.routing.providers.${slug}.models: list the agents ${AGENT_OPERATION} may start, by their ids`, undefined, {
-        data: { slug },
-      });
-    }
-    const checked = new Set(before !== undefined && routeAllows(before, AGENT_OPERATION) ? (before.models ?? []) : []);
-    const agents = [...new Set(route.models)].filter((model) => !checked.has(model) && isAgent(model));
-    if (agents.length === 0) continue;
+    // With no model list, no agent can be started on the route.
+    if (route.models === undefined) continue;
+    const listed = [...new Set(route.models)].filter(isAgent);
+    if (listed.length === 0) continue;
     const connection = await readConnection(env, accountId, slug);
     const description = connection === null ? null : connectionDescription(connection);
     // The app's own check has refused a missing connection, and one of another type has no agents.
-    if (connection === null || description === null || connection.type !== "elevenlabs") continue;
+    if (connection === null || description === null || connection.type !== "elevenlabs" || !allowsAgents(description, route)) continue;
+    // An agent listed before was checked then, but only if the route allowed agents then: one listed
+    // while agent calls were off was never checked.
+    const before = current?.routing.providers[slug];
+    const checked = new Set(before !== undefined && allowsAgents(description, before) ? (before.models ?? []) : []);
+    const agents = listed.filter((model) => !checked.has(model));
+    if (agents.length === 0) continue;
     if (connection.status === "disabled") throw refused(slug, agents[0]!, "can't be checked: the provider connection is disabled");
     // With split keys on, the connection's key opens only with an app's share, which a save never has, and
     // the main Worker must never see the key itself. No retry helps, so it is said plainly, never a 503. A

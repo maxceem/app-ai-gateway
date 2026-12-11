@@ -39,7 +39,8 @@ export interface RejectionEventInput {
    * it; a model from the app's settings or a signed job id needs none.
    */
   readonly modelKnown?: () => boolean;
-  readonly operation: string | null;
+  /** The provider endpoint the request reached, once known. */
+  readonly providerEndpoint: string | null;
   readonly appVersion: string | null;
   readonly latencyMs: number;
 }
@@ -70,7 +71,7 @@ export async function recordRejectionEvent(env: Env, input: RejectionEventInput)
         // owns the app: the app's settings are in D1, and an event of an app
         // deleted meanwhile fades with the retention.
         `INSERT INTO app_rejection_event
-          (id, app_id, account_id, user_id, install_id, app_key_id, reason, scope, provider_slug, model, operation,
+          (id, app_id, account_id, user_id, install_id, app_key_id, reason, scope, provider_slug, model, provider_endpoint,
            app_version, auth_method, latency_ms, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO NOTHING`,
@@ -86,7 +87,7 @@ export async function recordRejectionEvent(env: Env, input: RejectionEventInput)
         input.scope,
         input.providerSlug,
         model,
-        input.operation,
+        input.providerEndpoint,
         storedAppVersion(input.appVersion),
         identity.authMethod,
         input.latencyMs,

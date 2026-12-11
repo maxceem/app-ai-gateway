@@ -44,7 +44,7 @@ before(async () => {
     name: "Smoke usage read",
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } },
     },
   });
   assert.equal(app.status, 201, JSON.stringify(app.body));
@@ -87,6 +87,9 @@ test("a call is read back as a charge, in the app's and the account's month, and
   assert.equal(charge.end_user_id, "smoke-user");
   assert.equal(charge.model, "gpt-4o-mini");
   assert.ok(charge.cost_nano > 0);
+  // The provider endpoint, by its method and path, and no Custom Endpoint.
+  assert.equal(charge.provider_endpoint, "POST /v1/chat/completions");
+  assert.equal(charge.custom_endpoint, null);
 
   // The charge's own month, so a call made just before midnight on a month's last day still matches.
   const month = String(charge.usage_day).slice(0, 7);
@@ -97,6 +100,17 @@ test("a call is read back as a charge, in the app's and the account's month, and
 
   const byUser = await admin("GET", `/v2/admin/apps/${appId}/usage/breakdown?by=user`);
   assert.deepEqual(byUser.body.rows.map((row: { key: string }) => row.key), ["smoke-user"]);
+  // One row per connection and endpoint, naming both.
+  const byEndpoint = await admin("GET", `/v2/admin/apps/${appId}/usage/breakdown?by=provider_endpoint`);
+  assert.equal(byEndpoint.status, 200, JSON.stringify(byEndpoint.body));
+  assert.deepEqual(
+    byEndpoint.body.rows.map((row: { key: string; provider_type: string; connection: string | null }) => [row.key, row.provider_type, row.connection]),
+    [["POST /v1/chat/completions", "openai", charge.provider_connection_id]],
+  );
+  const filtered = await admin("GET", `/v2/admin/apps/${appId}/charges?provider_endpoint=${encodeURIComponent("POST /v1/chat/completions")}`);
+  assert.deepEqual(filtered.body.charges.map((one: { id: string }) => one.id), [charge.id]);
+  const other = await admin("GET", `/v2/admin/apps/${appId}/charges?provider_endpoint=${encodeURIComponent("POST /v1/responses")}`);
+  assert.deepEqual(other.body.charges, []);
   const days = await admin("GET", `/v2/admin/apps/${appId}/usage/timeseries`);
   assert.equal(days.body.buckets.length, 1);
 

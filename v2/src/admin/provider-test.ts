@@ -14,7 +14,7 @@
  */
 import { errorFacts } from "../core/error-facts.ts";
 import { log } from "../core/log.ts";
-import type { ProviderDescription } from "../providers/operation.ts";
+import type { ProviderDescription } from "../providers/declaration.ts";
 import type { SealedUpstreamRequest } from "../providers/route.ts";
 import { vault } from "../vault/client.ts";
 

@@ -166,7 +166,7 @@ async function attestApp(options: { environment?: "production" | "development"; 
   ).bind(connectionId, ACCOUNT_ID, slug, blob, now, now).run();
   const appId = await seedRoutedApp(
     attestAuthentication(options.environments === undefined ? {} : { environments: options.environments }),
-    { providers: { [slug]: { operations: ["openai.chat"] } } },
+    { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } },
   );
   const install = await registerTestInstall(appId, options.environment === undefined ? {} : { environment: options.environment });
   const token = await tokenForInstall(install);

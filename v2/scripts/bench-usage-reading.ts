@@ -10,7 +10,7 @@
  * flushes each token arrives), and the CPU time of the reading alone is
  * reported (best of several runs).
  */
-import type { ApiStyle } from "../src/providers/operation.ts";
+import type { ApiStyle } from "../src/providers/declaration.ts";
 import { bodyReader } from "../src/usage/readers.ts";
 
 const MB = 1024 * 1024;

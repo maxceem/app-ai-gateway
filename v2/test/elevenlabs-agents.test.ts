@@ -18,7 +18,7 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { parseTicket } from "../relay/src/ticket.js";
-import { adapterFor, closeForRelay, ContractRefusal, openForRelay } from "../src/relay/contract.ts";
+import { closeForRelay, ContractRefusal, openForRelay } from "../src/relay/contract.ts";
 import { checkpointForRelay, priceSlice } from "../src/relay/checkpoint.ts";
 import { conversationFigure } from "../src/relay/elevenlabs-agent.ts";
 import { agentSetupProblem } from "../src/admin/agents.ts";
@@ -45,14 +45,15 @@ import {
   tokenForAppKey,
   tokenForInstall,
 } from "./helpers.ts";
+import { declared, adapterOf } from "./declarations.ts";
 
 const ORIGIN = "https://gateway.test";
 const RELAY_ENV = { ...env, RELAY_URL: "https://relay.test" } as unknown as Env;
 const SECRET = "el-secret-for-tests-0123456789";
 const AGENT = "agent_7201m7pdev6jevj929vxq7afhp6c";
 const CONVERSATION = "conv_0201m7pdgwcmen0bwje84b2yh3my";
-const agentOperation = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.agent")!;
-const tts = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.tts")!;
+const agentOperation = declared("elevenlabs", "WS /v1/convai/conversation");
+const tts = declared("elevenlabs", "POST /v1/text-to-speech/{voice_id}");
 
 beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
 beforeEach(() => {
@@ -167,7 +168,7 @@ async function setup(agents: readonly string[] = [AGENT]) {
   const connection = await seedConnection();
   const appId = await seedRoutedApp(
     { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-    { providers: { [connection.slug]: { operations: ["elevenlabs.agent"], models: [...agents] } } },
+    { providers: { [connection.slug]: { provider_endpoints: ["WS /v1/convai/conversation"], models: [...agents] } } },
   );
   const key = await seedAppKey(appId);
   return { appId, slug: connection.slug, connectionId: connection.id, key: key.key };
@@ -205,9 +206,9 @@ async function admin(path: string, method: string, body: unknown) {
   return { status: response.status, body: JSON.parse(text) as Record<string, any> };
 }
 
-const appConfig = (slug: string, models: readonly string[] | undefined, operations: readonly string[] = ["elevenlabs.agent"]) => ({
+const appConfig = (slug: string, models: readonly string[] | undefined, endpoints: readonly string[] = ["WS /v1/convai/conversation"]) => ({
   authentication: { type: "api_key", end_user: { source: "none" } },
-  routing: { providers: { [slug]: { operations: [...operations], ...(models === undefined ? {} : { models: [...models] }) } } },
+  routing: { providers: { [slug]: { provider_endpoints: [...endpoints], ...(models === undefined ? {} : { models: [...models] }) } } },
 });
 
 describe(`ElevenLabs agents' price and the save rule (step 11a, split keys ${splitKeysOn ? "on" : "off"})`, () => {
@@ -217,7 +218,7 @@ describe(`ElevenLabs agents' price and the save rule (step 11a, split keys ${spl
     expect(listPrice("elevenlabs-agents", "agent")?.rates).toEqual({ per_minute: 80_000_000 });
     expect(billing(agentOperation, none, AGENT).price?.price.rates).toEqual({ per_minute: 80_000_000 });
     expect(billing(agentOperation, none, "agent_other").price?.price.rates).toEqual({ per_minute: 80_000_000 });
-    expect(billingForCharge(none, AGENT, "elevenlabs.agent")?.price.rates).toEqual({ per_minute: 80_000_000 });
+    expect(billingForCharge(none, AGENT, agentOperation)?.price.rates).toEqual({ per_minute: 80_000_000 });
     // A minute of a call at $0.08.
     expect(priceSlice({}, billing(agentOperation, none, AGENT).price, 60_000)).toMatchObject({ costNano: 80_000_000, estimated: false, unit: "session_seconds" });
     // A voice model keeps its own price, which an agent session can't bill: never taken for an agent.
@@ -236,7 +237,7 @@ describe(`ElevenLabs agents' price and the save rule (step 11a, split keys ${spl
     expect(savedPriceProblem({ [AGENT]: { per_minute: 70_000_000 } }, AGENT, "elevenlabs", elevenlabs.endpoints)).toBeNull();
     expect(savedPriceProblem({ [AGENT]: { per_million_characters: 40_000_000_000 } }, AGENT, "elevenlabs", elevenlabs.endpoints)).toMatchObject({
       kind: "session_rates",
-      operation: "elevenlabs.agent",
+      providerEndpoint: "WS /v1/convai/conversation",
       rates: ["per_minute"],
       byClock: true,
     });
@@ -257,7 +258,7 @@ describe(`checking an agent when an app lists it (step 11a, split keys ${splitKe
   it.runIf(!splitKeysOn)("saves an agent whose auth is on and whose duration can't be overridden, and asks ElevenLabs with the connection's key", async () => {
     const { slug } = await seedConnection();
     const asked = elevenLabsApi();
-    const saved = await admin("/v2/admin/apps", "POST", { name: "agents", config: appConfig(slug, [AGENT, "eleven_flash_v2_5"], ["elevenlabs.agent", "elevenlabs.tts"]) });
+    const saved = await admin("/v2/admin/apps", "POST", { name: "agents", config: appConfig(slug, [AGENT, "eleven_flash_v2_5"], ["WS /v1/convai/conversation", "POST /v1/text-to-speech/{voice_id}"]) });
     expect(saved.status, JSON.stringify(saved.body)).toBe(201);
     // The voice model is not asked about: only the agent.
     expect(asked).toEqual([{ url: `https://api.elevenlabs.io/v1/convai/agents/${AGENT}`, key: SECRET }]);
@@ -304,6 +305,19 @@ describe(`checking an agent when an app lists it (step 11a, split keys ${splitKe
     expect(asking.map((one) => one.url)).toEqual(["https://api.elevenlabs.io/v1/convai/agents/agent_second"]);
   });
 
+  it.runIf(!splitKeysOn)("checks an agent listed while agent calls were off once the route turns them on", async () => {
+    const { slug } = await seedConnection();
+    // Stored listing the agent while only text to speech is allowed: no agent call could start, so it was never checked.
+    const stored = appConfig(slug, [AGENT], ["POST /v1/text-to-speech/{voice_id}"]);
+    const appId = await seedRoutedApp(stored.authentication, stored.routing);
+    // Turning agent calls on checks the agent it already lists.
+    const asking = elevenLabsApi({ agent: () => ({ status: 200, body: agentSettings({ enableAuth: false }) }) });
+    const enabled = await admin(`/v2/admin/apps/${appId}`, "PUT", { name: "agents", config: appConfig(slug, [AGENT]), revision: 1 });
+    expect(enabled.status).toBe(400);
+    expect(enabled.body.error.message).toContain("authentication off");
+    expect(asking.map((one) => one.url)).toEqual([`https://api.elevenlabs.io/v1/convai/agents/${AGENT}`]);
+  });
+
   it("refuses to list a legacy id (no agent_ prefix) for agents even with a rate a minute, while one listed for text to speech keeps saving (Sol, #275 round 1)", async () => {
     const { slug, id } = await seedConnection();
     await env.DB.prepare("UPDATE provider_connection SET rates_json = ? WHERE id = ?")
@@ -316,7 +330,7 @@ describe(`checking an agent when an app lists it (step 11a, split keys ${splitKe
     expect(legacy.body.error.code).toBe("pricing_not_configured");
     // An app listing a model of its own for text to speech keeps saving with agents turned on beside it: the
     // agent operation doesn't serve it, and it is never read as an agent.
-    const voice = await admin("/v2/admin/apps", "POST", { name: "voice", config: appConfig(slug, ["my_voice_model"], ["elevenlabs.tts", "elevenlabs.agent"]) });
+    const voice = await admin("/v2/admin/apps", "POST", { name: "voice", config: appConfig(slug, ["my_voice_model"], ["POST /v1/text-to-speech/{voice_id}", "WS /v1/convai/conversation"]) });
     expect(voice.status, JSON.stringify(voice.body)).toBe(201);
     expect(asked).toEqual([]);
   });
@@ -334,7 +348,7 @@ describe(`checking an agent when an app lists it (step 11a, split keys ${splitKe
     expect(lines.filter((line) => line.includes("agent_check_split_keys"))).toHaveLength(1);
     expect(lines.some((line) => line.includes("agent_check_unavailable"))).toBe(false);
     // An app that lists no agent saves as before.
-    expect((await admin("/v2/admin/apps", "POST", { name: "voice", config: appConfig(slug, ["eleven_flash_v2_5"], ["elevenlabs.tts"]) })).status).toBe(201);
+    expect((await admin("/v2/admin/apps", "POST", { name: "voice", config: appConfig(slug, ["eleven_flash_v2_5"], ["POST /v1/text-to-speech/{voice_id}"]) })).status).toBe(201);
   });
 
   it.runIf(!splitKeysOn)("checks agents when an app is made through a handoff (app.add) too: when it is reserved, and when it is made (Fable, #275 round 1)", async () => {
@@ -363,10 +377,10 @@ describe(`starting an agent call and its signed URL (step 11a, split keys ${spli
     expect(response.status).toBe(201);
     const body = (await response.json()) as { ticket: string; session_id: string };
     const { payload } = parseTicket(body.ticket)!;
-    expect(payload).toMatchObject({ operation: "elevenlabs.agent", model: AGENT, slot: "conversational", mode: "relayed", sessionTotal: true });
+    expect(payload).toMatchObject({ providerEndpoint: "WS /v1/convai/conversation", model: AGENT, slot: "conversational", mode: "relayed", sessionTotal: true });
     // A credential in the query never goes on.
     expect(payload.url).toBe(`https://api.elevenlabs.io/v1/convai/conversation?agent_id=${AGENT}&branch_id=agtbrch_1`);
-    expect(adapterFor(payload)).toBe("elevenlabs_agent");
+    expect(adapterOf(payload)).toBe("elevenlabs_agent");
     const row = await ledger().prepare("SELECT kind, detail_json FROM open_work WHERE id = ?").bind(lookupWorkId(body.session_id)).first<{ kind: string; detail_json: string }>();
     expect(row?.kind).toBe("provider_lookup");
     const detail = JSON.parse(row!.detail_json) as Record<string, unknown>;
@@ -396,7 +410,7 @@ describe(`starting an agent call and its signed URL (step 11a, split keys ${spli
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(userId)));
       return Array.from(digest.subarray(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
     };
-    const routing = (slug: string) => ({ providers: { [slug]: { operations: ["elevenlabs.agent"], models: [AGENT] } } });
+    const routing = (slug: string) => ({ providers: { [slug]: { provider_endpoints: ["WS /v1/convai/conversation"], models: [AGENT] } } });
     const body = JSON.stringify({ path: `v1/convai/conversation?agent_id=${AGENT}` });
     const urlOf = (appId: string, slug: string) => `${ORIGIN}/v2/apps/${appId}/sessions/${slug}`;
     const ticketOf = async (appId: string, slug: string, authorization: string, headers: Record<string, string> = {}) => {

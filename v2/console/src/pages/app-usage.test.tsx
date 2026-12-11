@@ -21,7 +21,7 @@ function charge(overrides: Partial<Charge> = {}): Charge {
     error_code: null,
     provider_type: "openai",
     provider_connection_id: "p1",
-    operation: "openai.chat",
+    provider_endpoint: "POST /v1/chat/completions",
     custom_endpoint: null,
     model: "gpt-4o-mini",
     end_user_id: "user-1",
@@ -55,8 +55,10 @@ function renderUsage({
   nextBefore = null as string | null,
   rows = [] as Record<string, unknown>[],
   app = testApp() as unknown as App,
+  routes = {} as Parameters<typeof stubApi>[0],
 } = {}) {
   const fetchMock = stubApi({
+    ...routes,
     [`${BASE}/usage/timeseries`]: { body: { app_id: "my-app", from: "2026-08-01", to: "2026-08-30", buckets: [] } },
     [`${BASE}/usage/breakdown`]: { body: { app_id: "my-app", by: "model", from: "2026-08-01", to: "2026-08-30", rows } },
     [`${BASE}/charges`]: { body: { app_id: "my-app", limit: 25, next_before: nextBefore, charges } },
@@ -169,10 +171,9 @@ describe("Usage tab", () => {
     const user = userEvent.setup();
     const { fetchMock } = renderUsage({ charges: [charge()], nextBefore: "cursor-1" });
     await screen.findByText("gpt-4o-mini");
-    // The provider's endpoint, not the operation's internal name.
+    // The provider endpoint, as the app's routing names it.
     expect(screen.getByRole("columnheader", { name: "Endpoint" })).toBeTruthy();
-    expect(screen.getByText("/v1/chat/completions")).toBeTruthy();
-    expect(screen.queryByText("openai.chat")).toBeNull();
+    expect(screen.getByText("POST /v1/chat/completions")).toBeTruthy();
     const older = screen.getByRole("button", { name: "Older" });
     await waitFor(() => expect(older.hasAttribute("disabled")).toBe(false));
     await user.click(older);
@@ -201,6 +202,35 @@ describe("Usage tab", () => {
       .map((url) => new URL(url, "http://x"))
       .map((url) => (Date.parse(url.searchParams.get("to")!) - Date.parse(url.searchParams.get("from")!)) / 86_400_000 + 1);
     expect(modelSpans).toContain(90);
+  });
+
+  it("names each provider endpoint row's connection, so one endpoint on two connections reads as two rows", async () => {
+    const user = userEvent.setup();
+    const rows = [
+      { key: "POST /v1/chat/completions", label: null, provider_type: "openai", connection: "p1", ...totals, charges: 2 },
+      { key: "POST /v1/chat/completions", label: null, provider_type: "openai", connection: "deadbeefdeadbeef0123", ...totals, charges: 1 },
+      // Imported passthrough charges have no endpoint, but keep their connection.
+      { key: null, label: null, provider_type: "openai", connection: "p2", ...totals, charges: 3 },
+      { key: null, label: null, provider_type: "openai", connection: "p3", ...totals, charges: 4 },
+      // No endpoint and no connection, from two provider types: still two rows, each led by its mark.
+      { key: null, label: null, provider_type: "openai", connection: null, ...totals, charges: 5 },
+      { key: null, label: null, provider_type: "anthropic", connection: null, ...totals, charges: 6 },
+    ];
+    const errors = vi.spyOn(console, "error");
+    // The second connection is gone from the list: it keeps its shortened id.
+    const providers = [{ id: "p1", slug: "openai-main" }, { id: "p2", slug: "openai-second" }, { id: "p3", slug: "openai-third" }];
+    renderUsage({ rows, routes: { "/v2/admin/providers": { body: { providers } } } });
+    await user.click(screen.getByRole("combobox", { name: "Breakdown" }));
+    await user.click(await screen.findByRole("option", { name: "By provider endpoint" }));
+    expect(await screen.findByText("on openai-main")).toBeTruthy();
+    expect(screen.getByText("on deadbe…0123")).toBeTruthy();
+    expect(screen.getByText("on openai-second")).toBeTruthy();
+    expect(screen.getByText("on openai-third")).toBeTruthy();
+    const bare = screen.getAllByRole("row").filter((row) => row.querySelector("td")?.textContent === "none");
+    expect(bare).toHaveLength(2);
+    const marks = bare.map((row) => row.querySelector("td")!.querySelector("svg")?.outerHTML);
+    expect(marks.every((mark) => mark !== undefined) && marks[0] !== marks[1]).toBe(true);
+    expect(errors.mock.calls.some((call) => String(call[0]).includes("same key"))).toBe(false);
   });
 
   it("says how many charges in a breakdown row are still without a price", async () => {

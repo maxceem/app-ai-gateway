@@ -3,7 +3,7 @@
  *
  * `authentication` is ported from v1 with the same fields and rules.
  * `routing` says which provider connections an app may call, which of their
- * declared operations, which models, an output cap, and model rewrites (v1's
+ * provider endpoints, which models, an output cap, and model rewrites (v1's
  * `routing.model_rewrites`). `custom_endpoints` are Custom Endpoints, as in v1
  * (plan section 4.4), each with its fallback chain. `conversations` is v1's
  * conversation storage (step 7), an optional key.
@@ -12,7 +12,7 @@
  */
 import { z } from "zod";
 import { BUILT_IN_PROVIDERS } from "../providers/index.ts";
-import { SDK_KEY_HEADERS } from "../providers/operation.ts";
+import { PROVIDER_ENDPOINT_MAX_LENGTH, SDK_KEY_HEADERS, type ProviderEndpointDeclaration } from "../providers/declaration.ts";
 
 export const APP_ATTEST_ENVIRONMENTS = ["production", "development"] as const;
 export const APP_ATTEST_VERIFY_ON = ["every_request", "token_exchange"] as const;
@@ -308,20 +308,32 @@ export const PassthroughEndpointSchema = z
 export type PassthroughEndpoint = z.output<typeof PassthroughEndpointSchema>;
 
 /**
+ * A provider endpoint as the app configuration names it: its method and path, such as
+ * `POST /v1/chat/completions` or `WS /v1/realtime` (`../providers/provider-endpoint.ts`). Saving
+ * stores the canonical text of the connection's endpoint it names.
+ */
+export const ProviderEndpointTextSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(PROVIDER_ENDPOINT_MAX_LENGTH, { error: `must be at most ${PROVIDER_ENDPOINT_MAX_LENGTH} characters` })
+  .meta({ description: "A provider endpoint: its method and path, such as POST /v1/chat/completions or WS /v1/realtime." });
+
+/**
  * What an app may call on one provider connection. Closed by default: only the
- * operations named here, and, where `models` is set, only those models.
+ * provider endpoints named here, and, where `models` is set, only those models.
  */
 export const ProviderRoutingSchema = z
   .object({
     /**
-     * Supported operation names, such as `openai.chat`. A custom provider's
-     * plain and WebSocket endpoints are `custom.paths`. At least one, or none
-     * when `passthrough` lists some: the app then reaches only those. Left
-     * out: everything the connection supports, now and as it grows
-     * (`routeAllows`). Passthrough endpoints are never part of that.
+     * The connection's provider endpoints the app may call, each its method and path, such as
+     * `POST /v1/chat/completions`. A custom provider's listed paths are endpoints too, such as
+     * `GET /v1/files/{id}`. At least one, or none when `passthrough` lists some: the app then
+     * reaches only those. Left out: everything the connection offers, its listed paths included,
+     * now and as it grows (`routeAllows`). The app's own `passthrough` list is never part of that.
      */
-    operations: z
-      .array(z.string().trim().min(1).max(100))
+    provider_endpoints: z
+      .array(ProviderEndpointTextSchema)
       .refine((values) => new Set(values).size === values.length, { error: "cannot repeat a value" })
       .optional(),
     /** Allowed models. Without it, any model with a price. */
@@ -334,22 +346,22 @@ export const ProviderRoutingSchema = z
     max_output_tokens: z.number().int().positive().optional(),
     /**
      * Endpoints the gateway does not support, sent to this provider as they
-     * are, for this app only. Never reached through `operations` being left
-     * out, nor through `all_providers`. Written only when it lists some.
+     * are, for this app only. Never reached through `provider_endpoints` being
+     * left out, nor through `all_providers`. Written only when it lists some.
      */
     passthrough: z.array(PassthroughEndpointSchema).max(100, { error: "may list at most 100 endpoints" }).optional(),
   })
   .strict();
 
 /**
- * What is wrong with a route that names no operations and lists no passthrough endpoints, or null. No
- * operations means "only the passthrough endpoints", so without any the route reaches nothing. Judged on
- * save only: when serving, a stored endpoint that no longer reads is left out, and the route then reaches
- * nothing rather than failing the app.
+ * What is wrong with a route that names no provider endpoints and lists no passthrough endpoints, or
+ * null. No provider endpoints means "only the passthrough endpoints", so without any the route reaches
+ * nothing. Judged on save only: when serving, a stored endpoint that no longer reads is left out, and
+ * the route then reaches nothing rather than failing the app.
  */
 export function emptyRouteProblem(route: ProviderRouting): string | null {
-  return route.operations !== undefined && route.operations.length === 0 && (route.passthrough ?? []).length === 0
-    ? "must name at least one operation, or be left out, unless passthrough lists endpoints"
+  return route.provider_endpoints !== undefined && route.provider_endpoints.length === 0 && (route.passthrough ?? []).length === 0
+    ? "must name at least one provider endpoint, or be left out, unless passthrough lists endpoints"
     : null;
 }
 
@@ -384,33 +396,33 @@ export const RoutingConfigSchema = z
 export type ProviderRouting = z.output<typeof ProviderRoutingSchema>;
 
 /**
- * ElevenLabs agents: a route that allows them must list which, by id. A route
- * that names no operations allows them only once it lists models, so "every
- * operation" never lets any agent of the key through unchecked.
+ * Whether a route allows a provider endpoint of its connection: one it names, or, naming none, every
+ * one but those that need a model list (`modelListRequired`, ElevenLabs agents) while it lists no
+ * models, so "everything the connection offers" never lets any agent of the key through unchecked.
+ * `declaration` is the endpoint's, or null for a connection's listed path.
  */
-export const AGENT_OPERATION = "elevenlabs.agent";
-
-/** Whether a route allows an operation: one it names, or, naming none, every one but agents without a model list. */
-export function routeAllows(route: { readonly operations?: readonly string[] | undefined; readonly models?: readonly string[] | undefined }, operation: string): boolean {
-  if (route.operations !== undefined) return route.operations.includes(operation);
-  return operation !== AGENT_OPERATION || route.models !== undefined;
+export function routeAllows(
+  route: { readonly provider_endpoints?: readonly string[] | undefined; readonly models?: readonly string[] | undefined },
+  endpoint: string,
+  declaration: Pick<ProviderEndpointDeclaration, "modelListRequired"> | null,
+): boolean {
+  if (route.provider_endpoints !== undefined) return route.provider_endpoints.includes(endpoint);
+  return declaration?.modelListRequired !== true || route.models !== undefined;
 }
 export type RoutingConfig = z.output<typeof RoutingConfigSchema>;
 
 /** A Custom Endpoint's slug, as in `/v2/apps/{app}/endpoints/{slug}`. */
 export const CUSTOM_ENDPOINT_SLUG_PATTERN = /^[a-z0-9-]{1,64}$/;
 
-const OperationNameSchema = z.string().trim().min(1).max(100);
-
 /**
  * One more provider connection and model a Custom Endpoint tries when the one
- * before failed (a fallback). Its operation must speak the Custom Endpoint's API style; left
- * out, it is the connection's first operation of that style.
+ * before failed (a fallback). Its provider endpoint must speak the Custom Endpoint's API style; left
+ * out, it is the connection's first endpoint of that style.
  */
 const CustomEndpointFallbackSchema = z
   .object({
     provider: z.string().regex(PROVIDER_SLUG_PATTERN, { error: "must be a provider connection slug" }),
-    operation: OperationNameSchema.optional(),
+    provider_endpoint: ProviderEndpointTextSchema.optional(),
     model: ModelNameSchema,
   })
   .strict();
@@ -418,7 +430,7 @@ const CustomEndpointFallbackSchema = z
 /**
  * A Custom Endpoint, as in v1 (plan section 4.4). The app calls it by its
  * slug and sends only the request's own content; the server names the
- * connection, the operation, the model, fixed parameters and an output cap.
+ * connection, the provider endpoint, the model, fixed parameters and an output cap.
  *
  * - `params` are merged into a JSON body, and win over the app's values.
  * - `fallback` is tried in order when an attempt gets no answer, a 429 or a
@@ -427,7 +439,7 @@ const CustomEndpointFallbackSchema = z
 export const CustomEndpointSchema = z
   .object({
     provider: z.string().regex(PROVIDER_SLUG_PATTERN, { error: "must be a provider connection slug" }),
-    operation: OperationNameSchema,
+    provider_endpoint: ProviderEndpointTextSchema,
     model: ModelNameSchema,
     params: z.record(z.string(), z.unknown()).optional(),
     max_output_tokens: z.number().int().positive().optional(),

@@ -17,7 +17,7 @@ import { readSavedConversations } from "../apps/app-records.ts";
 import { getBillingAccess, planIncludes } from "../billing/access.ts";
 import { errorFacts } from "../core/error-facts.ts";
 import { log } from "../core/log.ts";
-import { storedAudioType, type ProviderEndpointDeclaration } from "../providers/operation.ts";
+import { storedAudioType, type ProviderEndpointDeclaration } from "../providers/declaration.ts";
 import { wholeBody } from "../proxy/observe.ts";
 import type { GatewayIdentity } from "../core/types.ts";
 import type { CaptureHints, ConversationCapture } from "./record.ts";
@@ -36,26 +36,26 @@ export type SentBody =
   | { readonly form: FormData };
 
 /**
- * What the operation declares about its bodies for capture, gathered once
+ * What the declaration declares about its bodies for capture, gathered once
  * from its description and passed through to the log unchanged.
  */
-export function captureHints(operation: ProviderEndpointDeclaration, query: string): CaptureHints {
+export function captureHints(declaration: ProviderEndpointDeclaration, query: string): CaptureHints {
   return {
-    ...(operation.storedAudio !== undefined
-      ? { audio: { fields: [...operation.storedAudio.fields], mime: storedAudioType(operation.storedAudio, query) } }
+    ...(declaration.storedAudio !== undefined
+      ? { audio: { fields: [...declaration.storedAudio.fields], mime: storedAudioType(declaration.storedAudio, query) } }
       : {}),
-    ...(operation.rawAudio === true ? { rawAudioRequest: true } : {}),
-    ...(operation.rawAudioResponse === true ? { rawAudioResponse: true } : {}),
-    ...(operation.audioFormFields !== undefined && operation.audioFormFields.length > 0 ? { audioFormFields: [...operation.audioFormFields] } : {}),
-    ...(operation.imageFormFields !== undefined && operation.imageFormFields.length > 0 ? { imageFormFields: [...operation.imageFormFields] } : {}),
-    ...(operation.responseJsonLines === true ? { responseJsonLines: true } : {}),
+    ...(declaration.rawAudio === true ? { rawAudioRequest: true } : {}),
+    ...(declaration.rawAudioResponse === true ? { rawAudioResponse: true } : {}),
+    ...(declaration.audioFormFields !== undefined && declaration.audioFormFields.length > 0 ? { audioFormFields: [...declaration.audioFormFields] } : {}),
+    ...(declaration.imageFormFields !== undefined && declaration.imageFormFields.length > 0 ? { imageFormFields: [...declaration.imageFormFields] } : {}),
+    ...(declaration.responseJsonLines === true ? { responseJsonLines: true } : {}),
   };
 }
 
 export interface CaptureInput {
   readonly accountId: string;
   readonly appId: string;
-  /** What the operation declares about its bodies (`captureHints`). */
+  /** What the declaration declares about its bodies (`captureHints`). */
   readonly hints: CaptureHints;
   /** When the attempt started: a record's day is its charge's usage day, even for a stream that ends after midnight. */
   readonly startedAt: number;

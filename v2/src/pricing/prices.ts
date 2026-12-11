@@ -13,7 +13,7 @@
  * entry with `unlisted_since`, and is still priced.
  */
 import { PRICE_FILE } from "./price-file.ts";
-import type { ProviderEndpointDeclaration } from "../providers/operation.ts";
+import type { ProviderEndpointDeclaration } from "../providers/declaration.ts";
 import { MoneyError, NANO_PER_DOLLAR, rate, rateFromDollarsPerMillion, type RateNanoPerMillion } from "../money.ts";
 import {
   STANDARD_MODE,
@@ -35,7 +35,7 @@ export type RateField = string;
 export type RateSet = Readonly<Partial<Record<RateField, RateNanoPerMillion>>>;
 
 /**
- * Rates that depend on a request field (an operation's price key): for each
+ * Rates that depend on a request field (a declaration's price key): for each
  * key, the rates each value of it bills at, replacing the model's own
  * (`by: { size: { "1024x1024": { per_image: 0.04 } } }` in the price file).
  */
@@ -307,9 +307,9 @@ export function chargeCandidates(
   return { keyed: candidates.map((candidate) => candidate.price), estimated, fallback: priceInMode(price, STANDARD_MODE) ?? price };
 }
 
-/** Whether the operation's answers carry the provider's own cost, so it bills without a price of ours. */
-export function reportsCost(operation: ProviderEndpointDeclaration): boolean {
-  const { meter } = operation;
+/** Whether the declaration's answers carry the provider's own cost, so it bills without a price of ours. */
+export function reportsCost(declaration: ProviderEndpointDeclaration): boolean {
+  const { meter } = declaration;
   return (meter.kind === "response_json" || meter.kind === "response_header") && meter.providerCost !== undefined;
 }
 
@@ -341,9 +341,9 @@ export interface KeyCandidate {
 
 /**
  * The prices a request may bill at, with its price keys applied (an
- * operation's `priceKeys`, a price's `by`). A value the request names and the
+ * declaration's `priceKeys`, a price's `by`). A value the request names and the
  * price lists gives one price. A value the price does not list, or a key the
- * request did not name and the operation gives no default for, gives one
+ * request did not name and the declaration gives no default for, gives one
  * candidate per value listed for that key, each applied on its own, never
  * merged. `estimated` says a key's value was unknown. Without `values`, every
  * value of every key: every price the model can bill at, which saving checks.

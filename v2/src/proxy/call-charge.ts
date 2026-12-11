@@ -38,11 +38,11 @@ import { fromDollars, MoneyError, type NanoDollars, type RateNanoPerMillion } fr
 import { providerListPrice } from "../pricing/billability.ts";
 import type { ModelPrice, PriceSourceKind } from "../pricing/prices.ts";
 import { chargedMeasure, priceInServedMode } from "../pricing/tokens.ts";
-import { declaredOperation } from "../providers/custom-endpoints.ts";
 import { costReportStep } from "../usage/cost-reports.ts";
 import { usageMeasures, type EstimateReason } from "../usage/measures.ts";
 import { hasMeasure, withoutReport, type UsageObservation } from "../usage/observation.ts";
 import { isStandardMode, serviceModeName, type ServiceMode, type ServiceModeValue } from "../usage/service-modes.ts";
+import type { ProviderCostReport } from "../providers/declaration.ts";
 import type { Alternatives } from "./alternatives.ts";
 
 /** When the sweep first tries to price an `unresolved` charge. */
@@ -57,12 +57,15 @@ export interface CallAttempt {
   readonly providerType: string;
   readonly connectionId: string;
   readonly providerSlug: string;
-  readonly operation: string;
+  /** The provider endpoint the call reached: a declared one, or the listed path it matched. */
+  readonly providerEndpoint: string;
+  /** The provider's own cost report its declaration's answers carry (`Meter.providerCost`), if any. */
+  readonly costReport?: ProviderCostReport;
   readonly model: string;
   /** The Custom Endpoint the call came through, if any. Written on each of its attempts. */
   readonly customEndpoint?: string | null;
   readonly price: { readonly price: ModelPrice; readonly source: PriceSourceKind } | null;
-  /** The operation's answers carry the provider's own cost. */
+  /** The endpoint's answers carry the provider's own cost. */
   readonly reportsCost: boolean;
   /** A passthrough path with no price: charged `not_priced`, never priced later (`resolvePassthrough`). */
   readonly notPriced?: true;
@@ -78,7 +81,7 @@ export interface CallAttempt {
   /** The answer did not say which of the request's models served it: the price is an estimate. */
   readonly servedModelUnknown?: true;
   /**
-   * What the operation's meter measured from the request, if it takes
+   * What the declaration's meter measured from the request, if it takes
    * anything from it (`./request-fields.ts`): the usage of a request-measured
    * call, and the fallback of one whose answer reports nothing.
    */
@@ -166,8 +169,7 @@ function roundedFigure(
   served: ServiceMode,
 ): { readonly kind: "replace"; readonly pricing: NonNullable<ReturnType<typeof priceInServedMode>> } | { readonly kind: "unknown" } | null {
   if (usage === null) return null;
-  const meter = declaredOperation(attempt.operation)?.meter;
-  const step = meter?.kind === "response_json" && meter.providerCost !== undefined ? costReportStep(meter.providerCost) : null;
+  const step = attempt.costReport !== undefined ? costReportStep(attempt.costReport) : null;
   if (step === null || reported >= step * ROUNDING_MATTERS_BELOW_STEPS) return null;
   const listed = providerListPrice(attempt.providerType, attempt.model);
   try {
@@ -360,9 +362,9 @@ export function callCharge(attempt: CallAttempt, outcome: AttemptOutcome, now = 
     seq: attempt.seq,
     providerType: attempt.providerType,
     providerConnectionId: attempt.connectionId,
-    operation: attempt.operation,
+    providerEndpoint: attempt.providerEndpoint,
     customEndpoint: attempt.customEndpoint ?? null,
-    // A passthrough call has no model (`PASSTHROUGH_OPERATION`).
+    // A listed call has no model (`LISTED_CALL`).
     model: attempt.model === "" ? null : attempt.model,
     status: outcome.status,
     httpStatus: outcome.httpStatus,
@@ -423,7 +425,7 @@ function logModes(
  * serve another model for this request (`servedModels`), and the answer
  * names none, or names one that is not the billed model. Each model it names
  * must be the billed one by one of its own names: the billed model itself,
- * exactly, or a name the operation declares stands for it (`servedAs`). One
+ * exactly, or a name the declaration declares stands for it (`servedAs`). One
  * that is not, on any channel, is a fallback. Logged; the charge is then an
  * estimate, at least at the model's standard price.
  */

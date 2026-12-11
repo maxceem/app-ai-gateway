@@ -11,6 +11,6 @@ import type { AdminVariables } from "./actor.ts";
 
 export function listProviderTypes(c: Context<{ Bindings: Env; Variables: AdminVariables }>): Response {
   return c.json({
-    types: providerTypes().map((entry) => ({ ...entry, styles: [...entry.styles], operations: [...entry.operations] })),
+    types: providerTypes().map((entry) => ({ ...entry, styles: [...entry.styles], provider_endpoints: [...entry.provider_endpoints] })),
   } satisfies OperationResponse<"listProviderTypes">);
 }

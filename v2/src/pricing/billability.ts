@@ -1,16 +1,16 @@
 /**
- * Whether, and how, the gateway can bill a model on an operation for an
+ * Whether, and how, the gateway can bill a model on a declaration for an
  * account. This module is the only place that decides it. Saving an app
  * (routing, rewrites, Custom Endpoints) and serving a request both ask it, so the two
  * can never disagree about what is billable.
  *
- * A model is billable on an operation when one of these holds:
+ * A model is billable on a declaration when one of these holds:
  * - the one charge function (`priceInServedMode`, `./tokens.ts`) prices, at
  *   its price (the connection's own rate, else ours), the usages the
- *   operation's meter can produce (`meterCases`, `./units.ts`). Nothing here
+ *   declaration's meter can produce (`meterCases`, `./units.ts`). Nothing here
  *   restates what bills what: the checks run the charge function itself
  *   (`BillingCheck`), so saving, serving and charging cannot disagree;
- * - the operation's answers carry the provider's own cost (OpenRouter's,
+ * - the declaration's answers carry the provider's own cost (OpenRouter's,
  *   xAI's), which needs no price of ours (v1).
  *
  * In a service mode other than standard, a price of ours must also have that
@@ -36,13 +36,14 @@
  */
 import { routeAllows } from "../contracts/app-config.ts";
 import { hasPrefix, listedAs, type ListedModel } from "../providers/listing.ts";
-import { readingRules, rewrittenModel, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/operation.ts";
-import { declaredOperation, customEndpointDeclaration, streamingSibling } from "../providers/custom-endpoints.ts";
+import { readingRules, rewrittenModel, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/declaration.ts";
+import { customEndpointDeclaration, streamingSibling } from "../providers/custom-endpoints.ts";
+import { compiled, providerEndpointOf, type ProviderEndpoint } from "../providers/provider-endpoint.ts";
 import type { UsageObservation } from "../usage/observation.ts";
 import { isStandardMode, serviceModeName, STANDARD_MODE, type ServiceMode } from "../usage/service-modes.ts";
 import { MoneyError, rate } from "../money.ts";
 import type { PassthroughPath } from "../providers/matcher.ts";
-import { LIVE_TOKEN_OPERATION, PASSTHROUGH_OPERATION } from "../providers/passthrough.ts";
+import { LISTED_CALL } from "../providers/passthrough.ts";
 import { requestedServiceMode } from "../proxy/meter.ts";
 import {
   customerPrice,
@@ -60,13 +61,13 @@ import {
 } from "./prices.ts";
 import { priceInServedMode } from "./tokens.ts";
 import { meterCases, UNIT_RATES, unitScale } from "./units.ts";
-import type { Unit } from "../providers/operation.ts";
+import type { Unit } from "../providers/declaration.ts";
 
-/** Why a model cannot be billed on an operation. */
+/** Why a model cannot be billed on a declaration. */
 export type BillingProblem =
   /** No price at all: neither the connection's rate nor ours. */
   | "no_price"
-  /** A price, but in a unit the operation does not measure (a per-minute price on chat). */
+  /** A price, but in a unit the declaration does not measure (a per-minute price on chat). */
   | "wrong_unit"
   /** A price, but none in the service mode asked for. */
   | "no_mode_price";
@@ -74,9 +75,9 @@ export type BillingProblem =
 export type ResolvedPrice = { readonly price: ModelPrice; readonly source: PriceSourceKind };
 
 export interface Billing {
-  /** The price the operation bills the model at, or null when it has none it can use. */
+  /** The price the declaration bills the model at, or null when it has none it can use. */
   readonly price: ResolvedPrice | null;
-  /** The operation's answers carry the provider's own cost. */
+  /** The declaration's answers carry the provider's own cost. */
   readonly reportsCost: boolean;
   /** Null when billable; otherwise why not. */
   readonly problem: BillingProblem | null;
@@ -147,18 +148,18 @@ export class UnreadableRates extends SyntaxError {
 
 /**
  * A model's price on a connection: its own rate, else ours. The one place a price is looked up. An
- * operation priced from its own section of our list (`priceList`: Deepgram's streaming, 10a) reads it
+ * declaration priced from its own section of our list (`priceList`: Deepgram's streaming, 10a) reads it
  * there, wherever the price is asked for: saving, serving, a session's slices and the pricing sweep.
  */
-function resolve(connection: PriceSources, model: string, operation?: Pick<ProviderEndpointDeclaration, "priceList">): ResolvedPrice | null {
+function resolve(connection: PriceSources, model: string, declaration?: Pick<ProviderEndpointDeclaration, "priceList">): ResolvedPrice | null {
   const listed = connection.listedAs(model);
-  const list = operation?.priceList;
+  const list = declaration?.priceList;
   return resolvePrice(connection.type, model, connection.rates(), list === undefined ? listed : { type: list, model: listed.model });
 }
 
 /**
  * Which check a caller asks for. Both are worked out by running the one charge
- * function (`priceInServedMode`) over the usages the operation's meter can
+ * function (`priceInServedMode`) over the usages the declaration's meter can
  * produce (`meterCases`), so neither can disagree with what a charge does.
  *
  * - `serve`: some usage the meter can produce gets a price in some mode
@@ -184,42 +185,42 @@ function pricesUsage(price: ModelPrice, usage: UsageObservation, mode: ServiceMo
 }
 
 /**
- * The key values a request to `operation` can carry, out of `values`: only the
- * keys the operation reads (its `priceKeys`), as serving reads them. The
+ * The key values a request to `declaration` can carry, out of `values`: only the
+ * keys the declaration reads (its `priceKeys`), as serving reads them. The
  * others stay unknown, as they would on a real request.
  */
-function keysRead(operation: ProviderEndpointDeclaration, values: Readonly<Record<string, string>>): Readonly<Record<string, string>> | undefined {
-  const names = (operation.priceKeys ?? []).map((key) => key.name);
+function keysRead(declaration: ProviderEndpointDeclaration, values: Readonly<Record<string, string>>): Readonly<Record<string, string>> | undefined {
+  const names = (declaration.priceKeys ?? []).map((key) => key.name);
   if (names.length === 0) return undefined;
   return Object.fromEntries(Object.entries(values).filter(([name]) => names.includes(name)));
 }
 
 /**
- * How far an operation can charge a price, at the key values it reads
+ * How far a declaration can charge a price, at the key values it reads
  * (`keysRead`), if any, from the price's own rates:
  *
  * - `full`: one of its ways (`meterCases`) prices every usage in it;
  * - `partial`: some usage is priced, but no way fully, as a price in credits
  *   alone on text to speech, whose answer can come without its header;
  * - `none`: no usage at all, as `whisper-1` on chat, or a model the price list
- *   names as a kind the operation does not serve (`modelKinds`).
+ *   names as a kind the declaration does not serve (`modelKinds`).
  */
 type Reach = "full" | "partial" | "none";
 
 /**
- * The one kind rule: whether an operation serves a model of its price's kind
+ * The one kind rule: whether a declaration serves a model of its price's kind
  * (`modelKinds`). A model the price list names as another kind is
- * `wrong_unit` for the operation everywhere, at save, serve and charge. A
+ * `wrong_unit` for the declaration everywhere, at save, serve and charge. A
  * price with no kind is judged by its rates alone.
  */
-function kindServed(operation: ProviderEndpointDeclaration, price: ModelPrice): boolean {
-  return operation.modelKinds === undefined || price.kind === undefined || operation.modelKinds.includes(price.kind);
+function kindServed(declaration: ProviderEndpointDeclaration, price: ModelPrice): boolean {
+  return declaration.modelKinds === undefined || price.kind === undefined || declaration.modelKinds.includes(price.kind);
 }
 
-function reach(operation: ProviderEndpointDeclaration, price: ModelPrice, mode: ServiceMode, keys: Readonly<Record<string, string>> | undefined): Reach {
-  if (!kindServed(operation, price)) return "none";
+function reach(declaration: ProviderEndpointDeclaration, price: ModelPrice, mode: ServiceMode, keys: Readonly<Record<string, string>> | undefined): Reach {
+  if (!kindServed(declaration, price)) return "none";
   let some = false;
-  for (const way of meterCases(operation)) {
+  for (const way of meterCases(declaration)) {
     const priced = way.map((usage) => pricesUsage(price, keys === undefined ? usage : { ...usage, priceKeys: keys }, mode));
     if (priced.every(Boolean)) return "full";
     if (priced.some(Boolean)) some = true;
@@ -228,13 +229,13 @@ function reach(operation: ProviderEndpointDeclaration, price: ModelPrice, mode: 
 }
 
 /**
- * The first measure `operation` produces that `price` cannot price, in the
+ * The first measure `declaration` produces that `price` cannot price, in the
  * way that comes closest, as words for a message: `characters`, `tokens`.
  * Null when some way prices every usage in it.
  */
-export function missingMeasure(operation: ProviderEndpointDeclaration, price: ModelPrice, mode: ServiceMode = STANDARD_MODE): string | null {
+export function missingMeasure(declaration: ProviderEndpointDeclaration, price: ModelPrice, mode: ServiceMode = STANDARD_MODE): string | null {
   let missing: string | null = null;
-  for (const way of meterCases(operation)) {
+  for (const way of meterCases(declaration)) {
     const unpriced = way.find((usage) => !pricesUsage(price, usage, mode));
     if (unpriced === undefined) return null;
     const units = Object.keys(unpriced.units ?? {}).map((unit) => unit.replace(/_/gu, " "));
@@ -244,50 +245,52 @@ export function missingMeasure(operation: ProviderEndpointDeclaration, price: Mo
   return missing;
 }
 
-/** Where a price falls short: the key values and mode at which it does, and the operation, when one reaches it only partly. */
+/** Where a price falls short: the key values and mode at which it does, and the declaration, when one reaches it only partly. */
 export interface Gap {
   readonly values: Readonly<Record<string, string>>;
   readonly mode: string;
-  readonly operation?: string;
+  readonly declaration?: ProviderEndpointDeclaration;
   /** The gap is the mode the call selects (`ReachableCall.mode`), which its price lacks. */
   readonly selectedMode?: true;
-  /** The measure the price has no rate for (`missingMeasure`), when one operation is short of it. */
+  /** The measure the price has no rate for (`missingMeasure`), when one declaration is short of it. */
   readonly measure?: string;
 }
 
 /**
- * Each operation's reach of `price` at each price-key value and mode serving
- * can select, worked out once per operation, mode and key values the
- * operation reads: an operation that reads none of the keys is checked once
+ * Each declaration's reach of `price` at each price-key value and mode serving
+ * can select, worked out once per declaration, mode and key values the
+ * declaration reads: a declaration that reads none of the keys is checked once
  * per mode, whatever the number of combinations.
  */
-function reaches(price: ModelPrice): (operation: ProviderEndpointDeclaration, mode: ServiceMode, values: Readonly<Record<string, string>>) => Reach {
-  const known = new Map<string, Reach>();
-  return (operation, mode, values) => {
-    const keys = keysRead(operation, values);
-    const id = `${operation.name}\u0000${serviceModeName(mode)}\u0000${keys === undefined ? "" : JSON.stringify(Object.entries(keys).sort())}`;
-    let answer = known.get(id);
-    if (answer === undefined) known.set(id, (answer = reach(operation, price, mode, keys)));
+function reaches(price: ModelPrice): (declaration: ProviderEndpointDeclaration, mode: ServiceMode, values: Readonly<Record<string, string>>) => Reach {
+  const known = new Map<ProviderEndpointDeclaration, Map<string, Reach>>();
+  return (declaration, mode, values) => {
+    const keys = keysRead(declaration, values);
+    const id = `${serviceModeName(mode)}\u0000${keys === undefined ? "" : JSON.stringify(Object.entries(keys).sort())}`;
+    let byKeys = known.get(declaration);
+    if (byKeys === undefined) known.set(declaration, (byKeys = new Map()));
+    let answer = byKeys.get(id);
+    if (answer === undefined) byKeys.set(id, (answer = reach(declaration, price, mode, keys)));
     return answer;
   };
 }
 
 /**
- * The first key values and mode at which `operation` does not charge `price`
+ * The first key values and mode at which `declaration` does not charge `price`
  * fully from its rates, or null when it does at all of them: the `save` rule
  * for one call. Every way the call's answers come out must be charged.
  */
-function chargeGap(operation: ProviderEndpointDeclaration, price: ModelPrice): Gap | null {
+function chargeGap(declaration: ProviderEndpointDeclaration, price: ModelPrice): Gap | null {
   const reachOf = reaches(price);
   for (const candidate of keyCandidates(price).candidates) {
     for (const mode of servedModes(price)) {
-      const answer = reachOf(operation, mode, candidate.values);
+      const answer = reachOf(declaration, mode, candidate.values);
       if (answer !== "full") {
-        const measure = missingMeasure(operation, price, mode);
+        const measure = missingMeasure(declaration, price, mode);
         return {
           values: candidate.values,
           mode: serviceModeName(mode),
-          ...(answer === "partial" ? { operation: operation.name } : {}),
+          ...(answer === "partial" ? { declaration } : {}),
           ...(measure !== null ? { measure } : {}),
         };
       }
@@ -296,7 +299,7 @@ function chargeGap(operation: ProviderEndpointDeclaration, price: ModelPrice): G
   return null;
 }
 
-/** The `serve` answer for each price and operation, kept once worked out: a list price is one object for the Worker's life. */
+/** The `serve` answer for each price and declaration, kept once worked out: a list price is one object for the Worker's life. */
 const SERVABLE = new WeakMap<ModelPrice, WeakMap<ProviderEndpointDeclaration, boolean>>();
 
 /**
@@ -304,14 +307,14 @@ const SERVABLE = new WeakMap<ModelPrice, WeakMap<ProviderEndpointDeclaration, bo
  * Unknown key values try every candidate and the standard fallback, as the
  * charge does.
  */
-function servable(operation: ProviderEndpointDeclaration, price: ModelPrice): boolean {
-  let byOperation = SERVABLE.get(price);
-  if (byOperation === undefined) SERVABLE.set(price, (byOperation = new WeakMap()));
-  const known = byOperation.get(operation);
+function servable(declaration: ProviderEndpointDeclaration, price: ModelPrice): boolean {
+  let byDeclaration = SERVABLE.get(price);
+  if (byDeclaration === undefined) SERVABLE.set(price, (byDeclaration = new WeakMap()));
+  const known = byDeclaration.get(declaration);
   if (known !== undefined) return known;
-  const cases = meterCases(operation).flat();
+  const cases = meterCases(declaration).flat();
   const answer = servedModes(price).some((mode) => cases.some((usage) => pricesUsage(price, usage, mode)));
-  byOperation.set(operation, answer);
+  byDeclaration.set(declaration, answer);
   return answer;
 }
 
@@ -321,39 +324,39 @@ function servable(operation: ProviderEndpointDeclaration, price: ModelPrice): bo
  * name no key value, and the checkpoint bills their time only at a base time rate (`sliceUsage`).
  * Rates by key value would leave its time unbilled (Sol, #266).
  */
-function keyedClockSession(operation: ProviderEndpointDeclaration, price: ModelPrice): boolean {
+function keyedClockSession(declaration: ProviderEndpointDeclaration, price: ModelPrice): boolean {
   // A session that reads price keys from its request (Deepgram's stream, 10a) carries their values on its
   // slices, so its rates by key value do bill.
-  if (operation.priceKeys !== undefined) return false;
-  return operation.meter.kind === "wall_clock" && (price.keyed !== undefined || price.keyedAdditions !== undefined);
+  if (declaration.priceKeys !== undefined) return false;
+  return declaration.meter.kind === "wall_clock" && (price.keyed !== undefined || price.keyedAdditions !== undefined);
 }
 
 /** A live session: the relay reads and prices every one's usage (xAI's clock 9b, Gemini Live 9d, OpenAI Realtime 9e, streaming voice 10a). */
-function readSession(operation: ProviderEndpointDeclaration): boolean {
-  return operation.lifecycle === "session";
+function readSession(declaration: ProviderEndpointDeclaration): boolean {
+  return declaration.lifecycle === "session";
 }
 
-/** Whether `operation` can bill `price`, by the check asked for. */
-function operationBillable(operation: ProviderEndpointDeclaration, price: ModelPrice, check: BillingCheck): boolean {
-  if (keyedClockSession(operation, price)) return false;
-  if (check === "save") return chargeGap(operation, price) === null;
+/** Whether `declaration` can bill `price`, by the check asked for. */
+function declarationBillable(declaration: ProviderEndpointDeclaration, price: ModelPrice, check: BillingCheck): boolean {
+  if (keyedClockSession(declaration, price)) return false;
+  if (check === "save") return chargeGap(declaration, price) === null;
   // A custom provider's path is never served on a price that cannot bill some way of its in full: one rule
   // for serving and saving, so a model priced for another style is `wrong_unit` there, as whisper-1 is on chat.
-  if (operation.pricedEveryWay === true) return reach(operation, price, STANDARD_MODE, undefined) === "full";
-  return servable(operation, price);
+  if (declaration.pricedEveryWay === true) return reach(declaration, price, STANDARD_MODE, undefined) === "full";
+  return servable(declaration, price);
 }
 
-/** How `operation` bills `model` on a connection, in `mode` if one is asked about, by the check asked for. */
-export function billing(operation: ProviderEndpointDeclaration, connection: PriceSources, model: string, mode?: ServiceMode, check: BillingCheck = "serve"): Billing {
-  return billingAt(operation, resolve(connection, model, operation), mode, check);
+/** How `declaration` bills `model` on a connection, in `mode` if one is asked about, by the check asked for. */
+export function billing(declaration: ProviderEndpointDeclaration, connection: PriceSources, model: string, mode?: ServiceMode, check: BillingCheck = "serve"): Billing {
+  return billingAt(declaration, resolve(connection, model, declaration), mode, check);
 }
 
 /** `billing`, given the model's resolved price: the one place the rule is written. */
-function billingAt(operation: ProviderEndpointDeclaration, resolved: ResolvedPrice | null, mode?: ServiceMode, check: BillingCheck = "serve"): Billing {
-  // A model of another kind is not this operation's, whatever it reports.
-  if (resolved !== null && !kindServed(operation, resolved.price)) return { price: null, reportsCost: false, problem: "wrong_unit" };
-  const cost = reportsCost(operation);
-  const price = resolved !== null && operationBillable(operation, resolved.price, check) ? resolved : null;
+function billingAt(declaration: ProviderEndpointDeclaration, resolved: ResolvedPrice | null, mode?: ServiceMode, check: BillingCheck = "serve"): Billing {
+  // A model of another kind is not this declaration's, whatever it reports.
+  if (resolved !== null && !kindServed(declaration, resolved.price)) return { price: null, reportsCost: false, problem: "wrong_unit" };
+  const cost = reportsCost(declaration);
+  const price = resolved !== null && declarationBillable(declaration, resolved.price, check) ? resolved : null;
   if (price === null) {
     if (cost) return { price: null, reportsCost: true, problem: null };
     return { price: null, reportsCost: false, problem: resolved === null ? "no_price" : "wrong_unit" };
@@ -369,8 +372,8 @@ function billingAt(operation: ProviderEndpointDeclaration, resolved: ResolvedPri
  * price is written. Serving calls it for each request; saving runs it over
  * every call a route allows (`reachableCalls`), so the two cannot disagree.
  *
- * - An operation this build does not serve yet is refused (`servedNow`).
- *   Saving asks `asIfServed`: it judges such an operation as if it were
+ * - A declaration this build does not serve yet is refused (`servedNow`).
+ *   Saving asks `asIfServed`: it judges such a declaration as if it were
  *   served, so it stays strict, and a release that serves it finds its calls
  *   already judged.
  * - The app's model list judges the model the request names.
@@ -380,7 +383,7 @@ function billingAt(operation: ProviderEndpointDeclaration, resolved: ResolvedPri
  *   (`priced_models`, fal's `run/{model...}`), that list. A path whose model
  *   is sent as one with no price is refused, as if it were not declared,
  *   exactly as a body's model is judged after its rewrite.
- * - A model priced only in a unit the operation cannot bill was never served
+ * - A model priced only in a unit the declaration cannot bill was never served
  *   on it, so it is refused even when listed. A model with no price at all is
  *   refused unless the app lists it by name: its price may have gone since,
  *   and it is served and priced later (`admissionProblem`).
@@ -394,10 +397,10 @@ export interface CallRefusal {
   readonly model: string;
 }
 
-/** A call serving admits: the operation, the model the request names and the one it is sent as, and how it is billed. */
+/** A call serving admits: the declaration, the model the request names and the one it is sent as, and how it is billed. */
 export interface ReachableCall {
   readonly kind: "admitted";
-  readonly operation: ProviderEndpointDeclaration;
+  readonly declaration: ProviderEndpointDeclaration;
   readonly requested: string;
   readonly model: string;
   readonly bill: Billing;
@@ -423,23 +426,23 @@ export interface RouteModels {
 }
 
 /**
- * Whether this build can serve an operation: a call measured from its
+ * Whether this build can serve a declaration: a call measured from its
  * response or its request, or a job whose final units come in a response
  * header (`../jobs/`).
  */
-export function servedNow(operation: ProviderEndpointDeclaration): boolean {
-  const { kind } = operation.meter;
-  if (operation.lifecycle === "job") return operation.job !== undefined && kind === "response_header";
+export function servedNow(declaration: ProviderEndpointDeclaration): boolean {
+  const { kind } = declaration.meter;
+  if (declaration.lifecycle === "job") return declaration.job !== undefined && kind === "response_header";
   return (
-    operation.lifecycle === "call" &&
+    declaration.lifecycle === "call" &&
     (kind === "response_json" || kind === "response_header" || kind === "request_measure" || kind === "request_count")
   );
 }
 
-/** Whether the operation's model is a path part whose closed list is the priced models. */
-function pricedModelsPath(operation: ProviderEndpointDeclaration): boolean {
-  const location = operation.model;
-  return location.in === "path" && operation.multiSegment?.[location.part] === "priced_models";
+/** Whether the declaration's model is a path part whose closed list is the priced models. */
+function pricedModelsPath(declaration: ProviderEndpointDeclaration): boolean {
+  const location = declaration.model;
+  return location.in === "path" && declaration.multiSegment?.[location.part] === "priced_models";
 }
 
 /**
@@ -454,7 +457,7 @@ function admissionProblem(bill: Billing, listed: boolean): "wrong_unit" | "no_pr
 }
 
 /**
- * How a caller resolves a call. `asIfServed`: judge an operation this build
+ * How a caller resolves a call. `asIfServed`: judge a declaration this build
  * does not serve yet as if it did, as saving does. `forgivingPrice`: admit a
  * model with no price, as a listed one is: a live request's other models,
  * which may never answer. One with no price that does answer is left
@@ -469,22 +472,22 @@ export function resolveCall(
   route: RouteModels,
   rewrites: Readonly<Record<string, string>> | undefined,
   sources: PriceSources,
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   requested: string,
   listed: ReadonlySet<string> | null = listOf(route),
   options: ResolveOptions = {},
 ): CallResolution {
-  if (!options.asIfServed && !servedNow(operation)) return { kind: "refused", reason: "not_served", model: requested };
+  if (!options.asIfServed && !servedNow(declaration)) return { kind: "refused", reason: "not_served", model: requested };
   if (listed !== null && !listed.has(requested)) return { kind: "refused", reason: "model_not_allowed", model: requested };
-  // An operation that serves only ids of one form (ElevenLabs agents, `agent_…`): any other is a model of
+  // A declaration that serves only ids of one form (ElevenLabs agents, `agent_…`): any other is a model of
   // another kind for it, whatever its price, so a legacy id never skips the agent's setup checks (Sol, #275).
-  if (operation.modelPrefix !== undefined && !hasPrefix(requested, operation.modelPrefix)) return { kind: "refused", reason: "wrong_unit", model: requested };
-  const model = rewrittenModel(operation, requested, rewrites);
-  if (pricedModelsPath(operation) && resolve(sources, model, operation) === null) return { kind: "refused", reason: "unpriced_path", model };
-  const bill = billing(operation, sources, model);
+  if (declaration.modelPrefix !== undefined && !hasPrefix(requested, declaration.modelPrefix)) return { kind: "refused", reason: "wrong_unit", model: requested };
+  const model = rewrittenModel(declaration, requested, rewrites);
+  if (pricedModelsPath(declaration) && resolve(sources, model, declaration) === null) return { kind: "refused", reason: "unpriced_path", model };
+  const bill = billing(declaration, sources, model);
   const problem = admissionProblem(bill, listed !== null);
   if (problem !== null) return { kind: "refused", reason: problem, model };
-  return { kind: "admitted", operation, requested, model, bill };
+  return { kind: "admitted", declaration, requested, model, bill };
 }
 
 /**
@@ -495,20 +498,20 @@ export const BACKEND_BUDGET_BYTES = 8 * 1024;
 
 /**
  * The models a live session's backend may call (GPT-Live's, 9g; plan, "GPT-Live backend rules"): each
- * judged by `operation`'s own call rule, as a call to it would be (the app's model list, then the kind
+ * judged by `declaration`'s own call rule, as a call to it would be (the app's model list, then the kind
  * and the price), and priced, so no backend call is ever booked without a price. With no model list,
  * the candidates are every model priced on the connection: our list's first, then its own. Names are
  * taken in that order while they fit `BACKEND_BUDGET_BYTES`, so our list's short names always do.
  * Never throws: a connection whose rates can't be read allows no backend model.
  */
-export function backendModels(route: RouteModels, sources: PriceSources, operation: ProviderEndpointDeclaration): string[] {
+export function backendModels(route: RouteModels, sources: PriceSources, declaration: ProviderEndpointDeclaration): string[] {
   const models: string[] = [];
   try {
     const listed = listOf(route);
     const candidates = listed !== null ? [...listed] : [...new Set([...listedModels(sources.type), ...Object.keys(sources.rates() ?? {})])];
     let bytes = 0;
     for (const model of candidates) {
-      if (!backendModelAllowed(route, sources, operation, model)) continue;
+      if (!backendModelAllowed(route, sources, declaration, model)) continue;
       // The name, quoted, and its comma.
       const size = JSON.stringify(model).length + 1;
       if (bytes + size > BACKEND_BUDGET_BYTES) break;
@@ -523,15 +526,15 @@ export function backendModels(route: RouteModels, sources: PriceSources, operati
 
 /**
  * Whether a live session's backend may call `model` (GPT-Live's, 9g): by its literal name, as the relay
- * checks it (no rewrite), judged by `operation`'s own call rule, and with token rates in the standard
+ * checks it (no rewrite), judged by `declaration`'s own call rule, and with token rates in the standard
  * tier, the one the relay pins (Sol, #272 round 3): a model priced only under Fast could never be billed.
  * Saving an app and the session's ticket both ask this. May throw on unreadable rates.
  */
-export function backendModelAllowed(route: RouteModels, sources: PriceSources, operation: ProviderEndpointDeclaration, model: string): boolean {
-  const resolved = resolve(sources, model, operation);
+export function backendModelAllowed(route: RouteModels, sources: PriceSources, declaration: ProviderEndpointDeclaration, model: string): boolean {
+  const resolved = resolve(sources, model, declaration);
   const standard = resolved === null ? undefined : priceInMode(resolved.price, STANDARD_MODE);
   if (standard?.rates.input === undefined || standard.rates.output === undefined) return false;
-  return resolveCall(route, undefined, sources, operation, model, listOf(route), SAVING).kind === "admitted";
+  return resolveCall(route, undefined, sources, declaration, model, listOf(route), SAVING).kind === "admitted";
 }
 
 /**
@@ -542,16 +545,16 @@ export function backendModelAllowed(route: RouteModels, sources: PriceSources, o
  * rewrite applies, and it is always admitted. Serving calls it for each
  * request, and saving a custom provider checks each listed price with it
  * (`callGap`), so the two cannot disagree. A request that reaches a
- * live-session token path (plan D4) is billed the same way, as a
- * `live_token` call.
+ * live-session token path (plan D4) is billed the same way, as one call of
+ * its listed endpoint.
  */
-export function resolvePassthrough(listed: PassthroughPath, liveToken = false): ReachableCall {
-  const operation = liveToken ? LIVE_TOKEN_OPERATION : PASSTHROUGH_OPERATION;
+export function resolvePassthrough(listed: PassthroughPath): ReachableCall {
+  const declaration = LISTED_CALL;
   const bill: Billing =
     listed.priceNano === undefined
       ? { price: null, reportsCost: false, problem: null, notPriced: true }
-      : billingAt(operation, { price: { rates: { per_request: rate(listed.priceNano) }, raw: {} }, source: "customer_rate" });
-  return { kind: "admitted", operation, requested: "", model: "", bill };
+      : billingAt(declaration, { price: { rates: { per_request: rate(listed.priceNano) }, raw: {} }, source: "customer_rate" });
+  return { kind: "admitted", declaration, requested: "", model: "", bill };
 }
 
 /**
@@ -566,36 +569,36 @@ export function websocketPrice(perMinuteNano: number): ResolvedPrice {
 
 /**
  * How serving resolves a model a request names besides its own
- * (`alternativeModels`, Vercel's fallback models), on an operation that
+ * (`alternativeModels`, Vercel's fallback models), on a declaration that
  * admitted the request's own model: it passes the same model list
  * (`allowed`), is judged under its own name, never rewritten, and is admitted
  * by the request's own rule (`admissionProblem`).
  */
 export function resolveAlternative(
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   sources: PriceSources,
   named: string,
   allowed: ReadonlySet<string> | null,
   options: ResolveOptions = {},
 ): CallResolution {
-  if (!options.asIfServed && !servedNow(operation)) return { kind: "refused", reason: "not_served", model: named };
+  if (!options.asIfServed && !servedNow(declaration)) return { kind: "refused", reason: "not_served", model: named };
   if (allowed !== null && !allowed.has(named)) return { kind: "refused", reason: "model_not_allowed", model: named };
-  const bill = billing(operation, sources, named);
+  const bill = billing(declaration, sources, named);
   const problem = admissionProblem(bill, allowed !== null || options.forgivingPrice === true);
   if (problem !== null) return { kind: "refused", reason: problem, model: named };
-  return { kind: "admitted", operation, requested: named, model: named, bill };
+  return { kind: "admitted", declaration, requested: named, model: named, bill };
 }
 
-/** Why serving leaves a Custom Endpoint target out of its chain: its connection has no operation for the Custom Endpoint, or, for a fallback, the model cannot be billed there. */
+/** Why serving leaves a Custom Endpoint target out of its chain: its connection has no declaration for the Custom Endpoint, or, for a fallback, the model cannot be billed there. */
 export type CustomEndpointTargetResolution =
-  | { readonly kind: "refused"; readonly reason: "no_operation" }
-  | { readonly kind: "refused"; readonly reason: "unbillable"; readonly operation: ProviderEndpointDeclaration; readonly model: string; readonly bill: Billing }
+  | { readonly kind: "refused"; readonly reason: "no_declaration" }
+  | { readonly kind: "refused"; readonly reason: "unbillable"; readonly declaration: ProviderEndpointDeclaration; readonly model: string; readonly bill: Billing }
   | ReachableCall;
 
 /**
  * How serving resolves one target of a Custom Endpoint's chain on its connection:
  *
- * - the operation is the one the target names, or the first of the Custom Endpoint's
+ * - the declaration is the one the target names, or the first of the Custom Endpoint's
  *   API style a Custom Endpoint can use (`customEndpointDeclaration`); a caller asking for
  *   Gemini's stream gets its streaming sibling (`streamingSibling`);
  * - the model is the target's own: an app's rewrites never apply;
@@ -607,7 +610,7 @@ export type CustomEndpointTargetResolution =
 export function resolveCustomEndpointTarget(
   description: ProviderDescription,
   style: ApiStyle,
-  target: { readonly operation?: string | undefined; readonly model: string },
+  target: { readonly provider_endpoint?: string | undefined; readonly model: string },
   sources: PriceSources,
   options: {
     readonly primary: boolean;
@@ -615,15 +618,15 @@ export function resolveCustomEndpointTarget(
     readonly select?: { readonly params: Readonly<Record<string, unknown>>; readonly baseUrl: string | null } | undefined;
   },
 ): CustomEndpointTargetResolution {
-  const chosen = customEndpointDeclaration(description, style, target.operation, target.model);
-  if (chosen === null) return { kind: "refused", reason: "no_operation" };
-  const operation = (options.streaming && streamingSibling(description, chosen)) || chosen;
+  const chosen = customEndpointDeclaration(description, style, target.provider_endpoint, target.model);
+  if (chosen === null) return { kind: "refused", reason: "no_declaration" };
+  const declaration = (options.streaming && streamingSibling(description, chosen)) || chosen;
   const model = target.model;
-  const bill = billing(operation, sources, model);
-  if (bill.problem !== null && !options.primary) return { kind: "refused", reason: "unbillable", operation, model, bill };
+  const bill = billing(declaration, sources, model);
+  if (bill.problem !== null && !options.primary) return { kind: "refused", reason: "unbillable", declaration, model, bill };
   const select = options.select;
-  const mode = select === undefined ? undefined : requestedServiceMode(description, operation, select.baseUrl, select.params as Record<string, unknown>, model).mode;
-  return { kind: "admitted", operation, requested: model, model, bill, ...(mode !== undefined && !isStandardMode(mode) ? { mode } : {}) };
+  const mode = select === undefined ? undefined : requestedServiceMode(description, declaration, select.baseUrl, select.params as Record<string, unknown>, model).mode;
+  return { kind: "admitted", declaration, requested: model, model, bill, ...(mode !== undefined && !isStandardMode(mode) ? { mode } : {}) };
 }
 
 /** Each allowlist as a set, built once per list: a route's config is one object for the Worker's life, so serving and saving share it. */
@@ -664,14 +667,14 @@ export function knownModel(
 }
 
 /**
- * The model names a request to `operation` on a route can carry: its fixed
+ * The model names a request to `declaration` on a route can carry: its fixed
  * model, when it has one; otherwise the route's model list, or, with none,
  * every model it could name that has a price of the connection's own or a
  * rewrite, and the model a request naming none is sent with (`default`).
- * `named` is the route's part, worked out once for all its operations.
+ * `named` is the route's part, worked out once for all its declarations.
  */
-function candidateModels(operation: ProviderEndpointDeclaration, named: readonly string[], listed: boolean): readonly string[] {
-  const location = operation.model;
+function candidateModels(declaration: ProviderEndpointDeclaration, named: readonly string[], listed: boolean): readonly string[] {
+  const location = declaration.model;
   if (location.in === "fixed") return [location.model];
   const fallback = "default" in location ? location.default : undefined;
   if (listed || fallback === undefined || named.includes(fallback)) return named;
@@ -697,7 +700,7 @@ export interface ConnectionView {
 export interface AppCallConfig {
   readonly routing: {
     readonly all_providers?: boolean | undefined;
-    readonly providers: Readonly<Record<string, { readonly operations?: readonly string[] | undefined; readonly models?: readonly string[] | undefined }>>;
+    readonly providers: Readonly<Record<string, { readonly provider_endpoints?: readonly string[] | undefined; readonly models?: readonly string[] | undefined }>>;
     readonly model_rewrites?: Readonly<Record<string, string>> | undefined;
   };
   readonly custom_endpoints?:
@@ -706,17 +709,17 @@ export interface AppCallConfig {
           string,
           {
             readonly provider: string;
-            readonly operation: string;
+            readonly provider_endpoint: string;
             readonly model: string;
             readonly params?: Readonly<Record<string, unknown>> | undefined;
-            readonly fallback?: readonly { readonly provider: string; readonly operation?: string | undefined; readonly model: string }[] | undefined;
+            readonly fallback?: readonly { readonly provider: string; readonly provider_endpoint?: string | undefined; readonly model: string }[] | undefined;
           }
         >
       >
     | undefined;
 }
 
-/** Saving judges every operation, served yet or not (`ResolveOptions`). */
+/** Saving judges every declaration, served yet or not (`ResolveOptions`). */
 const SAVING: ResolveOptions = { asIfServed: true };
 
 /** Counts the calls resolved while enumerating, beside `CHECK_PROBES`: tests read it to count work, never time. */
@@ -726,25 +729,31 @@ export const RESOLVED_CALLS = { count: 0 };
  * Every call an app lets through, at every entry point serving has, each
  * resolved by the function serving calls there:
  *
- * - each proxy route: `resolveCall` over its enabled operations and every
+ * - each proxy route: `resolveCall` over its enabled declarations and every
  *   model name a request to each can carry (`candidateModels`);
  * - each model a request may name besides its own (`resolveAlternative`,
  *   Vercel's fallback models);
- * - each Custom Endpoint target (`resolveCustomEndpointTarget`), on the operation it picks and
+ * - each Custom Endpoint target (`resolveCustomEndpointTarget`), on the declaration it picks and
  *   its streaming sibling, in the service mode its `params` select. A
  *   fallback serving cannot bill is included: serving would drop it without
  *   a word, so saving judges it (`callGap`) and refuses it.
  *
- * Operations this build does not serve yet are judged as if they were.
+ * Declarations this build does not serve yet are judged as if they were.
  *
  * A connection whose rates cannot be read is named in `unreadable`, and its
  * calls are left out: no decision about them can be made. A route with no
  * model list allows any model with a price, our list's included: those are
  * judged by a test over the price list, as no save could name them all.
+ *
+ * A Custom Endpoint's API style comes from its primary's description, read
+ * through `describe`. By default that is `connection`'s view. A caller that
+ * judges only one connection passes the others' descriptions here, so a
+ * fallback on that connection is still judged.
  */
 export function reachableCalls(
   app: AppCallConfig,
   connection: (slug: string) => ConnectionView | null,
+  describe: (slug: string) => ProviderDescription | null = (slug) => connection(slug)?.description ?? null,
 ): { readonly calls: readonly AppCall[]; readonly unreadable: ReadonlySet<string> } {
   const calls: AppCall[] = [];
   const unreadable = new Set<string>();
@@ -760,22 +769,23 @@ export function reachableCalls(
   for (const [slug, route] of Object.entries(app.routing.providers)) {
     const view = connection(slug);
     if (view === null) continue;
-    const operations = view.description.endpoints.filter((operation) => routeAllows(route, operation.name));
+    const provider = compiled(view.description);
+    const declarations = view.description.endpoints.filter((declaration) => routeAllows(route, provider.endpointOf(declaration), declaration));
     guarded(slug, () => {
       const found: AppCall[] = [];
       const listed = listOf(route);
       const named = routeNames(route, rewrites, view.sources);
-      for (const operation of operations) {
-        const names = candidateModels(operation, named, listed !== null);
+      for (const declaration of declarations) {
+        const names = candidateModels(declaration, named, listed !== null);
         for (const requested of names) {
           RESOLVED_CALLS.count += 1;
-          const call = resolveCall(route, rewrites, view.sources, operation, requested, listed, SAVING);
+          const call = resolveCall(route, rewrites, view.sources, declaration, requested, listed, SAVING);
           if (call.kind === "admitted") found.push({ ...call, slug, entry: "proxy" });
         }
-        if (readingRules(view.description, operation).alternativeModels === undefined) continue;
+        if (readingRules(view.description, declaration).alternativeModels === undefined) continue;
         for (const other of names) {
           RESOLVED_CALLS.count += 1;
-          const call = resolveAlternative(operation, view.sources, other, listed, SAVING);
+          const call = resolveAlternative(declaration, view.sources, other, listed, SAVING);
           if (call.kind === "admitted") found.push({ ...call, slug, entry: "alternative" });
         }
       }
@@ -783,9 +793,11 @@ export function reachableCalls(
     });
   }
   for (const [name, customEndpoint] of Object.entries(app.custom_endpoints ?? {})) {
-    const style = declaredOperation(customEndpoint.operation)?.style;
+    // The primary's connection decides the API style, as serving reads it (`../proxy/custom-endpoints.ts`).
+    const primary = describe(customEndpoint.provider);
+    const style = primary === null ? undefined : compiled(primary).declaration(customEndpoint.provider_endpoint)?.style;
     if (style === undefined) continue;
-    const targets = [{ provider: customEndpoint.provider, operation: customEndpoint.operation as string | undefined, model: customEndpoint.model }, ...(customEndpoint.fallback ?? [])];
+    const targets = [{ provider: customEndpoint.provider, provider_endpoint: customEndpoint.provider_endpoint as string | undefined, model: customEndpoint.model }, ...(customEndpoint.fallback ?? [])];
     targets.forEach((target, index) => {
       const view = connection(target.provider);
       if (view === null) return;
@@ -796,7 +808,7 @@ export function reachableCalls(
           const select = customEndpoint.params === undefined ? undefined : { params: customEndpoint.params, baseUrl: view.baseUrl ?? null };
           // Every target as serving bills it once reached: serving leaves out a fallback it cannot bill without a word, so saving judges it instead.
           const call = resolveCustomEndpointTarget(view.description, style, target, view.sources, { primary: true, streaming, select });
-          if (call.kind !== "admitted" || found.some((one) => one.operation === call.operation)) continue;
+          if (call.kind !== "admitted" || found.some((one) => one.declaration === call.declaration)) continue;
           found.push({ ...call, slug: target.provider, entry: `custom_endpoint:${name}:${index}` });
         }
         return found;
@@ -806,14 +818,18 @@ export function reachableCalls(
   return { calls, unreadable };
 }
 
-/** A call's identity across a save: where it comes in, the connection, the operation, the model the request names, the one it is sent as, and the mode it selects. */
+/**
+ * A call's identity across a save: where it comes in, the connection, the provider endpoint and its API
+ * style, the model the request names, the one it is sent as, and the mode it selects. A custom path that
+ * keeps its text but changes its style is a new call, judged again.
+ */
 export function callKey(call: AppCall): string {
-  return [call.entry, call.slug, call.operation.name, call.requested, call.model, call.mode === undefined ? "" : serviceModeName(call.mode)].join("\u0000");
+  return [call.entry, call.slug, providerEndpointOf(call.declaration), call.declaration.style ?? "", call.requested, call.model, call.mode === undefined ? "" : serviceModeName(call.mode)].join("\u0000");
 }
 
 /**
  * The `save` rule for a call serving admits: every way its answers come out
- * is charged. An operation that reports its own cost charges it whatever the
+ * is charged. A declaration that reports its own cost charges it whatever the
  * price (`billingAt`); otherwise the call's price must charge every way, at
  * every key value and mode (`chargeGap`), and a call with no price at all
  * (a listed model whose price is gone) cannot. A call that selects a
@@ -822,33 +838,33 @@ export function callKey(call: AppCall): string {
  */
 export function callGap(call: ReachableCall): Gap | null {
   if (call.bill.reportsCost || call.bill.notPriced === true) return null;
-  if (call.bill.price === null) return { values: {}, mode: "standard", operation: call.operation.name };
-  if (call.mode !== undefined && billingAt(call.operation, call.bill.price, call.mode).problem === "no_mode_price") {
-    return { values: {}, mode: serviceModeName(call.mode), operation: call.operation.name, selectedMode: true };
+  if (call.bill.price === null) return { values: {}, mode: "standard", declaration: call.declaration };
+  if (call.mode !== undefined && billingAt(call.declaration, call.bill.price, call.mode).problem === "no_mode_price") {
+    return { values: {}, mode: serviceModeName(call.mode), declaration: call.declaration, selectedMode: true };
   }
-  return chargeGap(call.operation, call.bill.price.price);
+  return chargeGap(call.declaration, call.bill.price.price);
 }
 
 /**
- * The one rule for a model an app lists on a route: some operation the route
+ * The one rule for a model an app lists on a route: some declaration the route
  * enables serves it (`resolveCall`). An app may list `whisper-1` beside its
  * chat models for its transcriptions: a call to one that cannot bill it is
  * refused when made. Each call it admits is judged as any other (`callGap`).
  * Returns null when it may be listed, or the refusal that stands for all:
  * the first refusal over its price (`wrong_unit`, `no_price`,
- * `unpriced_path`). An operation this build does not serve yet is judged as
+ * `unpriced_path`). A declaration this build does not serve yet is judged as
  * if it were, as every save judges it.
  */
 export function listedModelRefusal(
   route: RouteModels,
   rewrites: Readonly<Record<string, string>> | undefined,
   sources: PriceSources,
-  operations: readonly ProviderEndpointDeclaration[],
+  declarations: readonly ProviderEndpointDeclaration[],
   listed: string,
 ): CallRefusal | null {
   let refusal: CallRefusal | null = null;
-  for (const operation of operations) {
-    const call = resolveCall(route, rewrites, sources, operation, listed, undefined, SAVING);
+  for (const declaration of declarations) {
+    const call = resolveCall(route, rewrites, sources, declaration, listed, undefined, SAVING);
     if (call.kind === "admitted") return null;
     if (refusal === null && call.reason !== "model_not_allowed") refusal = call;
   }
@@ -858,24 +874,22 @@ export function listedModelRefusal(
 /**
  * Whether a rewrite's target has a price this account could bill it at. A
  * rewrite names no provider, so any source counts: some connection has some
- * operation that could bill it (in any unit: each route that lists the model,
+ * declaration that could bill it (in any unit: each route that lists the model,
  * and each request, judges the unit), or our price list lists it for any
- * provider type (v1). A connection whose operations bill without a price is
+ * provider type (v1). A connection whose declarations bill without a price is
  * judged before its rates are read.
  */
 export function rewriteTargetBillable(
   model: string,
-  connections: readonly PriceSources[],
+  connections: readonly { readonly sources: PriceSources; readonly declarations: readonly ProviderEndpointDeclaration[] }[],
   providerTypes: readonly string[],
-  operationsOf: (type: string) => readonly ProviderEndpointDeclaration[],
 ): boolean {
   const couldBill = (problem: BillingProblem | null) => problem === null || problem === "wrong_unit";
   return (
     providerTypes.some((type) => listPrice(type, model) !== null) ||
-    connections.some((connection) => {
-      const operations = operationsOf(connection.type);
-      if (operations.some((operation) => couldBill(billingAt(operation, null).problem))) return true;
-      return operations.some((operation) => couldBill(billingAt(operation, resolve(connection, model, operation)).problem));
+    connections.some(({ sources: connection, declarations }) => {
+      if (declarations.some((declaration) => couldBill(billingAt(declaration, null).problem))) return true;
+      return declarations.some((declaration) => couldBill(billingAt(declaration, resolve(connection, model, declaration)).problem));
     })
   );
 }
@@ -894,9 +908,9 @@ export function providerListPrice(providerType: string, model: string): ModelPri
   return listPrice(providerType, model);
 }
 
-/** A charge's price, on the operation it was made on (its `priceList`, if any). */
-export function billingForCharge(connection: PriceSources, model: string, operation?: string): ResolvedPrice | null {
-  return resolve(connection, model, operation === undefined ? undefined : (declaredOperation(operation) ?? undefined));
+/** A charge's price, on the declaration it was made on (its `priceList`, if any). */
+export function billingForCharge(connection: PriceSources, model: string, declaration?: Pick<ProviderEndpointDeclaration, "priceList">): ResolvedPrice | null {
+  return resolve(connection, model, declaration);
 }
 
 /** The most price-key combinations a price may have: a stored price never has more, so pricing never tries more. */
@@ -904,12 +918,12 @@ export const MAX_PRICE_KEY_COMBINATIONS = 256;
 
 /**
  * Whether a customer's stored price for a model can be saved on a connection
- * of `providerType`, whose operations are `operations`. The model is looked
+ * of `providerType`, whose declarations are `declarations`. The model is looked
  * up exactly as live pricing looks it up (`priceSources`, `listedAs`, so a
  * gateway's `openai/gpt-4o` inherits OpenAI's modes). Its key values combine
  * in at most `MAX_PRICE_KEY_COMBINATIONS` ways, no effective price holds a
  * rate too large to store, and for every key value and every mode serving can
- * select, some operation of the connection can charge some way its answers
+ * select, some declaration of the connection can charge some way its answers
  * come out (the `save` check, by running the charge function). Returns null,
  * or what is wrong. Saving composes nothing of its own.
  */
@@ -917,13 +931,13 @@ export function savedPriceProblem(
   stored: CustomerRates,
   model: string,
   providerType: string,
-  operations: readonly ProviderEndpointDeclaration[],
+  declarations: readonly ProviderEndpointDeclaration[],
 ):
   | { readonly kind: "too_large" }
   | { readonly kind: "too_many_combinations"; readonly combinations: number }
   | {
       readonly kind: "session_rates";
-      readonly operation: string;
+      readonly providerEndpoint: ProviderEndpoint;
       readonly byClock: boolean;
       readonly tokensOnly: boolean;
       /**
@@ -938,8 +952,9 @@ export function savedPriceProblem(
       readonly kind: "bills_nothing";
       readonly values: Readonly<Record<string, string>>;
       readonly mode: string;
-      readonly operation?: string;
-      /** The measure the price has no rate for, when one operation is short of it. */
+      /** The endpoint that reaches the price only partly, when one does. */
+      readonly providerEndpoint?: ProviderEndpoint;
+      /** The measure the price has no rate for, when one declaration is short of it. */
       readonly measure?: string;
     }
   | null {
@@ -953,17 +968,17 @@ export function savedPriceProblem(
   // Realtime models): a custom price must still bill that session, by its own save check (for xAI, both
   // base rates and none by key value). Refused here, since an app that routes to it would otherwise be
   // judged only once the price had already made it ineligible, and its next session refused (Sol, #266
-  // rounds 2 and 3). Each session operation names its model kinds, so an image model's own price is never
+  // rounds 2 and 3). Each session declaration names its model kinds, so an image model's own price is never
   // judged by a session (Sol, #269 round 1).
-  // Each session operation judges against our price in its own section (`priceList`: Deepgram's stream).
+  // Each session declaration judges against our price in its own section (`priceList`: Deepgram's stream).
   // One whose meter bills the units its adapter counts (ElevenLabs' streaming characters, 10a) is judged the
   // same way: a custom price for a model our list prices for it must bill those units.
   // The model is read as live pricing reads it (`listedAs`): an ElevenLabs agent's id as the one agent price.
   const listedModel = listedAs(providerType, model);
-  const session = operations.find((operation) => {
-    if (!readSession(operation)) return false;
-    const listed = listPrice(operation.priceList ?? listedModel.type, listedModel.model);
-    return listed !== null && operationBillable(operation, listed, "save") && !operationBillable(operation, price, "save");
+  const session = declarations.find((declaration) => {
+    if (!readSession(declaration)) return false;
+    const listed = listPrice(declaration.priceList ?? listedModel.type, listedModel.model);
+    return listed !== null && declarationBillable(declaration, listed, "save") && !declarationBillable(declaration, price, "save");
   });
   if (session !== undefined) {
     const { meter } = session;
@@ -974,7 +989,7 @@ export function savedPriceProblem(
     // The rates named in the refusal: per_minute for a clock, and one for each unit the meter declares
     // (xAI's text messages, ElevenLabs' characters).
     const rates = byClock ? ["per_minute", ...unitRates] : unitRates;
-    return { kind: "session_rates", operation: session.name, byClock, tokensOnly, rates, withoutBy: byClock && session.priceKeys === undefined };
+    return { kind: "session_rates", providerEndpoint: providerEndpointOf(session), byClock, tokensOnly, rates, withoutBy: byClock && session.priceKeys === undefined };
   }
   try {
     effectivePrices(price);
@@ -982,36 +997,42 @@ export function savedPriceProblem(
     if (error instanceof MoneyError) return { kind: "too_large" };
     throw error;
   }
-  // A connection type with no operations has nothing to charge against, but a price with no rate at all bills nothing anywhere.
-  if (operations.length === 0) {
+  // A connection type with no declarations has nothing to charge against, but a price with no rate at all bills nothing anywhere.
+  if (declarations.length === 0) {
     const empty = effectivePrices(price).find((one) => Object.keys(one.price.rates).length === 0);
     return empty === undefined ? null : { kind: "bills_nothing", values: empty.values, mode: empty.mode };
   }
-  // The connection does not know which operations an app will enable: its own rates must charge some
-  // operation fully, at every key value and mode. The apps that route to it are judged call by call when
+  // The connection does not know which declarations an app will enable: its own rates must charge some
+  // declaration fully, at every key value and mode. The apps that route to it are judged call by call when
   // its rates are saved (`../admin/apps.ts`, `checkConnectionChange`).
-  const gap = ownRatesGap(operations, price);
+  const gap = ownRatesGap(declarations, price);
   if (gap === null) return null;
-  const named = operations.find((operation) => operation.name === gap.operation) ?? (operations.length === 1 ? operations[0] : undefined);
+  const named = gap.declaration ?? (declarations.length === 1 ? declarations[0] : undefined);
   const measure = named === undefined ? null : missingMeasure(named, price);
-  return { kind: "bills_nothing", ...gap, ...(measure !== null ? { measure } : {}) };
+  return {
+    kind: "bills_nothing",
+    values: gap.values,
+    mode: gap.mode,
+    ...(gap.declaration === undefined ? {} : { providerEndpoint: providerEndpointOf(gap.declaration) }),
+    ...(measure !== null ? { measure } : {}),
+  };
 }
 
 /**
- * The first key values and mode at which no operation charges `price` fully
+ * The first key values and mode at which no declaration charges `price` fully
  * from its own rates, or null: a connection's rates must be usable somewhere.
- * An operation that reports its own cost does not count: the rates must
- * charge something themselves. The first operation reaching it only partly is
+ * A declaration that reports its own cost does not count: the rates must
+ * charge something themselves. The first declaration reaching it only partly is
  * named, when one does.
  */
-function ownRatesGap(operations: readonly ProviderEndpointDeclaration[], price: ModelPrice): Gap | null {
+function ownRatesGap(declarations: readonly ProviderEndpointDeclaration[], price: ModelPrice): Gap | null {
   const reachOf = reaches(price);
   for (const candidate of keyCandidates(price).candidates) {
     for (const mode of servedModes(price)) {
-      const all = operations.map((operation) => reachOf(operation, mode, candidate.values));
+      const all = declarations.map((declaration) => reachOf(declaration, mode, candidate.values));
       if (all.includes("full")) continue;
       const partly = all.indexOf("partial");
-      return { values: candidate.values, mode: serviceModeName(mode), ...(partly === -1 ? {} : { operation: operations[partly]!.name }) };
+      return { values: candidate.values, mode: serviceModeName(mode), ...(partly === -1 ? {} : { declaration: declarations[partly]! }) };
     }
   }
   return null;
@@ -1022,9 +1043,9 @@ function ownRatesGap(operations: readonly ProviderEndpointDeclaration[], price: 
  * or null when the list has no rate for it. Only a comparison: a cross-check
  * header is judged by it (`src/proxy/meter.ts`), and nothing is billed by it.
  */
-/** One operation a model's calls can take, and every service mode it can be billed in (`selectableModes`). */
+/** One declaration a model's calls can take, and every service mode it can be billed in (`selectableModes`). */
 export interface ModeCalls {
-  readonly operation: ProviderEndpointDeclaration;
+  readonly declaration: ProviderEndpointDeclaration;
   readonly modes: readonly ServiceMode[];
 }
 
@@ -1055,15 +1076,15 @@ export function unusedModeRate(
   const thresholds = [entry.long_context_threshold, ...Object.values(entry.modes ?? {}).map((one) => one?.long_context_threshold)].filter(
     (value): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
   );
-  const usagesOf = (operation: ProviderEndpointDeclaration) =>
-    meterCases(operation)
+  const usagesOf = (declaration: ProviderEndpointDeclaration) =>
+    meterCases(declaration)
       .flat()
       .flatMap((usage) => [usage, ...(usage.noTokens === true ? [] : thresholds.map((threshold) => ({ ...usage, inputTokens: threshold + 1 })))]);
   const charges = (rates: CustomerRates): string[] => {
     const price = customerPrice(rates, model);
     if (price === null) return [];
-    return calls.flatMap(({ operation, modes: selectable }) =>
-      usagesOf(operation).flatMap((usage) =>
+    return calls.flatMap(({ declaration, modes: selectable }) =>
+      usagesOf(declaration).flatMap((usage) =>
         selectable.map((mode) => JSON.stringify(priceInServedMode(price, usage, mode), (_, value: unknown) => (typeof value === "bigint" ? value.toString() : value))),
       ),
     );

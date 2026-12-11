@@ -1,20 +1,20 @@
 /**
  * Reading and changing named fields of a request (plan section 4.1): the one
- * place a request field is found by an operation's `FieldRef`.
+ * place a request field is found by a declaration's `FieldRef`.
  *
  * - Request measures: what a meter takes from the request itself, for an
- *   operation whose provider reports no usage (`request_measure`), an
+ *   declaration whose provider reports no usage (`request_measure`), an
  *   estimate before a header reports the billed amount (`response_header`),
  *   or an answer with no usage at all (`response_json`'s `requestMeasure`).
  * - Price keys: the request values a rate depends on, such as an image size.
- * - Outbound fields: webhook fields, and fetch fields the operation does not
+ * - Outbound fields: webhook fields, and fetch fields the declaration does not
  *   need, removed before the request is sent, so the provider never calls or
  *   fetches a URL whose cost the budget never sees.
  *
  * A JSON body is read by dot path. A form is read from the fields the scanner
  * took from it (`requestFormFields` names them). A query from the URL.
  */
-import { requestMeasuresOf, type FieldRef, type ProviderEndpointDeclaration, type RequestMeasure, type SwitchKind, type Unit } from "../providers/operation.ts";
+import { requestMeasuresOf, type FieldRef, type ProviderEndpointDeclaration, type RequestMeasure, type SwitchKind, type Unit } from "../providers/declaration.ts";
 import { log } from "../core/log.ts";
 import type { ModelPrice } from "../pricing/prices.ts";
 import { scaledCount } from "../pricing/units.ts";
@@ -48,17 +48,17 @@ export function fieldValue(fields: RequestFields, ref: FieldRef): unknown {
   return fieldAt(fields.body, ref.field);
 }
 
-/** The form fields an operation reads, besides its model and service mode: measures, price keys and outbound fields. */
-export function requestFormFields(operation: ProviderEndpointDeclaration): string[] {
-  const refs: FieldRef[] = (operation.priceKeys ?? []).flatMap((key) => [key.from, ...(key.answeredWhen === undefined ? [] : [key.answeredWhen]), ...(key.alsoOn ?? [])]);
-  for (const ref of operation.unpricedOptions ?? []) refs.push(ref);
-  for (const measure of requestMeasuresOf(operation.meter)) {
+/** The form fields a declaration reads, besides its model and service mode: measures, price keys and outbound fields. */
+export function requestFormFields(declaration: ProviderEndpointDeclaration): string[] {
+  const refs: FieldRef[] = (declaration.priceKeys ?? []).flatMap((key) => [key.from, ...(key.answeredWhen === undefined ? [] : [key.answeredWhen]), ...(key.alsoOn ?? [])]);
+  for (const ref of declaration.unpricedOptions ?? []) refs.push(ref);
+  for (const measure of requestMeasuresOf(declaration.meter)) {
     if (measure.measure === "one") continue;
     refs.push({ in: "form", field: measure.field });
     if (measure.measure === "image_megapixels") refs.push({ in: "form", field: measure.size });
     if (measure.measure === "frames_seconds") refs.push({ in: "form", field: measure.fps });
   }
-  for (const ref of outboundRemoved(operation)) refs.push(ref);
+  for (const ref of outboundRemoved(declaration)) refs.push(ref);
   return refs.filter((ref) => ref.in !== "query").map((ref) => ref.field);
 }
 
@@ -141,15 +141,15 @@ function requestUsageOf(counts: Readonly<Partial<Record<Unit, number>>>, estimat
 }
 
 /**
- * What an operation's meter measures from the request, or null when its
+ * What a declaration's meter measures from the request, or null when its
  * meter takes nothing from it, or the request does not give the measure.
  * A request count is always one request.
  */
-export function requestUsage(operation: ProviderEndpointDeclaration, fields: RequestFields, priceKind?: string): UsageObservation | null {
-  if (operation.meter.kind === "request_count") return requestUsageOf({ requests: 1 }, false);
+export function requestUsage(declaration: ProviderEndpointDeclaration, fields: RequestFields, priceKind?: string): UsageObservation | null {
+  if (declaration.meter.kind === "request_count") return requestUsageOf({ requests: 1 }, false);
   // Every measure the request gives, each in its own unit; one it does not give is left out.
   const counts: Partial<Record<Unit, number>> = {};
-  for (const measure of requestMeasuresOf(operation.meter)) {
+  for (const measure of requestMeasuresOf(declaration.meter)) {
     const amount = measuredAmount(measure, fields, priceKind);
     if (amount === null) continue;
     const count = scaledCount(measure.unit, amount);
@@ -174,7 +174,7 @@ export function switchedOn(fields: RequestFields, ref: FieldRef, kind: SwitchKin
 }
 
 /**
- * The values of an operation's price keys in the request, as text (a boolean
+ * The values of a declaration's price keys in the request, as text (a boolean
  * as `true` or `false`, as fal's `generate_audio`), with each key's default
  * where the request names none. A switch key (`kind`) is `true` or `false`,
  * never the request's own text. Any other value, or one longer than 100
@@ -182,8 +182,8 @@ export function switchedOn(fields: RequestFields, ref: FieldRef, kind: SwitchKin
  * key the provider chooses for this request (`answeredWhen`): the answer's
  * value fills it (`answeredPriceKeys`).
  */
-export function priceKeyValues(operation: ProviderEndpointDeclaration, fields: RequestFields): Record<string, string> | undefined {
-  const keys = operation.priceKeys;
+export function priceKeyValues(declaration: ProviderEndpointDeclaration, fields: RequestFields): Record<string, string> | undefined {
+  const keys = declaration.priceKeys;
   if (keys === undefined || keys.length === 0) return undefined;
   const values: Record<string, string> = {};
   for (const key of keys) {
@@ -205,8 +205,8 @@ export function priceKeyValues(operation: ProviderEndpointDeclaration, fields: R
 }
 
 /** The price keys the provider chooses for this request (`answeredWhen` on): the answer reports their values. */
-export function answeredPriceKeys(operation: ProviderEndpointDeclaration, fields: RequestFields): string[] {
-  return (operation.priceKeys ?? []).filter((key) => key.answeredWhen !== undefined && switchedOn(fields, key.answeredWhen, "flag")).map((key) => key.name);
+export function answeredPriceKeys(declaration: ProviderEndpointDeclaration, fields: RequestFields): string[] {
+  return (declaration.priceKeys ?? []).filter((key) => key.answeredWhen !== undefined && switchedOn(fields, key.answeredWhen, "flag")).map((key) => key.name);
 }
 
 /**
@@ -214,8 +214,8 @@ export function answeredPriceKeys(operation: ProviderEndpointDeclaration, fields
  * asked for (`answeredWhen` on the model): the priced models each name its
  * answer may report stands for (`servedAs`). Null otherwise.
  */
-function servedModels(operation: ProviderEndpointDeclaration, fields: RequestFields): Readonly<Record<string, readonly string[]>> | null {
-  const location = operation.model;
+function servedModels(declaration: ProviderEndpointDeclaration, fields: RequestFields): Readonly<Record<string, readonly string[]>> | null {
+  const location = declaration.model;
   if (location.in !== "query" || location.answeredWhen === undefined || !switchedOn(fields, location.answeredWhen, "flag")) return null;
   return location.servedAs ?? {};
 }
@@ -241,23 +241,23 @@ export interface RequestFacts {
 }
 
 /**
- * The one place a request's billing facts are worked out from its operation,
+ * The one place a request's billing facts are worked out from its declaration,
  * its fields (body and query) and its price, for the proxy and endpoints alike.
  * An option billed on top at a price the gateway lacks is logged here.
  */
 export function requestFacts(
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   fields: RequestFields,
   price: ModelPrice | null,
   logFacts: Readonly<Record<string, unknown>>,
 ): RequestFacts {
-  const measured = requestUsage(operation, fields, price?.kind);
-  const priceKeys = priceKeyValues(operation, fields);
-  const unpriced = unpricedOptionsNamed(operation, fields, price);
+  const measured = requestUsage(declaration, fields, price?.kind);
+  const priceKeys = priceKeyValues(declaration, fields);
+  const unpriced = unpricedOptionsNamed(declaration, fields, price);
   if (unpriced.length > 0) log("warn", "request_option_unpriced", { ...logFacts, options: unpriced.join(",") });
-  const answered = answeredPriceKeys(operation, fields);
-  const served = servedModels(operation, fields);
-  const { meter } = operation;
+  const answered = answeredPriceKeys(declaration, fields);
+  const served = servedModels(declaration, fields);
+  const { meter } = declaration;
   const perChannel = meter.kind === "response_json" && meter.perChannelWhen !== undefined && switchedOn(fields, meter.perChannelWhen, "flag");
   const doubtWhen = meter.kind === "response_header" ? meter.inDoubtWhen : undefined;
   const inDoubt = doubtWhen !== undefined && switchedOn(fields, doubtWhen, doubtWhen.kind);
@@ -283,11 +283,11 @@ export function requestFacts(
  * rates for that key (`by`), as our list has for Deepgram's redaction; a
  * customer's own rate without them leaves it unpriced.
  */
-export function unpricedOptionsNamed(operation: ProviderEndpointDeclaration, fields: RequestFields, price: ModelPrice | null): string[] {
+export function unpricedOptionsNamed(declaration: ProviderEndpointDeclaration, fields: RequestFields, price: ModelPrice | null): string[] {
   const named: string[] = [];
-  for (const ref of operation.unpricedOptions ?? []) {
+  for (const ref of declaration.unpricedOptions ?? []) {
     if (!switchedOn(fields, ref, ref.kind)) continue;
-    const key = operation.priceKeys?.find((one) => one.from.in === ref.in && one.from.field === ref.field);
+    const key = declaration.priceKeys?.find((one) => one.from.in === ref.in && one.from.field === ref.field);
     if (key !== undefined && price?.keyed?.[key.name] !== undefined) continue;
     named.push(ref.field);
   }
@@ -329,28 +329,28 @@ function setOwn(target: Record<string, unknown>, key: string, value: unknown): v
 }
 
 /**
- * Removes an operation's outbound form fields from a form about to be sent,
+ * Removes a declaration's outbound form fields from a form about to be sent,
  * whatever path built it (the proxy rebuilding an upload, an endpoint copying
  * one). A no-op on a form without them.
  */
-export function removeOutboundForm(operation: ProviderEndpointDeclaration, form: FormData): void {
-  for (const ref of outboundRemoved(operation)) if (ref.in === "form" || ref.in === "body") form.delete(ref.field);
+export function removeOutboundForm(declaration: ProviderEndpointDeclaration, form: FormData): void {
+  for (const ref of outboundRemoved(declaration)) if (ref.in === "form" || ref.in === "body") form.delete(ref.field);
 }
 
-/** Fields an operation removes before sending: every webhook field, fetch fields it does not need, and client credentials. */
-function outboundRemoved(operation: ProviderEndpointDeclaration): FieldRef[] {
-  const outbound = operation.outbound;
+/** Fields a declaration removes before sending: every webhook field, fetch fields it does not need, and client credentials. */
+function outboundRemoved(declaration: ProviderEndpointDeclaration): FieldRef[] {
+  const outbound = declaration.outbound;
   return [...(outbound?.webhooks ?? []), ...(outbound?.fetches ?? []), ...(outbound?.credentials ?? [])];
 }
 
 /**
- * Removes the operation's outbound fields from a request. A JSON body is
+ * Removes the declaration's outbound fields from a request. A JSON body is
  * changed in place (pass null for a form); a query is returned without them, or null when it had
  * none of them, so it is sent as it came. A form's fields are
  * returned by name, for the caller to drop when it rebuilds the form.
  */
 export function removeOutbound(
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   body: Record<string, unknown> | null,
   query: URLSearchParams,
 ): { bodyChanged: boolean; query: URLSearchParams | null; formFields: string[] } {
@@ -358,7 +358,7 @@ export function removeOutbound(
   const kept = new URLSearchParams(query);
   let queryChanged = false;
   const formFields: string[] = [];
-  for (const ref of outboundRemoved(operation)) {
+  for (const ref of outboundRemoved(declaration)) {
     if (ref.in === "query") {
       queryChanged ||= kept.has(ref.field);
       kept.delete(ref.field);

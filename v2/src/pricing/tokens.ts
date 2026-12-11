@@ -19,7 +19,7 @@
  */
 import { log } from "../core/log.ts";
 import { assertStorable, compareExact, exactCost, MoneyError, rate, roundUp, type ExactCost, type NanoDollars, type RateNanoPerMillion } from "../money.ts";
-import { UNITS, type Unit } from "../providers/operation.ts";
+import { UNITS, type Unit } from "../providers/declaration.ts";
 import type { Modality, ModalityCounts, TokenCounts, TokenVariants, UsageObservation } from "../usage/observation.ts";
 import { SERVICE_TIERS, STANDARD_MODE, type ServiceMode, type ServiceRegion, type ServiceTier } from "../usage/service-modes.ts";
 import { bucketRates, modalityRate, VARIANTS, variantRate, type ModalityRate, type Variant } from "../usage/token-rates.ts";

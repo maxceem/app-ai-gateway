@@ -9,7 +9,7 @@
  *    (`authorNamespacedModels`, an aggregator's: `meta-llama/…`), that namespace;
  * 3. the one author every model of the provider has (`modelAuthor`), where there is one.
  *
- * Each provider declares its own (`./operation.ts`), so nothing here names one.
+ * Each provider declares its own (`./declaration.ts`), so nothing here names one.
  *
  * An unknown namespace, or a custom provider, is no answer: null, never a guess.
  */

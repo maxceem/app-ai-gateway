@@ -62,7 +62,7 @@ function setup(
     main: {
       open: async () => {
         calls.open += 1;
-        return (await (options.open?.() ?? Promise.resolve({ deadline: now + 30 * 60_000, mode: "relayed", operation: "openai.realtime", checkpointIntervalMs: 60_000, version: 1 }))) as never;
+        return (await (options.open?.() ?? Promise.resolve({ deadline: now + 30 * 60_000, mode: "relayed", checkpointIntervalMs: 60_000, version: 1, adapter: "mock" }))) as never;
       },
       checkpoint: async (_ticket: string, input: CheckpointSeen) => {
         const seen = structuredClone(input);
@@ -142,7 +142,7 @@ describe("a session's start", () => {
 
   it("rows 5 and 6: open fails or its reply is lost: nothing stored, and a retry with the same ticket gives one session", async () => {
     let openUp = false;
-    const s = setup({ open: () => (openUp ? Promise.resolve({ deadline: 0, mode: "relayed", operation: "x", checkpointIntervalMs: 1, version: 1 }) : Promise.reject(new Error("unavailable"))) });
+    const s = setup({ open: () => (openUp ? Promise.resolve({ deadline: 0, mode: "relayed", checkpointIntervalMs: 1, version: 1, adapter: "mock" }) : Promise.reject(new Error("unavailable"))) });
     expect(await s.instance().start(s.text, s.ticket)).toEqual({ ok: false, code: "open_failed" });
     expect(s.store.data.size).toBe(0);
     openUp = true;
@@ -271,7 +271,7 @@ describe("a session's start", () => {
     const started = s.instance().start(s.text, s.ticket);
     await until(() => s.calls.open === 1);
     s.tick(60_000);
-    release({ deadline: s.ticket.start + s.ticket.cap, mode: "relayed", operation: "openai.realtime", checkpointIntervalMs: 60_000, version: 1 });
+    release({ deadline: s.ticket.start + s.ticket.cap, mode: "relayed", checkpointIntervalMs: 60_000, version: 1, adapter: "mock" });
     expect(await started).toEqual({ ok: false, code: "ticket_expired" });
     expect(s.calls.connect).toBe(0);
     expect(s.calls.close).toEqual([{ endReason: "error", finalSlice: 0 }]);

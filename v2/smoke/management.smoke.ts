@@ -36,7 +36,7 @@ let slug = "";
 
 const config = () => ({
   authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-  routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
+  routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } },
 });
 
 before(async () => {
@@ -118,7 +118,7 @@ test("the app's first request, as the gateway writes it, is served", { skip }, a
   // Never the app's key: only the variable it is read from.
   assert.ok(!JSON.stringify(snippet.body).includes(appKey), "the snippet holds the app key");
   const [chat] = snippet.body.examples;
-  assert.equal(chat?.operation, "openai.chat");
+  assert.equal(chat?.provider_endpoint, "POST /v1/chat/completions");
   assert.ok(String(chat.text).includes("$APP_AI_GATEWAY_KEY"), "the curl does not read the key from APP_AI_GATEWAY_KEY");
   const response = await fetch(chat.url, {
     method: chat.method,

@@ -8,10 +8,10 @@
  * 2. Check who is calling (`authenticateRequest`), use up a signed
  *    request's App Attest counter so it can never be sent again, and check
  *    whether the end user is blocked.
- * 3. Match the path to a declared operation, closed by default, and check the
- *    app allows that connection, operation and model. A passthrough endpoint
+ * 3. Match the path to a declared endpoint, closed by default, and check the
+ *    app allows that connection, provider endpoint and model. A passthrough endpoint
  *    the app lists for this provider, or a custom provider's own plain
- *    endpoint when the app allows `custom.paths`, is sent as it is instead
+ *    endpoint the app allows, is sent as it is instead
  *    (`servePassthrough`).
  * 4. Read the body once (20 MiB at most), apply the request policy (the
  *    output cap refuses here), then admit the request: the app's own limits
@@ -59,14 +59,13 @@ import {
   type SealedCredentials,
   reachedRoute,
 } from "../providers/connections.ts";
-import { ProviderMatcher, upstreamRoute, type PassthroughPath, type UpstreamTarget } from "../providers/matcher.ts";
-import { applyFieldSettings, compiledAppPassthrough, compiledPassthrough, isPassthrough } from "../providers/passthrough.ts";
-import { CUSTOM_PATHS_OPERATION } from "../contracts/connection-operations.ts";
-import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
+import { upstreamRoute, type PassthroughPath, type UpstreamTarget } from "../providers/matcher.ts";
+import { applyFieldSettings, compiledAppPassthrough, isListedCall } from "../providers/passthrough.ts";
+import { compiled, type ProviderEndpoint } from "../providers/provider-endpoint.ts";
 import { STANDARD_MODE } from "../usage/service-modes.ts";
 import { keyAuth, sealedUpstreamRequest } from "../providers/route.ts";
 import { vault, type SealedCallCredentials } from "../vault/client.ts";
-import { clientKeyHeaders, modelBodyField, readingRules, rewrittenModel, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/operation.ts";
+import { clientKeyHeaders, modelBodyField, readingRules, rewrittenModel, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/declaration.ts";
 import type { Parts } from "../providers/path.ts";
 import { chargeId, safeCharge, type AttemptOutcome, type CallAttempt } from "./call-charge.ts";
 import { chargedAs, judgedAlternatives, pinnedModels, standingModel } from "./alternatives.ts";
@@ -79,11 +78,11 @@ import { observeBody } from "./observe.ts";
 import { jobSigningReady, jobSigningUnavailable, routeDigest, signJobId } from "../jobs/job-id.ts";
 import { gatewayLinks, jobEstimate, jobLocation, jobRedirectTargets, providerRedirect, providerRequestId, withGatewayLinks, withJobKeyCopies } from "../jobs/jobs.ts";
 
-/** How long a provider may take to send its response headers (v1's default), unless the operation declares its own. */
+/** How long a provider may take to send its response headers (v1's default), unless the declaration declares its own. */
 export const PROVIDER_TTFB_TIMEOUT_MS = 120_000;
 
 /**
- * How long a provider may take to send its response headers, for an operation
+ * How long a provider may take to send its response headers, for a declaration
  * that names no time of its own: v1's `PROVIDER_TTFB_TIMEOUT_SECONDS`, read
  * as v1 reads it: any positive number of seconds, 120 otherwise. A
  * self-hosted deployment whose own model server thinks longer before its
@@ -98,42 +97,39 @@ export function providerTtfbTimeoutMs(env: Env): number {
   return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1_000) : PROVIDER_TTFB_TIMEOUT_MS;
 }
 
-/** How long opening the first key may take, before anything is sent: the operation's own time or 120 s, never the first-byte setting. */
-function keyOpenBudgetMs(operation: ProviderEndpointDeclaration): number {
-  return operation.responseDeadlineMs ?? PROVIDER_TTFB_TIMEOUT_MS;
+/** How long opening the first key may take, before anything is sent: the declaration's own time or 120 s, never the first-byte setting. */
+function keyOpenBudgetMs(declaration: ProviderEndpointDeclaration): number {
+  return declaration.responseDeadlineMs ?? PROVIDER_TTFB_TIMEOUT_MS;
 }
 
-/** How long the provider may take to its first byte: the operation's own time (Deepgram's 20 minutes), or the deployment's. */
-function responseDeadlineMs(env: Env, operation: ProviderEndpointDeclaration): number {
-  return operation.responseDeadlineMs ?? providerTtfbTimeoutMs(env);
+/** How long the provider may take to its first byte: the declaration's own time (Deepgram's 20 minutes), or the deployment's. */
+function responseDeadlineMs(env: Env, declaration: ProviderEndpointDeclaration): number {
+  return declaration.responseDeadlineMs ?? providerTtfbTimeoutMs(env);
 }
 
 const CLIENT_TRACE_ID = /^[A-Za-z0-9._:-]{1,128}$/u;
 
-/** By description: a custom provider's is built per connection (`../providers/custom.ts`), and all share one type. */
-const matchers = new WeakMap<ProviderDescription, ProviderMatcher>();
-
-export function matcherFor(description: ProviderDescription): ProviderMatcher {
-  let matcher = matchers.get(description);
-  if (matcher === undefined) {
-    matcher = new ProviderMatcher(description);
-    matchers.set(description, matcher);
-  }
-  return matcher;
+/** The provider's own cost report a declaration's answers carry, for its attempt (`CallAttempt.costReport`). */
+export function costReportOf(declaration: ProviderEndpointDeclaration): Pick<CallAttempt, "costReport"> {
+  const meter = declaration.meter;
+  return meter.kind === "response_json" && meter.providerCost !== undefined ? { costReport: meter.providerCost } : {};
 }
 
-/** The answer to a call serving refuses (`resolveCall`). */
-export function callRefusal(call: CallRefusal, operation: ProviderEndpointDeclaration): GatewayError {
+/** The HTTP methods a proxied request may use: a WebSocket endpoint is reached only by starting a live session. */
+const PROXY_METHODS: ReadonlySet<string> = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
+
+/** The answer to a call serving refuses (`resolveCall`). `endpoint` is the provider endpoint it reached. */
+export function callRefusal(call: CallRefusal, endpoint: ProviderEndpoint): GatewayError {
   const { model } = call;
-  if (call.reason === "not_served") return new GatewayError(403, "path_not_allowed", `${operation.name} is not served yet`);
+  if (call.reason === "not_served") return new GatewayError(403, "path_not_allowed", `${endpoint} is not served yet`);
   // A path naming a model outside its closed list was never declared.
   if (call.reason === "unpriced_path") return new GatewayError(403, "path_not_allowed", "Provider path is not allowed");
   if (call.reason === "model_not_allowed") {
     return new GatewayError(403, "model_not_allowed", "Model is not allowed", undefined, { data: { model } });
   }
   if (call.reason === "wrong_unit") {
-    return new GatewayError(400, "pricing_not_configured", `Model ${model} has no price that ${operation.name} can bill`, undefined, {
-      data: { model, operation: operation.name },
+    return new GatewayError(400, "pricing_not_configured", `Model ${model} has no price that ${endpoint} can bill`, undefined, {
+      data: { model, provider_endpoint: endpoint },
     });
   }
   return new GatewayError(400, "pricing_not_configured", `Model ${model} has no price`, undefined, { data: { model } });
@@ -169,7 +165,7 @@ export interface Caller {
   /** The request body, read once, 20 MiB at most. */
   readonly readBody: () => Promise<Uint8Array>;
   /** Set as the request is understood, for the rejection event of a refusal. */
-  readonly facts: { operation: string | null; model: string | null; modelKnown?: () => boolean };
+  readonly facts: { providerEndpoint: string | null; model: string | null; modelKnown?: () => boolean };
   /**
    * Whether this request's call is stored: the app turned storage on, the
    * deployment has a bucket, and the client did not opt the request out. What
@@ -207,7 +203,7 @@ export async function serveCaller(
     ...(input.providerAuthHeaders === undefined ? {} : { providerAuthHeaders: input.providerAuthHeaders }),
   });
   const appVersion = c.req.header("x-app-version") ?? null;
-  const facts: Caller["facts"] = { operation: null, model: null };
+  const facts: Caller["facts"] = { providerEndpoint: null, model: null };
 
   // From here on the caller is known, so a refusal is recorded as a rejection event.
   try {
@@ -271,7 +267,7 @@ export async function serveCaller(
           providerSlug: input.providerSlug,
           model: facts.model,
           ...(facts.modelKnown === undefined ? {} : { modelKnown: facts.modelKnown }),
-          operation: facts.operation,
+          providerEndpoint: facts.providerEndpoint,
           appVersion,
           latencyMs: Date.now() - startedAt,
         }),
@@ -319,57 +315,68 @@ export async function proxyHandler(c: ProxyContext): Promise<Response> {
         throw new GatewayError(502, "provider_disabled", `Provider connection ${target.slug} is disabled`);
       }
 
-      const matcher = matcherFor(description);
-      // Passthrough endpoints (plan section 4.5): the ones this app lists for the provider, and a custom
-      // provider's own plain endpoints when the app allows `custom.paths`. A built-in connection has none of
-      // its own. Of those that match, the most specific serves.
-      const own = connection.type === CUSTOM_PROVIDER_TYPE && routeAllows(routing, CUSTOM_PATHS_OPERATION) ? compiledPassthrough(connection.passthrough ?? []) : [];
-      const listed = compiledAppPassthrough(routing.passthrough);
-      const passthrough = own.length === 0 ? listed : listed.length === 0 ? own : [...own, ...listed];
-      const match = matcher.match(c.req.method, target.path, { passthrough, route: upstreamRoute(description, connection) });
-      if (match.kind === "passthrough") {
-        return await servePassthrough(c, caller, { app, connection, description, listed: match.listed, liveToken: match.liveTokenMint, upstream: match.upstream, url, startedAt });
+      const provider = compiled(description);
+      // Listed paths (plan section 4.5): the ones this app lists for the provider, and a custom provider's
+      // own plain paths. A built-in connection has none of its own. Of those that match, the most specific
+      // serves, before any declared endpoint.
+      const match = PROXY_METHODS.has(c.req.method)
+        ? provider.match(c.req.method as ProviderEndpointDeclaration["match"]["method"], target.path, {
+            app: compiledAppPassthrough(routing.passthrough),
+            route: upstreamRoute(description, connection),
+          })
+        : null;
+      if (match === null) throw new GatewayError(403, "path_not_allowed", "Provider path is not allowed");
+      caller.facts.providerEndpoint = match.endpoint;
+      // The app's own listed paths are allowed by being listed; the connection's endpoints by the app's route.
+      if (!(match.kind === "listed" && match.owner === "app") && !routeAllows(routing, match.endpoint, match.kind === "declared" ? match.declaration : null)) {
+        throw new GatewayError(403, "path_not_allowed", `This app does not allow ${match.endpoint}`);
       }
-      if (match.kind !== "operation") {
-        throw new GatewayError(403, "path_not_allowed", "Provider path is not allowed");
+      if (match.kind === "listed") {
+        return await servePassthrough(c, caller, {
+          app,
+          connection,
+          description,
+          endpoint: match.endpoint,
+          listed: match.listing,
+          liveToken: match.liveTokenMint,
+          upstream: match.upstream,
+          url,
+          startedAt,
+        });
       }
-      const { operation } = match;
-      caller.facts.operation = operation.name;
-      if (!routeAllows(routing, operation.name)) {
-        throw new GatewayError(403, "path_not_allowed", `This app does not allow ${operation.name}`);
-      }
-      // `resolveCall` refuses an operation not served yet; refused here too, with its answer, before the body is read.
-      if (!servedNow(operation)) throw callRefusal({ kind: "refused", reason: "not_served", model: "" }, operation);
+      const { declaration, endpoint } = match;
+      // `resolveCall` refuses an endpoint not served yet; refused here too, with its answer, before the body is read.
+      if (!servedNow(declaration)) throw callRefusal({ kind: "refused", reason: "not_served", model: "" }, endpoint);
 
       const bytes = await caller.readBody();
       const contentType = c.req.header("content-type") ?? "";
-      const parsed = await requestBody(bytes, contentType, operation, description);
+      const parsed = await requestBody(bytes, contentType, declaration, description);
       const body = parsed.kind === "json" ? parsed.body : parsed.kind === "form" ? formFields(parsed.fields) : {};
-      if (parsed.kind === "json") refuseBackground(operation, body);
+      if (parsed.kind === "json") refuseBackground(declaration, body);
       // Every model the caller names is judged: its own as sent, and those its
       // provider reads elsewhere (`alternatives` below). What the customer
       // set, the app's list and its rewrites' targets, is their choice. Where
       // its own field names none that is a model (`models` alone, or an
       // unlisted `perplexity/auto`), the first of the others stands for it,
       // the one the provider tries first, never rewritten (`standingModel`).
-      const field = modelBodyField(operation);
+      const field = modelBodyField(declaration);
       const named = field === null ? undefined : bodyModel(body, field);
       // The app's own rewrite is the customer's choice, and always applied.
-      const rewritten = named !== undefined && rewrittenModel(operation, named, app.routing.model_rewrites) !== named;
-      const chosen = field === null ? null : standingModel(description, operation, body, named, routing.models, rewritten);
-      const requested = chosen ?? requestModel(operation, body, match.parts, url.searchParams);
+      const rewritten = named !== undefined && rewrittenModel(declaration, named, app.routing.model_rewrites) !== named;
+      const chosen = field === null ? null : standingModel(description, declaration, body, named, routing.models, rewritten);
+      const requested = chosen ?? requestModel(declaration, body, match.parts, url.searchParams);
       // The caller's text: a refusal's diagnostic keeps it only when it names a
       // model the gateway knows, checked then, so a served request never pays.
       caller.facts.model = requested;
       caller.facts.modelKnown = () => knownModel(routing, app.routing.model_rewrites, priceSources(connection), requested);
       // The route a request takes to a price is resolved in one place, which
       // saving runs over every call a route allows (`resolveCall`).
-      const call = resolveCall(routing, chosen === null ? app.routing.model_rewrites : undefined, priceSources(connection), operation, requested);
-      if (call.kind === "refused") throw callRefusal(call, operation);
+      const call = resolveCall(routing, chosen === null ? app.routing.model_rewrites : undefined, priceSources(connection), declaration, requested);
+      if (call.kind === "refused") throw callRefusal(call, endpoint);
       const { model, bill } = call;
       const price = bill.price;
       // Models the provider may serve the request with instead pass the same policy.
-      const alternatives = judgedAlternatives(description, operation, body, {
+      const alternatives = judgedAlternatives(description, declaration, body, {
         allowed: routing.models,
         sources: priceSources(connection),
         baseUrl: connection.baseUrl,
@@ -381,9 +388,9 @@ export async function proxyHandler(c: ProxyContext): Promise<Response> {
       const sentQuery = new URLSearchParams(sanitizedQuery(url));
       let queryModelChanged = false;
       if (model !== requested) {
-        const location = operation.model;
+        const location = declaration.model;
         if (location.in === "path") {
-          const rebuilt = matcher.upstreamFor(operation.name, { ...match.parts, [location.part]: model });
+          const rebuilt = provider.upstreamFor(declaration, { ...match.parts, [location.part]: model });
           if (rebuilt === null) throw new GatewayError(400, "invalid_request", "The rewritten model cannot be sent in the path");
           upstream = rebuilt;
         } else if (location.in === "body" || location.in === "form") {
@@ -395,24 +402,24 @@ export async function proxyHandler(c: ProxyContext): Promise<Response> {
         }
       }
       // Read, never judged: a service mode is never refused (`./meter.ts`).
-      const mode = requestedServiceMode(description, operation, connection.baseUrl, body, model);
+      const mode = requestedServiceMode(description, declaration, connection.baseUrl, body, model);
       // What the meter takes from the request, and the values its rates depend on.
       const fields = { body, query: url.searchParams };
-      const facts = requestFacts(operation, fields, price?.price ?? null, caller.facts);
-      // Webhook fields, and fetch fields the operation does not need, never reach the provider.
-      const outbound = removeOutbound(operation, parsed.kind === "json" ? body : null, sentQuery);
+      const facts = requestFacts(declaration, fields, price?.price ?? null, caller.facts);
+      // Webhook fields, and fetch fields the declaration does not need, never reach the provider.
+      const outbound = removeOutbound(declaration, parsed.kind === "json" ? body : null, sentQuery);
 
       // The output cap refuses on its own, so it runs before admission: a request
       // it refuses must not spend a request limit or the plan allowance. Only a
       // JSON body has one; a form is an upload with no output to cap.
-      const capped = parsed.kind === "json" && applyOutputCap(operation, body, routing.max_output_tokens);
-      const metered = parsed.kind === "json" && requestStreamUsage(operation, body);
+      const capped = parsed.kind === "json" && applyOutputCap(declaration, body, routing.max_output_tokens);
+      const metered = parsed.kind === "json" && requestStreamUsage(declaration, body);
       const pinned = parsed.kind === "json" && pinServingProviders(description, connection.servingProviders, body);
       // A field that brings its own models (an Agent API `effort`) is sent with the judged model as its only one.
-      const modelsPinned = parsed.kind === "json" && pinnedModels(description, operation, body, model);
+      const modelsPinned = parsed.kind === "json" && pinnedModels(description, declaration, body, model);
       // A transcription is only sent in a format whose answer can be priced.
-      const format = parsed.kind === "form" ? meteredTranscriptionFormat(operation, description, parsed.fields) : null;
-      const location = operation.model;
+      const format = parsed.kind === "form" ? meteredTranscriptionFormat(declaration, description, parsed.fields) : null;
+      const location = declaration.model;
       const formChanges: Record<string, string> = {};
       if (format !== null) formChanges.response_format = format;
       if (parsed.kind === "form" && bodyModelChanged && location.in !== "path" && location.in !== "fixed" && location.in !== "query") {
@@ -441,7 +448,7 @@ export async function proxyHandler(c: ProxyContext): Promise<Response> {
 
       // A job's id is signed by the gateway: without a key that can sign, the
       // job is refused here, before its key is opened or anything is spent.
-      if (operation.lifecycle === "job" && !jobSigningReady(c.env.JWT_SECRET)) throw jobSigningUnavailable();
+      if (declaration.lifecycle === "job" && !jobSigningReady(c.env.JWT_SECRET)) throw jobSigningUnavailable();
 
       // The credentials are checked before admission: a request that cannot be sent must not spend anything.
       // They stay sealed: the vault opens them when it sends the call (plan step 8i), with the
@@ -469,7 +476,8 @@ export async function proxyHandler(c: ProxyContext): Promise<Response> {
         providerType: connection.type,
         connectionId: connection.id,
         providerSlug: connection.slug,
-        operation: operation.name,
+        providerEndpoint: endpoint,
+        ...costReportOf(declaration),
         model,
         price,
         reportsCost: bill.reportsCost,
@@ -487,14 +495,14 @@ export async function proxyHandler(c: ProxyContext): Promise<Response> {
         {
           connection,
           description,
-          operation,
+          declaration,
           hostKey: upstream.host,
           path: upstream.path,
           query,
           credentials: () => Promise.resolve(credentials),
           body: () => sent,
           attempt,
-          ...(caller.storesConversation && operation.lifecycle === "call" ? { storesConversation: true as const } : {}),
+          ...(caller.storesConversation && declaration.lifecycle === "call" ? { storesConversation: true as const } : {}),
         },
       ]);
     },
@@ -516,6 +524,8 @@ async function servePassthrough(
     readonly app: AppRecord;
     readonly connection: ConnectionRecord;
     readonly description: ProviderDescription;
+    /** The listed path's provider endpoint, which its charge carries. */
+    readonly endpoint: ProviderEndpoint;
     readonly listed: PassthroughPath;
     /** The listing is a live-session token mint the provider names (`SuggestedPath.liveToken`, plan D4). */
     readonly liveToken: boolean;
@@ -525,9 +535,8 @@ async function servePassthrough(
   },
 ): Promise<Response> {
   const { app, connection, description, url, startedAt } = input;
-  const call = resolvePassthrough(input.listed, input.liveToken);
-  const { operation, bill } = call;
-  caller.facts.operation = operation.name;
+  const call = resolvePassthrough(input.listed);
+  const { declaration, bill } = call;
   const bytes = await caller.readBody();
   const contentType = c.req.header("content-type") ?? "";
   // Never read: the body goes as the client's own bytes. One with no type is sent with none.
@@ -540,7 +549,7 @@ async function servePassthrough(
     throw new GatewayError(400, "invalid_request", `This path's body must be a JSON object: the gateway sets ${names} in it`);
   }
   if (applied.body.kind === "set") sent = { bytes: applied.body.bytes, contentType: "application/json" };
-  const facts = requestFacts(operation, { body: {}, query: url.searchParams }, bill.price?.price ?? null, caller.facts);
+  const facts = requestFacts(declaration, { body: {}, query: url.searchParams }, bill.price?.price ?? null, caller.facts);
   // The credentials are checked before admission: a request that cannot be sent must not spend anything.
   const credentials = sealedCredentials(connection, caller.identity.keyShare);
   await timedAdmission(timingsOf(c.req.raw), () =>
@@ -563,7 +572,7 @@ async function servePassthrough(
     providerType: connection.type,
     connectionId: connection.id,
     providerSlug: connection.slug,
-    operation: operation.name,
+    providerEndpoint: input.endpoint,
     model: call.model,
     price: bill.price,
     reportsCost: false,
@@ -578,7 +587,7 @@ async function servePassthrough(
     {
       connection,
       description,
-      operation,
+      declaration,
       hostKey: input.upstream.host,
       path: input.upstream.path,
       query: applied.search,
@@ -608,7 +617,7 @@ function refusalReason(error: unknown): { reason: string; scope: string | null }
 
 export type ParsedBody =
   | { readonly kind: "json"; readonly body: Record<string, unknown> }
-  /** Raw bytes, such as audio, for an operation that takes them (`rawBody`): never read. */
+  /** Raw bytes, such as audio, for a declaration that takes them (`rawBody`): never read. */
   | { readonly kind: "raw" }
   | {
       readonly kind: "form";
@@ -657,22 +666,22 @@ function isMultipart(contentType: string): boolean {
 export async function requestBody(
   bytes: Uint8Array,
   contentType: string,
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   description: ProviderDescription,
 ): Promise<ParsedBody> {
   if (isMultipart(contentType)) {
-    const location = operation.model;
+    const location = declaration.model;
     // The path names the model and no format is judged: as v1, the form is
     // not read at all, so it is never refused for its shape. A service mode
     // it names is not read either, as in v1: the response says which served.
-    // An operation that reads a form field (a price key, a request measure, an
+    // A declaration that reads a form field (a price key, a request measure, an
     // outbound field to remove) always reads its form.
-    if (location.in === "path" && operation.style !== "openai-transcription" && requestFormFields(operation).length === 0) {
+    if (location.in === "path" && declaration.style !== "openai-transcription" && requestFormFields(declaration).length === 0) {
       return { kind: "form", fields: new Map() };
     }
     const boundary = multipartBoundary(contentType);
-    const modelField = modelBodyField(operation);
-    const wanted = new Set(["response_format", ...readingRules(description, operation).serviceModes.flatMap((field) => field.names), ...requestFormFields(operation)]);
+    const modelField = modelBodyField(declaration);
+    const wanted = new Set(["response_format", ...readingRules(description, declaration).serviceModes.flatMap((field) => field.names), ...requestFormFields(declaration)]);
     if (modelField !== null) wanted.add(modelField);
     let parsed: { fields: ReadonlyMap<string, readonly FieldValue[]>; form?: FormData };
     try {
@@ -687,9 +696,9 @@ export async function requestBody(
     }
     return { kind: "form", ...parsed };
   }
-  // An operation that takes raw bytes (audio) reads a body only when it says it is JSON.
-  if (operation.rawBody === true && !isJson(contentType)) return { kind: "raw" };
-  if (operation.style === "openai-transcription" && readingRules(description, operation).transcriptionFormats !== undefined) {
+  // A declaration that takes raw bytes (audio) reads a body only when it says it is JSON.
+  if (declaration.rawBody === true && !isJson(contentType)) return { kind: "raw" };
+  if (declaration.style === "openai-transcription" && readingRules(description, declaration).transcriptionFormats !== undefined) {
     throw new GatewayError(400, "invalid_request", "A transcription is sent as a multipart/form-data upload");
   }
   return { kind: "json", body: jsonBody(bytes) };
@@ -753,12 +762,12 @@ export async function withFields(
  * with no measure and no extension is refused, and so is a form naming two.
  */
 export function meteredTranscriptionFormat(
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   description: ProviderDescription,
   fields: ReadonlyMap<string, readonly FieldValue[]>,
 ): string | null {
-  const formats = readingRules(description, operation).transcriptionFormats;
-  if (operation.style !== "openai-transcription" || formats === undefined) return null;
+  const formats = readingRules(description, declaration).transcriptionFormats;
+  if (declaration.style !== "openai-transcription" || formats === undefined) return null;
   const requested = fields.get("response_format") ?? [];
   const named = requested[0];
   if (requested.length > 1 || named === null) throw unmeteredFormat(formats.metered);
@@ -791,12 +800,12 @@ export function jsonBody(bytes: Uint8Array): Record<string, unknown> {
 }
 
 export function requestModel(
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   body: Record<string, unknown>,
   parts: Parts,
   query: URLSearchParams = new URLSearchParams(),
 ): string {
-  const location = operation.model;
+  const location = declaration.model;
   if (location.in === "fixed") return location.model;
   if (location.in === "path") {
     const value = Object.hasOwn(parts, location.part) ? parts[location.part] : undefined;
@@ -811,7 +820,7 @@ export function requestModel(
     return value;
   }
   // A body field and a form field are read the same way: the request's
-  // content type, not the operation, says which the body is.
+  // content type, not the declaration, says which the body is.
   const value = (Object.hasOwn(body, location.field) ? body[location.field] : undefined) ?? location.default;
   if (typeof value !== "string" || value.trim() === "") {
     throw new GatewayError(400, "invalid_request", `Request body must name a model in ${location.field}`);
@@ -889,7 +898,7 @@ export function clientSide(app: AppRecord, caller: Caller): ClientSide {
 export interface PreparedAttempt {
   readonly connection: ConnectionRecord;
   readonly description: ProviderDescription;
-  readonly operation: ProviderEndpointDeclaration;
+  readonly declaration: ProviderEndpointDeclaration;
   readonly hostKey: string;
   readonly path: string;
   readonly query: string;
@@ -981,7 +990,7 @@ function clientGone(c: ProxyContext): boolean {
  *   nothing: its cost is empty, not $0.
  * - All attempts share one budget for the provider's first byte, the
  *   deployment's (`PROVIDER_TTFB_TIMEOUT_SECONDS`, 120 s by default), or the
- *   first operation's own (`responseDeadlineMs`):
+ *   first declaration's own (`responseDeadlineMs`):
  *   a fallback gets what is left of it.
  * - Every attempt sends the whole body again: it was read whole before the
  *   first one, and each attempt's own body is built only when it is sent.
@@ -1033,7 +1042,7 @@ async function sendAttemptsKeptFor(
   // them, or in any header a client key is read from (`clientKeyHeaders`), for any connection of the
   // chain, never reaches any attempt. Its answers never pass it back either (`clientResponseHeaders` in `answer`).
   const keyHeaders = [
-    ...attempts.flatMap((one) => [...clientKeyHeaders(one.description), keyAuth(one.connection, one.description, one.operation.style).header]),
+    ...attempts.flatMap((one) => [...clientKeyHeaders(one.description), keyAuth(one.connection, one.description, one.declaration.style).header]),
     ...otherKeyHeaders,
   ].map((name) => name.toLowerCase());
   // The credentials the app sent: the one authentication verified, whatever header
@@ -1076,7 +1085,7 @@ async function sendAttemptsKeptFor(
       // Before the first fetch, opening the key has its own budget, as before
       // the first-byte setting; that time starts with the provider attempt.
       // A fallback's key shares what is left of it.
-      credentials = await withinMs(prepared.credentials(), deadline === undefined ? keyOpenBudgetMs(prepared.operation) : deadline - Date.now());
+      credentials = await withinMs(prepared.credentials(), deadline === undefined ? keyOpenBudgetMs(prepared.declaration) : deadline - Date.now());
     } catch (error) {
       // With nothing tried before it and nothing after it, its failure is the answer.
       if (last && previous === null && failure === null) throw error;
@@ -1102,7 +1111,7 @@ async function sendAttemptsKeptFor(
       // the only client headers anything below may forward, the provider's or Cloudflare's.
       const client = withoutHeaders(c.req.raw.headers, [...stripped, ...keyHeaders]);
       // A listed passthrough path also forwards the headers its provider declares for one.
-      const headers = upstreamHeaders(client, isPassthrough(prepared.operation) ? (description.passthroughHeaders ?? []) : []);
+      const headers = upstreamHeaders(client, isListedCall(prepared.declaration) ? (description.passthroughHeaders ?? []) : []);
       for (const [name, value] of Object.entries(prepared.defaultHeaders ?? {})) {
         if (!headers.has(name)) headers.set(name, value);
       }
@@ -1114,10 +1123,10 @@ async function sendAttemptsKeptFor(
       // Where it goes and what it carries: set last, so nothing a client sent can override it.
       const target = sealedUpstreamRequest(connection, description, {
         hostKey: prepared.hostKey,
-        passthrough: isPassthrough(prepared.operation),
+        passthrough: isListedCall(prepared.declaration),
         path: prepared.path.replace(/^\//u, ""),
         query: prepared.query,
-        ...(prepared.operation.style !== undefined ? { style: prepared.operation.style } : {}),
+        ...(prepared.declaration.style !== undefined ? { style: prepared.declaration.style } : {}),
         credentials,
         client,
         appId: attempt.appId,
@@ -1144,7 +1153,7 @@ async function sendAttemptsKeptFor(
         throw new GatewayError(502, "provider_error", "The app went away before the request was sent");
       }
       providerStart = Date.now();
-      deadline ??= providerStart + responseDeadlineMs(c.env, prepared.operation);
+      deadline ??= providerStart + responseDeadlineMs(c.env, prepared.declaration);
       const remainingMs = deadline - providerStart;
       if (remainingMs <= 0) throw budgetExhausted(index);
       controller = new AbortController();
@@ -1162,7 +1171,7 @@ async function sendAttemptsKeptFor(
         deadline,
         credentials: target.credentials,
       });
-      if (prepared.operation.lifecycle === "job") {
+      if (prepared.declaration.lifecycle === "job") {
         keepAliveUntilReleased(c, job);
         cutOnDisconnect(c, controller);
       }
@@ -1191,11 +1200,11 @@ async function sendAttemptsKeptFor(
       log("warn", timedOut ? "provider_ttfb_timeout" : "provider_request_failed", {
         app: attempt.appId,
         providerSlug: connection.slug,
-        operation: attempt.operation,
+        provider_endpoint: attempt.providerEndpoint,
         ...(attempts.length > 1 ? { attempt: attempt.seq } : {}),
         error: errorFacts(error),
       });
-      if (prepared.operation.lifecycle === "job") {
+      if (prepared.declaration.lifecycle === "job") {
         // A submission whose answer was lost may have been accepted and paid:
         // it is never sent again, and keeps its estimate (T15).
         recordLostSubmission(c, prepared, timedOut ? "timeout" : "network_error", Date.now() - providerStart, "no_answer");
@@ -1283,25 +1292,25 @@ function answer(
   /** The body the attempt sent and the credentials it used, for its stored conversation. */
   sent?: SentAttempt,
 ): Response | Promise<Response> {
-  const { description, operation, attempt } = prepared;
+  const { description, declaration, attempt } = prepared;
   // Recorded before the answer is judged: an answer the gateway then refuses (a job with no id) still says how long the provider took.
   providerAnswered(c.req.raw, latencyMs);
   // A job submit the provider redirected was not accepted: nothing is charged, and its
   // `Location` never reaches the app (a client following it would resend the job's body,
   // and any token header the app signs in with, to another host).
-  if (operation.lifecycle === "job" && upstream.status >= 300 && upstream.status <= 399) {
+  if (declaration.lifecycle === "job" && upstream.status >= 300 && upstream.status <= 399) {
     record(c, attempt, { status: "provider_error", httpStatus: upstream.status, errorCode: null, usage: null, providerCostUsd: null, cut: false, latencyMs });
     providerRedirect(upstream, "", [], "job_submit_redirect_refused", { app: attempt.appId, providerSlug: attempt.providerSlug });
   }
   // A job the provider accepted: its answer carries the gateway's job id, and its estimate is charged.
-  if (operation.lifecycle === "job" && upstream.status >= 200 && upstream.status < 300) {
+  if (declaration.lifecycle === "job" && upstream.status >= 200 && upstream.status < 300) {
     return answerJobSubmit(c, prepared, upstream, latencyMs, keyHeader, controller);
   }
   const responseHeaders = clientResponseHeaders(upstream.headers, keyHeader);
   // A job submit the provider refused (a 409 pointing at an existing provider job, say) has no
   // gateway job, so there is no gateway link to give: the provider's `Location` is dropped, and
   // its status and body go on as they are.
-  if (operation.lifecycle === "job") responseHeaders.delete("location");
+  if (declaration.lifecycle === "job") responseHeaders.delete("location");
   // A minted live-session credential is never kept by a cache between the gateway and the app:
   // a cache could hand one caller's signed URL to another.
   if (prepared.liveTokenMint === true) noStore(responseHeaders);
@@ -1313,8 +1322,8 @@ function answer(
       status: ok ? "ok" : "provider_error",
       httpStatus: upstream.status,
       errorCode: null,
-      usage: ok ? attemptUsage(operation, { ...attempt, listedRate: (unit) => listedUnitRate(attempt.providerType, attempt.model, unit) }, null, upstream.headers) : null,
-      providerCostUsd: ok ? attemptCostUsd(operation, null, upstream.headers) : null,
+      usage: ok ? attemptUsage(declaration, { ...attempt, listedRate: (unit) => listedUnitRate(attempt.providerType, attempt.model, unit) }, null, upstream.headers) : null,
+      providerCostUsd: ok ? attemptCostUsd(declaration, null, upstream.headers) : null,
       cut: false,
       latencyMs,
     });
@@ -1325,7 +1334,7 @@ function answer(
 
   // The answer is read as it streams past, keeping only what the meter needs.
   const reader = ok
-    ? responseReader(contentType, description, operation, { app: attempt.appId, providerSlug: attempt.providerSlug, model: attempt.model })
+    ? responseReader(contentType, description, declaration, { app: attempt.appId, providerSlug: attempt.providerSlug, model: attempt.model })
     : null;
   const { stream, observed } = observeBody(upstream.body, {
     ...(reader !== null ? { onChunk: (chunk: Uint8Array) => reader.push(chunk) } : {}),
@@ -1348,16 +1357,16 @@ function answer(
   c.executionCtx.waitUntil(
     metered.then(
       ({ body, reading, cut }) => {
-        const usage = ok ? attemptUsage(operation, { ...attempt, listedRate: (unit) => listedUnitRate(attempt.providerType, attempt.model, unit) }, reading?.usage ?? null, upstream.headers) : null;
+        const usage = ok ? attemptUsage(declaration, { ...attempt, listedRate: (unit) => listedUnitRate(attempt.providerType, attempt.model, unit) }, reading?.usage ?? null, upstream.headers) : null;
         // Charged as the model that served it, when the request named another it could be served with:
         // its price, and the mode the request asked of its provider, which the served mode starts from.
         // An answer that carries the provider's own cost is charged that, whatever its model's name.
-        const costReported = ok && attemptCostUsd(operation, reading, upstream.headers) !== null;
+        const costReported = ok && attemptCostUsd(declaration, reading, upstream.headers) !== null;
         const charged = ok ? chargedAs(attempt, reading?.servedModel ?? null, costReported) : attempt;
         // A passthrough answer is not read, so it names no mode: it is billed as asked, at its flat price.
-        const served: ReturnType<typeof servedServiceMode> = isPassthrough(operation)
+        const served: ReturnType<typeof servedServiceMode> = isListedCall(declaration)
           ? { mode: charged.requestedMode }
-          : servedServiceMode(description, operation, charged.requestedMode, usage, upstream.headers, charged.model);
+          : servedServiceMode(description, declaration, charged.requestedMode, usage, upstream.headers, charged.model);
         const outcome: AttemptOutcome = ok
           ? {
               // A stream the provider broke, or ended early, is a failed attempt, not one the app left.
@@ -1365,7 +1374,7 @@ function answer(
               httpStatus: upstream.status,
               errorCode: null,
               usage,
-              providerCostUsd: attemptCostUsd(operation, reading, upstream.headers),
+              providerCostUsd: attemptCostUsd(declaration, reading, upstream.headers),
               servedMode: served.mode,
               ...(served.unknown !== undefined ? { servedModeUnknown: served.unknown } : {}),
               cut,
@@ -1424,7 +1433,7 @@ function storeConversation(
     captureConversation(c.env, {
       accountId: attempt.accountId,
       appId: attempt.appId,
-      hints: captureHints(prepared.operation, prepared.query),
+      hints: captureHints(prepared.declaration, prepared.query),
       startedAt: attempt.startedAt,
       chargeId: chargeId(attempt.requestId, attempt.seq),
       identity: attempt.identity,
@@ -1462,8 +1471,8 @@ async function answerJobSubmit(
   keyHeader: string,
   controller: AbortController | undefined,
 ): Promise<Response> {
-  const { operation, attempt, connection } = prepared;
-  const spec = operation.job!;
+  const { declaration, attempt, connection } = prepared;
+  const spec = declaration.job!;
   // The provider has accepted the job by now, so a body that stalls must not hold the app or the estimate.
   const body = await submitBody(upstream, controller);
   const requestId = providerRequestId(spec, body);
@@ -1476,7 +1485,7 @@ async function answerJobSubmit(
     job: attempt.requestId,
     connectionId: connection.id,
     slug: connection.slug,
-    operation: operation.name,
+    providerEndpoint: attempt.providerEndpoint,
     model: attempt.model,
     requestId,
     accountId: attempt.accountId,
@@ -1484,7 +1493,7 @@ async function answerJobSubmit(
     userId: attempt.identity.userId,
     route: await routeDigest(connection),
   });
-  const entry = jobEstimate(attempt, operation, { status: "ok", httpStatus: upstream.status, latencyMs, signedId: jobId, now });
+  const entry = jobEstimate(attempt, declaration, { status: "ok", httpStatus: upstream.status, latencyMs, signedId: jobId, now });
   // For an account with split keys on, the check row also gets copies of the key for the sweep (plan step 8j).
   c.executionCtx.waitUntil(
     prepared
@@ -1497,7 +1506,7 @@ async function answerJobSubmit(
   const headers = clientResponseHeaders(upstream.headers, keyHeader);
   // The provider's own `Location` (fal can send one with a 202) never reaches the app: when it
   // points exactly at this job's status or result, the gateway's link takes its place.
-  const targets = jobRedirectTargets({ connection, description: prepared.description, operation, spec }, { model: attempt.model, requestId });
+  const targets = jobRedirectTargets({ connection, description: prepared.description, declaration, spec }, { model: attempt.model, requestId });
   jobLocation(headers, upstream.headers, upstream.url, targets, links);
   headers.delete("content-length");
   headers.delete("content-encoding");
@@ -1580,9 +1589,9 @@ function recordLostSubmission(
   reason: "no_answer" | "no_request_id",
   httpStatus: number | null = null,
 ): void {
-  const { attempt, operation } = prepared;
+  const { attempt, declaration: declaration } = prepared;
   log("error", "job_submission_lost", { app: attempt.appId, providerSlug: attempt.providerSlug, model: attempt.model, reason });
-  const entry = jobEstimate(attempt, operation, { status, httpStatus, latencyMs, signedId: null, now: Date.now() });
+  const entry = jobEstimate(attempt, declaration, { status, httpStatus, latencyMs, signedId: null, now: Date.now() });
   c.executionCtx.waitUntil(recordLedgerEntry(c.env, entry));
 }
 

@@ -19,7 +19,8 @@
 import { GatewayError } from "../core/errors.ts";
 import { log } from "../core/log.ts";
 import { callGap, modelSet, resolveAlternative, type Billing, type PriceSources } from "../pricing/billability.ts";
-import { modelBodyField, readingRules, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/operation.ts";
+import { providerEndpointOf } from "../providers/provider-endpoint.ts";
+import { modelBodyField, readingRules, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/declaration.ts";
 import type { ServiceMode, ServiceModeValue } from "../usage/service-modes.ts";
 import type { CallAttempt } from "./call-charge.ts";
 import { requestedServiceMode } from "./meter.ts";
@@ -65,9 +66,9 @@ function invalidModels(path: string): GatewayError {
 }
 
 /** Every model `body` names besides its own (`alternativeModels`), in order, each once, with the path it was named at. */
-export function namedAlternatives(description: ProviderDescription, operation: ProviderEndpointDeclaration, body: Record<string, unknown>): Map<string, string> {
+export function namedAlternatives(description: ProviderDescription, declaration: ProviderEndpointDeclaration, body: Record<string, unknown>): Map<string, string> {
   const named = new Map<string, string>();
-  for (const path of readingRules(description, operation).alternativeModels?.paths ?? []) {
+  for (const path of readingRules(description, declaration).alternativeModels?.paths ?? []) {
     for (const model of modelsAt(body, path)) if (!named.has(model)) named.set(model, path.replaceAll("[]", ""));
   }
   return named;
@@ -96,18 +97,18 @@ export function namedAlternatives(description: ProviderDescription, operation: P
  */
 export function standingModel(
   description: ProviderDescription,
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   body: Record<string, unknown>,
   own: string | undefined,
   allowed: readonly string[] | undefined,
   rewritten = false,
 ): string | null {
   // A key in another letter case is refused first, before the model it hides is judged or priced.
-  refuseMiscasedModelKeys(description, operation, body);
-  const rules = readingRules(description, operation);
+  refuseMiscasedModelKeys(description, declaration, body);
+  const rules = readingRules(description, declaration);
   const choosing = own !== undefined && !rewritten && rules.choosingModels?.includes(own) === true && allowed?.includes(own) !== true;
   if (own !== undefined && !choosing) return null;
-  const [first] = namedAlternatives(description, operation, body).keys();
+  const [first] = namedAlternatives(description, declaration, body).keys();
   if (first !== undefined) return first;
   if (!choosing || allowed === undefined) return null;
   const where = (rules.alternativeModels?.paths ?? []).map((path) => path.replaceAll("[]", "")).join(" and ");
@@ -120,8 +121,8 @@ export function standingModel(
  * (`alternativeModels.pinWhen`): then the provider can serve it only with a
  * model the gateway judged. True when it changed the body.
  */
-export function pinnedModels(description: ProviderDescription, operation: ProviderEndpointDeclaration, body: Record<string, unknown>, model: string): boolean {
-  const pin = readingRules(description, operation).alternativeModels?.pinWhen;
+export function pinnedModels(description: ProviderDescription, declaration: ProviderEndpointDeclaration, body: Record<string, unknown>, model: string): boolean {
+  const pin = readingRules(description, declaration).alternativeModels?.pinWhen;
   if (pin === undefined) return false;
   const sent = (name: string) => Object.hasOwn(body, name) && body[name] !== undefined && body[name] !== null;
   if (!pin.fields.some(sent) || sent(pin.list)) return false;
@@ -137,25 +138,25 @@ export function pinnedModels(description: ProviderDescription, operation: Provid
  */
 export function savedAlternativesProblem(
   description: ProviderDescription,
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   body: Record<string, unknown>,
   model: string,
   sources: PriceSources,
 ): string | null {
   try {
-    refuseMiscasedModelKeys(description, operation, body);
+    refuseMiscasedModelKeys(description, declaration, body);
   } catch (error) {
     if (error instanceof GatewayError) return error.message;
     throw error;
   }
-  for (const [named, field] of namedAlternatives(description, operation, body)) {
-    const call = resolveAlternative(operation, sources, named, new Set([model]), { asIfServed: true });
+  for (const [named, field] of namedAlternatives(description, declaration, body)) {
+    const call = resolveAlternative(declaration, sources, named, new Set([model]), { asIfServed: true });
     if (call.kind === "refused") {
       return call.reason === "model_not_allowed"
         ? `${field} names ${named}, but a Custom Endpoint fixes its model to ${model}`
-        : `${field} names ${named}, which has no price that ${operation.name} can bill`;
+        : `${field} names ${named}, which has no price that ${providerEndpointOf(declaration)} can bill`;
     }
-    if (callGap(call) !== null) return `${field} names ${named}, which has no price that ${operation.name} can bill`;
+    if (callGap(call) !== null) return `${field} names ${named}, which has no price that ${providerEndpointOf(declaration)} can bill`;
   }
   return null;
 }
@@ -170,7 +171,7 @@ function folded(key: string): string {
 }
 
 /**
- * Refuses a body that names a model under a key the operation reads in
+ * Refuses a body that names a model under a key the declaration reads in
  * another letter case, such as `Model` or `ROUTING`: a provider whose JSON
  * decoder matches keys regardless of case (Perplexity's look like Go's) would
  * read it, and the gateway, reading the exact key, would judge another model
@@ -178,9 +179,9 @@ function folded(key: string): string {
  * `alternativeModels` path and each object on it, and the fields that bring
  * models of their own (`pinWhen`). A well-formed request never has one.
  */
-function refuseMiscasedModelKeys(description: ProviderDescription, operation: ProviderEndpointDeclaration, body: Record<string, unknown>): void {
-  const field = modelBodyField(operation);
-  const alternatives = readingRules(description, operation).alternativeModels;
+function refuseMiscasedModelKeys(description: ProviderDescription, declaration: ProviderEndpointDeclaration, body: Record<string, unknown>): void {
+  const field = modelBodyField(declaration);
+  const alternatives = readingRules(description, declaration).alternativeModels;
   const paths = [...(field === null ? [] : [field]), ...(alternatives?.paths ?? []), ...(alternatives?.pinWhen?.fields ?? [])];
   for (const path of paths) {
     let level: unknown[] = [body];
@@ -208,12 +209,12 @@ function refuseMiscasedModelKeys(description: ProviderDescription, operation: Pr
  */
 export function judgedAlternatives(
   description: ProviderDescription,
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   body: Record<string, unknown>,
   policy: { readonly allowed: readonly string[] | undefined; readonly sources: PriceSources; readonly baseUrl: string | null },
 ): Alternatives {
-  refuseMiscasedModelKeys(description, operation, body);
-  const named = namedAlternatives(description, operation, body);
+  refuseMiscasedModelKeys(description, declaration, body);
+  const named = namedAlternatives(description, declaration, body);
   if (named.size === 0) return NONE;
   const judged = new Map<string, Alternative>();
   const allowed = modelSet(policy.allowed);
@@ -221,19 +222,19 @@ export function judgedAlternatives(
     // Resolved by the one rule saving runs too (`resolveAlternative`). A
     // missing price never refuses: the model may never answer, and one that
     // does with no price is left unresolved, as any unpriced answer.
-    const call = resolveAlternative(operation, policy.sources, model, allowed, { forgivingPrice: true });
+    const call = resolveAlternative(declaration, policy.sources, model, allowed, { forgivingPrice: true });
     if (call.kind === "refused") {
       if (call.reason === "model_not_allowed") {
         throw new GatewayError(403, "model_not_allowed", "Model is not allowed", undefined, { data: { model, field } });
       }
-      throw new GatewayError(400, "pricing_not_configured", `Model ${model} has no price that ${operation.name} can bill`, undefined, {
+      throw new GatewayError(400, "pricing_not_configured", `Model ${model} has no price that ${providerEndpointOf(declaration)} can bill`, undefined, {
         data: { model, field },
       });
     }
     const bill = call.bill;
     // Read with that model's provider's table: one request may name an
     // Anthropic model and a Gemini one, whose tiers mean different things.
-    judged.set(model, { billing: bill, requestedMode: requestedServiceMode(description, operation, policy.baseUrl, body, model) });
+    judged.set(model, { billing: bill, requestedMode: requestedServiceMode(description, declaration, policy.baseUrl, body, model) });
   }
   return judged;
 }

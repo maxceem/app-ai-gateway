@@ -1,10 +1,10 @@
 ---
 title: Supported providers
-description: Every provider you can add, the operations and paths each one serves, and what to know before you add a key.
+description: Every provider you can add, the provider endpoints each one serves, and what to know before you add a key.
 ---
 
 Every connection has a provider. The provider fixes the host, the header the
-key is sent in, the operations an app can allow, and the prices it is looked up
+key is sent in, the provider endpoints an app can allow, and the prices it is looked up
 in. The path after the slug is always the provider's own path, without a
 leading slash:
 
@@ -17,31 +17,31 @@ leading slash:
 The **Provider** picker in the console lists these by name. The **Type** is
 what the API and the app's settings use.
 
-| Provider | Type | Main paths (operations) | Through Cloudflare | Test key calls |
+| Provider | Type | Main provider endpoints | Through Cloudflare | Test key calls |
 | --- | --- | --- | --- | --- |
-| OpenAI | `openai` | `v1/responses` (`openai.responses`), `v1/chat/completions` (`openai.chat`), `v1/audio/transcriptions` (`openai.transcription`), `v1/images/generations` (`openai.images`), `v1/images/edits` (`openai.images.edits`), `v1/embeddings` (`openai.embeddings`), `v1/audio/speech` (`openai.speech`) | Yes | `GET v1/models` |
-| Anthropic | `anthropic` | `v1/messages` (`anthropic.messages`) | Yes | `GET v1/models` |
-| xAI | `xai` | `v1/responses` (`xai.responses`), `v1/chat/completions` (`xai.chat`), `v1/completions` (`xai.completions`), `v1/messages` (`xai.messages`), `v1/stt` (`xai.transcription`), `v1/images/generations` (`xai.images`), `v1/images/edits` (`xai.images.edits`), `v1/embeddings` (`xai.embeddings`) | Yes | `GET v1/models` |
-| Gemini | `gemini` | `v1beta/models/{model}:generateContent` (`gemini.generate.v1beta`) and `v1beta/models/{model}:streamGenerateContent` (`gemini.stream.v1beta`), also under `v1/` and `v1alpha/`; `v1beta/models/{model}:embedContent` (`gemini.embed.v1beta`), also under `v1/`; `v1beta/openai/chat/completions` (`gemini.chat`) | Yes | `GET v1beta/models` |
-| Perplexity | `perplexity` | `v1/agent` (`perplexity.agent`), `v1/responses` (`perplexity.responses`), `chat/completions` (`perplexity.chat`), `v1/sonar` (`perplexity.sonar`), `v1/embeddings` (`perplexity.embeddings`), `v1/contextualizedembeddings` (`perplexity.embeddings.contextualized`), and under `orchestrator/v1/`: `chat/completions`, `responses` and `messages` (`perplexity.orchestrator.chat`, `.responses`, `.messages`), also under `router/v1/` (`perplexity.router.chat`, `.responses`, `.messages`) | Yes | None |
-| DeepSeek | `deepseek` | `chat/completions` (`deepseek.chat`), `responses` (`deepseek.responses`), `beta/completions` (`deepseek.completions`), `anthropic/v1/messages` (`deepseek.messages`) | No | `GET models` |
-| Groq | `groq` | `openai/v1/chat/completions` (`groq.chat`), `openai/v1/responses` (`groq.responses`), `openai/v1/audio/speech` (`groq.speech`), `openai/v1/audio/transcriptions` (`groq.transcription.openai`) | No | `GET openai/v1/models` |
-| Mistral | `mistral` | `v1/chat/completions` (`mistral.chat`), `v1/fim/completions` (`mistral.fim`), `v1/embeddings` (`mistral.embeddings`), `v1/audio/speech` (`mistral.speech`) | No | `GET v1/models` |
-| Together AI | `together` | `v1/chat/completions` (`together.chat`), `v1/completions` (`together.completions`), `v1/images/generations` (`together.images`), `v1/audio/speech` (`together.speech`), `v1/audio/transcriptions` (`together.transcription`), `v1/embeddings` (`together.embeddings`) | No | `GET v1/models` |
-| Fireworks AI | `fireworks` | `inference/v1/chat/completions` (`fireworks.chat`), `inference/v1/completions` (`fireworks.completions`), `inference/v1/messages` (`fireworks.messages`), `inference/v1/responses` (`fireworks.responses`), `inference/v1/embeddings` (`fireworks.embeddings`) | No | None |
-| Cerebras | `cerebras` | `v1/chat/completions` (`cerebras.chat`), `v1/completions` (`cerebras.completions`) | No | `GET v1/models` |
-| Moonshot AI | `moonshot` | `v1/chat/completions` (`moonshot.chat`), `anthropic/v1/messages` (`moonshot.messages`) | No | `GET v1/models` |
-| Hugging Face | `huggingface` | `v1/chat/completions` (`huggingface.chat`) | No | None |
-| Baseten | `baseten` | `v1/chat/completions` (`baseten.chat`) | No | `GET v1/models` |
-| ByteDance Ark | `bytedance` | `chat/completions` (`bytedance.chat`), `responses` (`bytedance.responses`), `images/generations` (`bytedance.images`), `embeddings/multimodal` (`bytedance.embeddings`) | No | None |
-| OpenRouter | `openrouter` | `v1/chat/completions` (`openrouter.chat`) | No | `GET v1/key` |
-| Vercel AI Gateway | `vercel` | `v1/chat/completions` (`vercel.chat`), `v1/responses` (`vercel.responses`), `v1/messages` (`vercel.messages`) | No | `GET v1/credits` |
-| ElevenLabs | `elevenlabs` | `v1/text-to-speech/{voice_id}` (`elevenlabs.tts`), `…/stream` (`elevenlabs.tts_stream`), `…/with-timestamps` (`elevenlabs.tts_timestamps`), `…/stream/with-timestamps` (`elevenlabs.tts_stream_timestamps`), each allowed on its own, and `v1/speech-to-text` (`elevenlabs.stt`) | No | `GET v1/models` |
-| Deepgram | `deepgram` | `v1/listen` (`deepgram.listen`) | No | `GET v1/models` |
-| fal | `fal` | `run/{model}` (`fal.run`), `queue/{model}` (`fal.queue`) | No | None |
+| OpenAI | `openai` | `POST /v1/responses`, `POST /v1/chat/completions`, `POST /v1/audio/transcriptions`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/embeddings`, `POST /v1/audio/speech` | Yes | `GET v1/models` |
+| Anthropic | `anthropic` | `POST /v1/messages` | Yes | `GET v1/models` |
+| xAI | `xai` | `POST /v1/responses`, `POST /v1/chat/completions`, `POST /v1/completions`, `POST /v1/messages`, `POST /v1/stt`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/embeddings` | Yes | `GET v1/models` |
+| Gemini | `gemini` | `POST /v1beta/models/{model}:generateContent` and `POST /v1beta/models/{model}:streamGenerateContent`, also under `v1/` and `v1alpha/`; `POST /v1beta/models/{model}:embedContent`, also under `v1/`; `POST /v1beta/openai/chat/completions` | Yes | `GET v1beta/models` |
+| Perplexity | `perplexity` | `POST /v1/agent`, `POST /v1/responses`, `POST /chat/completions`, `POST /v1/sonar`, `POST /v1/embeddings`, `POST /v1/contextualizedembeddings`, `POST /orchestrator/v1/chat/completions`, `POST /orchestrator/v1/responses`, `POST /orchestrator/v1/messages`, and the same three under `/router/v1/` | Yes | None |
+| DeepSeek | `deepseek` | `POST /chat/completions`, `POST /responses`, `POST /beta/completions`, `POST /anthropic/v1/messages` | No | `GET models` |
+| Groq | `groq` | `POST /openai/v1/chat/completions`, `POST /openai/v1/responses`, `POST /openai/v1/audio/speech`, `POST /openai/v1/audio/transcriptions` | No | `GET openai/v1/models` |
+| Mistral | `mistral` | `POST /v1/chat/completions`, `POST /v1/fim/completions`, `POST /v1/embeddings`, `POST /v1/audio/speech` | No | `GET v1/models` |
+| Together AI | `together` | `POST /v1/chat/completions`, `POST /v1/completions`, `POST /v1/images/generations`, `POST /v1/audio/speech`, `POST /v1/audio/transcriptions`, `POST /v1/embeddings` | No | `GET v1/models` |
+| Fireworks AI | `fireworks` | `POST /inference/v1/chat/completions`, `POST /inference/v1/completions`, `POST /inference/v1/messages`, `POST /inference/v1/responses`, `POST /inference/v1/embeddings` | No | None |
+| Cerebras | `cerebras` | `POST /v1/chat/completions`, `POST /v1/completions` | No | `GET v1/models` |
+| Moonshot AI | `moonshot` | `POST /v1/chat/completions`, `POST /anthropic/v1/messages` | No | `GET v1/models` |
+| Hugging Face | `huggingface` | `POST /v1/chat/completions` | No | None |
+| Baseten | `baseten` | `POST /v1/chat/completions` | No | `GET v1/models` |
+| ByteDance Ark | `bytedance` | `POST /chat/completions`, `POST /responses`, `POST /images/generations`, `POST /embeddings/multimodal` | No | None |
+| OpenRouter | `openrouter` | `POST /v1/chat/completions` | No | `GET v1/key` |
+| Vercel AI Gateway | `vercel` | `POST /v1/chat/completions`, `POST /v1/responses`, `POST /v1/messages` | No | `GET v1/credits` |
+| ElevenLabs | `elevenlabs` | `POST /v1/text-to-speech/{voice_id}`, `POST /v1/text-to-speech/{voice_id}/stream`, `POST /v1/text-to-speech/{voice_id}/with-timestamps`, `POST /v1/text-to-speech/{voice_id}/stream/with-timestamps`, each allowed on its own, and `POST /v1/speech-to-text` | No | `GET v1/models` |
+| Deepgram | `deepgram` | `POST /v1/listen` | No | `GET v1/models` |
+| fal | `fal` | `POST /run/{model...}`, `POST /queue/{model...}` | No | None |
 | Custom provider | `custom` | The paths you list. See [Custom providers](/providers/custom-base-urls#custom-providers). | No | None |
 
-For every provider's full list of operations, run `agw provider types`, or call
+For every provider's full list of provider endpoints, run `agw provider types`, or call
 `GET /v2/admin/provider-types`.
 
 **Test key** is explained in [Add a provider key](/providers/add-a-provider#test-key).
@@ -59,9 +59,11 @@ Completions, Responses, Messages and transcription at the common layouts, such
 as `v1/chat/completions`, `chat/completions` and `v1/messages`. Which of them a
 provider has varies: OpenRouter has the Chat Completions ones only, Vercel AI
 Gateway has no transcription, and ElevenLabs, Deepgram and fal have none.
-Each is an operation of its own, named after its kind, such as
-`anthropic.chat` or `deepseek.messages.v1`, so an app allows it like any other.
-`agw provider types` lists each provider's operations.
+Each is a provider endpoint of its own, such as Anthropic's
+`POST /v1/chat/completions` or DeepSeek's `POST /v1/messages`. An app that
+allows all supported endpoints, or a use such as **Chat and text**, allows
+them too, and `provider_endpoints` may name them. `agw provider types` leaves
+them out, because new code should not use them.
 
 Use the provider's own paths from the table in new code. A path the provider
 itself does not serve is sent to it anyway, and the provider answers it with
@@ -156,11 +158,11 @@ what those extra calls cost.
 A few models are on one of the two only: `perplexity/sonar` is on the Agent
 API only, `openai/gpt-5.4-mini` on the Orchestrator API only.
 
-A Custom Endpoint fallback that names no operation goes to the path that serves its
+A Custom Endpoint fallback that names no provider endpoint goes to the path that serves its
 model's name: Sonar's for a Sonar name, the Orchestrator API for Chat
 Completions or Messages, and the Agent API for Responses, unless only the
 Orchestrator API serves the model. A Custom Endpoint whose model
-no path of its kind serves, or that names an operation that does not serve its
+no path of its kind serves, or that names a provider endpoint that does not serve its
 model, is refused when you save it.
 
 Every model a request names must be one the app allows, with a price: its
@@ -222,21 +224,23 @@ is refused with `403 path_not_allowed`.
 **Vercel AI Gateway** serves many providers' models through one key. See
 [Vercel AI Gateway](/providers/gateways#vercel-ai-gateway).
 
-**Live sessions.** OpenAI Realtime (`openai.realtime`, and over WebRTC
-`openai.realtime.calls`), OpenAI GPT-Live
-(`openai.live`), xAI voice (`xai.realtime`), Gemini Live
-(`gemini.live.v1beta`, `gemini.live.v1alpha`), ElevenLabs streaming text to
-speech (`elevenlabs.tts_websocket`), ElevenLabs agents (`elevenlabs.agent`) and
-Deepgram streaming speech to text (`deepgram.listen_stream`) run through the
-gateway's relay. See [Live sessions](/integrate/live-sessions).
-For other live APIs, list the provider's token path for passthrough, such as
-ElevenLabs' conversation token paths. The gateway fills in safe settings for
+**Live sessions.** OpenAI Realtime (`WS /v1/realtime`, and over WebRTC
+`POST /v1/realtime/calls`), OpenAI GPT-Live (`WS /v1/live/sessions`), xAI voice
+(`WS /v1/realtime`), Gemini Live
+(`WS /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`,
+and the same under `v1alpha`), ElevenLabs streaming text to speech
+(`WS /v1/text-to-speech/{voice_id}/stream-input`), ElevenLabs agents
+(`WS /v1/convai/conversation`) and Deepgram streaming speech to text
+(`WS /v1/listen`) run through the gateway's relay. See
+[Live sessions](/integrate/live-sessions).
+For other live APIs, list the provider's token path as one of the app's
+passthrough endpoints, such as ElevenLabs' conversation token paths. The gateway fills in safe settings for
 these, such as a short expiry. See
-[Passthrough](/applications/provider-access#passthrough).
+[Passthrough](/applications/provider-access#passthrough-endpoints).
 
 ## Images
 
-Image models work through the image operations in the table, as long as the
+Image models work through the image endpoints in the table, as long as the
 model has a price the gateway can charge:
 
 - OpenAI's GPT Image and Gemini's image models are priced per token, with
@@ -253,4 +257,4 @@ shows which image models are listed.
 
 Image generation inside another model's request, such as the Responses API's
 `image_generation` tool, is charged only for the calling model's tokens. To
-count images, call the image operation directly.
+count images, call the image endpoint directly.

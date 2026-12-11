@@ -31,9 +31,9 @@ listed under [Recent attempts](#recent-attempts).
 ## Recent refusal samples
 
 Requests the gateway refused before calling a provider, newest first, with the
-time, the user or key, the reason, its scope, the operation and model the request
-asked for, and the app version. The operation is shown only where the gateway
-recognised the path; a model it does not know shows as `unrecognized`. Filter by
+time, the user or key, the reason, its scope, the provider endpoint and model
+the request asked for, and the app version. The provider endpoint is shown only
+where the gateway recognised the path; a model it does not know shows as `unrecognized`. Filter by
 **Refusal reason**, then page through older samples.
 
 | Reason | Meaning |
@@ -42,7 +42,7 @@ recognised the path; a model it does not know shows as `unrecognized`. Filter by
 | `blocked_app_rate` | One of the app's request limits |
 | `blocked_app_budget` | One of the app's monthly budgets |
 | `blocked_replay` | A reused App Attest proof |
-| `path_not_allowed` | An operation or path the app does not allow |
+| `path_not_allowed` | A provider endpoint or path the app does not allow |
 | `model_not_allowed` | A model the app does not allow |
 | `provider_not_configured` | A connection the app does not allow, or that does not exist |
 | `provider_disabled` | A connection you turned off |

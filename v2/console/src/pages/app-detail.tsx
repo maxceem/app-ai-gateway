@@ -74,7 +74,7 @@ import { currentSearch } from "@/lib/tab-account";
 import { useSaveApp } from "@/lib/save-app";
 import { currentMonth, formatCompact, formatCost, formatNumber, formatRelative } from "@/lib/format";
 import { dollarsToNano, nanoToDollarText, nanoToDollars } from "@/lib/money";
-import { CAPABILITIES, capabilitiesOf, capabilityOfKind, everythingOf, operationsOf, suggestedPath, type Capability, type ConnectionRoute, type OperationChoice } from "@/lib/providers";
+import { CAPABILITIES, capabilitiesOf, capabilityOfKind, endpointChoicesOf, everythingOf, suggestedPath, type Capability, type ConnectionRoute, type EndpointChoice } from "@/lib/providers";
 import {
   useApp,
   useAppJobs,
@@ -302,10 +302,10 @@ export function AppDetailPage() {
 interface RoutingDraft {
   /** Switched on, under "Selected providers". "All providers" reaches every one. */
   allowed: boolean;
-  /** Everything the provider offers, now and as it grows: no operations named. */
+  /** Everything the provider offers, now and as it grows: no provider endpoints named. */
   everything: boolean;
-  /** The operations it allows when not everything: whole capabilities, as the boxes tick them. */
-  operations: string[];
+  /** The provider endpoints it allows when not everything: whole capabilities, as the boxes tick them. */
+  providerEndpoints: string[];
   models: string[];
   maxOutputTokens: string;
   /** "Selected models" was chosen, though none is typed yet: empty still allows every model. */
@@ -323,7 +323,7 @@ type PassthroughEndpoint = NonNullable<ProviderRouting["passthrough"]>[number];
 
 const NO_LIMITS: Partial<RoutingDraft> = {
   everything: true,
-  operations: [],
+  providerEndpoints: [],
   models: [],
   maxOutputTokens: "",
   choosingModels: false,
@@ -336,10 +336,10 @@ export function draftOf(routing: ProviderRouting | undefined): RoutingDraft {
   const passthrough = routing?.passthrough ?? [];
   return {
     allowed: routing !== undefined,
-    // Only a route with no list is everything. A list stays a list, even one naming every operation there is now,
-    // so an operation the provider adds later is not allowed by it.
-    everything: routing?.operations === undefined,
-    operations: routing?.operations ?? [],
+    // Only a route with no list is everything. A list stays a list, even one naming every endpoint there is now,
+    // so an endpoint the provider adds later is not allowed by it.
+    everything: routing?.provider_endpoints === undefined,
+    providerEndpoints: routing?.provider_endpoints ?? [],
     models: routing?.models ?? [],
     maxOutputTokens: routing?.max_output_tokens === undefined ? "" : String(routing.max_output_tokens),
     // Keyed by place, so the rows keep their keys while the draft is rebuilt on each render, before the first change.
@@ -371,7 +371,7 @@ function endpointsOf(draft: RoutingDraft): PassthroughEndpoint[] | null {
 }
 
 /**
- * The routing entry a draft saves as. Everything names no operations, so what
+ * The routing entry a draft saves as. Everything names no provider endpoints, so what
  * the provider gains later comes with it. Selected with none ticked names
  * none: the app then reaches only its passthrough endpoints.
  */
@@ -380,7 +380,7 @@ export function routingOf(draft: RoutingDraft): ProviderRouting {
   const max = draft.maxOutputTokens.trim();
   const passthrough = endpointsOf(draft) ?? [];
   return {
-    ...(draft.everything ? {} : { operations: draft.operations }),
+    ...(draft.everything ? {} : { provider_endpoints: draft.providerEndpoints }),
     ...(models.length > 0 ? { models } : {}),
     ...(max ? { max_output_tokens: Number(max) } : {}),
     ...(passthrough.length > 0 ? { passthrough } : {}),
@@ -392,7 +392,7 @@ function draftProblem(draft: RoutingDraft, type: string, saved: ReadonlySet<stri
   const endpoints = endpointsOf(draft);
   const max = draft.maxOutputTokens.trim();
   if (endpoints === null) return "fix the passthrough endpoints.";
-  if (!draft.everything && draft.operations.length === 0 && endpoints.length === 0) return "choose at least one use, or add a passthrough endpoint.";
+  if (!draft.everything && draft.providerEndpoints.length === 0 && endpoints.length === 0) return "choose at least one use, or add a passthrough endpoint.";
   if (max !== "" && !/^[1-9]\d*$/u.test(max)) return "use a whole number for max output tokens.";
   if (unreadableValues(type, endpoints, saved, draft.fields, draft.texts, route)) return 'write each value as JSON, such as 60 or "true".';
   return null;
@@ -416,12 +416,10 @@ function draftShape(draft: RoutingDraft, switchable: boolean): string {
   return JSON.stringify([switchable ? draft.allowed : null, routingOf(draft), problems, typed]);
 }
 
-/** The capabilities a set of operations covers, in the console's order. */
-function chosenCapabilities(names: readonly string[], operations: readonly OperationChoice[]): Capability[] {
-  const chosen = new Set(names);
-  return capabilitiesOf(operations).filter((capability) =>
-    operations.some((operation) => operation.capability === capability && chosen.has(operation.name)),
-  );
+/** The capabilities a set of provider endpoints covers, in the console's order. */
+function chosenCapabilities(named: readonly string[], choices: readonly EndpointChoice[]): Capability[] {
+  const chosen = new Set(named);
+  return capabilitiesOf(choices).filter((capability) => choices.some((choice) => choice.capability === capability && chosen.has(choice.endpoint)));
 }
 
 /** The small muted marker on a row whose provider is turned off or gone. */
@@ -440,7 +438,7 @@ function RoutingPanel({
   id,
   slug,
   draft,
-  operations,
+  choices,
   suggestions,
   hasPrice,
   kindOf,
@@ -456,7 +454,7 @@ function RoutingPanel({
   id: string;
   slug: string;
   draft: RoutingDraft;
-  operations: readonly OperationChoice[];
+  choices: readonly EndpointChoice[];
   /** Models to offer as they are typed: the priced ones. */
   suggestions: readonly string[];
   /** Whether a model has a price; every model does until the price list loads. */
@@ -482,12 +480,12 @@ function RoutingPanel({
   const disabled = pending || off;
   const modelMode = draft.models.length > 0 || draft.choosingModels ? "selected" : "all";
   const unpriced = draft.models.filter((model) => !hasPrice(model));
-  const capabilities = capabilitiesOf(operations);
-  const ticked = new Set(chosenCapabilities(draft.operations, operations));
-  const namesOf = (capability: Capability) => operations.filter((operation) => operation.capability === capability).map((operation) => operation.name);
+  const capabilities = capabilitiesOf(choices);
+  const ticked = new Set(chosenCapabilities(draft.providerEndpoints, choices));
+  const endpointsFor = (capability: Capability) => choices.filter((choice) => choice.capability === capability).map((choice) => choice.endpoint);
   const max = draft.maxOutputTokens.trim();
   const maxProblem = max !== "" && !/^[1-9]\d*$/u.test(max) ? "Use a whole number." : undefined;
-  const select = (capability: Capability) => onChange({ operations: [...new Set([...draft.operations, ...namesOf(capability)])] });
+  const select = (capability: Capability) => onChange({ providerEndpoints: [...new Set([...draft.providerEndpoints, ...endpointsFor(capability)])] });
   // Listed models whose use isn't selected: the app could not call them. Only a warning, as the price list may not know every way a model answers.
   const unreachable = draft.everything
     ? []
@@ -522,7 +520,7 @@ function RoutingPanel({
                 all
                   ? { everything: true }
                   // Choosing starts from what it allowed: everything, unless it had a choice already.
-                  : { everything: false, operations: draft.everything || draft.operations.length === 0 ? everythingOf(operations, true) : draft.operations },
+                  : { everything: false, providerEndpoints: draft.everything || draft.providerEndpoints.length === 0 ? everythingOf(choices, true) : draft.providerEndpoints },
               )
             }
           />
@@ -537,9 +535,7 @@ function RoutingPanel({
             <div className="flex flex-wrap gap-x-5 gap-y-2.5">
               {capabilities.map((capability) => {
                 // The real requests each choice allows, shown on hover: older path forms kept for v1 apps are left out.
-                const endpoints = [
-                  ...new Set(operations.filter((operation) => operation.capability === capability && !operation.alias).flatMap((operation) => operation.endpoints)),
-                ];
+                const endpoints = [...new Set(choices.filter((choice) => choice.capability === capability && !choice.alias).map((choice) => choice.endpoint))];
                 return (
                   <Hint
                     key={capability}
@@ -557,9 +553,9 @@ function RoutingPanel({
                         checked={ticked.has(capability)}
                         disabled={disabled}
                         onCheckedChange={(checked) => {
-                          const names = new Set(namesOf(capability));
+                          const dropped = new Set(endpointsFor(capability));
                           if (checked === true) select(capability);
-                          else onChange({ operations: draft.operations.filter((name) => !names.has(name)) });
+                          else onChange({ providerEndpoints: draft.providerEndpoints.filter((endpoint) => !dropped.has(endpoint)) });
                         }}
                       />
                       {CAPABILITIES[capability]}
@@ -747,7 +743,7 @@ function PassthroughEndpoints({
  * Which providers the app may call, as v1's Provider access: all of them, now
  * and later, or the ones switched on here. Any provider can be opened to limit
  * it: what the app may use it for, in plain capabilities that each stand for
- * every operation doing it, which models, and how much output. A row with
+ * every provider endpoint doing it, which models, and how much output. A row with
  * limits of its own is marked, so under "All providers" the exceptions stand
  * out.
  */
@@ -783,7 +779,7 @@ function ProvidersTab({ app }: { app: App }) {
   const known = new Set(connections.map((connection) => connection.slug));
   const removed = Object.keys(routing).filter((slug) => !known.has(slug));
   const leftovers = removed.filter((slug) => !dropped.has(slug));
-  const choices = Object.fromEntries(connections.map((connection) => [connection.slug, operationsOf(connection)]));
+  const choices = Object.fromEntries(connections.map((connection) => [connection.slug, endpointChoicesOf(connection)]));
   const mode = modeDraft ?? storedMode;
   const draftFor = (slug: string) => drafts[slug] ?? draftOf(routing[slug]);
   // From the latest drafts, so two changes made in one event both stay.
@@ -892,7 +888,7 @@ function ProvidersTab({ app }: { app: App }) {
           ) : (
             <ul className="divide-y">
               {connections.map((connection) => {
-                const operations = choices[connection.slug]!;
+                const offered = choices[connection.slug]!;
                 const draft = draftFor(connection.slug);
                 const on = reaches(draft);
                 const customized = on && limits(draft);
@@ -972,7 +968,7 @@ function ProvidersTab({ app }: { app: App }) {
                         id={panelId}
                         slug={connection.slug}
                         draft={draft}
-                        operations={operations}
+                        choices={offered}
                         suggestions={priceList ? suggestedModels(connection, priceList) : []}
                         hasPrice={(model) => priceList === undefined || modelHasPrice(connection, model, priceList)}
                         kindOf={(model) => (priceList ? modelKind(connection, model, priceList) : undefined)}

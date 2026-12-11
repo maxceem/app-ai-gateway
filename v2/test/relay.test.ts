@@ -54,7 +54,7 @@ async function signed(mode: "relayed" | "observed" = "relayed"): Promise<{ ticke
     appKeyId: null,
     providerType: "openai",
     connectionId: "conn_entry",
-    operation: "openai.realtime",
+    providerEndpoint: "WS /v1/realtime",
     model: "gpt-realtime",
     mode,
     slot: "conversational",

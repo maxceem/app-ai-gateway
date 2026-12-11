@@ -1,5 +1,5 @@
 /**
- * Deepgram prerecorded speech to text and fal's `fal.run` through the proxy
+ * Deepgram prerecorded speech to text and fal's `POST /run/{model...}` through the proxy
  * (plan step 4c). The providers are mocked at `fetch`.
  */
 import { env } from "cloudflare:workers";
@@ -11,6 +11,7 @@ import { keyCandidates, listPrice } from "../src/pricing/prices.ts";
 import { deepgram } from "../src/providers/deepgram.ts";
 import { fal } from "../src/providers/fal.ts";
 import { ProviderMatcher } from "../src/providers/matcher.ts";
+import { compiled, providerEndpointOf } from "../src/providers/provider-endpoint.ts";
 import { requestFacts } from "../src/proxy/request-fields.ts";
 import { deepgramListenUsage } from "../src/usage/readers.ts";
 import { sealForTest } from "./split-keys.ts";
@@ -79,10 +80,10 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("Deepgram operations and prices", () => {
   it("matches prerecorded transcription and serves it now", () => {
-    const match = new ProviderMatcher(deepgram).match("POST", "v1/listen");
-    expect(match).toMatchObject({ kind: "operation", operation: { name: "deepgram.listen" } });
+    const match = compiled(deepgram).match("POST", "v1/listen");
+    expect(match).toMatchObject({ kind: "declared", endpoint: "POST /v1/listen" });
     // Its stream is a live session, started at the session endpoint (10a).
-    for (const op of deepgram.endpoints.filter((one) => one.lifecycle !== "session")) expect(servedNow(op), op.name).toBe(true);
+    for (const op of deepgram.endpoints.filter((one) => one.lifecycle !== "session")) expect(servedNow(op), providerEndpointOf(op)).toBe(true);
   });
 
   it("refuses the project, key and token paths", () => {
@@ -165,7 +166,7 @@ describe("Deepgram operations and prices", () => {
 
 describe("Deepgram through the proxy", () => {
   it("sends raw audio as the client's own bytes with the model in the query, the key as a token, and bills its seconds", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(transcript(30));
     const audio = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x01, 0x02, 0x03]);
     const { response } = await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3&smart_format=true`, key, audio, { "content-type": "audio/wav" });
@@ -178,12 +179,12 @@ describe("Deepgram through the proxy", () => {
     expect(new Uint8Array(await new Response(init?.body).arrayBuffer())).toEqual(audio);
     // 30 seconds at $0.0043 a minute.
     expect(await chargesOf(appId)).toMatchObject([
-      { operation: "deepgram.listen", model: "nova-3", status: "ok", unit: "audio_seconds", price_source: "list_rate", measured: "complete", price_is_estimate: 0, cost_nano: 2_150_000 },
+      { provider_endpoint: "POST /v1/listen", model: "nova-3", status: "ok", unit: "audio_seconds", price_source: "list_rate", measured: "complete", price_is_estimate: 0, cost_nano: 2_150_000 },
     ]);
   });
 
   it("takes a JSON body naming the audio's URL, which Deepgram fetches", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(transcript(60));
     const { response } = await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3`, key, JSON.stringify({ url: "https://example.test/a.wav" }), {
       "content-type": "application/json",
@@ -195,7 +196,7 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("removes a callback, so Deepgram never answers somewhere the budget cannot see", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(transcript(10));
     await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3&callback=https://evil.test/hook&callback_method=PUT`, key, new Uint8Array([1]), {
       "content-type": "audio/wav",
@@ -204,14 +205,14 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("does not bill diarization on top: it is included in the prerecorded rate", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(transcript(60));
     await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3&diarize=true`, key, new Uint8Array([1]), { "content-type": "audio/wav" });
     expect(await chargesOf(appId)).toMatchObject([{ price_is_estimate: 0, cost_nano: 4_300_000 }]);
   });
 
   it("serves an option billed by tokens the answer does not report, at the model's rate as an estimate", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(transcript(60));
     const { response } = await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3&summarize=v2`, key, new Uint8Array([1]), { "content-type": "audio/wav" });
     expect(response.status).toBe(200);
@@ -224,14 +225,14 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("bills Whisper Large's redaction at its published add-on: a redacted minute is $0.0068", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(transcript(60));
     await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=whisper-large&redact=pii`, key, new Uint8Array([1]), { "content-type": "audio/wav" });
     expect(await chargesOf(appId)).toMatchObject([{ price_is_estimate: 0, cost_nano: 6_800_000 }]);
   });
 
   it("reads each option as its kind: free text is on even as `false`, a flag is off only when false, and no text is stored", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockImplementation(async () => transcript(60));
     const base = `/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3`;
     // A key term that reads `false` is still a key term: $0.0043 + $0.0013.
@@ -256,19 +257,19 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("estimates an add-on the price has no rate for: entity detection on Whisper, or a customer's own rate without it", async () => {
-    const whisper = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const whisper = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockImplementation(async () => transcript(60));
     await send(`/v2/apps/${whisper.appId}/proxy/${whisper.slug}/v1/listen?model=whisper-large&detect_entities=true`, whisper.key, new Uint8Array([1]), {
       "content-type": "audio/wav",
     });
     expect(await chargesOf(whisper.appId)).toMatchObject([{ price_is_estimate: 1, cost_nano: 4_800_000 }]);
-    const own = await setup("deepgram", { operations: ["deepgram.listen"] }, { "nova-3": { per_minute: 5_000_000 } });
+    const own = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] }, { "nova-3": { per_minute: 5_000_000 } });
     await send(`/v2/apps/${own.appId}/proxy/${own.slug}/v1/listen?model=nova-3&redact=pii`, own.key, new Uint8Array([1]), { "content-type": "audio/wav" });
     expect(await chargesOf(own.appId)).toMatchObject([{ price_source: "customer_rate", price_is_estimate: 1, cost_nano: 5_000_000 }]);
   });
 
   it("bills the language Deepgram detected, and the dearest language as an estimate when the answer names none", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     const detected = (language: string | null, arch = "nova-3") =>
       Response.json({
         metadata: { duration: 60, channels: 1, model_info: { "m-1": { arch, name: `general-${arch}`, version: "1" } } },
@@ -293,7 +294,7 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("bills the latest utterance end when the answer names no duration, as an estimate", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(
       Response.json({ metadata: { channels: 1 }, results: { channels: [], utterances: [{ start: 0, end: 1.5 }, { start: 30, end: 42 }, { end: "x" }, { start: 20, end: 30 }] } }),
     );
@@ -304,7 +305,7 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("logs every reason a charge is an estimate: a fallback model and a worked-out duration together", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(
       Response.json({
         metadata: { channels: 1, model_info: { "m-1": { arch: "enhanced", name: "general-enhanced", version: "1" } } },
@@ -321,7 +322,7 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("bills a long answer by its duration exactly, however many utterances it has, and by the latest utterance only without one", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     const utterances = Array.from({ length: 10_000 }, (_, index) => ({ start: index * 0.5, end: index * 0.5 + 0.4, transcript: "word ".repeat(8) }));
     fetchSpy
       .mockResolvedValueOnce(Response.json({ metadata: { duration: 5_000, channels: 1 }, results: { channels: [], utterances } }))
@@ -338,7 +339,7 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("bills a duration exactly beside an utterance end too large to read", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(
       Response.json({ metadata: { duration: 60, channels: 1 }, results: { channels: [], utterances: [{ end: "9".repeat(70 * 1024) }, { end: 59.5 }] } }),
     );
@@ -347,7 +348,7 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("bills stereo audio once without multichannel, and once per channel with it", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockImplementation(async () => transcript(60, 2));
     const base = `/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3`;
     await send(base, key, new Uint8Array([1]), { "content-type": "audio/wav" });
@@ -356,14 +357,14 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("bills a plain price key named twice in the query at its dearest value, as an estimate", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(transcript(60));
     await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3&language=en&language=multi`, key, new Uint8Array([1]), { "content-type": "audio/wav" });
     expect(await chargesOf(appId)).toMatchObject([{ price_is_estimate: 1, cost_nano: 5_200_000 }]);
   });
 
   it("bills every channel's detected language: the dearest, exact when they price the same, unknown for a channel with none", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     const answer = (languages: (string | null)[]) =>
       Response.json({
         metadata: { duration: 60, channels: languages.length, model_info: { m: { arch: "nova-3", name: "general-nova-3" } } },
@@ -383,7 +384,7 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("treats a model the operation does not declare as a fallback: Nova-1 is not Nova-3", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     const served = (arch: string, name: string) =>
       Response.json({ metadata: { duration: 60, channels: 1, model_info: { m: { arch, name } } }, results: { channels: [{ detected_language: "fr" }] } });
     fetchSpy.mockResolvedValueOnce(served("nova", "general-nova")).mockResolvedValueOnce(served("nova-3", "general-nova-3"));
@@ -395,7 +396,7 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("bills Whisper Large exactly when the answer names it as Deepgram really does (T27)", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     // The model_info a real whisper-large call with language detection answered.
     fetchSpy.mockResolvedValue(
       Response.json({
@@ -412,7 +413,7 @@ describe("Deepgram through the proxy", () => {
 
   it("treats every model the answer names as served: one fallback channel makes the charge an estimate, floored at standard", async () => {
     // A customer's own Nova-3: $0.010 a minute, $0.005 for French.
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] }, {
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] }, {
       "nova-3": { per_minute: 10_000_000, by: { language: { fr: { per_minute: 5_000_000 } } } },
     });
     fetchSpy.mockResolvedValue(
@@ -436,7 +437,7 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("accepts a reported model name equal to the billed model, as a customer's own model", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] }, { "nova-2": { per_minute: 5_800_000 } });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] }, { "nova-2": { per_minute: 5_800_000 } });
     fetchSpy.mockResolvedValue(
       Response.json({ metadata: { duration: 60, channels: 1, model_info: { m: { arch: "nova-2", name: "2-general-nova" } } }, results: { channels: [{ detected_language: "fr" }] } }),
     );
@@ -445,7 +446,7 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("sends a raw body the client named no type for with no content type, never an empty one", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(transcript(60));
     const { response } = await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3`, key, new Uint8Array([1, 2, 3]), {});
     expect(response.status).toBe(200);
@@ -454,14 +455,14 @@ describe("Deepgram through the proxy", () => {
   });
 
   it("refuses a request naming its model twice in the query, so the provider never runs a model nobody priced", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     const { response } = await send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3&model=base`, key, new Uint8Array([1]), { "content-type": "audio/wav" });
     expect(response.status).toBe(400);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("writes a rewritten model into the query", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     await env.DB.prepare("UPDATE app SET config_json = json_set(config_json, '$.routing.model_rewrites', json('{\"fast\":\"nova-3\"}')) WHERE id = ?").bind(appId).run();
     clearCaches();
     fetchSpy.mockResolvedValue(transcript(60));
@@ -474,7 +475,7 @@ describe("Deepgram through the proxy", () => {
   });
 });
 
-describe("fal.run", () => {
+describe("POST /run/{model...}", () => {
   it("lists a short set of image models priced per megapixel, the unit fal's header reports", () => {
     expect(listPrice("fal", "fal-ai/flux/schnell")!.rates).toEqual({ per_unit: 3_000_000 });
     expect(listPrice("fal", "fal-ai/flux/dev")!.rates).toMatchObject({ per_unit: 25_000_000 });
@@ -482,14 +483,13 @@ describe("fal.run", () => {
   });
 
   it("routes any model in the path; whether it is priced is decided when the call is resolved", () => {
-    const matcher = new ProviderMatcher(fal);
-    expect(matcher.match("POST", "run/fal-ai/flux/dev")).toMatchObject({ kind: "operation", operation: { name: "fal.run" } });
+    expect(compiled(fal).match("POST", "run/fal-ai/flux/dev")).toMatchObject({ kind: "declared", endpoint: "POST /run/{model...}" });
     expect(billing(fal.endpoints[0]!, priceSources({ type: "fal", rates: null }), "fal-ai/flux/dev")).toMatchObject({ problem: null });
     expect(billing(fal.endpoints[0]!, priceSources({ type: "fal", rates: null }), "fal-ai/other/model")).toMatchObject({ problem: "no_price" });
   });
 
   it("calls fal.run with the model in the path and bills the units fal reports", async () => {
-    const { appId, slug, key } = await setup("fal", { operations: ["fal.run"] });
+    const { appId, slug, key } = await setup("fal", { provider_endpoints: ["POST /run/{model...}"] });
     fetchSpy.mockResolvedValue(Response.json({ images: [{ url: "https://fal.media/x.png" }] }, { headers: { "x-fal-billable-units": "4" } }));
     const { response } = await send(`/v2/apps/${appId}/proxy/${slug}/run/fal-ai/flux/dev`, key, JSON.stringify({ prompt: "a cat", num_images: 2 }), {
       "content-type": "application/json",
@@ -500,19 +500,19 @@ describe("fal.run", () => {
     expect(new Headers(init?.headers).get("authorization")).toBe(`Key ${SECRET}`);
     // 4 megapixels at $0.025 each.
     expect(await chargesOf(appId)).toMatchObject([
-      { operation: "fal.run", model: "fal-ai/flux/dev", status: "ok", unit: "model_units", measured: "complete", cost_nano: 100_000_000 },
+      { provider_endpoint: "POST /run/{model...}", model: "fal-ai/flux/dev", status: "ok", unit: "model_units", measured: "complete", cost_nano: 100_000_000 },
     ]);
   });
 
   it("bills one unit per image as an estimate when fal sends no units and the request names no size, never as free", async () => {
-    const { appId, slug, key } = await setup("fal", { operations: ["fal.run"] });
+    const { appId, slug, key } = await setup("fal", { provider_endpoints: ["POST /run/{model...}"] });
     fetchSpy.mockResolvedValue(Response.json({ images: [{ url: "https://fal.media/x.png" }] }));
     await send(`/v2/apps/${appId}/proxy/${slug}/run/fal-ai/flux/schnell`, key, JSON.stringify({ prompt: "a cat", num_images: 3 }), { "content-type": "application/json" });
     expect(await chargesOf(appId)).toMatchObject([{ unit: "model_units", measured: "estimated", price_is_estimate: 1, cost_nano: 9_000_000 }]);
   });
 
   it("works the units out from the requested size when fal sends none: megapixels rounded up, per image", async () => {
-    const { appId, slug, key } = await setup("fal", { operations: ["fal.run"] });
+    const { appId, slug, key } = await setup("fal", { provider_endpoints: ["POST /run/{model...}"] });
     fetchSpy.mockImplementation(async () => Response.json({ images: [] }));
     const sizes: [unknown, number, number][] = [
       // 2048 × 2048 is 4 megapixels; two images are 8 units at $0.025.
@@ -531,7 +531,7 @@ describe("fal.run", () => {
   });
 
   it("takes fal's default side, 512, for a width or height a size object leaves out", async () => {
-    const { appId, slug, key } = await setup("fal", { operations: ["fal.run"] });
+    const { appId, slug, key } = await setup("fal", { provider_endpoints: ["POST /run/{model...}"] });
     fetchSpy.mockImplementation(async () => Response.json({ images: [] }));
     // 2048 × 512 is exactly one megapixel; 512 × 3000 rounds up to two.
     for (const image_size of [{ width: 2048 }, { height: 3000 }]) {
@@ -543,14 +543,14 @@ describe("fal.run", () => {
   it("keeps the image count beside the megapixels, so a customer's price per image saves and bills", async () => {
     const own = { "fal-ai/flux/dev": { per_image: 10_000_000 } };
     expect(billing(fal.endpoints[0]!, priceSources({ type: "fal", rates: own }), "fal-ai/flux/dev")).toMatchObject({ problem: null });
-    const { appId, slug, key } = await setup("fal", { operations: ["fal.run"] }, own);
+    const { appId, slug, key } = await setup("fal", { provider_endpoints: ["POST /run/{model...}"] }, own);
     fetchSpy.mockResolvedValue(Response.json({ images: [] }));
     await send(`/v2/apps/${appId}/proxy/${slug}/run/fal-ai/flux/dev`, key, JSON.stringify({ prompt: "a cat", num_images: 2 }), { "content-type": "application/json" });
     expect(await chargesOf(appId)).toMatchObject([{ unit: "images", price_source: "customer_rate", price_is_estimate: 1, cost_nano: 20_000_000 }]);
   });
 
   it("bills the units fal reports over the size the request names", async () => {
-    const { appId, slug, key } = await setup("fal", { operations: ["fal.run"] });
+    const { appId, slug, key } = await setup("fal", { provider_endpoints: ["POST /run/{model...}"] });
     fetchSpy.mockResolvedValue(Response.json({ images: [] }, { headers: { "x-fal-billable-units": "1" } }));
     await send(`/v2/apps/${appId}/proxy/${slug}/run/fal-ai/flux/dev`, key, JSON.stringify({ prompt: "a cat", image_size: { width: 2048, height: 2048 } }), {
       "content-type": "application/json",
@@ -559,7 +559,7 @@ describe("fal.run", () => {
   });
 
   it("refuses a model with no price, before sending anything", async () => {
-    const { appId, slug, key } = await setup("fal", { operations: ["fal.run"] });
+    const { appId, slug, key } = await setup("fal", { provider_endpoints: ["POST /run/{model...}"] });
     const { response } = await send(`/v2/apps/${appId}/proxy/${slug}/run/fal-ai/unpriced/model`, key, JSON.stringify({ prompt: "x" }), { "content-type": "application/json" });
     expect(response.status).toBe(403);
     expect(fetchSpy).not.toHaveBeenCalled();

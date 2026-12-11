@@ -15,8 +15,8 @@ function appNaming(): App {
   return testApp({
     config: {
       ...testApp().config,
-      routing: { providers: { openai: { operations: ["openai.chat"], models: ["gpt-new", "gpt-old", "gpt-4"] } }, model_rewrites: { "gpt-4": "gpt-gone" } },
-      custom_endpoints: { chat: { provider: "openai", operation: "openai.chat", model: "gpt-old" } },
+      routing: { providers: { openai: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-new", "gpt-old", "gpt-4"] } }, model_rewrites: { "gpt-4": "gpt-gone" } },
+      custom_endpoints: { chat: { provider: "openai", provider_endpoint: "POST /v1/chat/completions", model: "gpt-old" } },
     },
   }) as unknown as App;
 }
@@ -32,25 +32,25 @@ describe("the app page's notices", () => {
   it("looks a gateway's namespaced model up as our list names it", () => {
     const vercel = { ...OPENAI, id: "p2", type: "vercel", slug: "vercel" };
     const app = testApp({
-      config: { ...testApp().config, routing: { providers: { vercel: { operations: ["vercel.chat"], models: ["openai/gpt-old"] } } } },
+      config: { ...testApp().config, routing: { providers: { vercel: { provider_endpoints: ["POST /v1/chat/completions"], models: ["openai/gpt-old"] } } } },
     }) as unknown as App;
     expect(retiringModels(app, [vercel] as never, PRICES as never)).toEqual([
       { type: "openai", model: "gpt-old", where: ["the vercel model list"], retirementDate: "2027-01-15", unlistedSince: null },
     ]);
   });
 
-  it("counts a rewrite only where an enabled operation applies it", () => {
-    const enabling = (operations: string[]) =>
+  it("counts a rewrite only where an enabled provider endpoint applies it", () => {
+    const enabling = (provider_endpoints: string[]) =>
       testApp({
-        config: { ...testApp().config, routing: { providers: { openai: { operations } }, model_rewrites: { "gpt-4": "gpt-gone" } } },
+        config: { ...testApp().config, routing: { providers: { openai: { provider_endpoints } }, model_rewrites: { "gpt-4": "gpt-gone" } } },
       }) as unknown as App;
-    expect(retiringModels(enabling(["openai.chat"]), [OPENAI] as never, PRICES as never).map((entry) => entry.where)).toEqual([["the model rewrite from gpt-4"]]);
+    expect(retiringModels(enabling(["POST /v1/chat/completions"]), [OPENAI] as never, PRICES as never).map((entry) => entry.where)).toEqual([["the model rewrite from gpt-4"]]);
     // A live session is not rewritten, so a rewrite on an app enabling only that warns of nothing.
-    expect(retiringModels(enabling(["openai.realtime"]), [OPENAI] as never, PRICES as never)).toEqual([]);
+    expect(retiringModels(enabling(["WS /v1/realtime"]), [OPENAI] as never, PRICES as never)).toEqual([]);
     // A source the connection does not allow is refused before it could be rewritten.
     const allowing = (models: string[]) =>
       testApp({
-        config: { ...testApp().config, routing: { providers: { openai: { operations: ["openai.chat"], models } }, model_rewrites: { "gpt-4": "gpt-gone" } } },
+        config: { ...testApp().config, routing: { providers: { openai: { provider_endpoints: ["POST /v1/chat/completions"], models } }, model_rewrites: { "gpt-4": "gpt-gone" } } },
       }) as unknown as App;
     expect(retiringModels(allowing(["gpt-new"]), [OPENAI] as never, PRICES as never)).toEqual([]);
     expect(retiringModels(allowing(["gpt-4"]), [OPENAI] as never, PRICES as never).map((entry) => entry.model)).toEqual(["gpt-gone"]);

@@ -100,7 +100,7 @@ export const RejectionEventSchema = z
     scope: z.string().nullable().meta({ description: "Whose limit refused it, where a limit did: user, install, apple_account, app or account." }),
     provider_slug: z.string().nullable(),
     model: z.string().nullable().meta({ description: "The requested model, when it names one the gateway knows; unrecognized otherwise." }),
-    operation: z.string().nullable(),
+    provider_endpoint: z.string().nullable().meta({ description: "The provider endpoint the request reached, such as POST /v1/chat/completions; null when it reached none." }),
     app_version: z.string().nullable(),
     auth_method: z.string().nullable(),
     latency_ms: z.number().int().nullable(),

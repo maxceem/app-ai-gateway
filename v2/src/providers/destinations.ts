@@ -9,7 +9,7 @@
  */
 import { checkOperatorBaseUrl } from "../core/origin-guard.ts";
 import { cloudflareIdProblem, cloudflareIdUsable } from "../core/cloudflare-id.ts";
-import type { ProviderDescription } from "./operation.ts";
+import type { ProviderDescription } from "./declaration.ts";
 import { normalizePath, type PathRefusal } from "./path.ts";
 
 export { cloudflareIdProblem };

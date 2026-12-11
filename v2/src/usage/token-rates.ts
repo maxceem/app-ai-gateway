@@ -47,7 +47,7 @@ export const VARIANTS: readonly Variant[] = [
     // Anthropic, and Moonshot's Messages API: a write kept for an hour bills
     // at 2x input, against 1.25x for the default five minutes. Kimi's Chat
     // Completions body reports only the total write; the one-hour share is in
-    // a header its operation names (`usageHeaders`).
+    // a header its declaration names (`usageHeaders`).
     bucket: "cache_write",
     name: "1h",
     field: "cache_write_1h",

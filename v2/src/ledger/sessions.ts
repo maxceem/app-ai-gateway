@@ -28,7 +28,7 @@ import { errorFacts } from "../core/error-facts.ts";
 import { UNRESOLVED_FIRST_TRY_MS } from "../proxy/call-charge.ts";
 import { log } from "../core/log.ts";
 import type { NanoDollars } from "../money.ts";
-import type { SessionSpec } from "../providers/operation.ts";
+import type { SessionSpec } from "../providers/declaration.ts";
 import type { BudgetScope, SessionEndReason, SessionMode, SessionSlot } from "./labels.ts";
 import { utcMonthDays } from "../limits/spend.ts";
 import { bookingTooLate, logTooLate, sessionStartTakesBookings } from "./late-booking.ts";
@@ -70,7 +70,8 @@ export interface SessionRow {
   readonly appKeyId: string | null;
   readonly providerType: string;
   readonly providerConnectionId: string | null;
-  readonly operation: string;
+  /** The live-session provider endpoint, such as `WS /v1/realtime`, read with the provider type (`sessionDeclaration`). */
+  readonly providerEndpoint: string;
   readonly model: string | null;
   readonly mode: SessionMode;
   readonly slot: SessionSlot;
@@ -111,7 +112,7 @@ function insertSessionStatements(db: D1Database, session: SessionRow, now: numbe
     db
       .prepare(
         `INSERT INTO session (id, account_id, app_id, end_user_id, install_id, apple_account_id, app_key_id,
-           provider_type, provider_connection_id, operation, model, mode, slot, state, time_cap_ms, started_at,
+           provider_type, provider_connection_id, provider_endpoint, model, mode, slot, state, time_cap_ms, started_at,
            expects_session_total, created_at, updated_at)
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ? WHERE ?
          ON CONFLICT(id) DO NOTHING`,
@@ -126,7 +127,7 @@ function insertSessionStatements(db: D1Database, session: SessionRow, now: numbe
         session.appKeyId,
         session.providerType,
         session.providerConnectionId,
-        session.operation,
+        session.providerEndpoint,
         session.model,
         session.mode,
         session.slot,
@@ -660,7 +661,7 @@ interface StoredSession {
   readonly app_key_id: string | null;
   readonly provider_type: string;
   readonly provider_connection_id: string | null;
-  readonly operation: string;
+  readonly provider_endpoint: string;
   readonly model: string | null;
   readonly state: string;
   readonly time_cap_ms: number;
@@ -685,7 +686,7 @@ function sessionFromStored(stored: StoredSession): SessionRow {
     appKeyId: stored.app_key_id,
     providerType: stored.provider_type,
     providerConnectionId: stored.provider_connection_id,
-    operation: stored.operation,
+    providerEndpoint: stored.provider_endpoint,
     model: stored.model,
     mode: stored.mode,
     slot: stored.slot,
@@ -810,7 +811,7 @@ export async function settleSession(
     seq: null,
     providerType: stored.provider_type,
     providerConnectionId: stored.provider_connection_id,
-    operation: stored.operation,
+    providerEndpoint: stored.provider_endpoint,
     customEndpoint: null,
     model: stored.model,
     status: "ok",

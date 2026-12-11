@@ -1,6 +1,6 @@
 ---
 title: Provider access
-description: Choose which provider connections, operations and models an app may use, and cap its output tokens.
+description: Choose which provider connections, provider endpoints and models an app may use, and cap its output tokens.
 ---
 
 An app's **Providers** tab decides which of your provider connections the app
@@ -12,19 +12,26 @@ The tab lists your connections, each with its name, its slug (the
 it, then set what it allows. Click **Save providers** to save. A connection you
 add later stays off for this app until you tick it here.
 
-## Operations
+## Provider endpoints
 
-An **operation** is one kind of request a provider serves, such as
-`openai.responses` (OpenAI's Responses API), `openai.chat` (Chat Completions),
-`anthropic.messages` or `gemini.generate.v1beta` (Gemini's `generateContent`).
-Each connection lists the operations its provider has. Tick the ones the app
-may use; at least one is required.
+A **provider endpoint** is one request a provider serves, named by its method
+and path as the provider documents it, such as OpenAI's `POST /v1/responses`
+(the Responses API) or `POST /v1/chat/completions` (Chat Completions),
+Anthropic's `POST /v1/messages`, or Gemini's
+`POST /v1beta/models/{model}:generateContent`. A live session's endpoint
+starts with `WS`, such as OpenAI's `WS /v1/realtime`.
 
-The gateway knows each operation's paths. A request on a path the gateway does
-not know for this provider, or on an operation the app does not allow, is
-refused with `403 path_not_allowed`.
+Under **Endpoints this app can call**, choose one:
 
-Operations marked **live session** run through the gateway's relay. See
+- **All supported endpoints** allows every endpoint the connection offers, now
+  and as the gateway adds more.
+- **Selected endpoints** allows only the uses you tick, such as
+  **Chat and text** or **Images**. Hover a use to see its endpoints.
+
+A request on a path the gateway does not know for this provider, or on an
+endpoint the app does not allow, is refused with `403 path_not_allowed`.
+
+Endpoints whose method is `WS` run through the gateway's relay. See
 [Live sessions](/integrate/live-sessions).
 
 A request that asks the provider to run in the background, with
@@ -32,52 +39,50 @@ A request that asks the provider to run in the background, with
 `400 invalid_request`. Its result and cost arrive only on a later poll, which
 the gateway cannot serve.
 
-To see every provider's operations, run `agw provider types`, or ask an agent
+To see every provider's endpoints, run `agw provider types`, or ask an agent
 to call the `list_provider_types` tool.
 
-### Passthrough
+### Passthrough endpoints
 
-A connection can list **passthrough** paths: paths of the provider the gateway
-has no operation for, such as OpenAI's `v1/files`, each with its method. An app
-reaches them only if it allows the `passthrough` operation on that connection.
-The gateway forwards such a request as it was sent:
+An app can also list **passthrough endpoints** on a connection: paths of the
+provider the gateway does not support, such as OpenAI's `GET v1/files`, each
+with its method. The gateway forwards such a request as it was sent:
 
 - The app's sign-in, and its request limits, still apply.
 - No model is read or checked, so the models list and model rewrites do not
   apply.
-- The body is sent as the app sent it, unless the connection sets fixed fields
-  on that path. Then the gateway reads the JSON body and writes those fields
-  over the app's values.
-- It is priced only if the path has a flat price per request. Without one, the
-  call costs nothing in usage, and budgets do not stop it.
+- The body is sent as the app sent it, unless the app sets fields on that
+  endpoint. Then the gateway reads the JSON body and writes those fields over
+  the app's values.
+- It is not priced: it costs nothing in usage, and budgets do not stop it.
 - It is never kept in [conversation history](/applications/conversations).
 
-Some passthrough paths make a short-lived token for a live session, such as
-OpenAI's `v1/realtime/client_secrets`:
+Some passthrough endpoints make a short-lived token for a live session, such
+as OpenAI's `POST v1/realtime/client_secrets`:
 
-- There is no operation to tick for them: the connection lists the path, and the
-  app allows `passthrough`.
-- The gateway checks the request that makes the token, and counts it against the
-  app's request limits, like any passthrough call.
-- It prices that request only if the path has a flat price. Without one, the
-  request is recorded as `not_priced`, and the app's budgets do not apply to it.
-- The live session itself then runs between your app and the provider directly,
-  so what it spends is outside the app's budgets and usage.
+- The gateway checks the request that makes the token, and counts it against
+  the app's request limits, like any passthrough call.
+- The request is recorded as `not_priced`, and the app's budgets do not apply
+  to it.
+- The live session itself then runs between your app and the provider
+  directly, so what it spends is outside the app's budgets and usage.
 
-To set one up:
+To add one:
 
-1. On the **Providers** page, open the connection's actions and choose
-   **Passthrough paths**.
-2. Add one line per path, method first, such as `POST v1/realtime/client_secrets`.
-   A price, such as `$0.002`, may follow. The first time, tick **I understand,
-   and want these paths passed through**; **Save paths** stays off until you do.
-   Click **Save paths**.
-3. On the app's **Providers** tab, tick the connection if it is not allowed yet,
-   so its operations show. Ticking it ticks its first operation: untick any
-   operation you did not mean to allow.
-4. Tick the `passthrough` operation, and click **Save providers**.
+1. On the app's **Providers** tab, tick the connection if it is not allowed
+   yet, and open it.
+2. Under **Passthrough endpoints**, click **Add endpoint**, choose the method
+   and type the path, such as `v1/realtime/client_secrets`.
+3. Click **Save providers**.
 
-The rules for listing paths, and the safe defaults the gateway suggests for
+With **Selected endpoints** and no use ticked, the app reaches only its
+passthrough endpoints on that connection.
+
+A custom provider's own paths are not passthrough endpoints of the app: each
+path it lists is a provider endpoint, allowed like any other. See
+[Custom providers](/providers/custom-base-urls#custom-providers).
+
+The rules for writing paths, and the safe defaults the gateway suggests for
 some, are in [Listing paths](/providers/custom-base-urls#listing-paths).
 
 ## Models
@@ -95,19 +100,19 @@ model IDs have one, such as Together AI and fal.
 
 A model needs a price, or the request is refused with
 `400 pricing_not_configured`. The price can come from the price list or from your
-own price on the connection, and must be in a unit the operation can bill: a
+own price on the connection, and must be in a unit the endpoint can bill: a
 price in another unit is refused the same way. A provider that reports each
 request's cost itself, such as OpenRouter for chat, needs no price.
 
 Exceptions:
 
-- A few operations take only priced models in their path, such as fal's
-  `fal.run` and `fal.queue`. There, when the model sent has no price, the
-  request is refused with `403 path_not_allowed` instead, even if you listed it
-  in **Models**. On `fal.run`, a rewrite to a priced model works if the requested
-  name passes the app's model list. `fal.queue` checks prices but does not apply
-  rewrites.
-- On other operations, a model you allowed whose price later disappears is still
+- A few endpoints take only priced models in their path, such as fal's
+  `POST /run/{model...}` and `POST /queue/{model...}`. There, when the model
+  sent has no price, the request is refused with `403 path_not_allowed`
+  instead, even if you listed it in **Models**. On `POST /run/{model...}`, a
+  rewrite to a priced model works if the requested name passes the app's model
+  list. `POST /queue/{model...}` checks prices but does not apply rewrites.
+- On other endpoints, a model you allowed whose price later disappears is still
   served, and its charge is recorded as `unresolved`. If a suitable price
   appears while the gateway is still retrying, about three days, it adds a
   correction and keeps the original row. So the charges API filtered by
@@ -119,7 +124,7 @@ See [Model pricing](/providers/model-pricing).
 
 Optional. When set, a request that asks for more output than this is refused
 with `403 max_output_tokens_exceeded`, and a request that names no output limit
-gets this value written in. It applies only to operations whose output is
+gets this value written in. It applies only to endpoints whose output is
 counted in tokens; an image, an embedding or speech has none to cap.
 
 ## When a connection is missing
@@ -135,19 +140,32 @@ turned off, and every other connection keeps working.
 "routing": {
   "providers": {
     "openai": {
-      "operations": ["openai.responses", "openai.transcription"],
+      "provider_endpoints": ["POST /v1/responses", "POST /v1/audio/transcriptions"],
       "models": ["gpt-5.4-mini", "gpt-transcribe"],
       "max_output_tokens": 4096
     },
-    "anthropic": { "operations": ["anthropic.messages"] }
+    "anthropic": { "provider_endpoints": ["POST /v1/messages"] },
+    "openai-files": {
+      "provider_endpoints": [],
+      "passthrough": [{ "method": "GET", "path": "v1/files/{file_id}" }]
+    }
   }
 }
 ```
 
 The keys of `providers` are connection slugs; a slug not listed is not allowed.
-`operations` names at least one operation. `models` may be left out, which
-allows every priced model. `max_output_tokens` may be left out.
 
-A connection, operation or model you add is checked when you save. One that does
+- `provider_endpoints` names each endpoint with its method, as
+  `agw provider types` lists it, up to 512 characters each. The same endpoint
+  twice is refused. Left out, the app may use every endpoint the connection
+  offers, a custom provider's listed paths included. An empty list allows only
+  the app's `passthrough` endpoints, so it needs at least one of them.
+- `passthrough` lists the app's passthrough endpoints on that connection.
+  They are never part of "every endpoint".
+- `models` may be left out, which allows every priced model. ElevenLabs'
+  agents are allowed only once `models` lists their agent ids.
+- `max_output_tokens` may be left out.
+
+A connection, provider endpoint or model you add is checked when you save. One that does
 not exist, or a model with no price, is refused then, rather than when a
 request arrives.

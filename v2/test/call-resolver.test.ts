@@ -22,9 +22,10 @@ import { keyCandidates, PRICE_LIST, reportsCost, servedModes, type CustomerRates
 import { priceInServedMode } from "../src/pricing/tokens.ts";
 import { meterCases } from "../src/pricing/units.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
-import { ProviderMatcher } from "../src/providers/matcher.ts";
-import type { ProviderEndpointDeclaration } from "../src/providers/operation.ts";
+import { compiled, providerEndpointOf } from "../src/providers/provider-endpoint.ts";
+import type { ProviderEndpointDeclaration } from "../src/providers/declaration.ts";
 import { MoneyError } from "../src/money.ts";
+import { declared } from "./declarations.ts";
 
 /** A small seeded generator, so a failure names its case and repeats. */
 function seeded(seed: number): () => number {
@@ -89,7 +90,7 @@ describe("resolveCall and callGap", () => {
     const shapes = new Map<string, { type: string; operation: ProviderEndpointDeclaration }>();
     for (const [type, description] of Object.entries(BUILT_IN_PROVIDERS)) {
       for (const operation of description.endpoints) {
-        const { name: _name, match: _match, ...rest } = operation;
+        const { match: _match, ...rest } = operation;
         const key = JSON.stringify(rest, (_field, value: unknown) => (typeof value === "function" ? String(value) : value));
         if (!shapes.has(key)) shapes.set(key, { type, operation });
       }
@@ -103,10 +104,10 @@ describe("resolveCall and callGap", () => {
         admitted += 1;
         const gap = callGap(call);
         if (gap === null && call.bill.price !== null) {
-          expect(chargedEveryWay(operation, call.bill.price.price), `${type} ${operation.name} round ${round}`).toBe(true);
+          expect(chargedEveryWay(operation, call.bill.price.price), `${type} ${providerEndpointOf(operation)} round ${round}`).toBe(true);
         }
         if (gap !== null && call.bill.price !== null) {
-          expect(chargedEveryWay(operation, call.bill.price.price), `${type} ${operation.name} round ${round}`).toBe(false);
+          expect(chargedEveryWay(operation, call.bill.price.price), `${type} ${providerEndpointOf(operation)} round ${round}`).toBe(false);
         }
       }
     }
@@ -114,8 +115,7 @@ describe("resolveCall and callGap", () => {
   });
 
   it("refuses what serving refuses, with the same reasons", () => {
-    const openai = BUILT_IN_PROVIDERS.openai!;
-    const chat = openai.endpoints.find((op) => op.name === "openai.chat")!;
+    const chat = declared("openai", "POST /v1/chat/completions");
     const sources = priceSources({ type: "openai", rates: null });
     expect(resolveCall({ models: ["gpt-4o-mini"] }, undefined, sources, chat, "gpt-4o")).toMatchObject({ kind: "refused", reason: "model_not_allowed" });
     expect(resolveCall({}, undefined, sources, chat, "whisper-1")).toMatchObject({ kind: "refused", reason: "wrong_unit" });
@@ -130,80 +130,80 @@ describe("resolveCall and callGap", () => {
 describe("what serving reaches, and only that (PR #199 round 5)", () => {
   const fal = BUILT_IN_PROVIDERS.fal!;
   const falRates = priceSources({ type: "fal", rates: { "fal-ai/flux/dev": { per_unit: 50_000_000 } } as unknown as CustomerRates });
-  const op = (type: string, name: string) => BUILT_IN_PROVIDERS[type]!.endpoints.find((one) => one.name === name)!;
+  const op = declared;
 
   it("refuses an operation not served yet, and a priced-models path naming a model with no price, in resolveCall (F6)", () => {
     // fal's queue is served since step 6a; a live session is not yet.
-    expect(resolveCall({}, undefined, falRates, op("fal", "fal.queue"), "fal-ai/flux/dev")).toMatchObject({ kind: "admitted" });
-    expect(resolveCall({}, undefined, priceSources({ type: "openai", rates: null }), op("openai", "openai.realtime"), "gpt-4o-mini")).toMatchObject({
+    expect(resolveCall({}, undefined, falRates, op("fal", "POST /queue/{model...}"), "fal-ai/flux/dev")).toMatchObject({ kind: "admitted" });
+    expect(resolveCall({}, undefined, priceSources({ type: "openai", rates: null }), op("openai", "WS /v1/realtime"), "gpt-4o-mini")).toMatchObject({
       kind: "refused",
       reason: "not_served",
     });
-    expect(resolveCall({}, undefined, falRates, op("fal", "fal.run"), "fal-ai/flux/pro")).toMatchObject({ kind: "refused", reason: "unpriced_path" });
+    expect(resolveCall({}, undefined, falRates, op("fal", "POST /run/{model...}"), "fal-ai/flux/pro")).toMatchObject({ kind: "refused", reason: "unpriced_path" });
     // Even listed: the path's closed list is the priced models, whatever the app lists.
-    expect(resolveCall({ models: ["fal-ai/flux/pro"] }, undefined, falRates, op("fal", "fal.run"), "fal-ai/flux/pro")).toMatchObject({ reason: "unpriced_path" });
-    expect(resolveCall({}, undefined, falRates, op("fal", "fal.run"), "fal-ai/flux/dev")).toMatchObject({ kind: "admitted" });
+    expect(resolveCall({ models: ["fal-ai/flux/pro"] }, undefined, falRates, op("fal", "POST /run/{model...}"), "fal-ai/flux/pro")).toMatchObject({ reason: "unpriced_path" });
+    expect(resolveCall({}, undefined, falRates, op("fal", "POST /run/{model...}"), "fal-ai/flux/dev")).toMatchObject({ kind: "admitted" });
   });
 
   it("enumerates each operation's own model names, judging one not served yet as if it were: a default model, a fixed one (F6, round 6 F9)", () => {
-    const falApp = { routing: { providers: { main: { operations: ["fal.run", "fal.queue"] } } } };
+    const falApp = { routing: { providers: { main: { provider_endpoints: ["POST /run/{model...}", "POST /queue/{model...}"] } } } };
     const falCalls = reachableCalls(falApp, () => ({ sources: falRates, description: fal })).calls;
-    expect(falCalls.map((call) => `${call.operation.name} ${call.requested}`)).toEqual(["fal.run fal-ai/flux/dev", "fal.queue fal-ai/flux/dev"]);
+    expect(falCalls.map((call) => `${providerEndpointOf(call.declaration)} ${call.requested}`)).toEqual(["POST /run/{model...} fal-ai/flux/dev", "POST /queue/{model...} fal-ai/flux/dev"]);
     // Saving judges an operation as if it were served; the queue is served anyway.
-    expect(resolveCall({}, undefined, falRates, op("fal", "fal.queue"), "fal-ai/flux/dev", null, { asIfServed: true })).toMatchObject({ kind: "admitted" });
+    expect(resolveCall({}, undefined, falRates, op("fal", "POST /queue/{model...}"), "fal-ai/flux/dev", null, { asIfServed: true })).toMatchObject({ kind: "admitted" });
     // Text to speech with no model list: a request naming no model is sent with the default one.
     const elevenlabs = BUILT_IN_PROVIDERS.elevenlabs!;
-    const ttsApp = { routing: { providers: { main: { operations: ["elevenlabs.tts"] } } } };
+    const ttsApp = { routing: { providers: { main: { provider_endpoints: ["POST /v1/text-to-speech/{voice_id}"] } } } };
     const ttsCalls = reachableCalls(ttsApp, () => ({ sources: priceSources({ type: "elevenlabs", rates: null }), description: elevenlabs })).calls;
     expect(ttsCalls.map((call) => call.requested)).toEqual(["eleven_multilingual_v2"]);
     // An operation with one fixed model reaches that model alone, whatever the route lists.
     const openai = BUILT_IN_PROVIDERS.openai!;
-    const fixed = { ...op("openai", "openai.chat"), name: "test.fixed", model: { in: "fixed", model: "gpt-4o-mini" } } as const;
+    const fixed = { ...op("openai", "POST /v1/chat/completions"), model: { in: "fixed", model: "gpt-4o-mini" } } as const;
     const description = { ...openai, endpoints: [fixed] };
-    const fixedApp = { routing: { providers: { main: { operations: ["test.fixed"], models: ["gpt-4o", "gpt-4o-mini"] } } } };
+    const fixedApp = { routing: { providers: { main: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o", "gpt-4o-mini"] } } } };
     const fixedCalls = reachableCalls(fixedApp, () => ({ sources: priceSources({ type: "openai", rates: null }), description })).calls;
     expect(fixedCalls.map((call) => call.requested)).toEqual(["gpt-4o-mini"]);
   });
 
   it("judges a priced-models path by the model it is sent as, after the rewrite, and sends that model (round 6 F11)", () => {
-    const run = op("fal", "fal.run");
+    const run = op("fal", "POST /run/{model...}");
     expect(resolveCall({}, undefined, falRates, run, "flux")).toMatchObject({ kind: "refused", reason: "unpriced_path" });
     expect(resolveCall({}, { flux: "fal-ai/flux/dev" }, falRates, run, "flux")).toMatchObject({ kind: "admitted", requested: "flux", model: "fal-ai/flux/dev" });
     expect(resolveCall({}, { "fal-ai/flux/dev": "fal-ai/flux/pro" }, falRates, run, "fal-ai/flux/dev")).toMatchObject({ kind: "refused", reason: "unpriced_path", model: "fal-ai/flux/pro" });
-    const matcher = new ProviderMatcher(fal);
-    const match = matcher.match("POST", "run/flux");
-    expect(match).toMatchObject({ kind: "operation", parts: { model: "flux" } });
-    expect(matcher.upstreamFor("fal.run", { model: "fal-ai/flux/dev" })).toEqual({ host: "main", path: "/fal-ai/flux/dev" });
-    expect(matcher.upstreamFor("fal.run", { model: "fal-ai//dev" })).toBeNull();
+    const provider = compiled(fal);
+    const match = provider.match("POST", "run/flux");
+    expect(match).toMatchObject({ kind: "declared", endpoint: "POST /run/{model...}", parts: { model: "flux" } });
+    expect(provider.upstreamFor(run, { model: "fal-ai/flux/dev" })).toEqual({ host: "main", path: "/fal-ai/flux/dev" });
+    expect(provider.upstreamFor(run, { model: "fal-ai//dev" })).toBeNull();
   });
 
   it("resolves an endpoint target as serving does: its operation, the streaming sibling, a fallback left out (F4)", () => {
     const gemini = BUILT_IN_PROVIDERS.gemini!;
     const sources = priceSources({ type: "gemini", rates: null });
-    const target = { operation: "gemini.generate.v1beta", model: "gemini-2.5-flash" };
+    const target = { provider_endpoint: "POST /v1beta/models/{model}:generateContent", model: "gemini-2.5-flash" };
     expect(resolveCustomEndpointTarget(gemini, "gemini-generate", target, sources, { primary: true, streaming: false })).toMatchObject({
       kind: "admitted",
-      operation: { name: "gemini.generate.v1beta" },
+      declaration: { match: { path: "v1beta/models/{model}:generateContent" } },
     });
     expect(resolveCustomEndpointTarget(gemini, "gemini-generate", target, sources, { primary: true, streaming: true })).toMatchObject({
       kind: "admitted",
-      operation: { name: "gemini.stream.v1beta" },
+      declaration: { match: { path: "v1beta/models/{model}:streamGenerateContent" } },
     });
-    const unpriced = { operation: "gemini.generate.v1beta", model: "no-such-model" };
+    const unpriced = { provider_endpoint: "POST /v1beta/models/{model}:generateContent", model: "no-such-model" };
     expect(resolveCustomEndpointTarget(gemini, "gemini-generate", unpriced, sources, { primary: true, streaming: false })).toMatchObject({ kind: "admitted" });
     expect(resolveCustomEndpointTarget(gemini, "gemini-generate", unpriced, sources, { primary: false, streaming: false })).toMatchObject({
       kind: "refused",
       reason: "unbillable",
     });
-    expect(resolveCustomEndpointTarget(gemini, "openai-chat", target, sources, { primary: true, streaming: false })).toEqual({ kind: "refused", reason: "no_operation" });
+    expect(resolveCustomEndpointTarget(gemini, "openai-chat", target, sources, { primary: true, streaming: false })).toEqual({ kind: "refused", reason: "no_declaration" });
     // Saving reaches both of a Gemini target's operations.
     const app = { routing: { providers: {} }, custom_endpoints: { p: { provider: "main", ...target } } };
     const calls = reachableCalls(app, () => ({ sources, description: gemini })).calls;
-    expect(calls.map((call) => call.operation.name)).toEqual(["gemini.generate.v1beta", "gemini.stream.v1beta"]);
+    expect(calls.map((call) => providerEndpointOf(call.declaration))).toEqual(["POST /v1beta/models/{model}:generateContent", "POST /v1beta/models/{model}:streamGenerateContent"]);
   });
 
   it("resolves a model a request names besides its own under its own name, against the same list (F4)", () => {
-    const chat = op("vercel", "vercel.chat");
+    const chat = op("vercel", "POST /v1/chat/completions");
     const sources = priceSources({ type: "vercel", rates: null });
     expect(resolveAlternative(chat, sources, "openai/gpt-4o-mini", null)).toMatchObject({ kind: "admitted", model: "openai/gpt-4o-mini" });
     expect(resolveAlternative(chat, sources, "openai/gpt-4o-mini", new Set(["house"]))).toMatchObject({ kind: "refused", reason: "model_not_allowed" });
@@ -225,7 +225,7 @@ describe("our price list", () => {
       for (const model of PRICE_LIST.get(type)?.keys() ?? []) {
         for (const operation of description.endpoints) {
           const call = resolveCall({}, undefined, sources, operation, model);
-          if (call.kind === "admitted" && callGap(call) !== null) partly.push(`${type}/${model} on ${operation.name}`);
+          if (call.kind === "admitted" && callGap(call) !== null) partly.push(`${type}/${model} on ${providerEndpointOf(operation)}`);
         }
       }
     }
@@ -245,7 +245,7 @@ describe("the work a save does", () => {
         models.push(`m${index}`);
       }
       // A real allowlist: the route lists every model by name.
-      const app = { routing: { providers: { main: { operations: ["openai.chat", "openai.responses"], models } } } };
+      const app = { routing: { providers: { main: { provider_endpoints: ["POST /v1/chat/completions", "POST /v1/responses"], models } } } };
       const connection = view(rates);
       const before = CHECK_PROBES.count + RESOLVED_CALLS.count;
       for (const call of reachableCalls(app, (slug) => (slug === "main" ? connection : null)).calls) callGap(call);

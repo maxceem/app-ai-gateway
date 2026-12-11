@@ -13,8 +13,9 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import worker from "../src/index.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
-import { apiPrefixesOf, compilePassthrough, namedPartProblem, ProviderMatcher } from "../src/providers/matcher.ts";
-import { LIVE_TOKEN_WINDOW_SECONDS, type FieldSetting } from "../src/providers/operation.ts";
+import { apiPrefixesOf, namedPartProblem, ProviderMatcher } from "../src/providers/matcher.ts";
+import { appListings } from "./declarations.ts";
+import { LIVE_TOKEN_WINDOW_SECONDS, type FieldSetting } from "../src/providers/declaration.ts";
 import { applyFieldSettings, readPassthrough, storedPassthrough } from "../src/providers/passthrough.ts";
 import { parseTemplate } from "../src/providers/path.ts";
 import { clearCaches, loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS, seedAppKey, seedManagementKey, ledger } from "./helpers.ts";
@@ -47,9 +48,9 @@ describe("matching", () => {
       const matcher = new ProviderMatcher(description);
       for (const suggested of description.suggestedPaths ?? []) {
         expect(matcher.match(suggested.method, suggested.path)).toMatchObject({ kind: "refused", reason: "not_declared" });
-        const [compiled] = compilePassthrough([{ method: suggested.method, path: suggested.path }]);
-        const listed = matcher.match(suggested.method, suggested.path, { passthrough: [compiled!] });
-        expect(listed, `${description.type} ${suggested.path}`).toMatchObject({ kind: "passthrough" });
+        const [compiled] = appListings([{ method: suggested.method, path: suggested.path }]);
+        const listed = matcher.match(suggested.method, suggested.path, { listings: [compiled!] });
+        expect(listed, `${description.type} ${suggested.path}`).toMatchObject({ kind: "listed" });
         expect(matcher.suggestionFor(compiled!)).toEqual(suggested);
       }
     }
@@ -61,8 +62,8 @@ describe("matching", () => {
   ] as const)("serves %s %s %s once listed: there are no refused paths", (type, method, path) => {
     const matcher = new ProviderMatcher(describedAs(type));
     expect(matcher.match(method, path)).toMatchObject({ kind: "refused", reason: "not_declared" });
-    const [compiled] = compilePassthrough([{ method, path }]);
-    expect(matcher.match(method, path, { passthrough: [compiled!] })).toMatchObject({ kind: "passthrough" });
+    const [compiled] = appListings([{ method, path }]);
+    expect(matcher.match(method, path, { listings: [compiled!] })).toMatchObject({ kind: "listed" });
     expect(matcher.suggestionFor(compiled!)).toBeNull();
   });
 });
@@ -236,7 +237,7 @@ async function listed(fields: Record<string, unknown>) {
     management,
     "POST",
     "/v2/admin/apps",
-    asConsoleCreate({ name: `App ${slug}`, config: { authentication: AUTHENTICATION, routing: { providers: { [slug]: { operations: [], passthrough } } } } }),
+    asConsoleCreate({ name: `App ${slug}`, config: { authentication: AUTHENTICATION, routing: { providers: { [slug]: { provider_endpoints: [], passthrough } } } } }),
   );
   const list = app.status === 201 ? (app.body.app.config.routing.providers[slug].passthrough as Record<string, any>[] | undefined) : undefined;
   return { ...app, slug, management, list };
@@ -301,7 +302,7 @@ describe("saving an app's passthrough endpoint", () => {
       admin(created.management, "PUT", `/v2/admin/apps/${created.body.app.id}`, {
         revision,
         name: created.body.app.name,
-        config: { authentication: AUTHENTICATION, routing: { providers: { [created.slug]: { operations: [], passthrough } } } },
+        config: { authentication: AUTHENTICATION, routing: { providers: { [created.slug]: { provider_endpoints: [], passthrough } } } },
       });
     const updated = await save(created.body.app.revision, [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [] }, { method: "GET", path: "v1/files/{file_id}" }]);
     expect(updated.status, JSON.stringify(updated.body)).toBe(200);
@@ -320,7 +321,7 @@ describe("saving an app's passthrough endpoint", () => {
       admin(created.management, "PUT", `/v2/admin/apps/${created.body.app.id}`, {
         revision,
         name: created.body.app.name,
-        config: { authentication: AUTHENTICATION, routing: { providers: { [created.slug]: { operations: [], passthrough } } } },
+        config: { authentication: AUTHENTICATION, routing: { providers: { [created.slug]: { provider_endpoints: [], passthrough } } } },
       });
     // An endpoint added beside it, with the saved one sent bare, as a hand-written file or an agent may send it.
     const resent = await save(created.body.app.revision, [{ method: "POST", path: "v1/realtime/client_secrets" }, { method: "GET", path: "v1/files/{file_id}" }]);
@@ -350,7 +351,7 @@ describe("saving an app's passthrough endpoint", () => {
     const { status, body, slug } = await listed({ type: "openai", passthrough: [{ method: "POST", path: "v1/chat/completions" }] });
     expect(status).toBe(400);
     expect(body.error.message).toBe(
-      `config.routing.providers.${slug}.passthrough.0.path: POST v1/chat/completions is the openai.chat endpoint, which the gateway supports; allow it under supported endpoints instead`,
+      `config.routing.providers.${slug}.passthrough.0.path: POST v1/chat/completions is the POST /v1/chat/completions endpoint, which the gateway supports; allow it under supported endpoints instead`,
     );
   });
 
@@ -459,12 +460,12 @@ describe("a mint reached through the Cloudflare AI Gateway setting", () => {
     expect(new Headers(init!.headers).get("cf-aig-skip-cache")).toBe("true");
     expect(new Headers(init!.headers).get("cf-aig-cache-ttl")).toBeNull();
     expect(minted.headers.get("cache-control")).toBe("no-store");
-    expect((await chargesOf(appId))[0]).toMatchObject({ operation: "live_token" });
+    expect((await chargesOf(appId))[0]).toMatchObject({ provider_endpoint: "POST /realtime/client_secrets" });
   });
 });
 
 describe("serving a listing with field settings", () => {
-  it("sets OpenAI's client secret to the suggested 60 seconds whatever the app asks, and charges a `live_token` call", async () => {
+  it("sets OpenAI's client secret to the suggested 60 seconds whatever the app asks, and charges it as its listed endpoint, `not_priced`", async () => {
     const { appId, slug, key } = await connected({ type: "openai", passthrough: [{ method: "POST", path: "v1/realtime/client_secrets" }] });
     fetchSpy.mockImplementation(async () => Response.json({ value: "ek_minted", expires_at: 1 }));
     const asked = JSON.stringify({ session: { type: "realtime" }, expires_after: { anchor: "created_at", seconds: 7200 } });
@@ -472,7 +473,7 @@ describe("serving a listing with field settings", () => {
     expect(minted.status, minted.text).toBe(200);
     expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://api.openai.com/v1/realtime/client_secrets");
     expect(sentBody(0)).toEqual({ session: { type: "realtime" }, expires_after: { anchor: "created_at", seconds: 60 } });
-    expect((await chargesOf(appId)).map((charge) => [charge.operation, charge.price_source])).toEqual([["live_token", "not_priced"]]);
+    expect((await chargesOf(appId)).map((charge) => [charge.provider_endpoint, charge.price_source])).toEqual([["POST /v1/realtime/client_secrets", "not_priced"]]);
   });
 
   it("sends the customer's own value, or the app's when the customer removed the setting", async () => {
@@ -564,7 +565,7 @@ describe("serving a listing with field settings", () => {
       const { headers } = await send("POST", `/v2/apps/${appId}/proxy/${slug}/v1/echo`, key, "{}", cacheHeaders);
       expect(headers.get("cache-control")).toBe("public, max-age=300");
       expect(new Headers(fetchSpy.mock.calls[0]![1]!.headers).get("cf-aig-cache-ttl")).toBe("300");
-      expect((await chargesOf(appId))[0]).toMatchObject({ operation: "passthrough" });
+      expect((await chargesOf(appId))[0]).toMatchObject({ provider_endpoint: "POST /v1/echo" });
     });
   });
 });

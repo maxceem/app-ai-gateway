@@ -138,7 +138,7 @@ curl https://api.appaigateway.com/v2/admin/apps \
     "name": "Backend",
     "config": {
       "authentication": { "type": "api_key", "end_user": { "source": "none" } },
-      "routing": { "providers": { "openai": { "operations": ["openai.chat"] } } }
+      "routing": { "providers": { "openai": { "provider_endpoints": ["POST /v1/chat/completions"] } } }
     }
   }'
 ```

@@ -10,20 +10,14 @@ import type { AppConfig } from "../src/contracts/app-config.ts";
 import { billing, priceSources, rewriteTargetBillable, type PriceSources } from "../src/pricing/billability.ts";
 import type { CustomerRates } from "../src/pricing/prices.ts";
 import { BUILT_IN_PROVIDERS, builtInProvider } from "../src/providers/index.ts";
-import type { ProviderEndpointDeclaration } from "../src/providers/operation.ts";
-
-function operation(type: string, name: string): ProviderEndpointDeclaration {
-  const found = builtInProvider(type)?.endpoints.find((candidate) => candidate.name === name);
-  if (found === undefined) throw new Error(`no operation ${name}`);
-  return found;
-}
+import { declared } from "./declarations.ts";
 
 const openai = priceSources({ type: "openai", rates: null });
 const xai = priceSources({ type: "xai", rates: null });
-const chat = operation("openai", "openai.chat");
-const transcription = operation("openai", "openai.transcription");
-const xaiChat = operation("xai", "xai.chat");
-const xaiMessages = operation("xai", "xai.messages");
+const chat = declared("openai", "POST /v1/chat/completions");
+const transcription = declared("openai", "POST /v1/audio/transcriptions");
+const xaiChat = declared("xai", "POST /v1/chat/completions");
+const xaiMessages = declared("xai", "POST /v1/messages");
 
 describe("billing", () => {
   it("bills a model at its price when the price is in a unit the operation measures", () => {
@@ -65,7 +59,7 @@ describe("the listed-model rule", () => {
 
   it("needs an unpriced model to be billable on every enabled operation (3a-1 S7)", () => {
     expect(listedJudgement([xaiChat], xai, "no-such-model")).toBeNull();
-    expect(listedJudgement([xaiChat, xaiMessages], xai, "no-such-model")).toEqual({ operation: "xai.messages" });
+    expect(listedJudgement([xaiChat, xaiMessages], xai, "no-such-model")).toEqual({ provider_endpoint: "POST /v1/messages" });
   });
 
   it("allows anything when no operation is enabled", () => {
@@ -80,28 +74,29 @@ function sources(type: string, rates: () => CustomerRates | null): PriceSources 
 
 describe("rewriteTargetBillable", () => {
   const types = Object.keys(BUILT_IN_PROVIDERS);
-  const operationsOf = (type: string) => builtInProvider(type)?.endpoints ?? [];
+  /** A connection of `type` with its built-in declarations and rates read by `rates`. */
+  const connection = (type: string, rates: () => CustomerRates | null) => ({ sources: sources(type, rates), declarations: builtInProvider(type)?.endpoints ?? [] });
 
   it("accepts a target with any price source on the account", () => {
-    expect(rewriteTargetBillable("gpt-4o-mini", [], types, operationsOf)).toBe(true);
-    expect(rewriteTargetBillable("house-model", [sources("openai", () => ({ "house-model": { input: 1, output: 1 } }))], types, operationsOf)).toBe(true);
-    expect(rewriteTargetBillable("no-such-model", [sources("openai", () => null)], types, operationsOf)).toBe(false);
+    expect(rewriteTargetBillable("gpt-4o-mini", [], types)).toBe(true);
+    expect(rewriteTargetBillable("house-model", [connection("openai", () => ({ "house-model": { input: 1, output: 1 } }))], types)).toBe(true);
+    expect(rewriteTargetBillable("no-such-model", [connection("openai", () => null)], types)).toBe(false);
   });
 
   it("never reads a connection's rates when the catalog alone allows the target", () => {
-    const unreadable = sources("openai", () => { throw new SyntaxError("bad rates"); });
-    expect(rewriteTargetBillable("gpt-4o-mini", [unreadable], types, operationsOf)).toBe(true);
+    const unreadable = connection("openai", () => { throw new SyntaxError("bad rates"); });
+    expect(rewriteTargetBillable("gpt-4o-mini", [unreadable], types)).toBe(true);
   });
 
   it("never reads a cost-reporting connection's rates: its provider bills the target itself", () => {
     let called = 0;
-    const unreadable = sources("openrouter", () => { called += 1; throw new SyntaxError("bad rates"); });
-    expect(rewriteTargetBillable("not-in-any-catalog", [unreadable], types, operationsOf)).toBe(true);
+    const unreadable = connection("openrouter", () => { called += 1; throw new SyntaxError("bad rates"); });
+    expect(rewriteTargetBillable("not-in-any-catalog", [unreadable], types)).toBe(true);
     expect(called).toBe(0);
   });
 
   it("accepts a target a cost-reporting connection could serve (3b A2)", () => {
-    expect(rewriteTargetBillable("openrouter/auto", [sources("openrouter", () => null)], types, operationsOf)).toBe(true);
+    expect(rewriteTargetBillable("openrouter/auto", [connection("openrouter", () => null)], types)).toBe(true);
   });
 });
 
@@ -109,16 +104,16 @@ describe("changesAgainst", () => {
   const config = (routing: Record<string, unknown>, rewrites?: Record<string, string>, customEndpoints?: Record<string, unknown>) =>
     ({ routing: { providers: routing, ...(rewrites ? { model_rewrites: rewrites } : {}) }, ...(customEndpoints ? { custom_endpoints: customEndpoints } : {}) }) as unknown as AppConfig;
   const stored: StoredEntries = {
-    providers: { main: { operations: ["openai.chat"], models: ["house"] } },
+    providers: { main: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house"] } },
     rewrites: { house: "gpt-4o-mini" },
-    customEndpoints: { quick: { provider: "main", operation: "openai.chat", model: "gpt-4o-mini" } },
+    customEndpoints: { quick: { provider: "main", provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini" } },
   };
 
   it("judges nothing that is stored unchanged, so a price gone since never blocks a rename (3b F2, A1)", () => {
     const changes = changesAgainst(stored, config(
-      { main: { models: ["house"], operations: ["openai.chat"] } },
+      { main: { models: ["house"], provider_endpoints: ["POST /v1/chat/completions"] } },
       { house: "gpt-4o-mini" },
-      { quick: { model: "gpt-4o-mini", operation: "openai.chat", provider: "main" } },
+      { quick: { model: "gpt-4o-mini", provider_endpoint: "POST /v1/chat/completions", provider: "main" } },
     ));
     expect(changes.routing("main")).toBe(false);
     expect(changes.rewrite("house")).toBe(false);
@@ -127,7 +122,7 @@ describe("changesAgainst", () => {
 
   it("judges what is new or changed", () => {
     const changes = changesAgainst(stored, config(
-      { main: { operations: ["openai.chat"], models: ["house", "other"] }, extra: { operations: ["openai.chat"] } },
+      { main: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house", "other"] }, extra: { provider_endpoints: ["POST /v1/chat/completions"] } },
       { house: "gpt-4.1" },
     ));
     expect(changes.routing("main")).toBe(true);
@@ -138,8 +133,8 @@ describe("changesAgainst", () => {
 
   it("compares a route once, however many models it lists", () => {
     let reads = 0;
-    const route = { operations: ["openai.chat"], get models() { reads += 1; return ["house"]; } };
-    const changes = changesAgainst({ providers: { main: route }, rewrites: {}, customEndpoints: {} }, config({ main: { operations: ["openai.chat"], models: ["house"] } }));
+    const route = { provider_endpoints: ["POST /v1/chat/completions"], get models() { reads += 1; return ["house"]; } };
+    const changes = changesAgainst({ providers: { main: route }, rewrites: {}, customEndpoints: {} }, config({ main: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house"] } }));
     for (let index = 0; index < 5; index += 1) expect(changes.routing("main")).toBe(false);
     expect(reads).toBe(1);
   });
@@ -152,7 +147,7 @@ describe("changesAgainst", () => {
   });
 
   it("judges everything on create", () => {
-    const changes = changesAgainst({ providers: {}, rewrites: {}, customEndpoints: {} }, config({ main: { operations: [] } }, { a: "b" }, { p: {} }));
+    const changes = changesAgainst({ providers: {}, rewrites: {}, customEndpoints: {} }, config({ main: { provider_endpoints: [] } }, { a: "b" }, { p: {} }));
     expect(changes.routing("main")).toBe(true);
     expect(changes.rewrite("a")).toBe(true);
     expect(changes.customEndpoint("p")).toBe(true);

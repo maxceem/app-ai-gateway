@@ -42,7 +42,7 @@ async function newApp(name: string, model = "gpt-4o-mini"): Promise<{ id: string
     name,
     config: {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: [model] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: [model] } } },
     },
   });
   expectStatus(app, 201, "app");

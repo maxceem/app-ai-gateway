@@ -117,13 +117,13 @@ test("an iOS app needs its team and bundle ids, and is created with no key file"
   assert.equal(created.json().result.key, null);
 });
 
-test("app add writes only the settings its flags name: environments, status, and providers", async () => {
+test("app add writes only the settings its flags name: environments, status, and provider endpoints", async () => {
   const sent: unknown[] = [];
   const created = await run(
     [
       "app", "add", "--name", "My App", "--team-id", "ABCDE12345", "--bundle-id", "com.example.app",
       "--attest-environments", "production,development", "--status", "disabled",
-      "--providers", "openai", "--providers", "mine=custom.openai-chat+custom.paths", "--json",
+      "--provider", "openai", "--provider", "mine=POST /chat/completions", "--provider", "mine=GET  /models/{model}", "--json",
     ],
     (path, options) => {
       if (path.endsWith("/key-handoffs")) throw splitKeysOff();
@@ -142,8 +142,8 @@ test("app add writes only the settings its flags name: environments, status, and
           end_user: { source: "app_install" },
           app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.app", environments: ["production", "development"] },
         },
-        // A bare slug allows everything the connection offers, as the console does; named ones go as written.
-        routing: { providers: { openai: {}, mine: { operations: ["custom.openai-chat", "custom.paths"] } } },
+        // A bare slug allows everything the connection offers, as the console does; each named one is added, its spaces made one.
+        routing: { providers: { openai: {}, mine: { provider_endpoints: ["POST /chat/completions", "GET /models/{model}"] } } },
       },
     },
   ]);
@@ -170,7 +170,12 @@ test("app add writes only the settings its flags name: environments, status, and
   const server = await run(["app", "add", "--type", "server", "--name", "Backend", "--attest-environments", "production", "--json"], () => assert.fail("nothing is sent"));
   assert.equal(server.json().error.code, "invalid_input");
   assert.match(server.json().error.message, /--attest-environments/);
-  const filed = await run(["app", "add", "--file", "app.json", "--providers", "openai", "--json"], () => assert.fail("nothing is sent"));
+  // A slug alone allows everything, so it never comes with named endpoints too; an endpoint named twice is a mistake.
+  for (const providers of [["openai", "openai=POST /v1/chat/completions"], ["openai=POST /v1/chat/completions", "openai=POST /v1/chat/completions"], ["openai="]]) {
+    const refused = await run(["app", "add", "--type", "server", "--name", "Backend", ...providers.flatMap((one) => ["--provider", one]), "--json"], () => assert.fail("nothing is sent"));
+    assert.equal(refused.json().error.code, "invalid_input", providers.join(" "));
+  }
+  const filed = await run(["app", "add", "--file", "app.json", "--provider", "openai", "--json"], () => assert.fail("nothing is sent"));
   assert.equal(filed.json().error.code, "conflicting_flags");
   // As before this release: --file wins over --user-header, --team-id and --bundle-id, which are left out.
   const dir = await mkdtemp(join(tmpdir(), "agw-v2-"));

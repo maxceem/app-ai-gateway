@@ -30,10 +30,10 @@ async function admin(method: string, path: string, body?: unknown): Promise<{ st
 }
 
 const CONNECTIONS = {
-  openai: ["openai.transcription", "openai.images", "openai.embeddings", "openai.speech"],
-  groq: ["groq.transcription.openai"],
-  bytedance: ["bytedance.images"],
-  gemini: ["gemini.embed.v1beta"],
+  openai: ["POST /v1/audio/transcriptions", "POST /v1/images/generations", "POST /v1/embeddings", "POST /v1/audio/speech"],
+  groq: ["POST /openai/v1/audio/transcriptions"],
+  bytedance: ["POST /images/generations"],
+  gemini: ["POST /v1beta/models/{model}:embedContent"],
 } as const;
 type Type = keyof typeof CONNECTIONS;
 
@@ -52,7 +52,7 @@ before(async () => {
     providerIds.push(created.body.provider.id);
     slugs[type] = slug;
   }
-  const providers = Object.fromEntries((Object.keys(CONNECTIONS) as Type[]).map((type) => [slugs[type], { operations: [...CONNECTIONS[type]] }]));
+  const providers = Object.fromEntries((Object.keys(CONNECTIONS) as Type[]).map((type) => [slugs[type], { provider_endpoints: [...CONNECTIONS[type]] }]));
   const app = await admin("POST", "/v2/admin/apps", {
     name: "Smoke media APIs",
     config: { authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, routing: { providers } },

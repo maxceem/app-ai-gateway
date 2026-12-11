@@ -63,13 +63,13 @@ before(async () => {
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
       routing: {
-        providers: { [slugs.working]: { operations: ["openai.chat"], models: ["house-model"] } },
+        providers: { [slugs.working]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house-model"] } },
         model_rewrites: { "house-model": "gpt-4o-mini" },
       },
       custom_endpoints: {
-        chain: { provider: slugs.busy, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: slugs.working, model: "gpt-4o-mini" }] },
-        strict: { provider: slugs.refusing, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: slugs.working, model: "gpt-4o-mini" }] },
-        maker: { provider: slugs.busy, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: perplexitySlug, model: "openai/gpt-6.2-sol" }] },
+        chain: { provider: slugs.busy, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", fallback: [{ provider: slugs.working, model: "gpt-4o-mini" }] },
+        strict: { provider: slugs.refusing, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", fallback: [{ provider: slugs.working, model: "gpt-4o-mini" }] },
+        maker: { provider: slugs.busy, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", fallback: [{ provider: perplexitySlug, model: "openai/gpt-6.2-sol" }] },
       },
     },
   });

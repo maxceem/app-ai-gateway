@@ -17,9 +17,10 @@
  * connection's rates are malformed) is not "no price": nothing is saved.
  */
 import { billingForCharge, priceSources, websocketPrice, type ResolvedPrice } from "../pricing/billability.ts";
-import { WEBSOCKET } from "../providers/passthrough.ts";
+import { LISTED_WEBSOCKET } from "../providers/passthrough.ts";
 import { keyCandidates, type ModelPrice } from "../pricing/prices.ts";
-import { declaredOperation } from "../providers/custom-endpoints.ts";
+import type { ProviderEndpointDeclaration } from "../providers/declaration.ts";
+import { sessionDeclaration } from "./session-declaration.ts";
 import type { UsageObservation } from "../usage/observation.ts";
 import type { Ticket } from "./tickets.ts";
 
@@ -28,15 +29,18 @@ import type { Ticket } from "./tickets.ts";
  * Null when it couldn't be read: the connection's settings (`ratesJson`
  * undefined: D1 didn't answer) or its rates are unreadable. A session on a
  * listed WebSocket path is priced at the rate its ticket carries, the
- * listing's as the session started, whatever the settings say now.
+ * listing's as the session started, whatever the settings say now. Null too
+ * when the session's endpoint is gone (`sessionDeclaration`).
  */
 export function todaySessionPrice(ticket: Ticket, ratesJson: string | null | undefined): string | null {
-  if (ticket.operation === WEBSOCKET) return ticket.perMinuteNano === undefined ? null : encodeSessionPrice(websocketPrice(ticket.perMinuteNano));
+  const declaration = sessionDeclaration(ticket);
+  if (declaration === null) return null;
+  if (declaration === LISTED_WEBSOCKET) return ticket.perMinuteNano === undefined ? null : encodeSessionPrice(websocketPrice(ticket.perMinuteNano));
   if (ticket.model === null) return encodeSessionPrice(null);
   if (ratesJson === undefined) return null;
   try {
-    // On the session's own operation: its section of our list, if it has one (Deepgram's streaming rates).
-    return encodeSessionPrice(billingForCharge(priceSources({ type: ticket.providerType, rates_json: ratesJson }), ticket.model, ticket.operation));
+    // On the session's own declaration: its section of our list, if it has one (Deepgram's streaming rates).
+    return encodeSessionPrice(billingForCharge(priceSources({ type: ticket.providerType, rates_json: ratesJson }), ticket.model, declaration));
   } catch {
     return null;
   }
@@ -60,20 +64,20 @@ export function decodeSessionPrice(text: string): ResolvedPrice | null {
 }
 
 /** Whether a session's priced slices are estimates, whatever their price (`SessionSpec.estimate`: ElevenLabs agents). */
-export function sessionPricedAsEstimate(operation: string): boolean {
-  return declaredOperation(operation)?.session?.estimate === true;
+export function sessionPricedAsEstimate(declaration: ProviderEndpointDeclaration): boolean {
+  return declaration.session?.estimate === true;
 }
 
 /** The rates a price may bill connection time with (`../pricing/units.ts`): the wall clock meter. */
 const TIME_RATES = ["per_second", "per_minute", "per_hour"] as const;
 
 /**
- * Whether a session's operation may bill its connection time: not one billed by tokens alone (OpenAI
+ * Whether a session's declaration may bill its connection time: not one billed by tokens alone (OpenAI
  * Realtime), nor one billed by the units its adapter counts alone (ElevenLabs' characters, 10a).
  */
-export function sessionBillsTime(operation: string): boolean {
-  const meter = declaredOperation(operation)?.meter;
-  return !(meter?.kind === "provider_event" && (meter.tokensOnly === true || meter.units !== undefined));
+export function sessionBillsTime(declaration: ProviderEndpointDeclaration): boolean {
+  const meter = declaration.meter;
+  return !(meter.kind === "provider_event" && (meter.tokensOnly === true || meter.units !== undefined));
 }
 
 /**

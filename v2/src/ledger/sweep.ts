@@ -25,7 +25,7 @@ import { settleSession } from "./sessions.ts";
 import { KEY_COPIES_FIELD, KEY_COPIES_REMOVED } from "./write.ts";
 import { checkJob } from "../jobs/jobs.ts";
 import { elevenlabsLookup } from "../relay/elevenlabs-agent.ts";
-import type { SessionSpec } from "../providers/operation.ts";
+import type { SessionSpec } from "../providers/declaration.ts";
 
 
 /** Rows taken per run. Small, so one run stays well inside a cron invocation. */

@@ -1210,11 +1210,12 @@ const ADAPTERS = {
 
 /**
  * Whether this relay knows the adapter `open` named. A newer gateway can name one an older relay
- * lacks (the gateway is deployed first): the relay then refuses the session (`./start.js`).
- * @param {string} name
+ * lacks (the gateway is deployed first): the relay then refuses the session (`./start.js`), as it
+ * does one with none.
+ * @param {string | undefined} name
  */
 export function knownAdapter(name) {
-  return Object.hasOwn(ADAPTERS, name);
+  return name !== undefined && Object.hasOwn(ADAPTERS, name);
 }
 
 /** The adapter `open` named, or one that reads nothing. @param {string | undefined} name */

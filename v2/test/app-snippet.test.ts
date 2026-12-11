@@ -1,6 +1,6 @@
 /**
  * First requests for an app (`getAppSnippet`): built from its routes, its
- * endpoints and the operation descriptions, with a model serving admits, in
+ * endpoints and the provider endpoint declarations, with a model serving admits, in
  * the body the proxy reads, and as curl that never holds a credential. The
  * generated requests are sent through the proxy, as an app would send them.
  */
@@ -102,22 +102,22 @@ async function sentForm(): Promise<FormData> {
 }
 
 describe("first requests for an app", () => {
-  it("gives one curl per well-known request a route serves, each with the operation's curated sample model", async () => {
+  it("gives one curl per well-known request a route serves, each with the endpoint's curated sample model", async () => {
     const key = await seedManagementKey();
     const slug = await provider(key);
     const { appId, base_url, examples, notes } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
       routing: {
-        providers: { [slug]: { operations: ["openai.chat", "openai.chat.bare", "openai.embeddings", "openai.transcription", "openai.speech", "openai.realtime"] } },
+        providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions", "POST /chat/completions", "POST /v1/embeddings", "POST /v1/audio/transcriptions", "POST /v1/audio/speech", "WS /v1/realtime"] } },
       },
     });
     expect(base_url).toBe(ORIGIN);
-    const chatModel = SAMPLE_MODELS["openai.chat"]!;
-    // openai.chat.bare speaks the style openai.chat already shows; speech and live sessions are not covered.
-    expect(examples.map((example) => [example.operation, example.model, example.caveat])).toEqual([
-      ["openai.chat", chatModel, undefined],
-      ["openai.embeddings", SAMPLE_MODELS["openai.embeddings"], undefined],
-      ["openai.transcription", SAMPLE_MODELS["openai.transcription"], undefined],
+    const chatModel = SAMPLE_MODELS.openai!["POST /v1/chat/completions"]!;
+    // v1's other chat path, POST /chat/completions, speaks the style POST /v1/chat/completions already shows; speech and live sessions are not covered.
+    expect(examples.map((example) => [example.provider_endpoint, example.model, example.caveat])).toEqual([
+      ["POST /v1/chat/completions", chatModel, undefined],
+      ["POST /v1/embeddings", SAMPLE_MODELS.openai!["POST /v1/embeddings"], undefined],
+      ["POST /v1/audio/transcriptions", SAMPLE_MODELS.openai!["POST /v1/audio/transcriptions"], undefined],
     ]);
     const [chat, , transcription] = examples;
     expect(chat).toMatchObject({
@@ -139,8 +139,8 @@ describe("first requests for an app", () => {
       ].join(" \\\n  "),
     );
     // A form, by the proxy's rule: the model as a text field, the file apart.
-    expect(transcription).toMatchObject({ form: { model: SAMPLE_MODELS["openai.transcription"] }, file: { field: "file", name: "audio.mp3" } });
-    expect(transcription!.text).toContain(`--form-string 'model=${SAMPLE_MODELS["openai.transcription"]}' \\\n  -F 'file=@audio.mp3'`);
+    expect(transcription).toMatchObject({ form: { model: SAMPLE_MODELS.openai!["POST /v1/audio/transcriptions"] }, file: { field: "file", name: "audio.mp3" } });
+    expect(transcription!.text).toContain(`--form-string 'model=${SAMPLE_MODELS.openai!["POST /v1/audio/transcriptions"]}' \\\n  -F 'file=@audio.mp3'`);
     // The same request as code to run: the curl again, Node.js and Python, each reading the key from the same variable.
     expect(chat!.curl).toBe(chat!.text);
     expect(chat!.node).toContain(`const response = await fetch("${ORIGIN}/v2/apps/${appId}/proxy/${slug}/v1/chat/completions", {`);
@@ -155,39 +155,39 @@ describe("first requests for an app", () => {
     // The notes for every example, apart from those about one route.
     const { setup } = (await request(key, "GET", `/v2/admin/apps/${appId}/snippet`)).body;
     expect(setup).toEqual(["Set APP_AI_GATEWAY_KEY to one of this app's keys. Keep the key on your server: anyone who has it can call the app.", "Each request names its end user in x-end-user-id; user-123 stands for yours."]);
-    expect(notes).toContainEqual(`${slug}: openai.speech and openai.realtime have no example here. Send them as the provider's own API reference describes, to ${ORIGIN}/v2/apps/${appId}/proxy/${slug}/.`);
+    expect(notes).toContainEqual(`${slug}: POST /v1/audio/speech and WS /v1/realtime have no example here. Send them as the provider's own API reference describes, to ${ORIGIN}/v2/apps/${appId}/proxy/${slug}/.`);
     expect(JSON.stringify(examples)).not.toContain(PROVIDER_KEY);
   });
 
   it("prefers the curated sample when the app admits it, and labels the app's own model where only that is admitted", async () => {
     const key = await seedManagementKey();
     const slug = await provider(key);
-    const sample = SAMPLE_MODELS["openai.chat"]!;
+    const sample = SAMPLE_MODELS.openai!["POST /v1/chat/completions"]!;
     const both = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-5.4-pro", sample] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-5.4-pro", sample] } } },
     });
     expect(both.examples.map((example) => [example.model, example.caveat])).toEqual([[sample, undefined]]);
 
     const own = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-5.4-pro"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-5.4-pro"] } } },
     });
     const [example] = own.examples;
     const caveat = "Uses this app's configured model gpt-5.4-pro: it works if gpt-5.4-pro supports this provider endpoint.";
     expect(example).toMatchObject({ model: "gpt-5.4-pro", caveat });
     // Plain text beside the command, repeated in the notes; never part of what runs.
     expect(example!.text.startsWith("curl '")).toBe(true);
-    expect(own.notes).toContainEqual(`${slug}: openai.chat: ${caveat}`);
+    expect(own.notes).toContainEqual(`${slug}: POST /v1/chat/completions: ${caveat}`);
   });
 
   it("counts the sample as curated only while the app's rewrites leave it as it is", async () => {
     const key = await seedManagementKey();
     const slug = await provider(key);
-    const sample = SAMPLE_MODELS["openai.chat"]!;
+    const sample = SAMPLE_MODELS.openai!["POST /v1/chat/completions"]!;
     const { examples } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: [sample] } }, model_rewrites: { [sample]: "gpt-5.4-pro" } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: [sample] } }, model_rewrites: { [sample]: "gpt-5.4-pro" } },
     });
     expect(examples).toEqual([
       expect.objectContaining({ model: sample, caveat: `Uses this app's configured model ${sample}, sent as gpt-5.4-pro: it works if gpt-5.4-pro supports this provider endpoint.` }),
@@ -197,26 +197,26 @@ describe("first requests for an app", () => {
   it("writes no command for a model with a control character, and keeps a quote or $(...) inside single quotes", async () => {
     const key = await seedManagementKey();
     const slug = await provider(key);
-    const sample = SAMPLE_MODELS["openai.chat"]!;
+    const sample = SAMPLE_MODELS.openai!["POST /v1/chat/completions"]!;
     const broken = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["bad\nalias"] } }, model_rewrites: { "bad\nalias": sample } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["bad\nalias"] } }, model_rewrites: { "bad\nalias": sample } },
     });
     expect(broken.examples).toEqual([]);
-    expect(broken.notes).toContainEqual(`${slug}: openai.chat has no example: a value it would send holds a control or invisible character, such as a line break or a zero-width joiner.`);
+    expect(broken.notes).toContainEqual(`${slug}: POST /v1/chat/completions has no example: a value it would send holds a control or invisible character, such as a line break or a zero-width joiner.`);
 
     // A Unicode format character, such as a zero-width joiner, the same.
     const joined = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt‍mini"] } }, model_rewrites: { "gpt‍mini": sample } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt‍mini"] } }, model_rewrites: { "gpt‍mini": sample } },
     });
     expect(joined.examples).toEqual([]);
-    expect(joined.notes).toContainEqual(`${slug}: openai.chat has no example: a value it would send holds a control or invisible character, such as a line break or a zero-width joiner.`);
+    expect(joined.notes).toContainEqual(`${slug}: POST /v1/chat/completions has no example: a value it would send holds a control or invisible character, such as a line break or a zero-width joiner.`);
 
     const hostile = "it's $(touch pwned)";
     const quoted = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: [hostile] } }, model_rewrites: { [hostile]: sample } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: [hostile] } }, model_rewrites: { [hostile]: sample } },
     });
     const [example] = quoted.examples;
     expect(example!.model).toBe(hostile);
@@ -229,9 +229,9 @@ describe("first requests for an app", () => {
     const slug = await provider(key, { type: "deepseek", name: "DeepSeek", slug: `deepseek-${crypto.randomUUID().slice(0, 6)}` });
     const { examples } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["deepseek.chat"], max_output_tokens: 500000 } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /chat/completions"], max_output_tokens: 500000 } } },
     });
-    expect(examples[0]!.body).toMatchObject({ model: SAMPLE_MODELS["deepseek.chat"], max_tokens: 256 });
+    expect(examples[0]!.body).toMatchObject({ model: SAMPLE_MODELS.deepseek!["POST /chat/completions"], max_tokens: 256 });
   });
 
   it("names no curated sample at a custom base URL: the app's own model with its caveat, or a note", async () => {
@@ -239,15 +239,15 @@ describe("first requests for an app", () => {
     const slug = await provider(key, { slug: `hosted-${crypto.randomUUID().slice(0, 6)}`, baseUrl: "https://llm.example.net/v1/" });
     const any = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } },
     });
     expect(any.examples).toEqual([]);
-    expect(any.notes).toContainEqual(`${slug}: openai.chat has no example: pick a model for it and list it in the route.`);
+    expect(any.notes).toContainEqual(`${slug}: POST /v1/chat/completions has no example: pick a model for it and list it in the route.`);
     const named = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: [SAMPLE_MODELS["openai.chat"]!] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: [SAMPLE_MODELS.openai!["POST /v1/chat/completions"]!] } } },
     });
-    expect(named.examples).toEqual([expect.objectContaining({ model: SAMPLE_MODELS["openai.chat"], caveat: expect.stringContaining("configured model") })]);
+    expect(named.examples).toEqual([expect.objectContaining({ model: SAMPLE_MODELS.openai!["POST /v1/chat/completions"], caveat: expect.stringContaining("configured model") })]);
   });
 
   it("gives a note, not a command, where the end user's header is one the example itself sends, whatever its case", async () => {
@@ -255,16 +255,16 @@ describe("first requests for an app", () => {
     const slug = await provider(key, { type: "anthropic", name: "Anthropic", slug: `anthropic-${crypto.randomUUID().slice(0, 6)}` });
     const { examples, notes } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "header", header: "Anthropic-Version" } },
-      routing: { providers: { [slug]: { operations: ["anthropic.messages"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/messages"] } } },
     });
     expect(examples).toEqual([]);
-    expect(notes).toContainEqual(`${slug}: anthropic.messages has no example: this app names its end user in anthropic-version, a header the request itself must send.`);
+    expect(notes).toContainEqual(`${slug}: POST /v1/messages has no example: this app names its end user in anthropic-version, a header the request itself must send.`);
 
     // The same for an endpoint that sends it.
     const endpoint = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "header", header: "anthropic-version" } },
       routing: { providers: {} },
-      custom_endpoints: { ask: { provider: slug, operation: "anthropic.messages", model: SAMPLE_MODELS["anthropic.messages"]! } },
+      custom_endpoints: { ask: { provider: slug, provider_endpoint: "POST /v1/messages", model: SAMPLE_MODELS.anthropic!["POST /v1/messages"]! } },
     });
     expect(endpoint.examples).toEqual([]);
     expect(endpoint.notes).toContainEqual("The Custom Endpoint ask has no example: this app names its end user in anthropic-version, a header the request itself must send.");
@@ -275,21 +275,22 @@ describe("first requests for an app", () => {
     const slug = await provider(key, { type: "gemini", name: "Gemini", slug: `gemini-${crypto.randomUUID().slice(0, 6)}` });
     const { examples, notes } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["gemini.generate.v1beta"], models: ["team/gemini"] } }, model_rewrites: { "team/gemini": SAMPLE_MODELS["gemini.generate.v1beta"]! } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1beta/models/{model}:generateContent"], models: ["team/gemini"] } }, model_rewrites: { "team/gemini": SAMPLE_MODELS.gemini!["POST /v1beta/models/{model}:generateContent"]! } },
     });
     expect(examples).toEqual([]);
-    expect(notes).toContainEqual(`${slug}: gemini.generate.v1beta has no example: pick a model for it and list it in the route.`);
+    expect(notes).toContainEqual(`${slug}: POST /v1beta/models/{model}:generateContent has no example: pick a model for it and list it in the route.`);
   });
 
   it("keeps the curated samples to models our price list has, still listed and not retiring", () => {
-    for (const [operation, model] of Object.entries(SAMPLE_MODELS)) {
-      const type = operation.split(".")[0]!;
+    for (const [type, samples] of Object.entries(SAMPLE_MODELS)) {
       // OpenRouter is not in our price list: it reports each request's cost.
       if (type === "openrouter") continue;
-      const entry = PRICE_FILE[type]?.[model] as { unlisted_since?: string; retirement_date?: string } | undefined;
-      expect(entry, `${operation}: ${model}`).toBeDefined();
-      expect(entry!.unlisted_since, `${operation}: ${model}`).toBeUndefined();
-      expect(entry!.retirement_date, `${operation}: ${model}`).toBeUndefined();
+      for (const [endpoint, model] of Object.entries(samples)) {
+        const entry = PRICE_FILE[type]?.[model] as { unlisted_since?: string; retirement_date?: string } | undefined;
+        expect(entry, `${type} ${endpoint}: ${model}`).toBeDefined();
+        expect(entry!.unlisted_since, `${type} ${endpoint}: ${model}`).toBeUndefined();
+        expect(entry!.retirement_date, `${type} ${endpoint}: ${model}`).toBeUndefined();
+      }
     }
   });
 
@@ -298,8 +299,8 @@ describe("first requests for an app", () => {
     const slug = await provider(key);
     const { appId, examples, notes } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"] } } },
-      custom_endpoints: { tuned: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini", params: { temperature: 0 } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } },
+      custom_endpoints: { tuned: { provider: slug, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", params: { temperature: 0 } } },
     });
     expect(examples.map((example) => example.custom_endpoint)).toEqual([undefined]);
     expect(notes).toContainEqual(
@@ -307,15 +308,15 @@ describe("first requests for an app", () => {
     );
   });
 
-  it("asks for a model where none the route allows is admitted for the operation", async () => {
+  it("asks for a model where none the route allows is admitted for the endpoint", async () => {
     const key = await seedManagementKey();
     const slug = await provider(key);
     const { examples, notes } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat", "openai.transcription"], models: ["gpt-4o-mini"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions", "POST /v1/audio/transcriptions"], models: ["gpt-4o-mini"] } } },
     });
-    expect(examples.map((example) => example.operation)).toEqual(["openai.chat"]);
-    expect(notes).toContainEqual(`${slug}: openai.transcription has no example: pick a model for it and list it in the route.`);
+    expect(examples.map((example) => example.provider_endpoint)).toEqual(["POST /v1/chat/completions"]);
+    expect(notes).toContainEqual(`${slug}: POST /v1/audio/transcriptions has no example: pick a model for it and list it in the route.`);
   });
 
   it("sends its generated requests through the proxy, JSON and upload alike, and they are served", async () => {
@@ -323,7 +324,7 @@ describe("first requests for an app", () => {
     const slug = await provider(key);
     const { examples, appKey } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat", "openai.transcription"], models: ["gpt-4o-mini", "whisper-1"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions", "POST /v1/audio/transcriptions"], models: ["gpt-4o-mini", "whisper-1"] } } },
     });
     const [chat, transcription] = examples;
 
@@ -338,15 +339,15 @@ describe("first requests for an app", () => {
     expect((await sentForm()).get("model")).toBe("whisper-1");
   });
 
-  it("puts a model in the path where the operation reads it there: the operation's sample when the route allows any", async () => {
+  it("puts a model in the path where the endpoint reads it there: the endpoint's sample when the route allows any", async () => {
     const key = await seedManagementKey();
     const slug = await provider(key, { type: "gemini", name: "Gemini", slug: `gemini-${crypto.randomUUID().slice(0, 6)}` });
     const { appId, examples } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["gemini.generate.v1beta"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1beta/models/{model}:generateContent"] } } },
     });
     const [generate] = examples;
-    expect(generate!.model).toBe(SAMPLE_MODELS["gemini.generate.v1beta"]);
+    expect(generate!.model).toBe(SAMPLE_MODELS.gemini!["POST /v1beta/models/{model}:generateContent"]);
     expect(generate!.url).toBe(`${ORIGIN}/v2/apps/${appId}/proxy/${slug}/v1beta/models/${generate!.model}:generateContent`);
     expect(generate!.body).toEqual({ contents: [{ role: "user", parts: [{ text: "Hello!" }] }], generationConfig: { maxOutputTokens: 256 } });
   });
@@ -356,13 +357,13 @@ describe("first requests for an app", () => {
     const slug = await provider(key, { type: "anthropic", name: "Anthropic", slug: `anthropic-${crypto.randomUUID().slice(0, 6)}` });
     const { examples } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["anthropic.messages"], max_output_tokens: 128 } } },
-      custom_endpoints: { short: { provider: slug, operation: "anthropic.messages", model: "claude-sonnet-4-5", max_output_tokens: 100 } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/messages"], max_output_tokens: 128 } } },
+      custom_endpoints: { short: { provider: slug, provider_endpoint: "POST /v1/messages", model: "claude-sonnet-4-5", max_output_tokens: 100 } },
     });
     const [route, endpoint] = examples;
-    expect(route).toMatchObject({ operation: "anthropic.messages", model: SAMPLE_MODELS["anthropic.messages"], headers: { "anthropic-version": "2023-06-01" } });
+    expect(route).toMatchObject({ provider_endpoint: "POST /v1/messages", model: SAMPLE_MODELS.anthropic!["POST /v1/messages"], headers: { "anthropic-version": "2023-06-01" } });
     expect(route!.body.max_tokens).toBe(128);
-    expect(endpoint).toMatchObject({ custom_endpoint: "short", operation: "anthropic.messages", model: null });
+    expect(endpoint).toMatchObject({ custom_endpoint: "short", provider_endpoint: "POST /v1/messages", model: null });
     expect(endpoint!.body.max_tokens).toBe(100);
   });
 
@@ -380,26 +381,26 @@ describe("first requests for an app", () => {
       passthrough: [{ method: "POST", path: "chat/completions", style: "openai-chat" }],
       pricing: { "local-llm": { input: 1, output: 2 } },
     });
-    for (const operations of [["openai.images.edits", "openai.images"], ["openai.images", "openai.images.edits"]]) {
+    for (const endpoints of [["POST /v1/images/edits", "POST /v1/images/generations"], ["POST /v1/images/generations", "POST /v1/images/edits"]]) {
       const { appId, examples, notes } = await snippetFor(key, {
         authentication: { type: "api_key", end_user: { source: "none" } },
         routing: {
           providers: {
-            [openai]: { operations, models: ["gpt-image-1.5"] },
-            [mistral]: { operations: ["mistral.fim"], models: ["codestral-latest"] },
-            [eleven]: { operations: ["elevenlabs.stt"], models: ["scribe_v2"] },
-            [custom]: { operations: ["custom.openai-chat"] },
+            [openai]: { provider_endpoints: endpoints, models: ["gpt-image-1.5"] },
+            [mistral]: { provider_endpoints: ["POST /v1/fim/completions"], models: ["codestral-latest"] },
+            [eleven]: { provider_endpoints: ["POST /v1/speech-to-text"], models: ["scribe_v2"] },
+            [custom]: { provider_endpoints: ["POST /chat/completions"] },
           },
         },
       });
-      expect(examples.map((example) => example.operation), operations.join()).toEqual(["openai.images"]);
+      expect(examples.map((example) => example.provider_endpoint), endpoints.join()).toEqual(["POST /v1/images/generations"]);
       const proxy = `${ORIGIN}/v2/apps/${appId}/proxy`;
       expect(notes).toEqual(
         expect.arrayContaining([
-          `${openai}: openai.images.edits has no example here. Send it as the provider's own API reference describes, to ${proxy}/${openai}/.`,
-          `${mistral}: mistral.fim has no example here. Send it as the provider's own API reference describes, to ${proxy}/${mistral}/.`,
-          `${eleven}: elevenlabs.stt has no example here. Send it as the provider's own API reference describes, to ${proxy}/${eleven}/.`,
-          `${custom}: custom.openai-chat has no example here. Send it as the provider's own API reference describes, to ${proxy}/${custom}/.`,
+          `${openai}: POST /v1/images/edits has no example here. Send it as the provider's own API reference describes, to ${proxy}/${openai}/.`,
+          `${mistral}: POST /v1/fim/completions has no example here. Send it as the provider's own API reference describes, to ${proxy}/${mistral}/.`,
+          `${eleven}: POST /v1/speech-to-text has no example here. Send it as the provider's own API reference describes, to ${proxy}/${eleven}/.`,
+          `${custom}: POST /chat/completions has no example here. Send it as the provider's own API reference describes, to ${proxy}/${custom}/.`,
         ]),
       );
     }
@@ -418,8 +419,8 @@ describe("first requests for an app", () => {
     });
     const { appId, examples, notes } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [custom]: { operations: ["custom.openai-images"] } } },
-      custom_endpoints: { edit: { provider: custom, operation: "custom.openai-images", model: "img-model" } },
+      routing: { providers: { [custom]: { provider_endpoints: ["POST /images/edits"] } } },
+      custom_endpoints: { edit: { provider: custom, provider_endpoint: "POST /images/edits", model: "img-model" } },
     });
     expect(examples).toEqual([]);
     expect(notes).toContainEqual(
@@ -433,8 +434,8 @@ describe("first requests for an app", () => {
     const slug = created.body.provider.slug as string;
     const { appId } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
-      custom_endpoints: { support: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini" } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } },
+      custom_endpoints: { support: { provider: slug, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini" } },
     });
     expect((await request(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, status: "disabled" })).status).toBe(200);
     const answer = await request(key, "GET", `/v2/admin/apps/${appId}/snippet`);
@@ -453,7 +454,7 @@ describe("first requests for an app", () => {
     const app = await request(key, "POST", "/v2/admin/apps", {
       name: "Off",
       status: "disabled",
-      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } } },
+      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } } },
     });
     expect(app.status, JSON.stringify(app.body)).toBe(201);
     const answer = await request(key, "GET", `/v2/admin/apps/${app.body.app.id}/snippet`);
@@ -461,7 +462,7 @@ describe("first requests for an app", () => {
     expect(answer.body.notes).toEqual([expect.stringMatching(/^This app is disabled: every request to it is refused\./u)]);
   });
 
-  it("names a sample model only for an operation the curated list has; elsewhere a note asks for one", async () => {
+  it("names a sample model only for an endpoint the curated list has; elsewhere a note asks for one", async () => {
     const key = await seedManagementKey();
     const router = await provider(key, { type: "openrouter", name: "OpenRouter", slug: `openrouter-${crypto.randomUUID().slice(0, 6)}` });
     const vercel = await provider(key, { type: "vercel", name: "Vercel", slug: `vercel-${crypto.randomUUID().slice(0, 6)}` });
@@ -470,18 +471,18 @@ describe("first requests for an app", () => {
       authentication: { type: "api_key", end_user: { source: "none" } },
       routing: {
         providers: {
-          [router]: { operations: ["openrouter.chat"] },
-          [vercel]: { operations: ["vercel.chat"] },
-          [deepseek]: { operations: ["deepseek.chat", "deepseek.completions"] },
+          [router]: { provider_endpoints: ["POST /v1/chat/completions"] },
+          [vercel]: { provider_endpoints: ["POST /v1/chat/completions"] },
+          [deepseek]: { provider_endpoints: ["POST /chat/completions", "POST /beta/completions"] },
         },
       },
     });
-    expect(examples.map((example) => [example.operation, example.model])).toEqual([
-      ["openrouter.chat", SAMPLE_MODELS["openrouter.chat"]],
-      ["deepseek.chat", SAMPLE_MODELS["deepseek.chat"]],
+    expect(examples.map((example) => [example.provider_endpoint, example.model])).toEqual([
+      ["POST /v1/chat/completions", SAMPLE_MODELS.openrouter!["POST /v1/chat/completions"]],
+      ["POST /chat/completions", SAMPLE_MODELS.deepseek!["POST /chat/completions"]],
     ]);
-    expect(notes).toContainEqual(`${vercel}: vercel.chat has no example: pick a model for it and list it in the route.`);
-    expect(notes).toContainEqual(`${deepseek}: deepseek.completions has no example here. Send it as the provider's own API reference describes, to ${ORIGIN}/v2/apps/${appId}/proxy/${deepseek}/.`);
+    expect(notes).toContainEqual(`${vercel}: POST /v1/chat/completions has no example: pick a model for it and list it in the route.`);
+    expect(notes).toContainEqual(`${deepseek}: POST /beta/completions has no example here. Send it as the provider's own API reference describes, to ${ORIGIN}/v2/apps/${appId}/proxy/${deepseek}/.`);
   });
 
   it("describes an iOS app's whole request without curl, pointing to the Swift SDK", async () => {
@@ -489,7 +490,7 @@ describe("first requests for an app", () => {
     const slug = await provider(key);
     const { appId, examples, notes } = await snippetFor(key, {
       authentication: { type: "apple_app_attest", end_user: { source: "app_install" }, app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.snippet" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat", "openai.transcription"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions", "POST /v1/audio/transcriptions"] } } },
     });
     const [chat, transcription] = examples;
     expect(chat!.text).toBe(
@@ -499,11 +500,11 @@ describe("first requests for an app", () => {
         "Content-Type: application/json",
         "(The Swift SDK adds the gateway token and the App Attest proof.)",
         "",
-        JSON.stringify({ model: SAMPLE_MODELS["openai.chat"], messages: [{ role: "user", content: "Hello!" }], max_completion_tokens: 256 }, null, 2),
+        JSON.stringify({ model: SAMPLE_MODELS.openai!["POST /v1/chat/completions"], messages: [{ role: "user", content: "Hello!" }], max_completion_tokens: 256 }, null, 2),
       ].join("\n"),
     );
     expect(transcription!.text).toContain("Content-Type: multipart/form-data");
-    expect(transcription!.text.endsWith(`\nmodel: ${SAMPLE_MODELS["openai.transcription"]}\nfile: the file audio.mp3`)).toBe(true);
+    expect(transcription!.text.endsWith(`\nmodel: ${SAMPLE_MODELS.openai!["POST /v1/audio/transcriptions"]}\nfile: the file audio.mp3`)).toBe(true);
     expect(notes[0]).toMatch(/App Attest, which curl cannot do.*Swift SDK/u);
     // As Swift for the SDK, which signs it; never as curl or a script that sends a key.
     expect(chat!.swift).toContain(`appID: "${appId}",\n    baseURL: URL(string: "${ORIGIN}")!,\n    authMode: .appAttestInstall\n)`);
@@ -522,7 +523,7 @@ describe("first requests for an app", () => {
       name: "Snippet",
       config: {
         authentication: { type: "apple_app_attest", end_user: { source: "issuer", issuer }, app_attest: { team_id: "ABCDE12345", bundle_id: "com.example.snippet" } },
-        routing: { providers: { [slug]: { operations: ["openai.chat"] } } },
+        routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } },
       },
     });
     expect(app.status, JSON.stringify(app.body)).toBe(201);
@@ -539,7 +540,7 @@ describe("first requests for an app", () => {
     const issuer = { jwks_url: "https://issuer.example.com/jwks", issuer: ["https://issuer.example.com"], audience: ["snippet"], user_id_claim: "sub", required_claims: [], max_token_lifetime_seconds: 3600 };
     const { appId, examples, notes } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "issuer", issuer } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } },
     });
     const curl = examples[0]!.text as string;
     expect(curl.split("\n").slice(0, 6)).toEqual([
@@ -575,7 +576,7 @@ describe("first requests for an app", () => {
     const issuer = { jwks_url: "https://issuer.example.com/jwks", issuer: ["https://issuer.example.com"], audience: ["snippet"], user_id_claim: "sub", required_claims: [], max_token_lifetime_seconds: 3600 };
     const { appId, appKey, examples } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "issuer", issuer } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } },
     });
     const [chat] = examples;
     expect(chat!.headers).toMatchObject({ "X-App-Version": "1.0" });

@@ -44,7 +44,7 @@ before(async () => {
     name: "Smoke diagnostics",
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } },
     },
   });
   assert.equal(app.status, 201, JSON.stringify(app.body));

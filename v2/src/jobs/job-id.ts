@@ -2,7 +2,7 @@
  * Job ids the gateway hands to apps (plan D9).
  *
  * A job id is signed by the gateway and carries everything a poll needs: the
- * provider connection, the operation, the model, the provider's request id,
+ * provider connection, the provider endpoint, the model, the provider's request id,
  * and the account, app and end user the job belongs to. So:
  *
  * - checking who owns a job needs no D1 lookup;
@@ -37,7 +37,8 @@ export interface JobClaims {
   readonly job: string;
   readonly connectionId: string;
   readonly slug: string;
-  readonly operation: string;
+  /** The provider endpoint the job was sent to, as its connection's description names it. */
+  readonly providerEndpoint: string;
   readonly model: string;
   /** The provider's id of the job. */
   readonly requestId: string;
@@ -56,7 +57,7 @@ interface WireClaims {
   readonly k: string;
   readonly c: string;
   readonly s: string;
-  readonly o: string;
+  readonly e: string;
   readonly m: string;
   readonly r: string;
   readonly a: string;
@@ -162,7 +163,7 @@ export async function signJobId(secret: string, claims: JobClaimsInput): Promise
     k: claims.job,
     c: claims.connectionId,
     s: claims.slug,
-    o: claims.operation,
+    e: claims.providerEndpoint,
     m: claims.model,
     r: claims.requestId,
     a: claims.accountId,
@@ -206,13 +207,13 @@ export async function readJobId(secret: string | undefined, id: string): Promise
   } catch {
     return null;
   }
-  if (![wire.k, wire.c, wire.s, wire.o, wire.m, wire.r, wire.a, wire.p, wire.h].every(text)) return null;
+  if (![wire.k, wire.c, wire.s, wire.e, wire.m, wire.r, wire.a, wire.p, wire.h].every(text)) return null;
   if (!(wire.u === null || text(wire.u))) return null;
   return {
     job: wire.k!,
     connectionId: wire.c!,
     slug: wire.s!,
-    operation: wire.o!,
+    providerEndpoint: wire.e!,
     model: wire.m!,
     requestId: wire.r!,
     accountId: wire.a!,

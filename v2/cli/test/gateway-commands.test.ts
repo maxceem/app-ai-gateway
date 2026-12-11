@@ -558,19 +558,19 @@ test("help lists the gateway's commands beside the built-in ones, and explains o
   assert.equal(fake.asked.some((entry) => entry.method === "POST"), false);
 });
 
-test("app snippet shows an iOS app's whole requests by default, and provider types their operations", async () => {
+test("app snippet shows an iOS app's whole requests by default, and provider types their provider endpoints", async () => {
   const snippet = cliTool(
     "get_app_snippet",
     {
       command: "app snippet",
       args: ["app"],
-      view: { rows: "examples", columns: ["provider", "custom_endpoint", "operation", "model"], notes: ["notes"], blocks: ["examples.*.text"], blockTitle: ["provider", "custom_endpoint", "operation", "model"] },
+      view: { rows: "examples", columns: ["provider", "custom_endpoint", "provider_endpoint", "model"], notes: ["notes"], blocks: ["examples.*.text"], blockTitle: ["provider", "custom_endpoint", "provider_endpoint", "model"] },
     },
     { properties: { app: { type: "string" } }, required: ["app"] },
   );
   const types = cliTool("list_provider_types", {
     command: "provider types",
-    view: { rows: "types", columns: ["type", "label", "cloudflareGateway=Cloudflare", "custom", "operations"], wide: ["operations"] },
+    view: { rows: "types", columns: ["type", "label", "cloudflareGateway=Cloudflare", "custom", "provider_endpoints"], wide: ["provider_endpoints"] },
   });
   const request = [
     "POST https://gw.example/v2/apps/app_1/proxy/openai/v1/chat/completions",
@@ -579,7 +579,7 @@ test("app snippet shows an iOS app's whole requests by default, and provider typ
     "",
     '{\n  "model": "gpt-4o-mini"\n}',
   ].join("\n");
-  const operations = ["openai.chat", "openai.responses", "openai.transcription", "openai.images", "openai.images.edits", "openai.embeddings", "openai.speech"];
+  const endpoints = ["POST /v1/chat/completions", "POST /v1/responses", "POST /v1/audio/transcriptions", "POST /v1/images/generations", "POST /v1/images/edits", "POST /v1/embeddings", "POST /v1/audio/speech"];
   const fake = gateway({
     tools: [snippet, types],
     answer: (tool) =>
@@ -587,24 +587,24 @@ test("app snippet shows an iOS app's whole requests by default, and provider typ
         ? {
             app_id: "app_1",
             base_url: "https://gw.example",
-            examples: [{ provider: "openai", operation: "openai.chat", style: "openai-chat", method: "POST", url: "https://gw.example/v2/apps/app_1/proxy/openai/v1/chat/completions", model: "gpt-4o-mini", headers: {}, text: request }],
+            examples: [{ provider: "openai", provider_endpoint: "POST /v1/chat/completions", style: "openai-chat", method: "POST", url: "https://gw.example/v2/apps/app_1/proxy/openai/v1/chat/completions", model: "gpt-4o-mini", headers: {}, text: request }],
             notes: ["This iOS app signs every request with App Attest."],
           }
-        : { types: [{ type: "openai", label: "OpenAI", styles: [], operations, cloudflareGateway: true, custom: false }] },
+        : { types: [{ type: "openai", label: "OpenAI", styles: [], provider_endpoints: endpoints, cloudflareGateway: true, custom: false }] },
   });
   const shown = await run(["app", "snippet", "app_1"], fake);
   assert.equal(shown.code, 0, shown.err);
   // The whole request, line by line, as the gateway wrote it, under a short heading naming the example.
-  assert.ok(shown.out.includes(`\n\nopenai · openai.chat · gpt-4o-mini\n${request}\n`), shown.out);
+  assert.ok(shown.out.includes(`\n\nopenai · POST /v1/chat/completions · gpt-4o-mini\n${request}\n`), shown.out);
   assert.match(shown.out, /- This iOS app signs every request with App Attest\./u);
 
   const listed = await run(["provider", "types"], fake);
   assert.equal(listed.code, 0, listed.err);
   // A wide column is shown whole; any other is still cut at 48 characters.
-  assert.ok(listed.out.includes(operations.join(", ")), listed.out);
-  const narrow = cliTool("list_provider_types", { command: "provider types", view: { rows: "types", columns: ["type", "operations"] } });
-  const cut = humanToolResult(narrow, "1 type.", { types: [{ type: "openai", operations }] }, [narrow], plain);
-  assert.ok(!cut.includes(operations.join(", ")) && cut.includes("…"), cut);
+  assert.ok(listed.out.includes(endpoints.join(", ")), listed.out);
+  const narrow = cliTool("list_provider_types", { command: "provider types", view: { rows: "types", columns: ["type", "provider_endpoints"] } });
+  const cut = humanToolResult(narrow, "1 type.", { types: [{ type: "openai", provider_endpoints: endpoints }] }, [narrow], plain);
+  assert.ok(!cut.includes(endpoints.join(", ")) && cut.includes("…"), cut);
 });
 
 test("everything the gateway says is cleaned of control characters before a terminal sees it", () => {

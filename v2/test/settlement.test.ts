@@ -17,7 +17,7 @@ import {
   STALE_SESSION_GRACE_MS,
   writeCheckpoint,
   type SessionRow, CHECKPOINT_SETTINGS_DEADLINE_MS } from "../src/ledger/sessions.ts";
-import type { SessionSpec } from "../src/providers/operation.ts";
+import type { SessionSpec } from "../src/providers/declaration.ts";
 import { OPEN_WORK_HANDLERS, PROVIDER_LOOKUPS, runSweep, SWEEP_MAX_TRIES, type OpenWorkHandler } from "../src/ledger/sweep.ts";
 import { LEDGER_LATE_BOOKING_DAYS } from "../src/ledger/late-booking.ts";
 import { recordLedgerEntry, utcDay, type ChargeRow } from "../src/ledger/write.ts";
@@ -45,7 +45,7 @@ function charge(fields: Partial<ChargeRow> & Pick<ChargeRow, "id" | "appId">): C
     seq: 1,
     providerType: "openai",
     providerConnectionId: null,
-    operation: "test.op",
+    providerEndpoint: "POST /test/op",
     customEndpoint: null,
     model: "gpt-4o-mini",
     status: "ok",
@@ -88,8 +88,8 @@ function sessionRow(fields: Partial<SessionRow> = {}): SessionRow {
     appKeyId: null,
     providerType: "elevenlabs",
     providerConnectionId: null,
-    // An operation no provider declares: these tests are about settling, never one provider's prices.
-    operation: "test.session_total",
+    // ElevenLabs' agent calls: billed by the clock and settled by a provider total.
+    providerEndpoint: "WS /v1/convai/conversation",
     model: null,
     mode: "relayed",
     slot: "conversational",
@@ -110,7 +110,7 @@ function slice(session: SessionRow, seq: number, cost: number, fields: Partial<C
     seq,
     providerType: session.providerType,
     providerConnectionId: session.providerConnectionId,
-    operation: session.operation,
+    providerEndpoint: session.providerEndpoint,
     model: session.model,
     endUserId: session.endUserId,
     costNano: nano(cost),

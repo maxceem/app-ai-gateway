@@ -20,7 +20,7 @@
  *   again (`checkAppsPassthrough`).
  * - A custom provider (type `custom`, `../providers/custom.ts`) needs its
  *   base URL and the header its key is sent in. Its endpoints are its whole
- *   API; one that names an API style is an operation of that style, priced
+ *   API; one that names an API style is served as that style, priced
  *   at the connection's rates (`passthroughJson`). It takes neither
  *   Cloudflare AI Gateway nor serving providers. Only a person or key with
  *   the manage grant can save one, as any base URL.
@@ -66,7 +66,6 @@ import {
 import {
   customAuthProblem,
   customDescription,
-  customOperationName,
   customStyleProblem,
   declaredHostNames,
   hostMatches,
@@ -84,7 +83,8 @@ import {
   type PassthroughPath,
   type UpstreamRoute,
 } from "../providers/matcher.ts";
-import type { FieldSetting, ProviderEndpointDeclaration, ProviderAuth, ProviderDescription } from "../providers/operation.ts";
+import type { FieldSetting, ProviderEndpointDeclaration, ProviderAuth, ProviderDescription } from "../providers/declaration.ts";
+import { compiled, providerEndpointOf } from "../providers/provider-endpoint.ts";
 import { readCustomAuth, readPassthrough, storedPassthrough } from "../providers/passthrough.ts";
 import { TemplateError } from "../providers/path.ts";
 import { cloudflareIdProblem, normalizedBaseUrl } from "../providers/destinations.ts";
@@ -163,17 +163,17 @@ function mapTables(
 
 /**
  * Refuses a stored price that, at some key value and mode serving can select,
- * no operation of the connection can charge (the one charge function decides,
+ * no declaration of the connection can charge (the one charge function decides,
  * `savedPriceProblem`), or that holds a rate too large to store.
  */
 function assertEffectivePrices(
   stored: CustomerRates,
   model: string,
   providerType: string,
-  operations: readonly ProviderEndpointDeclaration[],
+  declarations: readonly ProviderEndpointDeclaration[],
   where: string,
 ): void {
-  const problem = savedPriceProblem(stored, model, providerType, operations);
+  const problem = savedPriceProblem(stored, model, providerType, declarations);
   if (problem === null) return;
   if (problem.kind === "too_many_combinations") {
     throw new GatewayError(
@@ -192,7 +192,7 @@ function assertEffectivePrices(
         : problem.tokensOnly
           ? "token rates"
           : "token rates or a time rate";
-    throw new GatewayError(400, "invalid_request", `${where}: ${problem.operation} needs ${needs}`);
+    throw new GatewayError(400, "invalid_request", `${where}: ${problem.providerEndpoint} needs ${needs}`);
   }
   const named = Object.entries(problem.values).map(([key, value]) => `${key} ${value}`).join(", ");
   throw new GatewayError(
@@ -204,13 +204,13 @@ function assertEffectivePrices(
 
 /**
  * Dollars to stored rates: each rate to whole nano-dollars per its amount,
- * modes and price keys too. Each price is judged against `operations`, the
+ * modes and price keys too. Each price is judged against `declarations`, the
  * connection's: its built-in type's by default, a custom provider's own.
  */
 export function ratesFromPricing(
   pricing: DollarPricing,
   providerType: string,
-  operations: readonly ProviderEndpointDeclaration[] = builtInProvider(providerType)?.endpoints ?? [],
+  declarations: readonly ProviderEndpointDeclaration[] = builtInProvider(providerType)?.endpoints ?? [],
 ): CustomerRates {
   const rates: Record<string, Record<string, unknown>> = {};
   for (const [model, price] of Object.entries(pricing)) {
@@ -224,7 +224,7 @@ export function ratesFromPricing(
     }
     rates[model] = entry;
   }
-  for (const model of Object.keys(rates)) assertEffectivePrices(rates, model, providerType, operations, `pricing.${model}`);
+  for (const model of Object.keys(rates)) assertEffectivePrices(rates, model, providerType, declarations, `pricing.${model}`);
   return rates;
 }
 
@@ -283,7 +283,7 @@ export interface CustomSubject {
   readonly auth: ProviderAuth;
 }
 
-/** A custom provider's endpoints, checked: what to store, and the description they make (its operations). */
+/** A custom provider's endpoints, checked: what to store, and the description they make (its declarations). */
 interface CheckedListing {
   readonly stored: string | null;
   readonly description: ProviderDescription;
@@ -304,10 +304,10 @@ interface CheckedListing {
  *   (`before` is then empty).
  * - an endpoint may name an API style (`../providers/custom.ts`): a POST,
  *   with no flat price (its models' rates price it), one per style. It is
- *   then one of the provider's operations, so no plain endpoint may overlap
+ *   then one of the provider's declared endpoints, so no plain endpoint may overlap
  *   it, nor another style's endpoint.
  * - on a known provider's host, a plain endpoint may not be one of that
- *   provider's declared operations, which would pass it through unmetered.
+ *   provider's declared endpoints, which would pass it through unmetered.
  * - it may list one WebSocket endpoint (plan D4, D10): a GET with a price per
  *   minute, and nothing else (no style, no price per request, no field
  *   settings). A live session reaches it, never an HTTP request.
@@ -374,95 +374,95 @@ export function passthroughJson(
       ...(entry.style !== undefined ? { style: entry.style } : {}),
       ...(entry.websocket === true && perMinuteNano !== undefined ? { websocket: true as const, perMinuteNano } : {}),
     };
-    let compiled: CompiledPassthrough;
+    let listing: CompiledPassthrough;
     try {
-      [compiled] = compilePassthrough([bare]) as [CompiledPassthrough];
+      [listing] = compilePassthrough([bare]) as [CompiledPassthrough];
     } catch (error) {
       if (!(error instanceof TemplateError)) throw error;
       throw new GatewayError(400, "invalid_request", `${where}.path: ${error.message}`);
     }
     // Two endpoints that match the same requests are one, whatever their parts are called. A WebSocket endpoint
     // and a plain GET at the same address are two: live sessions reach one, HTTP requests the other (Sol, #274 round 3).
-    const shape = `${listingShape(bare.method, compiled.template)}${bare.websocket === true ? "\u0000websocket" : ""}`;
+    const shape = `${listingShape(bare.method, listing.template)}${bare.websocket === true ? "\u0000websocket" : ""}`;
     if (seen.has(shape)) throw new GatewayError(400, "invalid_request", `${where}: ${key} matches the same requests as another endpoint`);
     seen.add(shape);
     if (callGap(resolvePassthrough(bare)) !== null) {
       throw new GatewayError(400, "invalid_request", `${where}.per_request: the price cannot be charged`);
     }
-    const isNew = !known.has(listingKey(compiled));
+    const isNew = !known.has(listingKey(listing));
     if (isNew) {
-      const problem = namedPartProblem(compiled.template, []);
+      const problem = namedPartProblem(listing.template, []);
       if (problem !== null) throw new GatewayError(400, "invalid_request", `${where}.path: ${problem}`);
     }
     const listed: PassthroughPath = { ...bare, ...(setFields !== undefined && setFields.length > 0 ? { setFields } : {}) };
-    return { where, key, listed, compiled: { listed, template: compiled.template }, isNew };
+    return { where, key, listed, compiled: { listed, template: listing.template }, isNew };
   });
   // Two endpoints that can match one request need no refusal: the more specific one serves it (`moreSpecific`).
   // A plain GET that could match a WebSocket endpoint's address is served as listed: HTTP passthrough sends only
   // allowed headers, so it never opens a WebSocket.
   const paths = checked.map((one) => one.listed);
-  // Its description holds its API-style endpoints as operations, so it is built from this save.
+  // Its description declares its API-style endpoints, so it is built from this save.
   const description = customDescription({ baseUrl: subject.baseUrl, auth: subject.auth, paths });
   const route = upstreamRoute(description, { baseUrl: subject.baseUrl, cloudflareGateway: null });
   const matcher = new ProviderMatcher(description);
-  // A new API-style endpoint is an operation the plain endpoints could now overlap: they are judged against it again.
+  // A new API-style endpoint is one the plain endpoints could now overlap: they are judged against it again.
   const styleAdded = checked.some((one) => one.listed.style !== undefined && one.isNew);
   // A custom provider on a built-in provider's host takes only two things from that provider (plan 4.5): its
   // declared endpoints are never listed as plain endpoints, which would serve them unmetered, and an API-style
   // endpoint reads answers by that provider's rules (`./providers/custom.ts`). Nothing else: no prices, regions or headers.
   const owner = knownHostOwner(subject.baseUrl);
-  const ownerMatcher = owner === null ? null : new ProviderMatcher(owner);
+  const ownerMatcher = owner === null ? null : compiled(owner).matcher;
   const ownerRoute = owner === null ? null : upstreamRoute(owner, { baseUrl: subject.baseUrl, cloudflareGateway: null });
-  for (const { where, key, listed, compiled, isNew } of checked) {
+  for (const { where, key, listed, compiled: listing, isNew } of checked) {
     // An endpoint new or changed in this save is judged for its style: one already listed keeps working.
     if (isNew && listed.style !== undefined && isCustomStyle(listed.style)) {
       const problem = customStyleProblem(listed.style, subject.baseUrl, listed.path);
       if (problem !== null) throw new GatewayError(400, "invalid_request", `${where}.style: ${problem}`);
-      // On a known provider's host, a path its declared operation serves speaks that operation's style:
+      // On a known provider's host, a path its declared endpoint serves speaks that endpoint's style:
       // another style's reader would miss what its answers report.
-      const overlapped = ownerMatcher === null || ownerRoute === null ? [] : ownerMatcher.overlappingOperations(compiled, ownerRoute);
-      const styleOf = (name: string) => owner!.endpoints.find((operation) => operation.name === name)?.style;
-      const declared = overlapped.find((name) => styleOf(name) !== listed.style) ?? null;
-      const declaredStyle = declared === null ? undefined : styleOf(declared);
+      const overlapped = ownerMatcher === null || ownerRoute === null ? [] : ownerMatcher.overlappingDeclarations(listing, ownerRoute);
+      const declared = overlapped.find((declaration) => declaration.style !== listed.style) ?? null;
+      const declaredStyle = declared?.style;
       if (declared !== null) {
         throw new GatewayError(
           400,
           "invalid_request",
           declaredStyle !== undefined && isCustomStyle(declaredStyle)
-            ? `${where}.style: ${key} is ${owner!.label}'s ${declared} operation, which speaks ${declaredStyle}; list it with the style ${declaredStyle}`
-            : `${where}.style: ${key} is ${owner!.label}'s ${declared} operation, which a custom endpoint cannot meter; use a ${owner!.label} connection for it`,
+            ? `${where}.style: ${key} is ${owner!.label}'s ${providerEndpointOf(declared)} endpoint, which speaks ${declaredStyle}; list it with the style ${declaredStyle}`
+            : `${where}.style: ${key} is ${owner!.label}'s ${providerEndpointOf(declared)} endpoint, which a custom endpoint cannot meter; use a ${owner!.label} connection for it`,
         );
       }
     }
     // A plain endpoint newly listed on a known provider's host may not take one of that provider's
-    // declared operations, which would pass it through unmetered.
+    // declared endpoints, which would pass it through unmetered.
     if (isNew && listed.style === undefined && ownerMatcher !== null && ownerRoute !== null) {
-      const declared = ownerMatcher.overlappingOperation(compiled, ownerRoute);
+      const declared = ownerMatcher.overlappingDeclaration(listing, ownerRoute);
       if (declared !== null) {
-        const style = owner!.endpoints.find((operation) => operation.name === declared)?.style;
+        const style = declared.style;
         throw new GatewayError(
           400,
           "invalid_request",
           style !== undefined && isCustomStyle(style)
-            ? `${where}.path: ${key} is ${owner!.label}'s built-in ${declared} endpoint; list it with the style ${style}, which meters and prices it`
-            : `${where}.path: ${key} is ${owner!.label}'s built-in ${declared} endpoint; use a ${owner!.label} connection and turn it on for the app instead`,
+            ? `${where}.path: ${key} is ${owner!.label}'s built-in ${providerEndpointOf(declared)} endpoint; list it with the style ${style}, which meters and prices it`
+            : `${where}.path: ${key} is ${owner!.label}'s built-in ${providerEndpointOf(declared)} endpoint; use a ${owner!.label} connection and turn it on for the app instead`,
         );
       }
     }
     if (listed.style !== undefined && isCustomStyle(listed.style)) {
-      // Its own operation aside, no other style's endpoint may take its requests.
-      const name = customOperationName(listed.style);
-      const others = new ProviderMatcher({ ...description, endpoints: description.endpoints.filter((operation) => operation.name !== name) });
-      const other = others.overlappingOperation(compiled, route);
-      if (other !== null) throw new GatewayError(400, "invalid_request", `${where}.path: ${key} can match the requests of the ${other} endpoint; list endpoints that do not overlap`);
+      // Its own endpoint aside (one per style), no other style's endpoint may take its requests.
+      const others = new ProviderMatcher({ ...description, endpoints: description.endpoints.filter((declaration) => declaration.style !== listed.style) });
+      const other = others.overlappingDeclaration(listing, route);
+      if (other !== null) {
+        throw new GatewayError(400, "invalid_request", `${where}.path: ${key} can match the requests of the ${providerEndpointOf(other)} endpoint; list endpoints that do not overlap`);
+      }
       continue;
     }
     if (!isNew && !styleAdded) continue;
-    // Plain endpoints are matched before operations, so one that could match an
+    // Plain endpoints are matched before declared ones, so one that could match an
     // API-style endpoint's requests would take them unmetered.
-    const operation = matcher.overlappingOperation(compiled, route);
-    if (operation !== null) {
-      throw new GatewayError(400, "invalid_request", `${where}.path: ${key} can match the requests of the ${operation} endpoint; list endpoints that do not overlap`);
+    const overlapping = matcher.overlappingDeclaration(listing, route);
+    if (overlapping !== null) {
+      throw new GatewayError(400, "invalid_request", `${where}.path: ${key} can match the requests of the ${providerEndpointOf(overlapping)} endpoint; list endpoints that do not overlap`);
     }
   }
   return { stored: storedPassthrough(paths, subject.auth), description };
@@ -472,7 +472,7 @@ export function passthroughJson(
  * A rate in a service mode that no call on the connection can ever bill:
  * refused when this save adds or changes it. Which modes a call can be
  * billed in is read by the code that reads them when serving
- * (`selectableModes`), for the connection's base URL and each operation; and
+ * (`selectableModes`), for the connection's base URL and each declaration; and
  * whether a rate entry is ever used, by the one charge function, fallbacks
  * included (`unusedModeRate`). Every save of rates runs it: a direct create
  * or update, and a hand-off.
@@ -485,7 +485,7 @@ export function assertModesSelectable(
 ): void {
   assertOneJobRate(description, rates, before);
   for (const model of Object.keys(rates ?? {})) {
-    const calls = description.endpoints.map((operation) => ({ operation, modes: selectableModes(description, operation, baseUrl, model) }));
+    const calls = description.endpoints.map((declaration) => ({ declaration, modes: selectableModes(description, declaration, baseUrl, model) }));
     const unused = unusedModeRate(rates!, before, model, calls);
     if (unused === null) continue;
     throw new GatewayError(
@@ -503,7 +503,7 @@ export function assertModesSelectable(
  * or changes, so a stored price keeps working.
  */
 function assertOneJobRate(description: ProviderDescription, rates: CustomerRates | null, before: CustomerRates | null): void {
-  if (rates === null || !description.endpoints.some((operation) => operation.lifecycle === "job")) return;
+  if (rates === null || !description.endpoints.some((declaration) => declaration.lifecycle === "job")) return;
   const unitRates = (table: Readonly<Record<string, unknown>>) => UNIT_RATE_FIELDS.filter((field) => typeof table[field] === "number");
   for (const [model, entry] of Object.entries(rates)) {
     if (before !== null && JSON.stringify(before[model]) === JSON.stringify(entry)) continue;
@@ -519,8 +519,8 @@ function assertOneJobRate(description: ProviderDescription, rates: CustomerRates
  * A listing's shape and, for a custom provider's path, its API style or whether it is a WebSocket path: what
  * makes it the same listing as before. A plain path turned into a WebSocket path is judged as a new one.
  */
-function listingKey(compiled: CompiledPassthrough): string {
-  return `${listingShape(compiled.listed.method, compiled.template)}\u0000${compiled.listed.style ?? ""}${compiled.listed.websocket === true ? "\u0000websocket" : ""}`;
+function listingKey(listing: CompiledPassthrough): string {
+  return `${listingShape(listing.listed.method, listing.template)}\u0000${listing.listed.style ?? ""}${listing.listed.websocket === true ? "\u0000websocket" : ""}`;
 }
 
 /** Whether two routes send every path to the same provider path (`upstreamTargets`). */
@@ -798,8 +798,8 @@ export async function createProvider(c: AdminContext): Promise<Response> {
   // A custom provider always stores its key header, so its endpoints are judged even when it lists none yet.
   const listing = customSetting !== null ? passthroughJson(customSetting, body.passthrough ?? [], []) : null;
   const passthroughStored = listing?.stored ?? null;
-  const operations = listing?.description.endpoints ?? builtIn!.endpoints;
-  const newRates = body.pricing === undefined ? null : ratesFromPricing(body.pricing, body.type, operations);
+  const declarations = listing?.description.endpoints ?? builtIn!.endpoints;
+  const newRates = body.pricing === undefined ? null : ratesFromPricing(body.pricing, body.type, declarations);
   assertModesSelectable(listing?.description ?? builtIn!, baseUrl, newRates, null);
   // Apps may already route to the slug (a connection deleted and made again): their calls are judged on the new
   // rates, and their passthrough endpoints against its endpoints.
@@ -984,15 +984,15 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
   let passthroughStored = custom ? current.passthrough_json : null;
   const kept = custom && body.passthrough === undefined && (routeMoved || ownerMoved || authMoved) ? (passthroughView(current.passthrough_json) ?? []) : undefined;
   const askedPaths = !custom ? undefined : body.passthrough === null ? [] : (body.passthrough ?? kept);
-  // The description the connection has once saved: its endpoints decide a custom provider's operations.
-  let operationsDescription: ProviderDescription | null = custom ? newDescription : description;
+  // The description the connection has once saved: its endpoints decide what a custom provider serves.
+  let servedDescription: ProviderDescription | null = custom ? newDescription : description;
   if (askedPaths !== undefined && customSetting !== null) {
     const checked = passthroughJson(customSetting, askedPaths, routeMoved || ownerMoved ? [] : storedPaths);
     passthroughStored = checked.stored;
-    operationsDescription = checked.description;
+    servedDescription = checked.description;
   }
   const newRates =
-    body.pricing === undefined || body.pricing === null ? null : ratesFromPricing(body.pricing, current.type, operationsDescription?.endpoints ?? []);
+    body.pricing === undefined || body.pricing === null ? null : ratesFromPricing(body.pricing, current.type, servedDescription?.endpoints ?? []);
   // The stored rates, read once: unreadable ones count as none.
   const oldRates = (() => {
     try {
@@ -1001,7 +1001,7 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
       return null;
     }
   })();
-  if (operationsDescription !== null && body.pricing !== undefined) assertModesSelectable(operationsDescription, baseUrl, newRates, oldRates);
+  if (servedDescription !== null && body.pricing !== undefined) assertModesSelectable(servedDescription, baseUrl, newRates, oldRates);
   // Every change that affects which calls the connection serves, or their price, is judged against the
   // apps that route to it, by one rule (`checkConnectionChange`): its rates (a replacement, a deletion
   // inside it, or `null`), its paths and a custom provider's API styles, its base URL.
@@ -1009,13 +1009,13 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
   const apps = accountApps(c.env.DB, actor.accountId);
   if (body.pricing !== undefined || askedPaths !== undefined || baseUrl !== current.base_url) {
     const finalRates = body.pricing === undefined ? oldRates : newRates;
-    if (oldDescription !== null && operationsDescription !== null) {
+    if (oldDescription !== null && servedDescription !== null) {
       await checkConnectionChange(
         c.env.DB,
         actor.accountId,
         { slug: current.slug, type: current.type },
         { description: oldDescription, baseUrl: current.base_url, rates: oldRates },
-        { description: operationsDescription, baseUrl, rates: finalRates },
+        { description: servedDescription, baseUrl, rates: finalRates },
         apps,
       );
     }
@@ -1027,11 +1027,11 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
   const endpointsMoved = custom
     ? endpointShapes(passthroughStored) !== endpointShapes(current.passthrough_json) || baseUrl !== current.base_url
     : routeMoved || ownerMoved;
-  if (endpointsMoved && operationsDescription !== null) {
+  if (endpointsMoved && servedDescription !== null) {
     const target: PassthroughTarget =
       custom
-        ? { kind: "custom", description: operationsDescription, baseUrl: baseUrl!, paths: readPassthrough(passthroughStored) }
-        : { kind: "builtIn", description: operationsDescription, baseUrl, cloudflareGateway: cloudflare };
+        ? { kind: "custom", description: servedDescription, baseUrl: baseUrl!, paths: readPassthrough(passthroughStored) }
+        : { kind: "builtIn", description: servedDescription, baseUrl, cloudflareGateway: cloudflare };
     await checkAppsPassthrough(c.env.DB, actor.accountId, current.slug, target, apps);
   }
   const rates = body.pricing === undefined ? current.rates_json : newRates === null ? null : JSON.stringify(newRates);

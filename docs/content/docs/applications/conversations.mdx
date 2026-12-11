@@ -39,10 +39,10 @@ Some things are recorded by their size instead of their content:
 - bodies that would make the record larger than 1,500,000 bytes. The largest
   are left out first, until the record fits, and the rest of the call is kept.
 
-Only calls are stored: requests to an app's allowed operations, and Custom Endpoints.
+Only calls are stored: requests to an app's allowed provider endpoints, and Custom Endpoints.
 These are never stored, though their usage is still recorded:
 
-- a [passthrough](/applications/provider-access#passthrough) call, including one
+- a [passthrough](/applications/provider-access#passthrough-endpoints) call, including one
   that makes a live-session token;
 - a job, such as a fal request.
 

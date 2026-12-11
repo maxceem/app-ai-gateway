@@ -53,7 +53,7 @@ function refusal(overrides: Partial<RejectionEvent> = {}): RejectionEvent {
     scope: null,
     provider_slug: "openai",
     model: "gpt-4o",
-    operation: "openai.chat",
+    provider_endpoint: "POST /v1/chat/completions",
     app_version: "1.0.0",
     auth_method: "issuer",
     latency_ms: 3,

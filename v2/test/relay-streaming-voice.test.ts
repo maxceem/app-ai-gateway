@@ -22,7 +22,7 @@ function setup(adapter: "elevenlabs_tts" | "deepgram") {
   const closes: { endReason: string; finalSlice: number }[] = [];
   const logs: Record<string, unknown>[] = [];
   const timers: { at: number; resolve: () => void }[] = [];
-  const operation = adapter === "deepgram" ? "deepgram.listen_stream" : "elevenlabs.tts_websocket";
+  const providerEndpoint = adapter === "deepgram" ? "WS /v1/listen" : "WS /v1/text-to-speech/{voice_id}/stream-input";
   const parts = () => ({
     store,
     now: () => now,
@@ -31,7 +31,7 @@ function setup(adapter: "elevenlabs_tts" | "deepgram") {
     wait: (ms: number) => new Promise<void>((resolve) => timers.push({ at: now + ms, resolve })),
     vault: { sessionKey: async () => ({ key: { value: "k", header: "xi-api-key", format: "{key}" }, target: "https://provider.test/stream" }) as never },
     main: {
-      open: async () => ({ deadline: now + 30 * 60_000, mode: "relayed", operation, checkpointIntervalMs: 60_000, version: 2, adapter }) as never,
+      open: async () => ({ deadline: now + 30 * 60_000, mode: "relayed", checkpointIntervalMs: 60_000, version: 2, adapter }) as never,
       checkpoint: async (_ticket: string, input: { slice: Slice | null }) => {
         checkpoints.push(structuredClone(input.slice));
         return { decision: "continue", reasons: [], written: true } as never;
@@ -43,7 +43,7 @@ function setup(adapter: "elevenlabs_tts" | "deepgram") {
     },
     provider: { connect: async () => ({ callId: adapter === "deepgram" ? "dg-req-1" : null, close: () => undefined }) },
   });
-  const { text, ticket } = ticketFor(now, { providerType: adapter === "deepgram" ? "deepgram" : "elevenlabs", operation, model: "m", slot: "streaming" });
+  const { text, ticket } = ticketFor(now, { providerType: adapter === "deepgram" ? "deepgram" : "elevenlabs", providerEndpoint, model: "m", slot: "streaming" });
   const tick = (ms: number) => {
     now += ms;
     for (const timer of timers.filter((one) => one.at <= now)) timer.resolve();

@@ -12,10 +12,12 @@ import { listPrice } from "../src/pricing/prices.ts";
 import BUILT_IN_PRICES from "../src/pricing/models.json";
 import { priceTokens } from "../src/pricing/tokens.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
-import { clientKeyHeaders, type ProviderDescription } from "../src/providers/operation.ts";
+import { clientKeyHeaders, type ProviderDescription } from "../src/providers/declaration.ts";
 import { savedAlternativesProblem } from "../src/proxy/alternatives.ts";
 import { priceSources } from "../src/pricing/billability.ts";
 import { ProviderMatcher } from "../src/providers/matcher.ts";
+import { compiled, providerEndpointOf } from "../src/providers/provider-endpoint.ts";
+import { declared } from "./declarations.ts";
 import { sealForTest } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, seedAccount, seedAppKey, seedRoutedApp, ledger, tokenForAppKey } from "./helpers.ts";
 
@@ -93,35 +95,32 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("provider descriptions", () => {
-  it("compile, with operation names unique across every provider", () => {
-    const names = new Set<string>();
+  it("compile, each endpoint's text once within its provider", () => {
     for (const description of Object.values(BUILT_IN_PROVIDERS)) {
-      expect(() => new ProviderMatcher(description)).not.toThrow();
-      for (const operation of description.endpoints) {
-        expect(names.has(operation.name), operation.name).toBe(false);
-        names.add(operation.name);
-      }
+      expect(() => compiled(description)).not.toThrow();
+      const texts = description.endpoints.map(providerEndpointOf);
+      expect(new Set(texts).size, description.type).toBe(texts.length);
     }
   });
 
   it("match each provider's text APIs at its own paths", () => {
     const cases: [string, string, string][] = [
-      ["openai", "v1/chat/completions", "openai.chat"],
-      ["openai", "v1/responses", "openai.responses"],
-      ["anthropic", "v1/messages", "anthropic.messages"],
-      ["gemini", "v1beta/models/gemini-3.5-flash:streamGenerateContent", "gemini.stream.v1beta"],
-      ["gemini", "v1beta/openai/chat/completions", "gemini.chat"],
-      ["xai", "v1/messages", "xai.messages"],
-      ["groq", "openai/v1/chat/completions", "groq.chat"],
-      ["deepseek", "anthropic/v1/messages", "deepseek.messages"],
-      ["fireworks", "inference/v1/responses", "fireworks.responses"],
-      ["mistral", "v1/fim/completions", "mistral.fim"],
-      ["bytedance", "responses", "bytedance.responses"],
-      ["openrouter", "v1/chat/completions", "openrouter.chat"],
+      ["openai", "v1/chat/completions", "POST /v1/chat/completions"],
+      ["openai", "v1/responses", "POST /v1/responses"],
+      ["anthropic", "v1/messages", "POST /v1/messages"],
+      ["gemini", "v1beta/models/gemini-3.5-flash:streamGenerateContent", "POST /v1beta/models/{model}:streamGenerateContent"],
+      ["gemini", "v1beta/openai/chat/completions", "POST /v1beta/openai/chat/completions"],
+      ["xai", "v1/messages", "POST /v1/messages"],
+      ["groq", "openai/v1/chat/completions", "POST /openai/v1/chat/completions"],
+      ["deepseek", "anthropic/v1/messages", "POST /anthropic/v1/messages"],
+      ["fireworks", "inference/v1/responses", "POST /inference/v1/responses"],
+      ["mistral", "v1/fim/completions", "POST /v1/fim/completions"],
+      ["bytedance", "responses", "POST /responses"],
+      ["openrouter", "v1/chat/completions", "POST /v1/chat/completions"],
     ];
-    for (const [type, path, name] of cases) {
-      const match = new ProviderMatcher(BUILT_IN_PROVIDERS[type]!).match("POST", path);
-      expect(match, `${type} ${path}`).toMatchObject({ kind: "operation", operation: { name } });
+    for (const [type, path, endpoint] of cases) {
+      const match = compiled(BUILT_IN_PROVIDERS[type]!).match("POST", path);
+      expect(match, `${type} ${path}`).toMatchObject({ kind: "declared", endpoint });
     }
     // OpenRouter's other APIs carry no cost report, so they are not declared, as v1 refused them.
     expect(new ProviderMatcher(BUILT_IN_PROVIDERS.openrouter!).match("POST", "v1/responses")).toMatchObject({ kind: "refused" });
@@ -139,7 +138,7 @@ describe("paths v1 served", () => {
       // OpenRouter served Chat Completions only.
       const served = description.type === "openrouter" ? chatPaths : [...chatPaths, ...otherPaths];
       for (const path of served) {
-        expect(matcher.match("POST", path), `${description.type} ${path}`).toMatchObject({ kind: "operation" });
+        expect(matcher.match("POST", path), `${description.type} ${path}`).toMatchObject({ kind: "declared" });
       }
     }
   });
@@ -147,7 +146,7 @@ describe("paths v1 served", () => {
 
 describe("text APIs through the proxy", () => {
   it("calls Anthropic with its key header, caps max_tokens, and prices a stream from both of its ends", async () => {
-    const { appId, slug, key } = await setup("anthropic", { operations: ["anthropic.messages"], max_output_tokens: 300 });
+    const { appId, slug, key } = await setup("anthropic", { provider_endpoints: ["POST /v1/messages"], max_output_tokens: 300 });
     const events = sse([
       { type: "message_start", message: { usage: { input_tokens: 60, cache_read_input_tokens: 30, cache_creation_input_tokens: 10, output_tokens: 1 } } },
       { type: "content_block_delta", delta: { text: "hi" } },
@@ -168,12 +167,12 @@ describe("text APIs through the proxy", () => {
     expect(request.body).not.toHaveProperty("stream_options");
     const usage = { inputTokens: 60, cachedInputTokens: 30, cacheWriteTokens: 10, outputTokens: 20 };
     expect(await chargesOf(appId)).toMatchObject([
-      { operation: "anthropic.messages", status: "ok", measured: "complete", price_source: "list_rate", cost_nano: listedCost("anthropic", "claude-sonnet-5", usage) },
+      { provider_endpoint: "POST /v1/messages", status: "ok", measured: "complete", price_source: "list_rate", cost_nano: listedCost("anthropic", "claude-sonnet-5", usage) },
     ]);
   });
 
   it("counts an Anthropic stream the app closed after message_stop as whole", async () => {
-    const { appId, slug, key } = await setup("anthropic", { operations: ["anthropic.messages"] });
+    const { appId, slug, key } = await setup("anthropic", { provider_endpoints: ["POST /v1/messages"] });
     const events = sse([
       { type: "message_start", message: { usage: { input_tokens: 5, output_tokens: 1 } } },
       { type: "message_delta", usage: { output_tokens: 2 } },
@@ -193,7 +192,7 @@ describe("text APIs through the proxy", () => {
   });
 
   it("reads Gemini's model from the path, caps generationConfig, keeps the query and prices usageMetadata", async () => {
-    const { appId, slug, key } = await setup("gemini", { operations: ["gemini.stream.v1beta"], max_output_tokens: 128 });
+    const { appId, slug, key } = await setup("gemini", { provider_endpoints: ["POST /v1beta/models/{model}:streamGenerateContent"], max_output_tokens: 128 });
     const events = sse([
       { candidates: [{ content: { parts: [{ text: "Hi" }] } }] },
       { candidates: [{ finishReason: "STOP" }], usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 10, thoughtsTokenCount: 5 } },
@@ -213,12 +212,12 @@ describe("text APIs through the proxy", () => {
     expect(request.body).toEqual({ contents: [], generationConfig: { temperature: 0.2, maxOutputTokens: 128 } });
     const usage = { inputTokens: 40, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 15, modalityTokens: { output: { unknown: 10 } } };
     expect(await chargesOf(appId)).toMatchObject([
-      { operation: "gemini.stream.v1beta", model: "gemini-3.5-flash", status: "ok", cost_nano: listedCost("gemini", "gemini-3.5-flash", usage) },
+      { provider_endpoint: "POST /v1beta/models/{model}:streamGenerateContent", model: "gemini-3.5-flash", status: "ok", cost_nano: listedCost("gemini", "gemini-3.5-flash", usage) },
     ]);
   });
 
   it("refuses a background request before admission, and caps Responses in max_output_tokens", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.responses"], max_output_tokens: 64 });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/responses"], max_output_tokens: 64 });
     const refused = await post(`/v2/apps/${appId}/proxy/${slug}/v1/responses`, key, { model: "gpt-5.6-luna", background: true });
     expect(refused.response.status).toBe(400);
     expect(await refused.response.json()).toMatchObject({ error: { code: "invalid_request" } });
@@ -230,11 +229,11 @@ describe("text APIs through the proxy", () => {
     await response.text();
     await waitOnExecutionContext(ctx);
     expect(sent().body).toMatchObject({ max_output_tokens: 64 });
-    expect(await chargesOf(appId)).toMatchObject([{ operation: "openai.responses", status: "ok", price_source: "list_rate" }]);
+    expect(await chargesOf(appId)).toMatchObject([{ provider_endpoint: "POST /v1/responses", status: "ok", price_source: "list_rate" }]);
   });
 
   it("bills OpenRouter at the cost it reports, with no price of ours, under its path prefix", async () => {
-    const { appId, slug, key } = await setup("openrouter", { operations: ["openrouter.chat"] });
+    const { appId, slug, key } = await setup("openrouter", { provider_endpoints: ["POST /v1/chat/completions"] });
     fetchSpy.mockResolvedValue(Response.json({ model: "x/y", choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.0012 } }));
     const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, key, { model: "some-lab/unlisted-model" });
     expect(response.status).toBe(200);
@@ -247,7 +246,7 @@ describe("text APIs through the proxy", () => {
   });
 
   it("sends an OpenRouter connection on its in-region host under its API path", async () => {
-    const { appId, slug, key } = await setup("openrouter", { operations: ["openrouter.chat"] }, { baseUrl: "https://eu.openrouter.ai/api/" });
+    const { appId, slug, key } = await setup("openrouter", { provider_endpoints: ["POST /v1/chat/completions"] }, { baseUrl: "https://eu.openrouter.ai/api/" });
     fetchSpy.mockResolvedValue(Response.json({ model: "x/y", choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.0012 } }));
     const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, key, { model: "some-lab/unlisted-model" });
     expect(response.status).toBe(200);
@@ -257,7 +256,7 @@ describe("text APIs through the proxy", () => {
   });
 
   it("leaves an OpenRouter answer that reports no cost unresolved, and asks the sweep to price its tokens once a rate exists (4b F3)", async () => {
-    const { appId, slug, key } = await setup("openrouter", { operations: ["openrouter.chat"] });
+    const { appId, slug, key } = await setup("openrouter", { provider_endpoints: ["POST /v1/chat/completions"] });
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     fetchSpy.mockResolvedValue(Response.json({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 2 } }));
     const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, key, { model: "some-lab/unlisted-model" });
@@ -271,7 +270,7 @@ describe("text APIs through the proxy", () => {
   });
 
   it("charges an xAI answer that leaves out its cost at our price, marked an estimate: every provider that reports its cost", async () => {
-    const { appId, slug, key } = await setup("xai", { operations: ["xai.chat"] });
+    const { appId, slug, key } = await setup("xai", { provider_endpoints: ["POST /v1/chat/completions"] });
     const warns = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     fetchSpy.mockResolvedValueOnce(Response.json({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 2 } }));
     const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, key, { model: "grok-4.5" });
@@ -284,8 +283,8 @@ describe("text APIs through the proxy", () => {
   });
 
   it("refuses a model key in another letter case, which a provider may read as the model while the gateway judges another", async () => {
-    const openaiApp = await setup("openai", { operations: ["openai.chat"] });
-    const agentApp = await setup("perplexity", { operations: ["perplexity.agent", "perplexity.orchestrator.chat"] });
+    const openaiApp = await setup("openai", { provider_endpoints: ["POST /v1/chat/completions"] });
+    const agentApp = await setup("perplexity", { provider_endpoints: ["POST /v1/agent", "POST /orchestrator/v1/chat/completions"] });
     // Were one sent, the provider would answer.
     fetchSpy.mockImplementation(async () => Response.json({ choices: [], output: [], usage: { prompt_tokens: 1, completion_tokens: 1, input_tokens: 1, output_tokens: 1 } }));
     const cases: [typeof openaiApp, string, Record<string, unknown>, string][] = [
@@ -308,7 +307,7 @@ describe("text APIs through the proxy", () => {
   });
 
   it("refuses an Agent API effort or profile in another letter case, which would skip the model the gateway adds", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /v1/agent"] });
     fetchSpy.mockImplementation(async () => Response.json({ model: "openai/gpt-6-luna", output: [], usage: { input_tokens: 1, output_tokens: 1, cost: { currency: "USD", total_cost: 0.00001 } } }));
     for (const field of ["Effort", "PROFILE", "Preset"]) {
       const { response } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/agent`, key, { model: "openai/gpt-6-luna", [field]: "high", input: "hi" });
@@ -321,7 +320,7 @@ describe("text APIs through the proxy", () => {
     // The Workers runtime's NFKC maps ſ (U+017F) to s and the Kelvin sign to k, as Go's case folding does.
     expect("modelſ".normalize("NFKC")).toBe("models");
     expect("\u212Aey".normalize("NFKC").toLowerCase()).toBe("key");
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /v1/agent"] });
     fetchSpy.mockImplementation(async () => Response.json({ model: "openai/gpt-6-luna", output: [], usage: { input_tokens: 1, output_tokens: 1, cost: { currency: "USD", total_cost: 0.00001 } } }));
     const { response } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/agent`, key, { model: "openai/gpt-6-luna", "modelſ": ["anthropic/claude-fable-5-2"], input: "hi" });
     expect(response.status).toBe(400);
@@ -329,18 +328,18 @@ describe("text APIs through the proxy", () => {
   });
 
   it("bills xAI's chat at the ticks it reports, and its Messages API at our price", async () => {
-    const { appId, slug, key } = await setup("xai", { operations: ["xai.chat", "xai.messages"] });
+    const { appId, slug, key } = await setup("xai", { provider_endpoints: ["POST /v1/chat/completions", "POST /v1/messages"] });
     fetchSpy.mockResolvedValueOnce(Response.json({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, cost_in_usd_ticks: 25_000_000 } }));
     const chat = await post(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, key, { model: "grok-4.5" });
     await chat.response.text();
     await waitOnExecutionContext(chat.ctx);
-    expect(await chargesOf(appId)).toMatchObject([{ operation: "xai.chat", price_source: "provider_usd", cost_nano: fromDollars(0.0025) }]);
+    expect(await chargesOf(appId)).toMatchObject([{ provider_endpoint: "POST /v1/chat/completions", price_source: "provider_usd", cost_nano: fromDollars(0.0025) }]);
   });
 });
 
 describe("Perplexity", () => {
   it("bills its Agent API at the cost it reports, its web search included, streamed or not", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent", "perplexity.responses"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /v1/agent", "POST /v1/responses"] });
     const usage = { input_tokens: 100, output_tokens: 20, total_tokens: 120, cost: { currency: "USD", input_cost: 0.0002, output_cost: 0.0002, tool_calls_cost: 0.005, total_cost: 0.0054 } };
     fetchSpy.mockResolvedValueOnce(Response.json({ id: "resp_1", object: "response", model: "openai/gpt-6.2-sol", output: [], usage }));
     const plain = await post(`/v2/apps/${appId}/proxy/${slug}/v1/agent`, key, { model: "openai/gpt-6.2-sol", input: "hi", tools: [{ type: "web_search" }] });
@@ -358,24 +357,24 @@ describe("Perplexity", () => {
     // Our token price alone would leave the search out.
     expect(listedCost("perplexity", "openai/gpt-6.2-sol", { inputTokens: 100, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 20 })).toBeLessThan(fromDollars(0.0054));
     expect(await chargesOf(appId)).toMatchObject([
-      { operation: "perplexity.agent", price_source: "provider_usd", cost_nano: fromDollars(0.0054), input_tokens: 100 },
-      { operation: "perplexity.responses", price_source: "provider_usd", cost_nano: fromDollars(0.0054), input_tokens: 100 },
+      { provider_endpoint: "POST /v1/agent", price_source: "provider_usd", cost_nano: fromDollars(0.0054), input_tokens: 100 },
+      { provider_endpoint: "POST /v1/responses", price_source: "provider_usd", cost_nano: fromDollars(0.0054), input_tokens: 100 },
     ]);
   });
 
   it("bills Sonar at the cost it reports, its request fee included", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.chat"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /chat/completions"] });
     // As a real answer gave it (T30): 11 tokens in, 7 out, and a $0.0025 request fee.
     const cost = { input_tokens_cost: 0.00158, output_tokens_cost: 0.00003, request_cost: 0.0025, total_cost: 0.00411 };
     fetchSpy.mockResolvedValueOnce(Response.json({ model: "sonar", choices: [], usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18, cost } }));
     const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/chat/completions`, key, { model: "sonar", messages: [] });
     await response.text();
     await waitOnExecutionContext(ctx);
-    expect(await chargesOf(appId)).toMatchObject([{ operation: "perplexity.chat", price_source: "provider_usd", cost_nano: fromDollars(0.00411) }]);
+    expect(await chargesOf(appId)).toMatchObject([{ provider_endpoint: "POST /chat/completions", price_source: "provider_usd", cost_nano: fromDollars(0.00411) }]);
   });
 
   it("charges the list rate for a small call Perplexity reads as $0, though its rounded parts lose more than one step", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /v1/agent"] });
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     // 90 in and 19 out of gpt-6-luna cost $0.0000185 at the list, but each part rounds to $0, and so does the total.
     const usage = { input_tokens: 90, output_tokens: 19, cost: { currency: "USD", input_cost: 0, output_cost: 0, total_cost: 0 } };
@@ -389,7 +388,7 @@ describe("Perplexity", () => {
   });
 
   it("takes a large Perplexity figure as exact, even one rounding step below the list", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /v1/agent"] });
     const warns = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     // 100,000 input tokens at $2 a million, $0.2: a figure one step ($0.00001) below is Perplexity's, not rounding that matters.
     fetchSpy.mockResolvedValueOnce(Response.json({ model: "openai/gpt-6.2-sol", output: [], usage: { input_tokens: 100_000, output_tokens: 0, cost: { currency: "USD", total_cost: 0.19999 } } }));
@@ -401,7 +400,7 @@ describe("Perplexity", () => {
   });
 
   it("charges an Agent API answer that reports no cost at our price, marked an estimate and logged", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /v1/agent"] });
     const warns = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     // 1,000 of the 1,100 input tokens are cache writes, in the Agent API's own spelling.
     const usage = { input_tokens: 1100, output_tokens: 20, total_tokens: 1120, input_tokens_details: { cached_tokens: 0, cache_creation_input_tokens: 1000 } };
@@ -418,7 +417,7 @@ describe("Perplexity", () => {
   });
 
   it("takes a large figure below the list as Perplexity's own, and floors a rounded small one at the standard rate", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /v1/agent"] });
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const agentCall = async (usage: Record<string, unknown>, body: Record<string, unknown> = {}) => {
       fetchSpy.mockResolvedValueOnce(Response.json({ model: "openai/gpt-6.2-sol", output: [], usage }));
@@ -443,7 +442,7 @@ describe("Perplexity", () => {
   });
 
   it("serves an Agent API request that names only a models list, judging each and charging the one that served", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"], models: ["openai/gpt-6-luna", "openai/gpt-6.2-sol"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /v1/agent"], models: ["openai/gpt-6-luna", "openai/gpt-6.2-sol"] });
     const refused = await post(`/v2/apps/${appId}/proxy/${slug}/v1/agent`, key, { models: ["openai/gpt-6-luna", "anthropic/claude-fable-5-2"], input: "hi" });
     expect(refused.response.status).toBe(403);
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -458,7 +457,7 @@ describe("Perplexity", () => {
   });
 
   it("serves an Agent API effort or profile beside the model it names, and refuses one that names no model", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"], models: ["openai/gpt-6-luna"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /v1/agent"], models: ["openai/gpt-6-luna"] });
     // With no model named, Perplexity would run the effort's own models, which the gateway cannot judge.
     const bare = await post(`/v2/apps/${appId}/proxy/${slug}/v1/agent`, key, { effort: "low", input: "hi" });
     expect(bare.response.status).toBe(400);
@@ -485,7 +484,7 @@ describe("Perplexity", () => {
   });
 
   it("never books an Agent API answer with no cost, for a model with no price, as free", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"], models: ["openai/brand-new-model"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /v1/agent"], models: ["openai/brand-new-model"] });
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     fetchSpy.mockResolvedValueOnce(Response.json({ model: "openai/brand-new-model", output: [], usage: { input_tokens: 10, output_tokens: 2 } }));
     const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/agent`, key, { model: "openai/brand-new-model", input: "hi" });
@@ -497,7 +496,7 @@ describe("Perplexity", () => {
   });
 
   it("judges Perplexity's rounded figure against its own list rate, charges that rate in its place, and leaves a rounded $0 with no price unresolved", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"], models: ["openai/gpt-6-luna", "openai/brand-new-model"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /v1/agent"], models: ["openai/gpt-6-luna", "openai/brand-new-model"] });
     // The customer's own rate for gpt-6-luna is half the list's.
     await env.DB.prepare("UPDATE provider_connection SET rates_json = ? WHERE slug = ?")
       .bind(JSON.stringify({ "openai/gpt-6-luna": { input: 50_000_000, output: 250_000_000 } }), slug)
@@ -531,7 +530,7 @@ describe("Perplexity", () => {
   });
 
   it("serves the app's own rewrite to perplexity/auto, the customer's choice, while judging the routing models the caller names", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.orchestrator.chat"], models: ["house", "perplexity/glm-5.3-flash"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /orchestrator/v1/chat/completions"], models: ["house", "perplexity/glm-5.3-flash"] });
     await env.DB.prepare("UPDATE app SET config_json = json_set(config_json, '$.routing.model_rewrites', json(?)) WHERE id = ?")
       .bind(JSON.stringify({ house: "perplexity/auto" }), appId)
       .run();
@@ -556,7 +555,7 @@ describe("Perplexity", () => {
   });
 
   it("serves perplexity/auto only with a routing block, judging every model it names and charging the one that served", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.orchestrator.chat"], models: ["perplexity/glm-5.3-flash", "perplexity/glm-5.3"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /orchestrator/v1/chat/completions"], models: ["perplexity/glm-5.3-flash", "perplexity/glm-5.3"] });
     const routing = (model: string) => ({ default_model: "perplexity/glm-5.3-flash", routes: [{ name: "hard", description: "Hard questions.", model }] });
     // Without routing, the Orchestrator chooses among models the request does not name.
     const bare = await post(`/v2/apps/${appId}/proxy/${slug}/orchestrator/v1/chat/completions`, key, { model: "perplexity/auto", messages: [] });
@@ -577,7 +576,7 @@ describe("Perplexity", () => {
   });
 
   it("always applies the app's own rewrite of perplexity/auto, even beside a routing block and with no model list", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.orchestrator.chat"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /orchestrator/v1/chat/completions"] });
     await env.DB.prepare("UPDATE app SET config_json = json_set(config_json, '$.routing.model_rewrites', json(?)) WHERE id = ?")
       .bind(JSON.stringify({ "perplexity/auto": "perplexity/glm-5.3" }), appId)
       .run();
@@ -593,7 +592,7 @@ describe("Perplexity", () => {
   });
 
   it("serves perplexity/auto the app lists itself, with no routing block, at its price: the customer's choice", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.orchestrator.chat"], models: ["perplexity/auto"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /orchestrator/v1/chat/completions"], models: ["perplexity/auto"] });
     await env.DB.prepare("UPDATE provider_connection SET rates_json = ? WHERE slug = ?")
       .bind(JSON.stringify({ "perplexity/auto": { input: 1_000_000_000, output: 2_000_000_000 } }), slug)
       .run();
@@ -607,7 +606,7 @@ describe("Perplexity", () => {
   });
 
   it("serves perplexity/auto without a routing block when the app lists no models, at its price", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.orchestrator.chat"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /orchestrator/v1/chat/completions"] });
     await env.DB.prepare("UPDATE provider_connection SET rates_json = ? WHERE slug = ?")
       .bind(JSON.stringify({ "perplexity/auto": { input: 1_000_000_000, output: 2_000_000_000 } }), slug)
       .run();
@@ -622,7 +621,7 @@ describe("Perplexity", () => {
   });
 
   it("bills the Orchestrator's one cache-write count as one-hour writes when the request asks for them", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.orchestrator.chat"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /orchestrator/v1/chat/completions"] });
     const usage = { prompt_tokens: 1_000_000, completion_tokens: 0, prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 1_000_000 } };
     for (const ttl of ["1h", undefined]) {
       fetchSpy.mockResolvedValueOnce(Response.json({ model: "anthropic/claude-sonnet-5-5", choices: [], usage }));
@@ -638,7 +637,7 @@ describe("Perplexity", () => {
   });
 
   it("judges every model of an Agent API models list as the request's own, and charges the one that served", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.agent"], models: ["openai/gpt-6-luna", "openai/gpt-6.2-sol"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /v1/agent"], models: ["openai/gpt-6-luna", "openai/gpt-6.2-sol"] });
     // Perplexity reads models before model: a model the app does not allow is refused there too.
     const refused = await post(`/v2/apps/${appId}/proxy/${slug}/v1/agent`, key, { model: "openai/gpt-6-luna", models: ["anthropic/claude-fable-5-2"], input: "hi" });
     expect(refused.response.status).toBe(403);
@@ -654,7 +653,7 @@ describe("Perplexity", () => {
   });
 
   it("bills one-hour cache writes on the Orchestrator's Messages API at the one-hour write rate", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.orchestrator.messages"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /orchestrator/v1/messages"] });
     fetchSpy.mockResolvedValueOnce(
       Response.json({
         type: "message",
@@ -676,7 +675,7 @@ describe("Perplexity", () => {
   });
 
   it("serves the Orchestrator API at its documented paths, and still at the router paths it first used", async () => {
-    const { appId, slug, key } = await setup("perplexity", { operations: ["perplexity.orchestrator.chat", "perplexity.router.chat"] });
+    const { appId, slug, key } = await setup("perplexity", { provider_endpoints: ["POST /orchestrator/v1/chat/completions", "POST /router/v1/chat/completions"] });
     fetchSpy.mockImplementation(async () => Response.json({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 2 } }));
     for (const path of ["orchestrator/v1/chat/completions", "router/v1/chat/completions"]) {
       const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/${path}`, key, { model: "perplexity/glm-5.3", messages: [] });
@@ -686,8 +685,8 @@ describe("Perplexity", () => {
     }
     expect([sent(0).url, sent(1).url]).toEqual(["https://api.perplexity.ai/orchestrator/v1/chat/completions", "https://api.perplexity.ai/router/v1/chat/completions"]);
     expect(await chargesOf(appId)).toMatchObject([
-      { operation: "perplexity.orchestrator.chat", price_source: "list_rate", cost_nano: listedCost("perplexity", "perplexity/glm-5.3", { inputTokens: 10, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 2 }) },
-      { operation: "perplexity.router.chat" },
+      { provider_endpoint: "POST /orchestrator/v1/chat/completions", price_source: "list_rate", cost_nano: listedCost("perplexity", "perplexity/glm-5.3", { inputTokens: 10, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 2 }) },
+      { provider_endpoint: "POST /router/v1/chat/completions" },
     ]);
   });
 });
@@ -699,7 +698,7 @@ describe("OpenRouter's other models", () => {
   const answer = (model: string) => Response.json({ model, choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.0012 } });
 
   it("judges every model of a models fallback list, and charges the one that served", async () => {
-    const { appId, slug, key } = await setup("openrouter", { operations: ["openrouter.chat"], models: [LUNA, SOL] });
+    const { appId, slug, key } = await setup("openrouter", { provider_endpoints: ["POST /v1/chat/completions"], models: [LUNA, SOL] });
     // Answered, so a request the gateway wrongly sends on fails the test without reaching OpenRouter.
     fetchSpy.mockResolvedValue(answer(SOL));
     const outside = await post(chat(appId, slug), key, { model: LUNA, models: ["anthropic/claude-fable-5-2"], messages: [] });
@@ -716,7 +715,7 @@ describe("OpenRouter's other models", () => {
   });
 
   it("judges a models list sent without a model, its first model standing for the request", async () => {
-    const { appId, slug, key } = await setup("openrouter", { operations: ["openrouter.chat"], models: [LUNA] });
+    const { appId, slug, key } = await setup("openrouter", { provider_endpoints: ["POST /v1/chat/completions"], models: [LUNA] });
     fetchSpy.mockResolvedValue(answer(LUNA));
     const outside = await post(chat(appId, slug), key, { models: [LUNA, SOL], messages: [] });
     expect(outside.response.status).toBe(403);
@@ -729,7 +728,7 @@ describe("OpenRouter's other models", () => {
   });
 
   it("judges a router as the plain model name it is: served where the app lists it, refused where it does not, as a fallback too", async () => {
-    const { appId, slug, key } = await setup("openrouter", { operations: ["openrouter.chat"], models: [LUNA, "openrouter/auto"] });
+    const { appId, slug, key } = await setup("openrouter", { provider_endpoints: ["POST /v1/chat/completions"], models: [LUNA, "openrouter/auto"] });
     fetchSpy.mockImplementation(async () => answer(SOL));
     for (const body of [
       { model: "openrouter/auto", messages: [] },
@@ -753,7 +752,7 @@ describe("OpenRouter's other models", () => {
   });
 
   it("passes OpenRouter's own features through unchecked, even where the app lists its models: a preset field, plugins and server tools", async () => {
-    const { appId, slug, key } = await setup("openrouter", { operations: ["openrouter.chat"], models: [LUNA] });
+    const { appId, slug, key } = await setup("openrouter", { provider_endpoints: ["POST /v1/chat/completions"], models: [LUNA] });
     fetchSpy.mockResolvedValueOnce(answer(LUNA));
     const body = {
       model: LUNA,
@@ -774,7 +773,7 @@ describe("OpenRouter's other models", () => {
   });
 
   it("serves the app's own rewrite to a router or a saved preset, the customer's choice, as the target it names", async () => {
-    const { appId, slug, key } = await setup("openrouter", { operations: ["openrouter.chat"], models: ["house", "writer"] });
+    const { appId, slug, key } = await setup("openrouter", { provider_endpoints: ["POST /v1/chat/completions"], models: ["house", "writer"] });
     await env.DB.prepare("UPDATE app SET config_json = json_set(config_json, '$.routing.model_rewrites', json(?)) WHERE id = ?")
       .bind(JSON.stringify({ house: "openrouter/auto", writer: "@preset/writer" }), appId)
       .run();
@@ -792,7 +791,7 @@ describe("OpenRouter's other models", () => {
   });
 
   it("needs the first model of a models list sent with no model to be billable, the one the provider tries first; later ones may have no price", async () => {
-    const { appId, slug, key } = await setup("vercel", { operations: ["vercel.chat"] });
+    const { appId, slug, key } = await setup("vercel", { provider_endpoints: ["POST /v1/chat/completions"] });
     const refused = await post(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, key, {
       messages: [],
       providerOptions: { gateway: { models: ["nobody/model", "openai/gpt-4o-mini"] } },
@@ -812,7 +811,7 @@ describe("OpenRouter's other models", () => {
   });
 
   it("charges the cost OpenRouter reports, unmarked and unlogged, when the model that answered is none of the request's names", async () => {
-    const { appId, slug, key } = await setup("openrouter", { operations: ["openrouter.chat"], models: [LUNA, SOL] });
+    const { appId, slug, key } = await setup("openrouter", { provider_endpoints: ["POST /v1/chat/completions"], models: [LUNA, SOL] });
     const warns = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     // An alias or a router always answers under another name.
     fetchSpy.mockResolvedValueOnce(answer("openai/gpt-6-luna-20260922"));
@@ -826,7 +825,7 @@ describe("OpenRouter's other models", () => {
 
   it("judges an OpenRouter preset's fixed fallback list by the same rule when it is saved", () => {
     const description = BUILT_IN_PROVIDERS.openrouter!;
-    const operation = description.endpoints.find((op) => op.name === "openrouter.chat")!;
+    const operation = declared("openrouter", "POST /v1/chat/completions");
     const sources = priceSources({ type: "openrouter", rates: null });
     expect(savedAlternativesProblem(description, operation, { models: [SOL] }, LUNA, sources)).toMatch(/fixes its model/);
     expect(savedAlternativesProblem(description, operation, { models: [LUNA] }, LUNA, sources)).toBeNull();
@@ -875,7 +874,7 @@ describe("the key header an official SDK sends", () => {
   });
 
   it("reads the app key from x-api-key on Vercel's Messages API, as the Anthropic SDK sends it, and never sends it on", async () => {
-    const { appId, slug, key } = await setup("vercel", { operations: ["vercel.messages"] });
+    const { appId, slug, key } = await setup("vercel", { provider_endpoints: ["POST /v1/messages"] });
     fetchSpy.mockResolvedValueOnce(Response.json({ model: "anthropic/claude-haiku-4-5", content: [], usage: { input_tokens: 10, output_tokens: 2 } }));
     const { response, text } = await postWithKeyIn(`/v2/apps/${appId}/proxy/${slug}/v1/messages`, { "x-api-key": key }, MESSAGE, { "anthropic-version": "2023-06-01" });
     expect(response.status, text).toBe(200);
@@ -887,7 +886,7 @@ describe("the key header an official SDK sends", () => {
   });
 
   it("refuses the same call with no key, and sends nothing", async () => {
-    const { appId, slug } = await setup("vercel", { operations: ["vercel.messages"] });
+    const { appId, slug } = await setup("vercel", { provider_endpoints: ["POST /v1/messages"] });
     const { response, text } = await postWithKeyIn(`/v2/apps/${appId}/proxy/${slug}/v1/messages`, {}, MESSAGE);
     expect(response.status, text).toBe(401);
     expect(JSON.parse(text)).toMatchObject({ error: { code: "auth_required" } });
@@ -895,7 +894,7 @@ describe("the key header an official SDK sends", () => {
   });
 
   it("reads an SDK's key header only after the app's token header, so an SDK's placeholder key never hides the token", async () => {
-    const { appId, slug } = await setup("vercel", { operations: ["vercel.messages"] });
+    const { appId, slug } = await setup("vercel", { provider_endpoints: ["POST /v1/messages"] });
     const stored = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(appId).first<{ config_json: string }>();
     const issuer = {
       jwks_url: "https://issuer.test/jwks.json",
@@ -919,14 +918,14 @@ describe("the key header an official SDK sends", () => {
   });
 
   it("still reads the key from Anthropic's and Gemini's own key headers on their own connections", async () => {
-    const anthropic = await setup("anthropic", { operations: ["anthropic.messages"] });
+    const anthropic = await setup("anthropic", { provider_endpoints: ["POST /v1/messages"] });
     fetchSpy.mockResolvedValueOnce(Response.json({ model: "claude-sonnet-5", content: [], usage: { input_tokens: 10, output_tokens: 2 } }));
     const messages = await postWithKeyIn(`/v2/apps/${anthropic.appId}/proxy/${anthropic.slug}/v1/messages`, { "x-api-key": anthropic.key }, { model: "claude-sonnet-5", max_tokens: 10, messages: [] });
     expect(messages.response.status, messages.text).toBe(200);
     expect(sent(0).headers.get("x-api-key")).toBe(SECRET);
     expectKeyNotSent(sent(0).headers, anthropic.key);
 
-    const gemini = await setup("gemini", { operations: ["gemini.generate.v1beta"] });
+    const gemini = await setup("gemini", { provider_endpoints: ["POST /v1beta/models/{model}:generateContent"] });
     fetchSpy.mockResolvedValueOnce(Response.json({ candidates: [], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 } }));
     const generated = await postWithKeyIn(`/v2/apps/${gemini.appId}/proxy/${gemini.slug}/v1beta/models/gemini-3.5-flash:generateContent`, { "x-goog-api-key": gemini.key }, { contents: [] });
     expect(generated.response.status, generated.text).toBe(200);
@@ -937,7 +936,7 @@ describe("the key header an official SDK sends", () => {
 
 describe("streams that end before their closing event", () => {
   it("books a Messages stream that ended cleanly without message_stop as cut short, never complete", async () => {
-    const { appId, slug, key } = await setup("anthropic", { operations: ["anthropic.messages"] });
+    const { appId, slug, key } = await setup("anthropic", { provider_endpoints: ["POST /v1/messages"] });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const events = sse([
       { type: "message_start", message: { usage: { input_tokens: 5, output_tokens: 1 } } },
@@ -951,7 +950,7 @@ describe("streams that end before their closing event", () => {
   });
 
   it("books a Chat Completions stream that ended without [DONE] as cut short", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.chat"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/chat/completions"] });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const events = sse([{ choices: [{ delta: { content: "Hi" } }] }]);
     fetchSpy.mockResolvedValue(new Response(events, { headers: { "content-type": "text/event-stream" } }));
@@ -964,10 +963,10 @@ describe("streams that end before their closing event", () => {
 
 describe("stored apps", () => {
   it("still serves an app saved before a provider's key header was reserved", async () => {
-    const { slug } = await setup("openai", { operations: ["openai.chat"] });
+    const { slug } = await setup("openai", { provider_endpoints: ["POST /v1/chat/completions"] });
     const appId = await seedRoutedApp(
       { type: "api_key", end_user: { source: "header", header: "x-api-key" } },
-      { providers: { [slug]: { operations: ["openai.chat"] } } },
+      { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } },
     );
     const { key } = await seedAppKey(appId);
     fetchSpy.mockResolvedValue(Response.json({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
@@ -984,7 +983,7 @@ describe("service modes through the proxy", () => {
   const tokens = { inputTokens: 1000, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 100 };
 
   it("bills a flex request at the model's flex price, and records the mode", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.chat"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/chat/completions"] });
     fetchSpy.mockResolvedValue(Response.json({ choices: [], service_tier: "flex", usage }));
     const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, key, { model: "gpt-5.6-luna", service_tier: "flex" });
     await response.text();
@@ -997,7 +996,7 @@ describe("service modes through the proxy", () => {
   });
 
   it("bills a fast request the provider shed to standard at the standard price", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.chat"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/chat/completions"] });
     fetchSpy.mockResolvedValue(Response.json({ choices: [], service_tier: "default", usage }));
     const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, key, { model: "gpt-5.6-luna", service_tier: "priority" });
     await response.text();
@@ -1008,7 +1007,7 @@ describe("service modes through the proxy", () => {
   });
 
   it("serves a mode value it does not know, billed at standard and marked as an estimate", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.chat"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/chat/completions"] });
     const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     fetchSpy.mockResolvedValue(Response.json({ choices: [], usage }));
     const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, key, { model: "gpt-5.6-luna", service_tier: "turbo" });
@@ -1020,7 +1019,7 @@ describe("service modes through the proxy", () => {
   });
 
   it("bills a flex request whose answer names a tier it does not know at standard, as an estimate", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.chat"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/chat/completions"] });
     fetchSpy.mockResolvedValue(Response.json({ choices: [], service_tier: "hyperflex", usage }));
     const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, key, { model: "gpt-5.6-luna", service_tier: "flex" });
     await response.text();
@@ -1033,7 +1032,7 @@ describe("service modes through the proxy", () => {
   });
 
   it("bills Anthropic's region `not_available` at global when no region was asked, exactly, and at the US rate as an estimate when the US was asked (T27)", async () => {
-    const { appId, slug, key } = await setup("anthropic", { operations: ["anthropic.messages"] });
+    const { appId, slug, key } = await setup("anthropic", { provider_endpoints: ["POST /v1/messages"] });
     const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const answer = () => Response.json({ usage: { input_tokens: 1000, output_tokens: 100, inference_geo: "not_available" } });
     fetchSpy.mockResolvedValueOnce(answer()).mockResolvedValueOnce(answer());
@@ -1053,7 +1052,7 @@ describe("service modes through the proxy", () => {
   });
 
   it("estimates a mode the model has no price in, never under standard", async () => {
-    const { appId, slug, key } = await setup("anthropic", { operations: ["anthropic.messages"] });
+    const { appId, slug, key } = await setup("anthropic", { provider_endpoints: ["POST /v1/messages"] });
     const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     fetchSpy.mockResolvedValue(Response.json({ usage: { input_tokens: 1000, output_tokens: 100, speed: "fast" } }));
     const { response, ctx } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/messages`, key, { model: "claude-sonnet-5", speed: "fast" });

@@ -49,7 +49,7 @@ before(async () => {
     name: "Smoke large answers",
     config: {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: ["openai.responses", "openai.images", "openai.transcription"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/responses", "POST /v1/images/generations", "POST /v1/audio/transcriptions"] } } },
     },
   });
   assert.equal(app.status, 201, JSON.stringify(app.body));

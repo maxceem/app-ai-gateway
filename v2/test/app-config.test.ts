@@ -9,6 +9,7 @@
  * `management.test.ts`.
  */
 import { describe, expect, it } from "vitest";
+import { declared } from "./declarations.ts";
 import {
   AppConfigSchema,
   ConfigError,
@@ -217,38 +218,42 @@ describe("rules across sections", () => {
 });
 
 describe("routeAllows", () => {
-  it("allows the operations a route names, or every one when it names none, agents only with a model list", () => {
-    expect(routeAllows({ operations: ["openai.chat"] }, "openai.chat")).toBe(true);
-    expect(routeAllows({ operations: ["openai.chat"] }, "openai.responses")).toBe(false);
-    expect(routeAllows({}, "openai.responses")).toBe(true);
-    expect(routeAllows({}, "custom.paths")).toBe(true);
-    // No operations: only the route's own passthrough endpoints, which are no operation.
-    expect(routeAllows({ operations: [] }, "openai.chat")).toBe(false);
-    expect(routeAllows({}, "elevenlabs.agent")).toBe(false);
-    expect(routeAllows({ models: ["agent_1"] }, "elevenlabs.agent")).toBe(true);
+  it("allows the endpoints a route names, or every one when it names none, agents only with a model list", () => {
+    const chat = declared("openai", "POST /v1/chat/completions");
+    const agent = declared("elevenlabs", "WS /v1/convai/conversation");
+    expect(routeAllows({ provider_endpoints: ["POST /v1/chat/completions"] }, "POST /v1/chat/completions", chat)).toBe(true);
+    expect(routeAllows({ provider_endpoints: ["POST /v1/chat/completions"] }, "POST /v1/responses", declared("openai", "POST /v1/responses"))).toBe(false);
+    expect(routeAllows({}, "POST /v1/responses", declared("openai", "POST /v1/responses"))).toBe(true);
+    // A connection's listed path is an endpoint too: allowed when the route names none, or names it.
+    expect(routeAllows({}, "GET /v1/files", null)).toBe(true);
+    expect(routeAllows({ provider_endpoints: ["GET /v1/files"] }, "GET /v1/files", null)).toBe(true);
+    // None named: only the route's own passthrough endpoints, matched apart from this list.
+    expect(routeAllows({ provider_endpoints: [] }, "POST /v1/chat/completions", chat)).toBe(false);
+    expect(routeAllows({}, "WS /v1/convai/conversation", agent)).toBe(false);
+    expect(routeAllows({ models: ["agent_1"] }, "WS /v1/convai/conversation", agent)).toBe(true);
   });
 
-  it("reads all_providers, and refuses an empty operation list", () => {
+  it("reads all_providers, and refuses an empty endpoint list", () => {
     expect(AppConfigSchema.parse({ authentication: { type: "api_key", end_user: { source: "none" } }, routing: { all_providers: true, providers: { a: {} } } }).routing).toEqual({
       all_providers: true,
       providers: { a: {} },
     });
     // Refused on save (`checkAppConfig`), not by the schema, so serving never fails over it.
-    expect(emptyRouteProblem({ operations: [] })).toContain("must name at least one operation");
-    expect(emptyRouteProblem({ operations: [], passthrough: [] })).toContain("must name at least one operation");
-    expect(emptyRouteProblem({ operations: [], passthrough: [{ method: "GET", path: "v1/files" }] })).toBeNull();
+    expect(emptyRouteProblem({ provider_endpoints: [] })).toContain("must name at least one provider endpoint");
+    expect(emptyRouteProblem({ provider_endpoints: [], passthrough: [] })).toContain("must name at least one provider endpoint");
+    expect(emptyRouteProblem({ provider_endpoints: [], passthrough: [{ method: "GET", path: "v1/files" }] })).toBeNull();
     expect(emptyRouteProblem({})).toBeNull();
   });
 
-  it("takes an empty operation list beside passthrough endpoints: those endpoints only", () => {
-    const routing = { providers: { a: { operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [{ in: "query", name: "limit", value: "5" }] }] } } };
+  it("takes an empty endpoint list beside passthrough endpoints: those endpoints only", () => {
+    const routing = { providers: { a: { provider_endpoints: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}", set_fields: [{ in: "query", name: "limit", value: "5" }] }] } } };
     expect(AppConfigSchema.parse({ authentication: { type: "api_key", end_user: { source: "none" } }, routing }).routing).toEqual(routing);
   });
 
   it("reads a stored passthrough endpoint loosely when serving: where a part stands is judged on save only", () => {
     const { config } = parseServedAppConfig({
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { a: { operations: [], passthrough: [{ method: "GET", path: "v1/{a}/{b}" }] } } },
+      routing: { providers: { a: { provider_endpoints: [], passthrough: [{ method: "GET", path: "v1/{a}/{b}" }] } } },
     });
     expect(config.routing.providers.a?.passthrough).toEqual([{ method: "GET", path: "v1/{a}/{b}" }]);
   });
@@ -256,11 +261,11 @@ describe("routeAllows", () => {
   it("leaves out a stored passthrough endpoint that no longer reads, alone, and keeps the route reaching nothing else", () => {
     const { config, ignoredKeys } = parseServedAppConfig({
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { a: { operations: [], passthrough: [{ method: "TRACE", path: "v1/files" }, { method: "GET", path: "v1/files" }] }, b: { operations: [], passthrough: [{ path: "" }] } } },
+      routing: { providers: { a: { provider_endpoints: [], passthrough: [{ method: "TRACE", path: "v1/files" }, { method: "GET", path: "v1/files" }] }, b: { provider_endpoints: [], passthrough: [{ path: "" }] } } },
     });
-    expect(config.routing.providers.a).toEqual({ operations: [], passthrough: [{ method: "GET", path: "v1/files" }] });
-    // None left: the route stays, with no operations, so it reaches nothing.
-    expect(config.routing.providers.b?.operations).toEqual([]);
+    expect(config.routing.providers.a).toEqual({ provider_endpoints: [], passthrough: [{ method: "GET", path: "v1/files" }] });
+    // None left: the route stays, with no endpoints, so it reaches nothing.
+    expect(config.routing.providers.b?.provider_endpoints).toEqual([]);
     expect(config.routing.providers.b?.passthrough ?? []).toEqual([]);
     expect(ignoredKeys).toEqual(["routing.providers.a.passthrough.0", "routing.providers.b.passthrough.0"]);
   });
@@ -268,7 +273,7 @@ describe("routeAllows", () => {
   it("drops only the keys a later version wrote on a stored passthrough endpoint, and keeps the endpoint", () => {
     const { config, ignoredKeys } = parseServedAppConfig({
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { a: { operations: [], passthrough: [{ method: "GET", path: "v1/files", later: 1, set_fields: [{ in: "query", name: "limit", value: 5, also: true }] }] } } },
+      routing: { providers: { a: { provider_endpoints: [], passthrough: [{ method: "GET", path: "v1/files", later: 1, set_fields: [{ in: "query", name: "limit", value: 5, also: true }] }] } } },
     });
     expect(config.routing.providers.a?.passthrough).toEqual([{ method: "GET", path: "v1/files", set_fields: [{ in: "query", name: "limit", value: 5 }] }]);
     expect(ignoredKeys.sort()).toEqual(["routing.providers.a.passthrough.0.later", "routing.providers.a.passthrough.0.set_fields.0.also"]);

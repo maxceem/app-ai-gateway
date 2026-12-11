@@ -10,7 +10,7 @@
  * `usage_day` alone: a month row has no day to place.
  *
  * The charges are the ledger's own rows, kept 90 days. A breakdown by a
- * dimension the rollups do not carry (the user, the operation, the price
+ * dimension the rollups do not carry (the user, the provider endpoint, the price
  * source) is read from them, so it reaches back only 90 days.
  *
  * Every query is bound to the caller's account as well as the app: an app id
@@ -264,8 +264,8 @@ const TOTALS_COLUMNS: Partial<Record<UsageDimension, string>> = {
 const CHARGE_COLUMNS: Partial<Record<UsageDimension, string>> = {
   user: "end_user_id",
   install: "install_id",
-  operation: "operation",
-  custom_endpoint: "endpoint",
+  provider_endpoint: "provider_endpoint",
+  custom_endpoint: "custom_endpoint",
   price_source: "price_source",
   measured: "measured",
   app_version: "app_version",
@@ -282,6 +282,7 @@ export async function getAppUsageBreakdown(c: AdminContext): Promise<Response> {
   await appExists(c.env.DB, actor.accountId, appId);
   const db = ledgerDb(c.env, actor.accountId);
   const order = "ORDER BY cost_nano DESC, charges DESC, key LIMIT ?";
+  const byEndpoint = query.by === "provider_endpoint";
   const { results } = totalsColumn !== undefined
     ? await db
         .prepare(
@@ -290,15 +291,16 @@ export async function getAppUsageBreakdown(c: AdminContext): Promise<Response> {
             GROUP BY key ${order}`,
         )
         .bind(appId, actor.accountId, range.from, range.to, query.limit)
-        .all<SumRow & { key: string | null }>()
+        .all<SumRow & { key: string | null; provider_type?: string; provider_connection_id?: string | null }>()
     : await db
         .prepare(
-          `SELECT ${CHARGE_COLUMNS[query.by]!} AS key, ${CHARGE_SUMS} FROM charge
+          // An endpoint's text is unique within its provider type only: its rows are one per connection and endpoint.
+          `SELECT ${CHARGE_COLUMNS[query.by]!} AS key${byEndpoint ? ", provider_type, provider_connection_id" : ""}, ${CHARGE_SUMS} FROM charge
             WHERE app_id = ? AND account_id = ? AND used_at >= ? AND used_at < ?
-            GROUP BY key ${order}`,
+            GROUP BY ${byEndpoint ? "provider_type, provider_connection_id, " : ""}key ${order}`,
         )
         .bind(appId, actor.accountId, Date.parse(`${range.from}T00:00:00Z`), Date.parse(`${range.to}T00:00:00Z`) + DAY_MS, query.limit)
-        .all<SumRow & { key: string | null }>();
+        .all<SumRow & { key: string | null; provider_type?: string; provider_connection_id?: string | null }>();
   // A connection reads better by its slug; a deleted one keeps its id and no label.
   const slugs = query.by === "connection" && results.length > 0
     ? new Map(
@@ -317,6 +319,7 @@ export async function getAppUsageBreakdown(c: AdminContext): Promise<Response> {
     rows: results.map((row) => ({
       key: row.key,
       ...(slugs === null ? {} : { label: row.key === null ? null : (slugs.get(row.key) ?? null) }),
+      ...(byEndpoint ? { provider_type: row.provider_type!, connection: row.provider_connection_id ?? null } : {}),
       ...totals(row),
     })),
   } satisfies OperationResponse<"getAppUsageBreakdown">);
@@ -344,7 +347,7 @@ const CHARGE_FILTERS = {
   model: "model",
   user: "end_user_id",
   install: "install_id",
-  operation: "operation",
+  provider_endpoint: "provider_endpoint",
   owner: "owner_id",
   price_source: "price_source",
   measured: "measured",
@@ -352,7 +355,7 @@ const CHARGE_FILTERS = {
 } as const;
 
 /** The charge filters no index serves: read inside at most 31 days, unless an owner or user narrows them. */
-const UNINDEXED_FILTERS = ["kind", "provider", "connection", "model", "install", "operation", "price_source", "measured", "trace"] as const;
+const UNINDEXED_FILTERS = ["kind", "provider", "connection", "model", "install", "provider_endpoint", "price_source", "measured", "trace"] as const;
 
 export async function listAppCharges(c: AdminContext): Promise<Response> {
   const actor = c.get("actor");
@@ -402,7 +405,7 @@ export async function listAppCharges(c: AdminContext): Promise<Response> {
   }
   const { results } = await ledgerDb(c.env, actor.accountId).prepare(
     `SELECT id, kind, owner_type, owner_id, corrects_charge_id, correction_kind, status, http_status, error_code,
-            provider_type, provider_connection_id, operation, endpoint AS custom_endpoint, model, end_user_id, install_id, cost_nano,
+            provider_type, provider_connection_id, provider_endpoint, custom_endpoint, model, end_user_id, install_id, cost_nano,
             measured, price_source, price_is_estimate, input_tokens, cached_input_tokens, cache_write_tokens,
             output_tokens, unit, units, session_ms, latency_ms, app_version, auth_method, client_trace_id,
             used_at, usage_day

@@ -7,8 +7,9 @@
  * Fields are only ever added, and each answer carries `CONTRACT_VERSION`.
  *
  * - `open` checks the ticket again (its signature and its expiry) and answers
- *   the settings the relay stores. It never returns a key: the relay gets that
- *   from the vault. Its answer is a pure function of the ticket, so a repeated
+ *   the settings the relay stores, its adapter read from the session's
+ *   declaration (`sessionDeclaration`). It never returns a key: the relay gets that
+ *   from the vault. A session whose endpoint is gone is refused. Its answer is a pure function of the ticket, so a repeated
  *   `open` for one session gets the same answer (crash table rows 5 and 6),
  *   but for an ElevenLabs agent's signed URL (11a): each `open` asks for a new
  *   one, and an unused one starts nothing.
@@ -28,8 +29,8 @@ import { ledgerDb } from "../ledger/database.ts";
 import { closeSession } from "../ledger/sessions.ts";
 import { sessionRowOf, verifyTicket, type Ticket } from "./tickets.ts";
 import { deadlineOf } from "../../relay/src/ticket.js";
-import { declaredOperation } from "../providers/custom-endpoints.ts";
-import { WEBSOCKET } from "../providers/passthrough.ts";
+import { sessionDeclaration } from "./session-declaration.ts";
+import type { ProviderEndpointDeclaration } from "../providers/declaration.ts";
 import { activateSessionLeases, releaseSessionLeases, type LeaseOwner } from "../limits/session-admission.ts";
 import type { SlotClaim } from "../do/session-slots.ts";
 import { signedSessionUrl, SignedUrlRefused } from "./elevenlabs-agent.ts";
@@ -37,8 +38,7 @@ import { signedSessionUrl, SignedUrlRefused } from "./elevenlabs-agent.ts";
 /**
  * The contract's version: the relay and the main Worker each say which they
  * speak. 1: `open` and `close`. 2: adds `checkpoint`, and the relay's
- * `relayVersion` and `adapter` fields. A main Worker always answers every
- * version still deployed (`test/relay-contract.test.ts`).
+ * `relayVersion` and `adapter` fields. The three Workers deploy together.
  */
 export const CONTRACT_VERSION = 2;
 /** How often the relay sends a checkpoint (plan section 5.1). */
@@ -50,7 +50,6 @@ const CLOSE_DEADLINE_MS = 5_000;
 export interface OpenSettings {
   readonly version: number;
   readonly sessionId: string;
-  readonly operation: string;
   readonly mode: Ticket["mode"];
   readonly slot: Ticket["slot"];
   readonly model: string | null;
@@ -61,14 +60,14 @@ export interface OpenSettings {
    * frames (plan 5.2). Version 2. xAI's voice API has its own (9b), Gemini
    * Live (9d), OpenAI Realtime (9e), GPT-Live (9g), and ElevenLabs' and
    * Deepgram's streaming voice (10a). A custom provider's listed WebSocket
-   * path uses `generic`, which reads nothing (10b). Any other session uses
-   * `mock`, which reads the smoke mock's usage events and nothing else.
+   * path uses `generic`, which reads nothing (10b). It is the declaration's
+   * `session.adapter`: every session declaration names one.
    */
   readonly adapter: string;
   /**
    * What the session's backend may use, for a session that calls other models itself (GPT-Live, 9g):
    * the models the app may call (priced ones only) and the tool kinds. The relay checks the start
-   * message and every update against them (plan, "GPT-Live backend rules"). Only when the operation has
+   * message and every update against them (plan, "GPT-Live backend rules"). Only when the declaration has
    * a backend.
    */
   readonly backend?: { readonly models: readonly string[]; readonly tools: readonly string[] };
@@ -80,33 +79,12 @@ export interface OpenSettings {
   readonly signedUrl?: string;
 }
 
-/** The relay adapter of each live-session operation (plan 5.2). */
-const RELAY_ADAPTERS: Readonly<Record<string, string>> = {
-  "xai.realtime": "xai",
-  "gemini.live.v1beta": "gemini",
-  "gemini.live.v1alpha": "gemini",
-  "openai.realtime": "openai",
-  // Observed (step 12): the same events, read from the call's side channel.
-  "openai.realtime.calls": "openai",
-  "openai.live": "gptlive",
-  "elevenlabs.tts_websocket": "elevenlabs_tts",
-  "deepgram.listen_stream": "deepgram",
-  "elevenlabs.agent": "elevenlabs_agent",
-  // A custom provider's listed WebSocket path (10b): its frames are forwarded as they are, and its connection time is billed.
-  [WEBSOCKET]: "generic",
-};
-
-/** The backend a session may use, from its ticket and its operation (GPT-Live, 9g); undefined when it has none. */
-function backendOf(ticket: Ticket): OpenSettings["backend"] {
-  const tools = declaredOperation(ticket.operation)?.session?.backend?.tools;
+/** The backend a session may use, from its ticket and its declaration (GPT-Live, 9g); undefined when it has none. */
+function backendOf(ticket: Ticket, declaration: ProviderEndpointDeclaration): OpenSettings["backend"] {
+  const tools = declaration.session?.backend?.tools;
   if (tools === undefined) return undefined;
   const models = Array.isArray(ticket.backend) ? ticket.backend.filter((model) => typeof model === "string" && model !== "") : [];
   return { models, tools };
-}
-
-/** The relay adapter for a session's operation (plan 5.2). */
-export function adapterFor(ticket: Ticket): string {
-  return Object.hasOwn(RELAY_ADAPTERS, ticket.operation) ? (RELAY_ADAPTERS[ticket.operation] as string) : "mock";
 }
 
 /** A refusal the relay can act on: its message is a code, never a value from the ticket. */
@@ -151,21 +129,24 @@ export async function openForRelay(
 ): Promise<OpenSettings> {
   const payload = await checkedTicket(env, ticket);
   if (now >= payload.exp) throw new ContractRefusal("ticket_expired");
+  // A session whose endpoint is gone has no adapter to read it with: refused before anything starts.
+  const declaration = sessionDeclaration(payload);
+  const adapter = declaration?.session?.adapter;
+  if (declaration === null || adapter === undefined) throw new ContractRefusal("provider_unavailable");
   // Asked for before the leases count the session as started: a refusal leaves them to expire with the ticket.
-  const signedUrl = declaredOperation(payload.operation)?.session?.signedUrl === true ? await signedUrlFor(env, payload) : undefined;
+  const signedUrl = declaration.session?.signedUrl === true ? await signedUrlFor(env, payload) : undefined;
   const lease = leaseOf(payload);
   await activateSessionLeases(env, lease.owner, lease.claim, now, waitUntil);
-  const backend = backendOf(payload);
+  const backend = backendOf(payload, declaration);
   return {
     version: CONTRACT_VERSION,
     sessionId: payload.sid,
-    operation: payload.operation,
     mode: payload.mode,
     slot: payload.slot,
     model: payload.model,
     deadline: deadlineOf(payload),
     checkpointIntervalMs: CHECKPOINT_INTERVAL_MS,
-    adapter: adapterFor(payload),
+    adapter,
     ...(backend === undefined ? {} : { backend }),
     ...(signedUrl === undefined ? {} : { signedUrl }),
   };

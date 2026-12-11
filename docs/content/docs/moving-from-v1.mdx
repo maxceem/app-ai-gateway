@@ -51,8 +51,9 @@ gateway; see [Moving from a v1 gateway](/self-hosting/updating#moving-from-a-v1-
 - **The CLI is `agw` 2.** Install it with `npm install -g @maxceem/agw@2`.
   agw 1.x works with v1 only, and agw 2 with v2 only. Each may stop with a
   short message at the other. See [CLI](/automation/cli).
-- **App settings have a new shape.** For example, an app allows operations
-  instead of listing paths, and budgets are in nano-dollars. A script or a file
+- **App settings have a new shape.** For example, an app allows provider
+  endpoints, each named by its method and path, such as
+  `POST /v1/chat/completions`, and budgets are in nano-dollars. A script or a file
   that writes v1 settings must be updated. Read an app from v2 first, with
   `agw app show`, and start from that.
 

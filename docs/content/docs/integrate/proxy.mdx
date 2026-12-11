@@ -19,7 +19,7 @@ connections:
 
 The body is the provider's body, and the answer is the provider's answer. The
 provider's documentation is the reference for both. The app must allow the
-connection and the operation on its [Providers tab](/applications/provider-access).
+connection and the provider endpoint on its [Providers tab](/applications/provider-access).
 
 ## Headers your app sends
 
@@ -112,7 +112,7 @@ OpenAI's account and project headers.
 
 Two more kinds go through where they apply:
 
-- on a [passthrough path](/applications/provider-access#passthrough), the
+- on a [passthrough path](/applications/provider-access#passthrough-endpoints), the
   headers its provider needs there, such as Gemini's `x-goog-upload-` headers;
 - through Cloudflare AI Gateway, its caching and retry controls. See
   [What changes on the way](/providers/gateways#what-changes-on-the-way).
@@ -149,7 +149,7 @@ price the request. See [Service modes](/providers/model-pricing#service-modes).
 - **Most output tokens**, if the app sets it, refuses a request that asks for
   more. See [Most output tokens](/applications/provider-access#most-output-tokens).
 - A request that asks the provider to run in the background is refused. See
-  [Operations](/applications/provider-access#operations).
+  [Provider endpoints](/applications/provider-access#provider-endpoints).
 
 ## Provider errors
 

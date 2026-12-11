@@ -550,7 +550,7 @@ describe("a Gemini Live session's own end (step 9d)", () => {
       log: () => undefined,
       vault: { sessionKey: async () => ({ key: { value: "k", header: "x-goog-api-key", format: "{key}" }, target: "https://generativelanguage.googleapis.com/ws" }) as never },
       main: {
-        open: async () => ({ deadline: now + 60_000, mode: "relayed", operation: "gemini.live.v1beta", checkpointIntervalMs: 60_000, version: 2, adapter: "gemini", model: "gemini-3.8-live" }) as never,
+        open: async () => ({ deadline: now + 60_000, mode: "relayed", checkpointIntervalMs: 60_000, version: 2, adapter: "gemini", model: "gemini-3.8-live" }) as never,
         checkpoint: async (_ticket: string, input: { slice: { measures: Record<string, number>; gapMs: number } | null }) => {
           if (input.slice !== null) slices.push(structuredClone(input.slice));
           return { decision: "continue", reasons: [], written: true } as never;
@@ -560,7 +560,7 @@ describe("a Gemini Live session's own end (step 9d)", () => {
       provider: { connect: async () => ({ callId: null, close: () => undefined, estimate: () => (asked++ === 0 ? estimate : null) }) },
       turnOpen: () => true,
     });
-    const { text, ticket } = ticketFor(now, { providerType: "gemini", operation: "gemini.live.v1beta", model: "gemini-3.8-live", cap: 60_000 });
+    const { text, ticket } = ticketFor(now, { providerType: "gemini", providerEndpoint: "WS /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent", model: "gemini-3.8-live", cap: 60_000 });
     expect((await core.start(text, ticket, { close: () => undefined })).ok).toBe(true);
     now += 60_000;
     await core.alarm();
@@ -580,7 +580,7 @@ describe("a relay that doesn't know a session's adapter (Sol, #269 round 5)", ()
       log: () => undefined,
       vault: { sessionKey: async () => ({ key: { value: "k", header: "x-goog-api-key", format: "{key}" }, target: "https://provider.test/ws" }) as never },
       main: {
-        open: async () => ({ deadline: now + 60_000, mode: "relayed", operation: "future.live", checkpointIntervalMs: 60_000, version: 2, adapter: "future-adapter" }) as never,
+        open: async () => ({ deadline: now + 60_000, mode: "relayed", checkpointIntervalMs: 60_000, version: 2, adapter: "future-adapter" }) as never,
         checkpoint: async () => ({ decision: "continue", reasons: [], written: true }) as never,
         close: async (_ticket: string, input: { endReason: string }) => {
           closes.push({ endReason: input.endReason });

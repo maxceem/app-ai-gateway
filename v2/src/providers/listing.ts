@@ -27,7 +27,7 @@ export function hasPrefix(model: string, prefix: string): boolean {
   return model.length > prefix.length && model.startsWith(prefix);
 }
 
-/** The same, with the namespaces given: an operation's own (`readingRules`), such as a custom provider's path on Vercel's host. */
+/** The same, with the namespaces given: a declaration's own (`readingRules`), such as a custom provider's path on Vercel's host. */
 export function listedIn(namespaces: Readonly<Record<string, string>> | undefined, type: string, model: string): ListedModel {
   if (namespaces === undefined) return { type, model };
   const slash = model.indexOf("/");

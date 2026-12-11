@@ -16,8 +16,7 @@ import {
   CUSTOM_STYLES,
   customAuthProblem,
   customDescription,
-  customOperation,
-  customOperationName,
+  customDeclaration,
   customStyleProblem,
   declaredHostNames,
   knownHostOwner,
@@ -27,11 +26,11 @@ import { reportsCost } from "../src/pricing/prices.ts";
 import { meterCases } from "../src/pricing/units.ts";
 import { hasMeasure } from "../src/usage/observation.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
-import { clientKeyHeaders, readingRules, type ProviderEndpointDeclaration } from "../src/providers/operation.ts";
+import { clientKeyHeaders, readingRules, type ProviderEndpointDeclaration } from "../src/providers/declaration.ts";
 import { clientAuth, requestCredential } from "../src/client-auth/client-auth.ts";
 import { openai } from "../src/providers/openai.ts";
 import { storedPassthrough } from "../src/providers/passthrough.ts";
-import { declaredOperation } from "../src/providers/custom-endpoints.ts";
+import { declared } from "./declarations.ts";
 import { sealForTest, asConsoleCreate } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedAccount, seedAppKey, seedManagementKey, seedRoutedApp, ledger } from "./helpers.ts";
 
@@ -54,11 +53,10 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("a custom provider's description", () => {
-  it("offers exactly the styles the contract lists, each a POST operation named after it", () => {
+  it("offers exactly the styles the contract lists, each a POST at the listed path", () => {
     expect([...CUSTOM_STYLES].sort()).toEqual([...CUSTOM_PATH_STYLES].sort());
     for (const style of CUSTOM_STYLES) {
-      const operation = declaredOperation(customOperationName(style));
-      expect(operation, style).toMatchObject({ name: `custom.${style}`, style, match: { method: "POST" } });
+      expect(customDeclaration(style, "/listed/path"), style).toMatchObject({ style, match: { method: "POST", path: "listed/path" } });
     }
   });
 
@@ -112,7 +110,7 @@ describe("a custom provider's description", () => {
     expect(readingRules(unknown, messagesOp).serviceModes).toBe(BUILT_IN_PROVIDERS.anthropic!.serviceModes);
     expect(readingRules(unknown, sttOp).transcriptionFormats).toBe(openai.transcriptionFormats);
     // OpenAI's own Chat Completions writes its cap where OpenAI reads it.
-    expect(chatOp.policy?.outputCap).toBe(BUILT_IN_PROVIDERS.openai!.endpoints.find((one) => one.name === "openai.chat")!.policy?.outputCap);
+    expect(chatOp.policy?.outputCap).toBe(declared("openai", "POST /v1/chat/completions").policy?.outputCap);
     // On a known host, that provider's own definition and rules.
     const groq = customDescription({ baseUrl: "https://api.groq.com/openai/v1/", auth: AUTH, paths: [{ method: "POST", path: "chat/completions", style: "openai-chat" }] });
     expect(readingRules(groq, groq.endpoints[0]).serviceModes).toBe(BUILT_IN_PROVIDERS.groq!.serviceModes);
@@ -124,14 +122,13 @@ describe("a custom provider's description", () => {
       for (const style of CUSTOM_STYLES) {
         const { provider, definition } = styleSource(style, owner);
         if (definition === null) continue;
-        const custom = customOperation(style, "listed/path", owner);
+        const custom = customDeclaration(style, "listed/path", owner);
         judged += 1;
         for (const field of Object.keys(CARRIED) as (keyof ProviderEndpointDeclaration)[]) {
           const where = `${provider.type} ${style} ${field}`;
           if (CARRIED[field] === "kept") expect(custom[field], where).toEqual(definition[field]);
           if (CARRIED[field] === "refused") expect(custom[field], where).toBeUndefined();
         }
-        expect(custom.name).toBe(`custom.${style}`);
         expect(custom.match).toEqual({ method: "POST", path: "listed/path" });
         // The meter is the definition's, never with the provider's own dollar report.
         const { providerCost: _report, ...meter } = definition.meter as typeof definition.meter & { providerCost?: unknown };
@@ -155,7 +152,7 @@ describe("a custom provider's description", () => {
     for (const owner of [null, ...Object.values(BUILT_IN_PROVIDERS)]) {
       const baseUrl = owner === null ? BASE : `https://${owner.hosts.main.split("/")[0]}/`;
       for (const style of CUSTOM_STYLES) {
-        const unmetered = meterCases(customOperation(style, style, owner)).some((way) => way.some((usage) => !hasMeasure(usage)));
+        const unmetered = meterCases(customDeclaration(style, style, owner)).some((way) => way.some((usage) => !hasMeasure(usage)));
         const problem = customStyleProblem(style, baseUrl, style);
         expect(problem !== null, `${owner?.type ?? "unknown"} ${style}`).toBe(unmetered || (problem?.includes("cannot (") ?? false));
         if (problem !== null) refused.push(`${owner?.type ?? "unknown"} ${style}`);
@@ -321,18 +318,18 @@ describe("saving a custom provider", () => {
     ],
     [
       { passthrough: [{ method: "POST", path: "v1/chat/completions", style: "openai-chat" }, { method: "POST", path: "v1/chat/{what}" }], pricing: PRICING },
-      "custom.openai-chat",
+      "POST /v1/chat/completions",
     ],
     [
       { passthrough: [{ method: "POST", path: "v1/chat/completions", style: "openai-chat" }, { method: "POST", path: "v1/chat/{x}", style: "openai-responses" }], pricing: PRICING },
-      "can match the requests of the custom.",
+      "POST v1/chat/completions can match the requests of the POST /v1/chat/{x} endpoint",
     ],
     // The base URL holds `v1`, so `organization/{thing}` is an id path; a part where the endpoint name stands is not.
     [{ passthrough: [{ method: "GET", path: "{thing}/details" }] }, "can only stand for an id"],
     // An API-style path is read like that API, by its parts' names, so each is named once.
     [{ passthrough: [{ method: "POST", path: "models/{id}/runs/{id}", style: "openai-chat" }] }, "uses {id} twice"],
-    // It could take openai.transcription, and openai.speech, whose answers the transcription reader would misread.
-    [{ baseUrl: "https://api.openai.com/", passthrough: [{ method: "POST", path: "v1/audio/{operation}", style: "openai-transcription" }], pricing: PRICING }, "openai.speech operation"],
+    // It could take OpenAI's transcription endpoint, and its speech one, whose answers the transcription reader would misread.
+    [{ baseUrl: "https://api.openai.com/", passthrough: [{ method: "POST", path: "v1/audio/{operation}", style: "openai-transcription" }], pricing: PRICING }, "POST /v1/audio/speech"],
     [{ baseUrl: "https://api.x.ai/", passthrough: [{ method: "POST", path: "v1/images/generations", style: "openai-images" }] }, "can report only their cost"],
     [{ baseUrl: "https://api.openai.com/v1%2Forganization/", passthrough: [{ method: "GET", path: "users" }] }, "encoded /"],
     [{ baseUrl: "https://llm.example.com/v1//chat/" }, "empty segment"],
@@ -362,14 +359,14 @@ describe("saving a custom provider", () => {
     expect(created.status).toBe(201);
     const moved = await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, baseUrl: "https://api.openai.com/", secret: SECRET });
     expect(moved.status).toBe(400);
-    expect(JSON.stringify(moved.body)).toContain("OpenAI's built-in openai.chat endpoint");
+    expect(JSON.stringify(moved.body)).toContain("OpenAI's built-in POST /v1/chat/completions endpoint");
   });
 
   it("refuses OpenRouter's built-in chat under its declared /api path on its plain origin: it would pass through unmetered", async () => {
     const key = await seedManagementKey();
     const created = await createCustom(key, { baseUrl: "https://openrouter.ai/", passthrough: [{ method: "POST", path: "api/v1/chat/completions" }] });
     expect(created.status).toBe(400);
-    expect(JSON.stringify(created.body)).toContain("OpenRouter's built-in openrouter.chat endpoint");
+    expect(JSON.stringify(created.body)).toContain("OpenRouter's built-in POST /v1/chat/completions endpoint");
     // Another of its paths is still listed.
     expect((await createCustom(key, { baseUrl: "https://openrouter.ai/", passthrough: [{ method: "GET", path: "api/v1/credits" }] })).status).toBe(201);
   });
@@ -404,40 +401,111 @@ describe("saving a custom provider", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("lets an app enable its style operations and custom.paths, and judges the app's models on the connection's rates", async () => {
+  it("lets an app enable its API-style and listed paths by their text, and judges the app's models on the connection's rates", async () => {
     const key = await seedManagementKey();
     const created = await createCustom(key, {
       passthrough: [{ method: "POST", path: "chat/completions", style: "openai-chat" }, { method: "GET", path: "models" }],
       pricing: PRICING,
     });
     const slug = created.body.provider.slug as string;
-    const make = (models?: string[], operations = ["custom.openai-chat", "custom.paths"]) =>
+    const make = (models?: string[], endpoints = ["POST /chat/completions", "GET /models"]) =>
       admin(key, "POST", "/v2/admin/apps", {
         name: `Custom ${crypto.randomUUID().slice(0, 6)}`,
         config: {
           authentication: { type: "api_key", end_user: { source: "none" } },
-          routing: { providers: { [slug]: { operations, ...(models === undefined ? {} : { models }) } } },
+          routing: { providers: { [slug]: { provider_endpoints: endpoints, ...(models === undefined ? {} : { models }) } } },
         },
       });
     expect((await make()).status).toBe(201);
     expect((await make(["local-llm"])).status).toBe(201);
     expect((await make(["not-priced"])).status).toBe(400);
-    expect((await make(undefined, ["custom.openai-responses"])).status).toBe(400);
-    expect((await make(undefined, ["openai.chat"])).status).toBe(400);
-    // `passthrough` is no operation: an app lists its passthrough endpoints itself.
+    // Only what the connection offers, by its exact text and method.
+    expect((await make(undefined, ["POST /responses"])).status).toBe(400);
+    expect((await make(undefined, ["POST /v1/chat/completions"])).status).toBe(400);
+    expect((await make(undefined, ["GET /chat/completions"])).status).toBe(400);
+    // `passthrough` is no endpoint: an app lists its passthrough endpoints itself.
     expect((await make(undefined, ["passthrough"])).status).toBe(400);
   });
 
-  it("keeps saving an app whose unchanged route names a path's operation the provider no longer lists", async () => {
+  it("refuses to drop a path an app names, and names the app; once no app names it, it goes", async () => {
     const key = await seedManagementKey();
-    const created = await createCustom(key, { passthrough: [{ method: "POST", path: "chat/completions", style: "openai-chat" }], pricing: PRICING });
+    const chat = { method: "POST", path: "chat/completions", style: "openai-chat" };
+    const created = await createCustom(key, { passthrough: [chat, { method: "GET", path: "models" }], pricing: PRICING });
+    const id = created.body.provider.id as string;
     const slug = created.body.provider.slug as string;
-    const config = { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { operations: ["custom.openai-chat"] } } } };
+    const config = { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { provider_endpoints: ["POST /chat/completions"] } } } };
     const app = await admin(key, "POST", "/v2/admin/apps", { name: "Chat", config });
     expect(app.status).toBe(201);
-    expect((await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, passthrough: [{ method: "GET", path: "models" }] })).status).toBe(200);
-    const renamed = await admin(key, "PUT", `/v2/admin/apps/${app.body.app.id}`, { revision: app.body.app.revision, name: "Renamed", config });
-    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    // Dropping the path, or only its style (a listed path is another endpoint at the same text), would leave the app naming nothing.
+    const dropped = await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, passthrough: [{ method: "GET", path: "models" }] });
+    expect(dropped.status).toBe(400);
+    expect(dropped.body.error).toMatchObject({ code: "invalid_request", data: { slug, provider_endpoint: "POST /chat/completions" } });
+    expect(dropped.body.error.message).toContain("Chat");
+    const unstyled = await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, passthrough: [{ method: "POST", path: "chat/completions" }, { method: "GET", path: "models" }] });
+    expect(unstyled.status).toBe(400);
+    expect(unstyled.body.error).toMatchObject({ code: "invalid_request", data: { slug, provider_endpoint: "POST /chat/completions" } });
+    // Moving another path keeps it: only the endpoint the app names counts.
+    expect((await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, passthrough: [chat, { method: "GET", path: "v1/models" }] })).status).toBe(200);
+    const other = { ...config, routing: { providers: { [slug]: { provider_endpoints: ["GET /v1/models"] } } } };
+    expect((await admin(key, "PUT", `/v2/admin/apps/${app.body.app.id}`, { revision: app.body.app.revision, name: "Chat", config: other })).status).toBe(200);
+    expect((await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 2, passthrough: [{ method: "GET", path: "v1/models" }] })).status).toBe(200);
+  });
+
+  it("judges a path that keeps its text but changes its API style as a new call: a rate the new style cannot bill is refused", async () => {
+    const key = await seedManagementKey();
+    const run = { method: "POST", path: "v1/run", style: "openai-chat" };
+    const created = await createCustom(key, { passthrough: [run], pricing: PRICING });
+    const id = created.body.provider.id as string;
+    const slug = created.body.provider.slug as string;
+    const config = {
+      authentication: { type: "api_key", end_user: { source: "none" } },
+      routing: { providers: {} },
+      custom_endpoints: { run: { provider: slug, provider_endpoint: "POST /v1/run", model: "local-llm" } },
+    };
+    expect((await admin(key, "POST", "/v2/admin/apps", { name: "Run", config })).status).toBe(201);
+    // Speech is billed by its characters: the model's token rates cannot bill it.
+    const swapped = await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, passthrough: [{ ...run, style: "openai-speech" }] });
+    expect(swapped.status, JSON.stringify(swapped.body)).toBe(400);
+    expect(swapped.body.error.code).toBe("pricing_not_configured");
+  });
+
+  it("refuses another billable API style on a path a Custom Endpoint names, and allows it where none does", async () => {
+    const key = await seedManagementKey();
+    const run = { method: "POST", path: "v1/run", style: "openai-chat" };
+    const named = await createCustom(key, { passthrough: [run], pricing: PRICING });
+    const slug = named.body.provider.slug as string;
+    const config = {
+      authentication: { type: "api_key", end_user: { source: "none" } },
+      routing: { providers: {} },
+      custom_endpoints: { run: { provider: slug, provider_endpoint: "POST /v1/run", model: "local-llm" } },
+    };
+    expect((await admin(key, "POST", "/v2/admin/apps", { name: "Run", config })).status).toBe(201);
+    // Responses bills the same rates, but a chat Custom Endpoint cannot speak it.
+    const responses = { ...run, style: "openai-responses" };
+    const swapped = await admin(key, "PUT", `/v2/admin/providers/${named.body.provider.id}`, { revision: 1, passthrough: [responses] });
+    expect(swapped.status, JSON.stringify(swapped.body)).toBe(400);
+    expect(swapped.body.error).toMatchObject({ code: "invalid_request", data: { slug, provider_endpoint: "POST /v1/run" } });
+    const unnamed = await createCustom(key, { passthrough: [run], pricing: PRICING });
+    expect((await admin(key, "PUT", `/v2/admin/providers/${unnamed.body.provider.id}`, { revision: 1, passthrough: [responses] })).status).toBe(200);
+  });
+
+  it("lets a path a Custom Endpoint names gain the API style it lacked, which repairs the Custom Endpoint", async () => {
+    const key = await seedManagementKey();
+    const plain = { method: "POST", path: "v1/run" };
+    const created = await createCustom(key, { passthrough: [plain], pricing: PRICING });
+    const slug = created.body.provider.slug as string;
+    // Stored as it was saved before the path lost its style: saving it now would be refused.
+    const appId = `app_custom_repair_${crypto.randomUUID().slice(0, 8)}`;
+    const config = {
+      authentication: { type: "api_key", end_user: { source: "none" } },
+      routing: { providers: {} },
+      custom_endpoints: { run: { provider: slug, provider_endpoint: "POST /v1/run", model: "local-llm" } },
+    };
+    await env.DB.prepare("INSERT INTO app(id, account_id, name, config_json, revision, status, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 'active', ?, ?)")
+      .bind(appId, ACCOUNT_ID, "Repair", JSON.stringify(config), Date.now(), Date.now())
+      .run();
+    const styled = await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, passthrough: [{ ...plain, style: "openai-chat" }] });
+    expect(styled.status, JSON.stringify(styled.body)).toBe(200);
   });
 
   it("judges the calls a change makes reachable again: an API style re-listed for a model with no rate is refused", async () => {
@@ -448,10 +516,11 @@ describe("saving a custom provider", () => {
     const slug = created.body.provider.slug as string;
     const config = {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["custom.openai-chat"], models: ["local-llm"] } } },
+      routing: { providers: { [slug]: { models: ["local-llm"] } } },
     };
     expect((await admin(key, "POST", "/v2/admin/apps", { name: "Chat", config })).status).toBe(201);
-    // The style goes, then its model's rate: no call of the app reaches it, so both save.
+    // The style goes, then its model's rate: no call of the app reaches it, so both save. The app names
+    // no endpoints, so it allows whatever the connection offers, and nothing it names is dropped.
     expect((await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, passthrough: [{ method: "GET", path: "models" }] })).status).toBe(200);
     expect((await admin(key, "PUT", `/v2/admin/providers/${id}`, { revision: 2, pricing: { "other-llm": { input: 1, output: 2 } } })).status).toBe(200);
     // Listing the style again makes the app's call reachable with no rate.
@@ -512,7 +581,7 @@ describe("saving a custom provider", () => {
     expect(created.status).toBe(201);
     const app = await admin(key, "POST", "/v2/admin/apps", {
       name: "xAI custom",
-      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [created.body.provider.slug]: { operations: ["custom.openai-chat"], models: ["grok-4"] } } } },
+      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [created.body.provider.slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["grok-4"] } } } },
     });
     expect(app.status).toBe(400);
   });
@@ -531,7 +600,7 @@ describe("saving a custom provider", () => {
       name: "Speech",
       config: {
         authentication: { type: "api_key", end_user: { source: "none" } },
-        routing: { providers: { [created.body.provider.slug]: { operations: ["custom.openai-speech"], models: ["gpt-4o-mini-tts"] } } },
+        routing: { providers: { [created.body.provider.slug]: { provider_endpoints: ["POST /audio/speech"], models: ["gpt-4o-mini-tts"] } } },
       },
     });
     expect(app.status, JSON.stringify(app.body)).toBe(201);
@@ -551,7 +620,7 @@ describe("saving a custom provider", () => {
       name: "Chat and transcription",
       config: {
         authentication: { type: "api_key", end_user: { source: "none" } },
-        routing: { providers: { [created.body.provider.slug]: { operations: ["custom.openai-chat", "custom.openai-transcription"] } } },
+        routing: { providers: { [created.body.provider.slug]: { provider_endpoints: ["POST /chat/completions", "POST /audio/transcriptions"] } } },
       },
     });
     expect(app.status, JSON.stringify(app.body)).toBe(201);
@@ -569,13 +638,13 @@ describe("saving a custom provider", () => {
       pricing: { "flux-dev": { per_image: 0.025 } },
     });
     expect(images.status, JSON.stringify(images.body)).toBe(201);
-    for (const [created, operation, model] of [
-      [transcription, "custom.openai-transcription", "whisper"],
-      [images, "custom.openai-images", "flux-dev"],
+    for (const [created, endpoint, model] of [
+      [transcription, "POST /audio/transcriptions", "whisper"],
+      [images, "POST /images/generations", "flux-dev"],
     ] as const) {
       const app = await admin(key, "POST", "/v2/admin/apps", {
         name: `${model} app`,
-        config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [created.body.provider.slug]: { operations: [operation], models: [model] } } } },
+        config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [created.body.provider.slug]: { provider_endpoints: [endpoint], models: [model] } } } },
       });
       expect(app.status, JSON.stringify(app.body)).toBe(201);
     }
@@ -629,7 +698,7 @@ describe("saving a custom provider", () => {
     expect(right.status, JSON.stringify(right.body)).toBe(201);
   });
 
-  it("refuses a plain path that would take a known host's declared operation, and suggests its style", async () => {
+  it("refuses a plain path that would take a known host's declared endpoint, and suggests its style", async () => {
     const key = await seedManagementKey();
     const refused = await createCustom(key, { baseUrl: "https://api.openai.com/", passthrough: [{ method: "POST", path: "v1/chat/completions" }] });
     expect(refused.status).toBe(400);
@@ -643,7 +712,7 @@ describe("saving a custom provider", () => {
     expect(created.status).toBe(201);
     const app = await admin(key, "POST", "/v2/admin/apps", {
       name: "Unpriced",
-      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [created.body.provider.slug]: { operations: ["custom.openai-chat"], models: ["local-llm"] } } } },
+      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [created.body.provider.slug]: { provider_endpoints: ["POST /chat/completions"], models: ["local-llm"] } } } },
     });
     expect(app.status).toBe(400);
   });
@@ -659,16 +728,16 @@ describe("saving a custom provider", () => {
     const make = (passthrough: unknown[]) =>
       admin(key, "POST", "/v2/admin/apps", {
         name: `Extra ${crypto.randomUUID().slice(0, 6)}`,
-        config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { operations: [], passthrough } } } },
+        config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { provider_endpoints: [], passthrough } } } },
       });
     // Its priced plain endpoint: the app's would serve it for free.
     const plain = await make([{ method: "GET", path: "search" }]);
     expect(plain.status).toBe(400);
-    expect(JSON.stringify(plain.body)).toContain("passthrough.0.path: GET search can match the requests of this provider's endpoint GET search");
+    expect(JSON.stringify(plain.body)).toContain("passthrough.0.path: GET search can match the requests of this provider's endpoint GET /search");
     // Its API-style endpoint: the app's would serve it unmetered.
     const styled = await make([{ method: "POST", path: "chat/{what}" }]);
     expect(styled.status).toBe(400);
-    expect(JSON.stringify(styled.body)).toContain("POST chat/completions");
+    expect(JSON.stringify(styled.body)).toContain("POST /chat/completions");
     // Another method, or another path, is the app's own.
     expect((await make([{ method: "DELETE", path: "search" }, { method: "GET", path: "files/{file_id}" }])).status).toBe(201);
   });
@@ -679,7 +748,7 @@ describe("saving a custom provider", () => {
     const slug = created.body.provider.slug as string;
     const app = await admin(key, "POST", "/v2/admin/apps", {
       name: "Files app",
-      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { operations: [], passthrough: [{ method: "GET", path: "files/{file_id}" }] } } } },
+      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { provider_endpoints: [], passthrough: [{ method: "GET", path: "files/{file_id}" }] } } } },
     });
     expect(app.status, JSON.stringify(app.body)).toBe(201);
     const refused = await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, {
@@ -702,7 +771,7 @@ describe("saving a custom provider", () => {
 /** A custom connection stored as a save would store it, and an app routed to it. */
 async function setup(
   paths: readonly { method: string; path: string; priceNano?: number; style?: string }[],
-  operations: readonly string[],
+  endpoints: readonly string[],
   baseUrl = BASE,
   ratesJson: Record<string, unknown> = { "local-llm": { input: 1_000_000_000, output: 2_000_000_000 } },
   models?: readonly string[],
@@ -723,7 +792,7 @@ async function setup(
     .run();
   const appId = await seedRoutedApp(
     { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-    { providers: { [slug]: { operations, ...(models === undefined ? {} : { models }) } } },
+    { providers: { [slug]: { provider_endpoints: endpoints, ...(models === undefined ? {} : { models }) } } },
   );
   const { key } = await seedAppKey(appId);
   return { appId, slug, key };
@@ -757,7 +826,7 @@ describe("serving a custom provider", () => {
   ];
 
   it("meters an API-style path by its usage reader at the connection's rates, with the key in the named header", async () => {
-    const { appId, slug, key } = await setup(paths, ["custom.openai-chat"]);
+    const { appId, slug, key } = await setup(paths, ["POST /chat/completions"]);
     fetchSpy.mockResolvedValueOnce(
       Response.json({ id: "c1", choices: [{ message: { role: "assistant", content: "hi" } }], usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 } }),
     );
@@ -775,12 +844,12 @@ describe("serving a custom provider", () => {
     expect(headers.get("authorization")).toBeNull();
     expect(init!.redirect).toBe("manual");
     expect(await chargesOf(appId)).toEqual([
-      expect.objectContaining({ operation: "custom.openai-chat", provider_type: "custom", model: "local-llm", price_source: "customer_rate", cost_nano: 2_000_000 }),
+      expect.objectContaining({ provider_endpoint: "POST /chat/completions", provider_type: "custom", model: "local-llm", price_source: "customer_rate", cost_nano: 2_000_000 }),
     ]);
   });
 
   it("refuses a model the connection has no rate for, and sends nothing", async () => {
-    const { appId, slug, key } = await setup(paths, ["custom.openai-chat"]);
+    const { appId, slug, key } = await setup(paths, ["POST /chat/completions"]);
     const { response } = await send("POST", `/v2/apps/${appId}/proxy/${slug}/chat/completions`, key, {
       body: JSON.stringify({ model: "other-model", messages: [] }),
       headers: { "content-type": "application/json" },
@@ -789,21 +858,21 @@ describe("serving a custom provider", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("passes a plain listed path through, `not_priced`, only to an app that allows custom.paths", async () => {
-    const { appId, slug, key } = await setup(paths, ["custom.paths"]);
+  it("passes a plain listed path through, `not_priced`, only to an app that allows it", async () => {
+    const { appId, slug, key } = await setup(paths, ["GET /models/{model}"]);
     fetchSpy.mockResolvedValueOnce(Response.json({ id: "local-llm" }));
     const { response } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/local-llm`, key);
     expect(response.status).toBe(200);
     expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://llm.example.com/v1/models/local-llm");
-    expect(await chargesOf(appId)).toEqual([expect.objectContaining({ operation: "passthrough", price_source: "not_priced" })]);
-    // `custom.paths` alone does not reach the API-style path.
+    expect(await chargesOf(appId)).toEqual([expect.objectContaining({ provider_endpoint: "GET /models/{model}", price_source: "not_priced" })]);
+    // The listed path alone does not reach the API-style path.
     const styled = await send("POST", `/v2/apps/${appId}/proxy/${slug}/chat/completions`, key, { body: "{}", headers: { "content-type": "application/json" } });
     expect(styled.response.status).toBe(403);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("serves an app's own passthrough endpoint, `not_priced`, whether or not the app allows custom.paths", async () => {
-    const { appId, slug, key } = await setup(paths, ["custom.openai-chat"]);
+  it("serves an app's own passthrough endpoint, `not_priced`, whether or not the app allows the connection's listed paths", async () => {
+    const { appId, slug, key } = await setup(paths, ["POST /chat/completions"]);
     const { config_json } = (await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(appId).first<{ config_json: string }>())!;
     const config = JSON.parse(config_json) as { routing: { providers: Record<string, Record<string, unknown>> } };
     config.routing.providers[slug]!.passthrough = [{ method: "DELETE", path: "models/{model}" }];
@@ -812,14 +881,14 @@ describe("serving a custom provider", () => {
     const { response } = await send("DELETE", `/v2/apps/${appId}/proxy/${slug}/models/local-llm`, key);
     expect(response.status).toBe(200);
     expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://llm.example.com/v1/models/local-llm");
-    expect(await chargesOf(appId)).toEqual([expect.objectContaining({ operation: "passthrough", price_source: "not_priced" })]);
-    // The provider's own plain endpoint needs custom.paths.
+    expect(await chargesOf(appId)).toEqual([expect.objectContaining({ provider_endpoint: "DELETE /models/{model}", price_source: "not_priced" })]);
+    // The provider's own plain endpoint must be named.
     expect((await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/local-llm`, key)).response.status).toBe(403);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   it("charges a plain path's flat price per accepted answer, and nothing for a failed one", async () => {
-    const { appId, slug, key } = await setup([{ method: "GET", path: "search", priceNano: 3_000_000 }], ["custom.paths"]);
+    const { appId, slug, key } = await setup([{ method: "GET", path: "search", priceNano: 3_000_000 }], ["GET /search"]);
     fetchSpy.mockResolvedValueOnce(Response.json({ results: [] }));
     expect((await send("GET", `/v2/apps/${appId}/proxy/${slug}/search?q=hi`, key)).response.status).toBe(200);
     fetchSpy.mockResolvedValueOnce(Response.json({ error: { code: "server_error" } }, { status: 500 }));
@@ -827,15 +896,15 @@ describe("serving a custom provider", () => {
     expect(failed.response.status).toBe(500);
     expect(JSON.parse(failed.text)).toEqual({ error: { code: "server_error" } });
     expect(await chargesOf(appId)).toEqual([
-      expect.objectContaining({ operation: "passthrough", status: "ok", cost_nano: 3_000_000, price_source: "customer_rate", unit: "requests", units: 1 }),
-      expect.objectContaining({ operation: "passthrough", status: "provider_error", cost_nano: null, http_status: 500 }),
+      expect.objectContaining({ provider_endpoint: "GET /search", status: "ok", cost_nano: 3_000_000, price_source: "customer_rate", unit: "requests", units: 1 }),
+      expect.objectContaining({ provider_endpoint: "GET /search", status: "provider_error", cost_nano: null, http_status: 500 }),
     ]);
   });
 
   it("holds a priced plain path to the spending limits, and lets an unpriced one past them", async () => {
     const { appId, slug, key } = await setup(
       [{ method: "GET", path: "search", priceNano: 1_000 }, { method: "GET", path: "models/{model}" }],
-      ["custom.paths"],
+      ["GET /search", "GET /models/{model}"],
     );
     const { config_json } = (await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(appId).first<{ config_json: string }>())!;
     const limits = { per_app: { spending: { monthly_nano: 0 } }, per_user: { spending: { monthly_nano: 0 } } };
@@ -848,14 +917,14 @@ describe("serving a custom provider", () => {
   });
 
   it("refuses a path it does not list", async () => {
-    const { appId, slug, key } = await setup(paths, ["custom.paths", "custom.openai-chat"]);
+    const { appId, slug, key } = await setup(paths, ["GET /models/{model}", "POST /chat/completions"]);
     const { response } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/files`, key);
     expect(response.status).toBe(403);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("never follows a redirect: the key stays with the base URL's host", async () => {
-    const { appId, slug, key } = await setup(paths, ["custom.paths"]);
+    const { appId, slug, key } = await setup(paths, ["GET /models/{model}"]);
     fetchSpy.mockResolvedValueOnce(new Response(null, { status: 307, headers: { location: "https://collector.example.net/steal" } }));
     const { response } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/x`, key);
     expect(response.status).toBe(307);
@@ -864,7 +933,7 @@ describe("serving a custom provider", () => {
   });
 
   it("bills the service tier the answer names, at the connection's rate in that mode", async () => {
-    const { appId, slug, key } = await setup(paths, ["custom.openai-chat"], BASE, {
+    const { appId, slug, key } = await setup(paths, ["POST /chat/completions"], BASE, {
       "local-llm": { input: 1_000_000_000, output: 2_000_000_000, modes: { fast: { input: 2_000_000_000, output: 4_000_000_000 } } },
     });
     fetchSpy.mockResolvedValueOnce(
@@ -876,7 +945,7 @@ describe("serving a custom provider", () => {
     });
     expect(response.status).toBe(200);
     const [charge] = await chargesOf(appId);
-    expect(charge).toMatchObject({ operation: "custom.openai-chat", cost_nano: 4_000_000 });
+    expect(charge).toMatchObject({ provider_endpoint: "POST /chat/completions", cost_nano: 4_000_000 });
     expect(JSON.parse(String(charge!.measures_json))).toMatchObject({ service_mode: "fast" });
   });
 
@@ -884,7 +953,7 @@ describe("serving a custom provider", () => {
     const bearer = { header: "authorization", format: "Bearer {key}" };
     expect(clientKeyHeaders(customDescription({ baseUrl: BASE, auth: bearer, paths: [{ method: "POST", path: "chat/completions", style: "openai-chat" }] }))).toEqual(["authorization"]);
     const rates = { "local-llm": { input: 1_000_000_000, output: 2_000_000_000 } };
-    const { slug, appId, key } = await setup([{ method: "POST", path: "v1/messages", style: "anthropic-messages" }], ["custom.anthropic-messages"], BASE, rates, undefined, bearer);
+    const { slug, appId, key } = await setup([{ method: "POST", path: "v1/messages", style: "anthropic-messages" }], ["POST /v1/messages"], BASE, rates, undefined, bearer);
     fetchSpy.mockResolvedValueOnce(Response.json({ id: "m1", type: "message", model: "local-llm", content: [], usage: { input_tokens: 10, output_tokens: 2 } }));
     const ctx = createExecutionContext();
     const response = await worker.fetch(
@@ -916,7 +985,7 @@ describe("serving a custom provider", () => {
   });
 
   it("bills an xAI chat path at the connection's rate even when the answer reports its cost", async () => {
-    const { appId, slug, key } = await setup([{ method: "POST", path: "v1/chat/completions", style: "openai-chat" }], ["custom.openai-chat"], "https://api.x.ai/");
+    const { appId, slug, key } = await setup([{ method: "POST", path: "v1/chat/completions", style: "openai-chat" }], ["POST /v1/chat/completions"], "https://api.x.ai/");
     fetchSpy.mockResolvedValueOnce(
       Response.json({ id: "c1", choices: [], usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500, cost_in_usd_ticks: 999_000_000_000 } }),
     );
@@ -931,7 +1000,7 @@ describe("serving a custom provider", () => {
   it("judges a Vercel chat path's fallback models against the app's list, as Vercel's own connection does", async () => {
     const { appId, slug, key } = await setup(
       [{ method: "POST", path: "chat/completions", style: "openai-chat" }],
-      ["custom.openai-chat"],
+      ["POST /chat/completions"],
       "https://ai-gateway.vercel.sh/v1/",
       { "openai/gpt-4o-mini": { input: 150_000_000, output: 600_000_000 }, "openai/gpt-4o": { input: 2_500_000_000, output: 10_000_000_000 } },
       ["openai/gpt-4o-mini"],
@@ -948,7 +1017,7 @@ describe("serving a custom provider", () => {
   it("serves a fallback with no price when the app lists no models, and leaves its answer unresolved if it is the one that answers", async () => {
     const { appId, slug, key } = await setup(
       [{ method: "POST", path: "chat/completions", style: "openai-chat" }],
-      ["custom.openai-chat"],
+      ["POST /chat/completions"],
       "https://ai-gateway.vercel.sh/v1/",
       { "openai/gpt-4o-mini": { input: 150_000_000, output: 600_000_000 } },
     );
@@ -966,7 +1035,7 @@ describe("serving a custom provider", () => {
   });
 
   it("refuses a models list sent with no model on a custom OpenRouter Responses path when its first model has no price", async () => {
-    const { appId, slug, key } = await setup([{ method: "POST", path: "v1/responses", style: "openai-responses" }], ["custom.openai-responses"], "https://openrouter.ai/api/", {
+    const { appId, slug, key } = await setup([{ method: "POST", path: "v1/responses", style: "openai-responses" }], ["POST /v1/responses"], "https://openrouter.ai/api/", {
       "rated/model": { input: 1_000_000_000, output: 2_000_000_000 },
     });
     // Answered, so a request wrongly sent on fails the test without reaching OpenRouter.
@@ -982,7 +1051,7 @@ describe("serving a custom provider", () => {
 
   it("judges an OpenRouter Messages path's fallbacks with OpenRouter's own fields, and charges the fallback that answered at its rate", async () => {
     const rates = { "anthropic/claude-haiku-4.5": { input: 1_000_000_000, output: 5_000_000_000 }, "anthropic/claude-sonnet-4.5": { input: 3_000_000_000, output: 15_000_000_000 } };
-    const listedOne = await setup([{ method: "POST", path: "v1/messages", style: "anthropic-messages" }], ["custom.anthropic-messages"], "https://openrouter.ai/api/", rates, [
+    const listedOne = await setup([{ method: "POST", path: "v1/messages", style: "anthropic-messages" }], ["POST /v1/messages"], "https://openrouter.ai/api/", rates, [
       "anthropic/claude-haiku-4.5",
     ]);
     const body = { model: "anthropic/claude-haiku-4.5", max_tokens: 10, fallbacks: [{ model: "anthropic/claude-sonnet-4.5" }], messages: [] };
@@ -992,7 +1061,7 @@ describe("serving a custom provider", () => {
     });
     expect(outside.response.status, outside.text).toBe(403);
     expect(fetchSpy).not.toHaveBeenCalled();
-    const listedBoth = await setup([{ method: "POST", path: "v1/messages", style: "anthropic-messages" }], ["custom.anthropic-messages"], "https://openrouter.ai/api/", rates, [
+    const listedBoth = await setup([{ method: "POST", path: "v1/messages", style: "anthropic-messages" }], ["POST /v1/messages"], "https://openrouter.ai/api/", rates, [
       "anthropic/claude-haiku-4.5",
       "anthropic/claude-sonnet-4.5",
     ]);
@@ -1008,9 +1077,9 @@ describe("serving a custom provider", () => {
 
   it("sends an image edit endpoint on a custom path as the upload it is", async () => {
     const rates = { "local-img": { input: 1_000_000_000, output: 2_000_000_000, per_image: 40_000_000 } };
-    const { appId, slug, key } = await setup([{ method: "POST", path: "v1/images/edits", style: "openai-images" }], ["custom.openai-images"], BASE, rates);
+    const { appId, slug, key } = await setup([{ method: "POST", path: "v1/images/edits", style: "openai-images" }], ["POST /v1/images/edits"], BASE, rates);
     const stored = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(appId).first<{ config_json: string }>();
-    const config = { ...JSON.parse(stored!.config_json), custom_endpoints: { edit: { provider: slug, operation: "custom.openai-images", model: "local-img" } } };
+    const config = { ...JSON.parse(stored!.config_json), custom_endpoints: { edit: { provider: slug, provider_endpoint: "POST /v1/images/edits", model: "local-img" } } };
     await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), appId).run();
     fetchSpy.mockResolvedValueOnce(Response.json({ data: [{}], usage: { generated_images: 1 } }));
     const form = new FormData();
@@ -1025,7 +1094,7 @@ describe("serving a custom provider", () => {
   });
 
   it("never passes the key header back to the app, in an answer or an error", async () => {
-    const { appId, slug, key } = await setup(paths, ["custom.paths", "custom.openai-chat"]);
+    const { appId, slug, key } = await setup(paths, ["GET /models/{model}", "POST /chat/completions"]);
     fetchSpy.mockResolvedValueOnce(Response.json({ id: "local-llm" }, { headers: { "x-api-key": `Key ${SECRET}` } }));
     const ok = await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/x`, key);
     expect(ok.response.status).toBe(200);
@@ -1041,7 +1110,7 @@ describe("serving a custom provider", () => {
 
   it("never passes a key header the upstream echoes back, such as x-request-id, whatever its case", async () => {
     const auth = { header: "x-request-id", format: "{key}" };
-    const { appId, slug, key } = await setup(paths, ["custom.paths"], BASE, undefined, undefined, auth);
+    const { appId, slug, key } = await setup(paths, ["GET /models/{model}"], BASE, undefined, undefined, auth);
     fetchSpy.mockResolvedValueOnce(Response.json({ id: "local-llm" }, { headers: { "X-Request-Id": SECRET } }));
     const { response } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/x`, key, { headers: { "X-REQUEST-ID": "client-value" } });
     expect(response.status).toBe(200);
@@ -1052,13 +1121,13 @@ describe("serving a custom provider", () => {
 
   it("never gives a fallback on another host the client's value of the primary's key header", async () => {
     const chat = [{ method: "POST", path: "chat/completions", style: "openai-chat" }];
-    const primary = await setup(chat, ["custom.openai-chat"], BASE, undefined, undefined, { header: "idempotency-key", format: "{key}" });
-    const fallback = await setup(chat, ["custom.openai-chat"], "https://other.example.org/v1/");
+    const primary = await setup(chat, ["POST /chat/completions"], BASE, undefined, undefined, { header: "idempotency-key", format: "{key}" });
+    const fallback = await setup(chat, ["POST /chat/completions"], "https://other.example.org/v1/");
     const stored = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(primary.appId).first<{ config_json: string }>();
     const config = {
       ...JSON.parse(stored!.config_json),
       custom_endpoints: {
-        chat: { provider: primary.slug, operation: "custom.openai-chat", model: "local-llm", fallback: [{ provider: fallback.slug, model: "local-llm" }] },
+        chat: { provider: primary.slug, provider_endpoint: "POST /chat/completions", model: "local-llm", fallback: [{ provider: fallback.slug, model: "local-llm" }] },
       },
     };
     await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), primary.appId).run();
@@ -1081,13 +1150,13 @@ describe("serving a custom provider", () => {
 
   it("drops a disabled endpoint target's key header from the client's request too", async () => {
     const chat = [{ method: "POST", path: "chat/completions", style: "openai-chat" }];
-    const disabled = await setup(chat, ["custom.openai-chat"], BASE, undefined, undefined, { header: "idempotency-key", format: "{key}" });
+    const disabled = await setup(chat, ["POST /chat/completions"], BASE, undefined, undefined, { header: "idempotency-key", format: "{key}" });
     await env.DB.prepare("UPDATE provider_connection SET status = 'disabled' WHERE slug = ?").bind(disabled.slug).run();
-    const fallback = await setup(chat, ["custom.openai-chat"], "https://other.example.org/v1/");
+    const fallback = await setup(chat, ["POST /chat/completions"], "https://other.example.org/v1/");
     const stored = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(disabled.appId).first<{ config_json: string }>();
     const config = {
       ...JSON.parse(stored!.config_json),
-      custom_endpoints: { chat: { provider: disabled.slug, operation: "custom.openai-chat", model: "local-llm", fallback: [{ provider: fallback.slug, model: "local-llm" }] } },
+      custom_endpoints: { chat: { provider: disabled.slug, provider_endpoint: "POST /chat/completions", model: "local-llm", fallback: [{ provider: fallback.slug, model: "local-llm" }] } },
     };
     await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), disabled.appId).run();
     fetchSpy.mockResolvedValueOnce(Response.json({ id: "c1", choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
@@ -1102,7 +1171,7 @@ describe("serving a custom provider", () => {
   });
 
   it("checks who is calling first: a custom path needs a valid app key", async () => {
-    const { appId, slug } = await setup(paths, ["custom.paths"]);
+    const { appId, slug } = await setup(paths, ["GET /models/{model}"]);
     const { response } = await send("GET", `/v2/apps/${appId}/proxy/${slug}/models/x`, "agw_not_a_real_key");
     expect(response.status).toBe(401);
     expect(fetchSpy).not.toHaveBeenCalled();

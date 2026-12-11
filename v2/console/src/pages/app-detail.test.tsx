@@ -10,7 +10,7 @@ import { renderAuthenticated, settled } from "@/test/render";
 import { chooseOption } from "@/test/select";
 import { emptyPathRow } from "@/lib/path-rows";
 import { pathKey, ProvidersPage } from "@/pages/providers";
-import { operationsOf, suggestedPath } from "@/lib/providers";
+import { endpointChoicesOf, suggestedPath } from "@/lib/providers";
 
 const APP_URL = "/v2/admin/apps/my-app";
 
@@ -89,17 +89,17 @@ function renderWithRail(tab: string, capabilities: { conversationStorage?: boole
 afterEach(() => vi.unstubAllGlobals());
 
 describe("routingOf and scopeOf", () => {
-  it("saves a connection's draft as its routing entry, naming no operations for everything it offers", () => {
+  it("saves a connection's draft as its routing entry, naming no provider endpoints for everything it offers", () => {
     const none = { rows: [], fields: {}, texts: {} };
-    expect(routingOf({ allowed: true, everything: false, operations: ["openai.chat"], models: [" gpt-a", "gpt-b", "gpt-a "], maxOutputTokens: "500", ...none })).toEqual({
-      operations: ["openai.chat"],
+    expect(routingOf({ allowed: true, everything: false, providerEndpoints: ["POST /v1/chat/completions"], models: [" gpt-a", "gpt-b", "gpt-a "], maxOutputTokens: "500", ...none })).toEqual({
+      provider_endpoints: ["POST /v1/chat/completions"],
       models: ["gpt-a", "gpt-b"],
       max_output_tokens: 500,
     });
-    expect(routingOf({ allowed: true, everything: true, operations: ["openai.chat"], models: [], maxOutputTokens: "", ...none })).toEqual({});
+    expect(routingOf({ allowed: true, everything: true, providerEndpoints: ["POST /v1/chat/completions"], models: [], maxOutputTokens: "", ...none })).toEqual({});
   });
 
-  it("saves passthrough endpoints apart from the operations, and none ticked as operations: []", () => {
+  it("saves passthrough endpoints apart from the provider endpoints, and none ticked as provider_endpoints: []", () => {
     const rows = [
       { ...emptyPathRow(), method: "GET" as const, path: " v1/files/{file_id} " },
       // A blank row lists nothing.
@@ -108,9 +108,9 @@ describe("routingOf and scopeOf", () => {
     ];
     const kept = { in: "body" as const, name: "expires_after", value: { anchor: "created_at", seconds: 30 } };
     expect(
-      routingOf({ allowed: true, everything: false, operations: [], models: [], maxOutputTokens: "", rows, fields: { [pathKey(rows[2]!)]: [kept] }, texts: {} }),
+      routingOf({ allowed: true, everything: false, providerEndpoints: [], models: [], maxOutputTokens: "", rows, fields: { [pathKey(rows[2]!)]: [kept] }, texts: {} }),
     ).toEqual({
-      operations: [],
+      provider_endpoints: [],
       passthrough: [
         // No settings in the draft: sent without any, so a new one gets the provider's safe defaults.
         { method: "GET", path: "v1/files/{file_id}" },
@@ -120,9 +120,9 @@ describe("routingOf and scopeOf", () => {
   });
 
   it("reads a passthrough-only route as Selected, even on a provider with no endpoints of its own", () => {
-    const draft = draftOf({ operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] });
+    const draft = draftOf({ provider_endpoints: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] });
     expect(draft.everything).toBe(false);
-    expect(routingOf(draft)).toEqual({ operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] });
+    expect(routingOf(draft)).toEqual({ provider_endpoints: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] });
   });
 
   it("turns typed limits into numbers and nano-dollars, refusing what is not a number", () => {
@@ -165,11 +165,11 @@ describe("AppDetailPage", () => {
     const body = putBody(fetchMock);
     expect(body.revision).toBe(2);
     expect(body.config.routing.all_providers).toBeUndefined();
-    expect(body.config.routing.providers).toEqual({ openai: { operations: ["openai.chat"] }, "openai-eu": {} });
+    expect(body.config.routing.providers).toEqual({ openai: { provider_endpoints: ["POST /v1/chat/completions"] }, "openai-eu": {} });
   });
 
   it("removes the settings a deleted provider left in the app", async () => {
-    const left = testApp({ config: { ...testApp().config, routing: { providers: { openai: {}, gone: { operations: ["openai.chat"] } } } } });
+    const left = testApp({ config: { ...testApp().config, routing: { providers: { openai: {}, gone: { provider_endpoints: ["POST /v1/chat/completions"] } } } } });
     const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: left } }, [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("providers");
 
@@ -209,12 +209,12 @@ describe("AppDetailPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
     // openai allows chat only, so its uses are listed one by one.
     const chat = screen.getByText("Chat and text").closest("label")!;
-    expect(chat.getAttribute("aria-description")).toContain("POST v1/chat/completions");
-    expect(chat.getAttribute("aria-description")).toContain("POST v1/responses");
+    expect(chat.getAttribute("aria-description")).toContain("POST /v1/chat/completions");
+    expect(chat.getAttribute("aria-description")).toContain("POST /v1/responses");
     // Older path forms kept for v1 apps are not listed.
-    expect(chat.getAttribute("aria-description")).not.toContain("openai/v1/chat/completions");
+    expect(chat.getAttribute("aria-description")).not.toContain("POST /chat/completions");
     await userEvent.hover(chat);
-    expect((await screen.findByRole("tooltip")).textContent).toContain("POST v1/chat/completions");
+    expect((await screen.findByRole("tooltip")).textContent).toContain("POST /v1/chat/completions");
   });
 
   it("opens a provider that is off, with its settings read-only until it is switched on", async () => {
@@ -355,12 +355,12 @@ describe("AppDetailPage", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
     expect(screen.getByRole("checkbox", { name: "Chat and text" })).toBeTruthy();
-    expect(screen.queryByText("openai.chat.bare")).toBeNull();
+    expect(screen.queryByText("POST /chat/completions")).toBeNull();
     await userEvent.click(screen.getByRole("checkbox", { name: "Images" }));
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
-    expect(putBody(fetchMock).config.routing.providers.openai.operations).toEqual(["openai.chat", "openai.images", "openai.images.edits"]);
+    expect(putBody(fetchMock).config.routing.providers.openai.provider_endpoints).toEqual(["POST /v1/chat/completions", "POST /v1/images/generations", "POST /v1/images/edits"]);
   });
 
   it("reaches every provider with All providers, keeping only the entries that limit one", async () => {
@@ -375,12 +375,12 @@ describe("AppDetailPage", () => {
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
-    expect(putBody(fetchMock).config.routing).toEqual({ all_providers: true, providers: { openai: { operations: ["openai.chat"] } } });
+    expect(putBody(fetchMock).config.routing).toEqual({ all_providers: true, providers: { openai: { provider_endpoints: ["POST /v1/chat/completions"] } } });
   });
 
   it("shows a saved list naming every endpoint as Selected, so endpoints added later stay off", async () => {
-    const every = operationsOf(PROVIDERS.providers[0]!).map((operation) => operation.name);
-    const listed = testApp({ config: { ...testApp().config, routing: { providers: { openai: { operations: every } } } } });
+    const every = endpointChoicesOf(PROVIDERS.providers[0]!).map((choice) => choice.endpoint);
+    const listed = testApp({ config: { ...testApp().config, routing: { providers: { openai: { provider_endpoints: every } } } } });
     stub({ [`GET ${APP_URL}`]: { body: { app: listed } } });
     renderTab("providers");
 
@@ -406,7 +406,7 @@ describe("AppDetailPage", () => {
   });
 
   it("drops a provider's entry under All providers once its limits are removed", async () => {
-    const all = testApp({ config: { ...testApp().config, routing: { all_providers: true, providers: { openai: { operations: ["openai.chat"], max_output_tokens: 100 } } } } });
+    const all = testApp({ config: { ...testApp().config, routing: { all_providers: true, providers: { openai: { provider_endpoints: ["POST /v1/chat/completions"], max_output_tokens: 100 } } } } });
     const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: all } }, [`PUT ${APP_URL}`]: { body: { app: all } } });
     renderTab("providers");
 
@@ -556,8 +556,8 @@ describe("AppDetailPage", () => {
           limit: 50,
           offset: 0,
           jobs: [
-            { id: "job-1", provider_slug: "fal", operation: "fal.queue", model: "fal-ai/flux/dev", end_user_id: "u", submitted_at: "2026-11-01T00:00:00.000Z", estimate_nano: 50_000_000, correction_nano: 50_000_000, total_nano: 100_000_000, measured: "estimated", price_source: "list_rate", state: "settled", settled_at: "2026-11-01T00:01:00.000Z" },
-            { id: "job-2", provider_slug: "fal", operation: "fal.queue", model: "fal-ai/ltx-video", end_user_id: "u", submitted_at: "2026-11-01T00:00:00.000Z", estimate_nano: 20_000_000, correction_nano: null, total_nano: 20_000_000, measured: "estimated", price_source: "list_rate", state: "checking", settled_at: null },
+            { id: "job-1", provider_slug: "fal", provider_endpoint: "POST /queue/{model...}", model: "fal-ai/flux/dev", end_user_id: "u", submitted_at: "2026-11-01T00:00:00.000Z", estimate_nano: 50_000_000, correction_nano: 50_000_000, total_nano: 100_000_000, measured: "estimated", price_source: "list_rate", state: "settled", settled_at: "2026-11-01T00:01:00.000Z" },
+            { id: "job-2", provider_slug: "fal", provider_endpoint: "POST /queue/{model...}", model: "fal-ai/ltx-video", end_user_id: "u", submitted_at: "2026-11-01T00:00:00.000Z", estimate_nano: 20_000_000, correction_nano: null, total_nano: 20_000_000, measured: "estimated", price_source: "list_rate", state: "checking", settled_at: null },
           ],
         },
       },
@@ -581,7 +581,7 @@ describe("AppDetailPage", () => {
             limit: 50,
             offset: 0,
             jobs: [
-              { id: "soon", provider_slug: "fal", operation: "fal.queue", model: "fal-ai/flux/dev", end_user_id: "u", submitted_at: "2026-11-01T11:59:00.000Z", estimate_nano: 1, correction_nano: null, total_nano: 1, measured: "estimated", price_source: "list_rate", state: "checking", settled_at: null, next_check_at: "2026-11-01T12:01:00.000Z" },
+              { id: "soon", provider_slug: "fal", provider_endpoint: "POST /queue/{model...}", model: "fal-ai/flux/dev", end_user_id: "u", submitted_at: "2026-11-01T11:59:00.000Z", estimate_nano: 1, correction_nano: null, total_nano: 1, measured: "estimated", price_source: "list_rate", state: "checking", settled_at: null, next_check_at: "2026-11-01T12:01:00.000Z" },
             ],
           },
         },
@@ -610,7 +610,7 @@ describe("AppDetailPage", () => {
             limit: 50,
             offset: 0,
             jobs: [
-              { id: "late", provider_slug: "fal", operation: "fal.queue", model: "fal-ai/flux/dev", end_user_id: "u", submitted_at: "2026-11-01T11:59:00.000Z", estimate_nano: 1, correction_nano: null, total_nano: 1, measured: "estimated", price_source: "list_rate", state: "checking", settled_at: null, next_check_at: "2026-11-01T12:01:00.000Z" },
+              { id: "late", provider_slug: "fal", provider_endpoint: "POST /queue/{model...}", model: "fal-ai/flux/dev", end_user_id: "u", submitted_at: "2026-11-01T11:59:00.000Z", estimate_nano: 1, correction_nano: null, total_nano: 1, measured: "estimated", price_source: "list_rate", state: "checking", settled_at: null, next_check_at: "2026-11-01T12:01:00.000Z" },
             ],
           },
         },
@@ -630,7 +630,7 @@ describe("AppDetailPage", () => {
   });
 
   it("keeps Previous while the next page loads or fails", async () => {
-    const job = (id: string) => ({ id, provider_slug: "fal", operation: "fal.queue", model: `model-${id}`, end_user_id: "u", submitted_at: "2026-11-01T11:59:00.000Z", estimate_nano: 1, correction_nano: null, total_nano: 1, measured: "estimated", price_source: "list_rate", state: "settled", settled_at: "2026-11-01T12:00:00.000Z" });
+    const job = (id: string) => ({ id, provider_slug: "fal", provider_endpoint: "POST /queue/{model...}", model: `model-${id}`, end_user_id: "u", submitted_at: "2026-11-01T11:59:00.000Z", estimate_nano: 1, correction_nano: null, total_nano: 1, measured: "estimated", price_source: "list_rate", state: "settled", settled_at: "2026-11-01T12:00:00.000Z" });
     stub({
       "GET /v2/admin/apps/my-app/jobs?limit=50&offset=0": {
         body: { app_id: "my-app", total: 51, limit: 50, offset: 0, jobs: Array.from({ length: 50 }, (_, i) => job(`j${i}`)) },
@@ -950,7 +950,7 @@ describe("passthrough endpoints on the app page", () => {
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
     expect(putBody(fetchMock).config.routing.providers.openai).toEqual({
-      operations: ["openai.chat"],
+      provider_endpoints: ["POST /v1/chat/completions"],
       passthrough: [{ method: "GET", path: "v1/files/{file_id}" }],
     });
     // Nothing is saved on the provider.
@@ -972,7 +972,7 @@ describe("passthrough endpoints on the app page", () => {
     expect(error).toHaveBeenCalledWith("Check the settings of openai: fix the passthrough endpoints.");
   });
 
-  it("keeps the rows when switching between all and selected endpoints, and saves none ticked as operations: []", async () => {
+  it("keeps the rows when switching between all and selected endpoints, and saves none ticked as provider_endpoints: []", async () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("providers");
 
@@ -992,7 +992,7 @@ describe("passthrough endpoints on the app page", () => {
     await userEvent.click(saveButton()!);
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
-    expect(putBody(fetchMock).config.routing.providers.openai).toEqual({ operations: [], passthrough: [{ method: "GET", path: "v1/moderations" }] });
+    expect(putBody(fetchMock).config.routing.providers.openai).toEqual({ provider_endpoints: [], passthrough: [{ method: "GET", path: "v1/moderations" }] });
   });
 
   it("keeps a provider with passthrough endpoints as an entry under All providers, and Reset clears them", async () => {
@@ -1057,7 +1057,7 @@ describe("passthrough endpoints on the app page", () => {
   it("shows a saved endpoint's settings with the provider's label and reason, and changes a value", async () => {
     const suggested = suggestedPath("openai", "POST", "v1/realtime/client_secrets")!.fields[0]!;
     const saved = { in: suggested.in, name: suggested.name, value: 120 };
-    const stored = appWith({ providers: { openai: { operations: ["openai.chat"], passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [saved] }] } } });
+    const stored = appWith({ providers: { openai: { provider_endpoints: ["POST /v1/chat/completions"], passthrough: [{ method: "POST", path: "v1/realtime/client_secrets", set_fields: [saved] }] } } });
     const fetchMock = stub({ [`GET ${APP_URL}`]: { body: { app: stored } }, [`PUT ${APP_URL}`]: { body: { app: stored } } });
     renderTab("providers");
 
@@ -1079,7 +1079,7 @@ describe("passthrough endpoints on the app page", () => {
   });
 
   it("does not save while a value shown is not JSON", async () => {
-    const stored = appWith({ providers: { openai: { operations: ["openai.chat"], passthrough: [{ method: "GET", path: "v1/files", set_fields: [{ in: "query", name: "limit", value: 10 }] }] } } });
+    const stored = appWith({ providers: { openai: { provider_endpoints: ["POST /v1/chat/completions"], passthrough: [{ method: "GET", path: "v1/files", set_fields: [{ in: "query", name: "limit", value: 10 }] }] } } });
     stub({ [`GET ${APP_URL}`]: { body: { app: stored } } });
     renderTab("providers");
 
@@ -1102,7 +1102,7 @@ describe("passthrough endpoints on the app page", () => {
     expect(screen.getByText("All supported endpoints")).toBeTruthy();
     await userEvent.click(screen.getByRole("switch", { name: "All supported endpoints" }));
     const other = screen.getByText("Other endpoints").closest("label")!;
-    expect(other.getAttribute("aria-description")).toBe("GET models/{model_id}");
+    expect(other.getAttribute("aria-description")).toBe("GET /models/{model_id}");
     expect(screen.getByRole("checkbox", { name: "Chat and text" })).toBeTruthy();
     // A custom provider takes the app's own passthrough endpoints too.
     expect(screen.getByText("Passthrough endpoints")).toBeTruthy();

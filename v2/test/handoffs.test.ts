@@ -252,7 +252,7 @@ describe("adding a provider connection through a person", () => {
     const app = await send(caller, "POST", "/v2/admin/apps", {
       name: "Split app",
       without_first_key: true,
-      config: { ...apiKeyConfig, routing: { providers: { "openai-split": { operations: ["openai.chat"] } } } },
+      config: { ...apiKeyConfig, routing: { providers: { "openai-split": { provider_endpoints: ["POST /v1/chat/completions"] } } } },
     });
     expect(app.status, app.text).toBe(201);
     const appKey = await seedAppKey(app.body.app.id);
@@ -358,7 +358,7 @@ describe("adding a provider connection through a person", () => {
     expect(first.status, first.text).toBe(201);
     const app = await send(caller, "POST", "/v2/admin/apps", {
       name: "Routed app",
-      config: { ...apiKeyConfig, routing: { providers: { house: { operations: ["openai.chat"], models: ["house"] } } } },
+      config: { ...apiKeyConfig, routing: { providers: { house: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house"] } } } },
     });
     expect(app.status, app.text).toBe(201);
     expect((await send(caller, "DELETE", `/v2/admin/providers/${first.body.provider.id}`)).status).toBe(200);
@@ -567,7 +567,7 @@ describe("creating an app once", () => {
     const provider = (await send(caller, "POST", "/v2/admin/providers", { type: "openai", name: "OpenAI", slug: "routed", secret: "sk-old-key-000000001111" })).body.provider;
     const document = {
       name: "Routed",
-      config: { ...apiKeyConfig, routing: { providers: { routed: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } } },
+      config: { ...apiKeyConfig, routing: { providers: { routed: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } } },
     };
     const reserved = await send(caller, "POST", "/v2/admin/reserved/apps", document);
     const created = await send(caller, "POST", "/v2/admin/reserved/apps", { ...document, handle: reserved.body.handle });

@@ -9,7 +9,7 @@
  * T20; step 9b).
  */
 import { chat, completions, embeddings, images, messages, responses, transcription, withV1Paths } from "./llm.ts";
-import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./operation.ts";
+import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./declaration.ts";
 
 export const xai = defineProvider({
   type: "xai",
@@ -29,27 +29,24 @@ export const xai = defineProvider({
   serviceModes: [{ names: ["service_tier"], axis: "tier", values: { default: "standard", priority: "priority" } }],
   // `us.api.x.ai` bills 10% over the global host, in the cost xAI reports.
   regionalOrigins: { "https://us.api.x.ai/": "us" },
-  endpoints: withV1Paths(
-    "xai",
-    [
-      chat("xai.chat", "v1/chat/completions", { providerCost: "xai" }),
-      responses("xai.responses", "v1/responses", { providerCost: "xai" }),
-      completions("xai.completions", "v1/completions", { providerCost: "xai" }),
-      messages("xai.messages", "v1/messages"),
+  endpoints: withV1Paths([
+      chat("v1/chat/completions", { providerCost: "xai" }),
+      responses("v1/responses", { providerCost: "xai" }),
+      completions("v1/completions", { providerCost: "xai" }),
+      messages("v1/messages"),
       // A form with only the audio is served, as v1: xAI transcribes it with grok-transcribe.
-      transcription("xai.transcription", "v1/stt", { defaultModel: "grok-transcribe" }),
+      transcription("v1/stt", { defaultModel: "grok-transcribe" }),
       // Its answers report only the cost, no usage.
-      images("xai.images", "v1/images/generations", { providerCost: "xai", costOnly: true }),
-      images("xai.images.edits", "v1/images/edits", { providerCost: "xai", costOnly: true, uploads: true }),
-      embeddings("xai.embeddings", "v1/embeddings"),
+      images("v1/images/generations", { providerCost: "xai", costOnly: true }),
+      images("v1/images/edits", { providerCost: "xai", costOnly: true, uploads: true }),
+      embeddings("v1/embeddings"),
       declareEndpoint({
-        name: "xai.realtime",
-        match: { method: "GET", path: "v1/realtime" },
+        match: { method: "WS", path: "v1/realtime" },
         lifecycle: "session",
         transport: "websocket",
         model: { in: "query", name: "model" },
         meter: { kind: "wall_clock", units: ["text_messages"] },
-        session: { slot: "conversational", mode: "relayed" },
+        session: { slot: "conversational", mode: "relayed", adapter: "xai" },
       }),
     ],
     { chat: { providerCost: "xai" }, responses: { providerCost: "xai" } },

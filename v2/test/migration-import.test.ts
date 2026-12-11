@@ -29,7 +29,7 @@ function charge(accountId: string, id: string, usedAt: number, costNano: number)
     owner_id: id,
     provider_type: "openai",
     provider_connection_id: "conn_1",
-    operation: "openai.responses",
+    provider_endpoint: "POST /v1/responses",
     model: "gpt-test",
     status: "ok",
     cost_nano: costNano,

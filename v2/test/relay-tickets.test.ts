@@ -39,7 +39,7 @@ async function request(overrides: Partial<TicketRequest> = {}, baseUrl = ""): Pr
     appKeyId: null,
     providerType: "openai",
     connectionId: "conn_live",
-    operation: "openai.realtime",
+    providerEndpoint: "WS /v1/realtime",
     model: "gpt-realtime",
     mode: "relayed",
     slot: "conversational",

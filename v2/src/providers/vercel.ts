@@ -11,7 +11,7 @@
  * table, as v1 did.
  */
 import { chat, messages, responses, withV1Paths } from "./llm.ts";
-import { defineProvider } from "./operation.ts";
+import { defineProvider } from "./declaration.ts";
 
 /** Vercel rejects a whole request whose attribution exceeds its limits, with a 400. */
 const REPORTING_USER_MAX = 256;
@@ -89,9 +89,7 @@ export const vercel = defineProvider({
     return headers;
   },
   // Vercel publishes no transcription or Gemini `generateContent` API (v1).
-  endpoints: withV1Paths(
-    "vercel",
-    [chat("vercel.chat", "v1/chat/completions"), responses("vercel.responses", "v1/responses"), messages("vercel.messages", "v1/messages")],
+  endpoints: withV1Paths([chat("v1/chat/completions"), responses("v1/responses"), messages("v1/messages")],
     { styles: ["chat", "responses", "messages"] },
   ),
 });

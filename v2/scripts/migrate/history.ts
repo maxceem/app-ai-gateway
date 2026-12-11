@@ -42,8 +42,7 @@ import type { ImportRow, LedgerImport } from "../../src/ledger/import.ts";
 import { knownModel, priceSources } from "../../src/pricing/billability.ts";
 import { reportedUnits } from "../../src/pricing/tokens.ts";
 import { BUILT_IN_PROVIDERS } from "../../src/providers/index.ts";
-import { ProviderMatcher } from "../../src/providers/matcher.ts";
-import { PASSTHROUGH } from "../../src/providers/passthrough.ts";
+import { compiled, providerEndpointOf } from "../../src/providers/provider-endpoint.ts";
 import { usageMeasures } from "../../src/usage/measures.ts";
 import type { ModalityTokens, TokenVariants, UsageObservation } from "../../src/usage/observation.ts";
 import { STANDARD_MODE } from "../../src/usage/service-modes.ts";
@@ -127,16 +126,19 @@ function utcDay(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
-/** Matchers for every built-in type, to name the operation a v1 route used. */
-const MATCHERS = new Map(Object.values(BUILT_IN_PROVIDERS).map((description) => [description.type, new ProviderMatcher(description)]));
+/** Matchers for every built-in type, to name the provider endpoint a v1 route used. */
+const MATCHERS = new Map(Object.values(BUILT_IN_PROVIDERS).map((description) => [description.type, compiled(description).matcher]));
 
-/** The v2 operation a v1 route (`slug/path`) used on a provider type, or null. */
-function operationOf(type: string, route: string | null): string | null {
+/**
+ * The v2 provider endpoint a v1 route (`slug/path`) used on a provider type, or null. v1 never stored a
+ * method: a route is read as a POST, as v1 served it.
+ */
+function providerEndpointFor(type: string, route: string | null): string | null {
   if (route === null) return null;
   const at = route.indexOf("/");
   if (at < 0) return null;
   const matched = MATCHERS.get(type)?.match("POST", route.slice(at + 1));
-  return matched?.kind === "operation" ? matched.operation.name : null;
+  return matched?.kind === "declared" ? providerEndpointOf(matched.declaration) : null;
 }
 
 /** v1's `error` column: why an attempt failed, as v2's status, HTTP status and error code. */
@@ -231,8 +233,11 @@ export function chargeOf(event: V1UsageEvent, customerRated: ReadonlyMap<string,
   }
   if (aborted) measured = "partial";
   const failed = event.status === "ok" ? null : failure(event.error);
-  const operation = operationOf(event.provider_type, event.route) ?? (passthrough ? PASSTHROUGH : null);
-  if (operation === null) codes.push("charge_operation_unrecognized");
+  // A route v2 declares records its endpoint. A v1 passthrough call records none: v1 kept no method,
+  // and passthrough allowed any, so even a path a declaration matches names no one endpoint.
+  // An unmatched route that is not passthrough records none too, and is reported.
+  const providerEndpoint = passthrough ? null : providerEndpointFor(event.provider_type, event.route);
+  if (providerEndpoint === null && !passthrough) codes.push("charge_provider_endpoint_unrecognized");
   const charge: ImportRow = {
     id: event.event_id,
     kind: "attempt",
@@ -248,8 +253,8 @@ export function chargeOf(event: V1UsageEvent, customerRated: ReadonlyMap<string,
     seq: null,
     provider_type: event.provider_type,
     provider_connection_id: event.provider_id,
-    operation: operation ?? UNRECOGNIZED,
-    endpoint: event.endpoint_slug,
+    provider_endpoint: providerEndpoint,
+    custom_endpoint: event.endpoint_slug,
     model: event.model === "" ? null : event.model,
     status: failed?.status ?? (aborted ? "client_aborted" : "ok"),
     http_status: failed?.httpStatus ?? null,
@@ -398,7 +403,7 @@ export function planHistory(db: DatabaseSync, context: HistoryContext, target: H
           scope: event.scope,
           provider_slug: providerSlug,
           model,
-          operation: connection === undefined ? null : operationOf(connection.type, event.route),
+          provider_endpoint: connection === undefined ? null : providerEndpointFor(connection.type, event.route),
           app_version: storedAppVersion(event.app_version),
           auth_method: event.auth_method,
           latency_ms: event.latency_ms,
@@ -466,7 +471,7 @@ export function planHistory(db: DatabaseSync, context: HistoryContext, target: H
       for (const [code, bySubject] of map) {
         for (const [subject, n] of bySubject) {
           const known = code as ReportCode;
-          lines.push({ kind: kind === "left_out" ? "left_out" : known === "charge_operation_unrecognized" ? "check" : "changed", code: known, subject, what: `${explain(known)} (${n} ${n === 1 ? "row" : "rows"})`, count: n });
+          lines.push({ kind: kind === "left_out" ? "left_out" : known === "charge_provider_endpoint_unrecognized" ? "check" : "changed", code: known, subject, what: `${explain(known)} (${n} ${n === 1 ? "row" : "rows"})`, count: n });
         }
       }
     }

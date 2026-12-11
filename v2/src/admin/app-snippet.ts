@@ -1,5 +1,5 @@
 /**
- * First requests for an app (v1's app snippet, rebuilt on v2's operation
+ * First requests for an app (v1's app snippet, rebuilt on v2's declaration
  * descriptions): what the app can send today, so a new app is never left to
  * compose its first call from the reference. The console's app page and
  * `agw app snippet` both show this answer, so they never differ.
@@ -8,19 +8,19 @@
  * only those: chat completions in the OpenAI style, OpenAI responses,
  * Anthropic messages, Gemini generateContent, embeddings, image generation
  * and transcription (`STYLES`). Anything else (fill-in-the-middle, an image
- * edit, a custom provider's path, an operation with no known body) gets a
+ * edit, a custom provider's path, a declaration with no known body) gets a
  * short note pointing to the provider's own API reference, never a command
  * that the provider or the gateway would refuse.
  *
  * - An example appears only for an active app, on an enabled connection.
- * - Its model is the curated sample for that exact operation
+ * - Its model is the curated sample for that exact declaration
  *   (`SAMPLE_MODELS`), on the provider's own hosts; else, a model from the
  *   route's own list, labelled with a caveat. Either only when the gateway's
- *   path matcher and serving (`resolveCall`) take it for that operation. With
+ *   path matcher and serving (`resolveCall`) take it for that declaration. With
  *   none, a note asks the person to pick one.
  * - It asks for a small output of its own, in the field the proxy writes a
  *   cap to (`applyOutputCap`).
- * - A Custom Endpoint is resolved to the operation its connection actually runs, and
+ * - A Custom Endpoint is resolved to the declaration its connection actually runs, and
  *   judged the same way.
  * - An app called with a key gets curl, Node.js and Python that read the
  *   credential from an environment variable (`./snippet-request.ts`,
@@ -33,11 +33,11 @@ import type { OperationResponse } from "../contracts/catalog.ts";
 import { UNSAFE_COMMAND_TEXT } from "../contracts/cli.ts";
 import { describeConnection } from "../providers/connections.ts";
 import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
-import { modelBodyField, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/operation.ts";
+import { modelBodyField, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/declaration.ts";
 import { readCustomAuth, readPassthrough } from "../providers/passthrough.ts";
-import { declaredOperation, customEndpointDeclaration } from "../providers/custom-endpoints.ts";
+import { customEndpointDeclaration } from "../providers/custom-endpoints.ts";
+import { compiled, providerEndpointOf } from "../providers/provider-endpoint.ts";
 import { applyOutputCap } from "../proxy/policy.ts";
-import { matcherFor } from "../proxy/serve.ts";
 import { priceSources, resolveCall, servedNow } from "../pricing/billability.ts";
 import { PRICE_FILE } from "../pricing/price-file.ts";
 import type { AdminVariables } from "./actor.ts";
@@ -101,35 +101,38 @@ function holdsControl(value: unknown): boolean {
 }
 
 /**
- * A curated sample model for each operation an example may name one for,
- * each one its provider lists today with no retirement date in our price
- * list. Kept small on purpose. Each is still tried through `resolveCall`.
+ * A curated sample model for each provider endpoint an example may name one
+ * for, by provider type, each one its provider lists today with no retirement
+ * date in our price list. Kept small on purpose. Each is still tried through
+ * `resolveCall`.
  */
-export const SAMPLE_MODELS: Readonly<Record<string, string>> = {
-  "openai.chat": "gpt-5.4-mini",
-  "openai.responses": "gpt-5.4-mini",
-  "openai.embeddings": "text-embedding-3-small",
-  "openai.images": "gpt-image-2.6-flare",
-  "openai.transcription": "gpt-transcribe",
-  "anthropic.messages": "claude-haiku-4-5",
-  "gemini.generate.v1beta": "gemini-3.5-flash",
-  "deepseek.chat": "deepseek-v4-flash",
+export const SAMPLE_MODELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  openai: {
+    "POST /v1/chat/completions": "gpt-5.4-mini",
+    "POST /v1/responses": "gpt-5.4-mini",
+    "POST /v1/embeddings": "text-embedding-3-small",
+    "POST /v1/images/generations": "gpt-image-2.6-flare",
+    "POST /v1/audio/transcriptions": "gpt-transcribe",
+  },
+  anthropic: { "POST /v1/messages": "claude-haiku-4-5" },
+  gemini: { "POST /v1beta/models/{model}:generateContent": "gemini-3.5-flash" },
+  deepseek: { "POST /chat/completions": "deepseek-v4-flash" },
   // OpenRouter reports each request's cost itself.
-  "openrouter.chat": "openai/gpt-5.4-mini",
+  openrouter: { "POST /v1/chat/completions": "openai/gpt-5.4-mini" },
 };
 
-/** Whether an example is written for this operation: a built-in, served, well-known request that needs nothing an example cannot include. */
-function covered(description: ProviderDescription, operation: ProviderEndpointDeclaration): boolean {
-  const style = operation.style;
+/** Whether an example is written for this declaration: a built-in, served, well-known request that needs nothing an example cannot include. */
+function covered(description: ProviderDescription, declaration: ProviderEndpointDeclaration): boolean {
+  const style = declaration.style;
   return (
     description.type !== CUSTOM_PROVIDER_TYPE &&
     style !== undefined &&
     STYLES[style] !== undefined &&
-    servedNow(operation) &&
+    servedNow(declaration) &&
     // An image edit needs the image it edits.
-    (operation.imageFormFields ?? []).length === 0 &&
+    (declaration.imageFormFields ?? []).length === 0 &&
     // Only the model may be a part of its path.
-    [...operation.match.path.matchAll(/\{(\w+)/gu)].every(([, part]) => operation.model.in === "path" && operation.model.part === part)
+    [...declaration.match.path.matchAll(/\{(\w+)/gu)].every(([, part]) => declaration.model.in === "path" && declaration.model.part === part)
   );
 }
 
@@ -142,10 +145,10 @@ function listedKind(type: string, model: string): string | undefined {
 
 /**
  * The model an example names, and the model it is sent as, of those the
- * gateway's path matcher reads as this operation and serving admits for it
+ * gateway's path matcher reads as this declaration and serving admits for it
  * (`resolveCall`, the app's rewrites applied) with a model of its kind:
  *
- * - the operation's curated sample, known to work on it, while the
+ * - the declaration's curated sample, known to work on it, while the
  *   connection reaches the provider's own hosts (a Cloudflare AI Gateway in
  *   front counts) and the app sends it as itself;
  * - else a model from the route's own list, marked `configured`: it works
@@ -158,19 +161,21 @@ function exampleModel(
   connection: ConnectionRow,
   route: ProviderRouting,
   rewrites: AppConfig["routing"]["model_rewrites"],
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
 ): { readonly model: string; readonly sent: string; readonly configured: boolean } | null {
-  const kind = STYLES[operation.style!]!.kind;
+  const kind = STYLES[declaration.style!]!.kind;
   const sources = priceSources(connection);
   /** The model a candidate is sent as, when the path and serving take it here; null otherwise. */
   const admitted = (candidate: string): string | null => {
-    if (!pathAccepts(description, operation, candidate)) return null;
-    const call = resolveCall(route, rewrites, sources, operation, candidate);
+    if (!pathAccepts(description, declaration, candidate)) return null;
+    const call = resolveCall(route, rewrites, sources, declaration, candidate);
     if (call.kind !== "admitted") return null;
     const billed = listedKind(connection.type, call.model);
     return billed === undefined || billed === kind ? call.model : null;
   };
-  const sample = connection.base_url === null ? SAMPLE_MODELS[operation.name] : undefined;
+  const samples = Object.hasOwn(SAMPLE_MODELS, connection.type) ? SAMPLE_MODELS[connection.type]! : {};
+  const endpoint = providerEndpointOf(declaration);
+  const sample = connection.base_url === null && Object.hasOwn(samples, endpoint) ? samples[endpoint] : undefined;
   const sentSample = sample === undefined ? null : admitted(sample);
   if (sample !== undefined && sentSample === sample) return { model: sample, sent: sample, configured: false };
   for (const candidate of new Set([...(sample !== undefined && sentSample !== null ? [sample] : []), ...(route.models ?? [])])) {
@@ -181,44 +186,44 @@ function exampleModel(
 }
 
 /**
- * Whether the gateway's own matcher reads the operation's path, with `model`
- * filled in, as that operation and that model: a model whose path the gateway
+ * Whether the gateway's own matcher reads the declaration's path, with `model`
+ * filled in, as that declaration and that model: a model whose path the gateway
  * would refuse (a `/` in a path part, say) never makes an example.
  */
-function pathAccepts(description: ProviderDescription, operation: ProviderEndpointDeclaration, model: string): boolean {
-  const match = matcherFor(description).match(operation.match.method, filledPath(operation, model));
-  if (match.kind !== "operation" || match.operation.name !== operation.name) return false;
-  return operation.model.in !== "path" || match.parts[operation.model.part] === model;
+function pathAccepts(description: ProviderDescription, declaration: ProviderEndpointDeclaration, model: string): boolean {
+  const match = compiled(description).match(declaration.match.method, filledPath(declaration, model));
+  if (match?.kind !== "declared" || match.declaration !== declaration) return false;
+  return declaration.model.in !== "path" || match.parts[declaration.model.part] === model;
 }
 
-/** The operation's path with its model filled in. */
-function filledPath(operation: ProviderEndpointDeclaration, model: string): string {
-  const location = operation.model;
-  const path = operation.match.path.replace(/^\/+/u, "");
+/** The declaration's path with its model filled in. */
+function filledPath(declaration: ProviderEndpointDeclaration, model: string): string {
+  const location = declaration.model;
+  const path = declaration.match.path.replace(/^\/+/u, "");
   return location.in === "path" ? path.replace(`{${location.part}}`, encodeURIComponent(model)) : path;
 }
 
 /**
- * The request to a covered operation at `url`: a form or JSON, as its style
+ * The request to a covered declaration at `url`: a form or JSON, as its style
  * says, with the model where the proxy reads it (`modelBodyField`); `model` is
  * null for a Custom Endpoint, which sends none. A JSON body asks for a small output of
  * its own, never above the route's or the Custom Endpoint's cap, in the field the
  * proxy writes a cap to (`applyOutputCap`).
  */
-function requestFor(url: string, operation: ProviderEndpointDeclaration, model: string | null, outputCap: number | undefined): SnippetRequest {
-  const style = STYLES[operation.style!]!;
-  const field = model === null ? null : modelBodyField(operation);
-  const base = { method: operation.match.method, url };
+function requestFor(url: string, declaration: ProviderEndpointDeclaration, model: string | null, outputCap: number | undefined): SnippetRequest {
+  const style = STYLES[declaration.style!]!;
+  const field = model === null ? null : modelBodyField(declaration);
+  const base = { method: declaration.match.method, url };
   if (style.body === "form") {
     return {
       ...base,
       headers: { ...style.headers },
       ...(field === null ? {} : { form: { [field]: model! } }),
-      file: { field: operation.audioFormFields?.[0] ?? "file", name: "audio.mp3" },
+      file: { field: declaration.audioFormFields?.[0] ?? "file", name: "audio.mp3" },
     };
   }
   const body: Record<string, unknown> = { ...(field === null ? {} : { [field]: model }), ...style.body };
-  applyOutputCap(operation, body, Math.min(SAMPLE_OUTPUT_LIMIT, outputCap ?? SAMPLE_OUTPUT_LIMIT));
+  applyOutputCap(declaration, body, Math.min(SAMPLE_OUTPUT_LIMIT, outputCap ?? SAMPLE_OUTPUT_LIMIT));
   return { ...base, headers: { ...style.headers, "Content-Type": "application/json" }, body };
 }
 
@@ -326,8 +331,8 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
    * character gets no command at all, only a note. A caveat is plain text
    * beside the command, never part of it.
    */
-  const add = (example: Pick<Example, "provider" | "custom_endpoint" | "operation" | "style" | "model" | "caveat">, built: SnippetRequest, target: SwiftTarget) => {
-    const who = example.custom_endpoint === undefined ? `${example.provider}: ${example.operation}` : `The Custom Endpoint ${example.custom_endpoint}`;
+  const add = (example: Pick<Example, "provider" | "custom_endpoint" | "provider_endpoint" | "style" | "model" | "caveat">, built: SnippetRequest, target: SwiftTarget) => {
+    const who = example.custom_endpoint === undefined ? `${example.provider}: ${example.provider_endpoint}` : `The Custom Endpoint ${example.custom_endpoint}`;
     // The end user's header must not be one the example itself sends. The gateway refuses the credential's and the content type as an end-user header.
     const own = new Set(Object.keys(built.headers).map((name) => name.toLowerCase()));
     const clash = Object.keys(caller.endUser).find((name) => own.has(name.toLowerCase()));
@@ -382,33 +387,35 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
     const seen = new Set<ApiStyle>();
     const elsewhere: string[] = [];
     const unpicked: string[] = [];
-    // Naming none, every operation it allows, but not v1's other paths to the same ones.
-    const allowed = route.operations ?? description.endpoints.filter((one) => one.v1Layout !== true && routeAllows(route, one.name)).map((one) => one.name);
+    // Naming none, every endpoint it allows, but not v1's other paths to the same ones.
+    const provider = compiled(description);
+    const allowed =
+      route.provider_endpoints ?? description.endpoints.filter((one) => one.v1Layout !== true && routeAllows(route, provider.endpointOf(one), one)).map((one) => provider.endpointOf(one));
     for (const name of allowed) {
-      const operation = description.endpoints.find((candidate) => candidate.name === name);
-      if (operation === undefined || !covered(description, operation)) {
+      const declaration = provider.declaration(name);
+      if (declaration === null || !covered(description, declaration)) {
         elsewhere.push(name);
         continue;
       }
-      if (seen.has(operation.style!)) continue;
-      const picked = exampleModel(description, connection, route, config.routing.model_rewrites, operation);
+      if (seen.has(declaration.style!)) continue;
+      const picked = exampleModel(description, connection, route, config.routing.model_rewrites, declaration);
       if (picked === null) {
         unpicked.push(name);
         continue;
       }
       const { model, sent, configured } = picked;
       const as = sent === model ? model : `${model}, sent as ${sent}`;
-      seen.add(operation.style!);
+      seen.add(declaration.style!);
       add(
         {
           provider: slug,
-          operation: name,
-          style: operation.style!,
+          provider_endpoint: name,
+          style: declaration.style!,
           model,
           ...(configured ? { caveat: `Uses this app's configured model ${as}: it works if ${sent} supports this provider endpoint.` } : {}),
         },
-        requestFor(`${origin}/v2/apps/${row.id}/proxy/${slug}/${filledPath(operation, model)}`, operation, model, route.max_output_tokens),
-        { provider: slug, providerPath: filledPath(operation, model) },
+        requestFor(`${origin}/v2/apps/${row.id}/proxy/${slug}/${filledPath(declaration, model)}`, declaration, model, route.max_output_tokens),
+        { provider: slug, providerPath: filledPath(declaration, model) },
       );
     }
     // Passthrough endpoints are sent as they are: there is no request to show, only where it goes.
@@ -419,8 +426,8 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
         `${slug}: the passthrough ${passthrough.length === 1 ? "endpoint" : "endpoints"} ${listed} ${passthrough.length === 1 ? "has" : "have"} no example here. Send ${passthrough.length === 1 ? "it" : "them"} as the provider's own API reference describes, to ${origin}/v2/apps/${row.id}/proxy/${slug}/ followed by the path.`,
       );
     }
-    // A route naming no operations allows everything: one line, not one per operation it has no example for.
-    if (route.operations === undefined) {
+    // A route naming no endpoints allows everything: one line, not one per endpoint it has no example for.
+    if (route.provider_endpoints === undefined) {
       if (seen.size === 0) notes.push(`${slug} has no example here: it allows any model, so none is picked. List a model for it in the app's provider settings to get one.`);
       continue;
     }
@@ -445,16 +452,16 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
       );
       continue;
     }
-    // The operation the Custom Endpoint's connection actually runs.
-    const style = declaredOperation(customEndpoint.operation)?.style;
-    const operation = style === undefined ? null : customEndpointDeclaration(description, style, customEndpoint.operation, customEndpoint.model);
-    if (operation === null || !covered(description, operation)) {
+    // The declaration the Custom Endpoint's connection actually runs.
+    const style = compiled(description).declaration(customEndpoint.provider_endpoint)?.style;
+    const declaration = style === undefined ? null : customEndpointDeclaration(description, style, customEndpoint.provider_endpoint, customEndpoint.model);
+    if (declaration === null || !covered(description, declaration)) {
       notes.push(`The Custom Endpoint ${slug} has no example here. Send its request as its provider's own API reference describes, without a model, to ${origin}/v2/apps/${row.id}/endpoints/${slug}.`);
       continue;
     }
     add(
-      { custom_endpoint: slug, operation: operation.name, style: operation.style!, model: null },
-      requestFor(`${origin}/v2/apps/${row.id}/endpoints/${slug}`, { ...operation, match: { ...operation.match, method: "POST" } }, null, customEndpoint.max_output_tokens),
+      { custom_endpoint: slug, provider_endpoint: providerEndpointOf(declaration), style: declaration.style!, model: null },
+      requestFor(`${origin}/v2/apps/${row.id}/endpoints/${slug}`, { ...declaration, match: { ...declaration.match, method: "POST" } }, null, customEndpoint.max_output_tokens),
       { customEndpoint: slug },
     );
   }

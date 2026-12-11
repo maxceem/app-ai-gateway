@@ -69,7 +69,7 @@ the `openai` connection:
   "name": "Search service",
   "config": {
     "authentication": { "type": "api_key", "end_user": { "source": "none" } },
-    "routing": { "providers": { "openai": { "operations": ["openai.responses"] } } }
+    "routing": { "providers": { "openai": { "provider_endpoints": ["POST /v1/responses"] } } }
   }
 }
 ```

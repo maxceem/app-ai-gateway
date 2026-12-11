@@ -12,7 +12,7 @@
  * The gateway path names the host: `run/...` goes to `fal.run`, `queue/...`
  * to `queue.fal.run`. The job lifecycle is in `../jobs/`.
  */
-import { declareEndpoint, defineProvider } from "./operation.ts";
+import { declareEndpoint, defineProvider } from "./declaration.ts";
 
 /** Billed units arrive in this header, on the response of a run or a queue result. */
 const UNITS_HEADER = "x-fal-billable-units";
@@ -72,11 +72,10 @@ export const fal = defineProvider({
   label: "fal",
   hosts: { main: "fal.run", queue: "queue.fal.run" },
   auth: { header: "authorization", format: "Key {key}" },
-  // Step 4 reviews the service modes with the full operation list.
+  // Step 4 reviews the service modes with the full declaration list.
   serviceModes: [],
   endpoints: [
     declareEndpoint({
-      name: "fal.run",
       match: { method: "POST", path: "run/{model...}" },
       multiSegment: { model: "priced_models" },
       upstream: { path: "{model...}" },
@@ -87,7 +86,6 @@ export const fal = defineProvider({
       meter: { kind: "response_header", header: UNITS_HEADER, unit: "model_units", estimate },
     }),
     declareEndpoint({
-      name: "fal.queue",
       match: { method: "POST", path: "queue/{model...}" },
       multiSegment: { model: "priced_models" },
       upstream: { host: "queue", path: "{model...}" },

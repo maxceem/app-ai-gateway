@@ -72,8 +72,8 @@ before(async () => {
   assert.equal(created.status, 201, JSON.stringify(created.body));
   providerIds.push(created.body.provider.id);
   // Passthrough only: no supported endpoints, only the ones it lists.
-  ({ id: appId, key: appKey } = await newApp("Smoke passthrough", { providers: { [slug]: { operations: [], passthrough: LISTED } } }));
-  ({ id: closedAppId, key: closedAppKey } = await newApp("Smoke passthrough closed", { providers: { [slug]: { operations: ["openai.chat"] } } }));
+  ({ id: appId, key: appKey } = await newApp("Smoke passthrough", { providers: { [slug]: { provider_endpoints: [], passthrough: LISTED } } }));
+  ({ id: closedAppId, key: closedAppKey } = await newApp("Smoke passthrough closed", { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } }));
   others.push({ name: "selected endpoints", id: closedAppId, key: closedAppKey });
   others.push({ name: "all supported endpoints", ...(await newApp("Smoke passthrough all endpoints", { providers: { [slug]: {} } })) });
   others.push({ name: "all providers", ...(await newApp("Smoke passthrough all providers", { all_providers: true })) });
@@ -105,7 +105,7 @@ async function usageOf(user: string, count = 1): Promise<{ charges: number; cost
 test("an app lists its passthrough endpoints, shown back as saved", { skip }, async () => {
   const read = await admin("GET", `/v2/admin/apps/${appId}`);
   assert.equal(read.status, 200);
-  assert.deepEqual(read.body.app.config.routing.providers[slug], { operations: [], passthrough: LISTED });
+  assert.deepEqual(read.body.app.config.routing.providers[slug], { provider_endpoints: [], passthrough: LISTED });
 });
 
 test("a built-in provider lists no passthrough endpoints of its own", { skip }, async () => {
@@ -190,7 +190,7 @@ test("an admin path is forwarded once listed: there are no refused paths", { ski
   providerIds.push(created.body.provider.id);
   const app = await admin("POST", "/v2/admin/apps", {
     name: "Smoke admin path",
-    config: { authentication: AUTHENTICATION, routing: { providers: { [adminSlug]: { operations: [], passthrough: [{ method: "GET", path: "v1/organization/users" }] } } } },
+    config: { authentication: AUTHENTICATION, routing: { providers: { [adminSlug]: { provider_endpoints: [], passthrough: [{ method: "GET", path: "v1/organization/users" }] } } } },
   });
   assert.equal(app.status, 201, JSON.stringify(app.body));
   appIds.push(app.body.app.id);
@@ -206,7 +206,7 @@ test("an admin path is forwarded once listed: there are no refused paths", { ski
 async function saveEndpoints(passthrough: unknown[]): Promise<{ status: number; body: any }> {
   const read = await admin("GET", `/v2/admin/apps/${appId}`);
   const config = read.body.app.config;
-  config.routing.providers[slug] = { operations: [], passthrough };
+  config.routing.providers[slug] = { provider_endpoints: [], passthrough };
   return admin("PUT", `/v2/admin/apps/${appId}`, { name: read.body.app.name, config, revision: read.body.app.revision });
 }
 
@@ -228,5 +228,5 @@ test("a base URL on the provider's own host is its plain address, and Cloudflare
 test("a supported endpoint is not taken as a passthrough endpoint", { skip }, async () => {
   const refused = await saveEndpoints([{ method: "POST", path: "v1/chat/completions" }]);
   assert.equal(refused.status, 400);
-  assert.match(JSON.stringify(refused.body), /openai\.chat endpoint, which the gateway supports/u);
+  assert.match(JSON.stringify(refused.body), /POST \/v1\/chat\/completions endpoint, which the gateway supports/u);
 });

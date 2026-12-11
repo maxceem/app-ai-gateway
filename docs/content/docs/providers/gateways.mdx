@@ -7,7 +7,7 @@ You can put another AI gateway between this gateway and the providers. The two
 work differently:
 
 - **Cloudflare AI Gateway** is a setting on a connection. The connection keeps
-  its provider, operations, paths and prices. Its requests go through your
+  its provider, provider endpoints and prices. Its requests go through your
   Cloudflare gateway on the way to the provider.
 - **Vercel AI Gateway** is a provider of its own. One connection reaches the
   models of many providers through Vercel.
@@ -104,13 +104,13 @@ Add it like any provider: choose **Vercel AI Gateway** and paste a Vercel AI
 Gateway API key. **Test key** calls Vercel's `v1/credits`, which needs a real
 key.
 
-Its three main paths, whatever model you call:
+Its three main provider endpoints, whatever model you call:
 
-| Operation | Path |
+| Provider endpoint | API |
 | --- | --- |
-| `vercel.chat` | `v1/chat/completions` |
-| `vercel.responses` | `v1/responses` |
-| `vercel.messages` | `v1/messages` |
+| `POST /v1/chat/completions` | Chat Completions |
+| `POST /v1/responses` | Responses |
+| `POST /v1/messages` | Anthropic Messages |
 
 ### Model names and prices
 

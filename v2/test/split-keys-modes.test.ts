@@ -80,7 +80,7 @@ async function openaiConnection(caller: Caller, extra: Record<string, unknown> =
 
 const apiKeyConfig = (slug: string) => ({
   authentication: { type: "api_key", end_user: { source: "none" } },
-  routing: { providers: { [slug]: { operations: ["openai.chat"] } } },
+  routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } },
 });
 
 const attestConfig = {

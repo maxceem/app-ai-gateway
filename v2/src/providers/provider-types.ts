@@ -5,16 +5,17 @@
  * same function, so the two never differ.
  */
 import { CUSTOM_PATH_STYLES } from "../contracts/admin.ts";
-import { CUSTOM_LABEL, CUSTOM_PROVIDER_TYPE, customOperationName } from "./custom.ts";
+import { CUSTOM_LABEL, CUSTOM_PROVIDER_TYPE } from "./custom.ts";
 import { BUILT_IN_PROVIDERS } from "./index.ts";
+import { compiled } from "./provider-endpoint.ts";
 
 export interface ProviderTypeEntry {
   readonly type: string;
   readonly label: string;
-  /** The API styles of its operations, in the order it declares them. */
+  /** The API styles of its provider endpoints, in the order it declares them. */
   readonly styles: readonly string[];
-  /** Its operations' names, in the order it declares them; a custom provider's, one per style. */
-  readonly operations: readonly string[];
+  /** Its documented provider endpoints, in the order it declares them; none for a custom provider. */
+  readonly provider_endpoints: readonly string[];
   readonly cloudflareGateway: boolean;
   readonly custom: boolean;
 }
@@ -28,8 +29,8 @@ export function providerTypes(): readonly ProviderTypeEntry[] {
       .map((description) => ({
         type: description.type,
         label: description.label,
-        styles: [...new Set(description.endpoints.flatMap((operation) => (operation.style === undefined ? [] : [operation.style])))],
-        operations: description.endpoints.map((operation) => operation.name),
+        styles: [...new Set(description.endpoints.flatMap((declaration) => (declaration.style === undefined ? [] : [declaration.style])))],
+        provider_endpoints: compiled(description).list(),
         cloudflareGateway: description.cloudflareGateway !== undefined,
         custom: false,
       }))
@@ -38,7 +39,7 @@ export function providerTypes(): readonly ProviderTypeEntry[] {
       type: CUSTOM_PROVIDER_TYPE,
       label: CUSTOM_LABEL,
       styles: [...CUSTOM_PATH_STYLES],
-      operations: CUSTOM_PATH_STYLES.map(customOperationName),
+      provider_endpoints: [],
       cloudflareGateway: false,
       custom: true,
     },

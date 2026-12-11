@@ -55,7 +55,7 @@ before(async () => {
       routing: {
         providers: {
           [slug]: {
-            operations: ["elevenlabs.tts", "elevenlabs.tts_stream", "elevenlabs.stt"],
+            provider_endpoints: ["POST /v1/text-to-speech/{voice_id}", "POST /v1/text-to-speech/{voice_id}/stream", "POST /v1/speech-to-text"],
             models: ["eleven_multilingual_v2", "eleven_flash_v2_5", "scribe_v2"],
           },
         },

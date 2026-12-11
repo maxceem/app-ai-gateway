@@ -43,13 +43,13 @@ export interface ConversationCapture {
   httpStatus: number;
   latencyMs: number;
   keep: KeptMedia;
-  /** What the operation declares about its bodies (`captureHints` in `./capture.ts`). */
+  /** What the declaration declares about its bodies (`captureHints` in `./capture.ts`). */
   hints: CaptureHints;
   request: CapturedBytes;
   response: CapturedBytes & { aborted: boolean };
 }
 
-/** What an operation declares about its bodies, for capture: data on the operation, never a provider branch. */
+/** What a declaration declares about its bodies, for capture: data on the declaration, never a provider branch. */
 export interface CaptureHints {
   /** JSON fields of the answer that hold a recording in base64 (`ProviderEndpointDeclaration.storedAudio`). */
   audio?: { fields: readonly string[]; mime: string };
@@ -230,7 +230,7 @@ class MediaShelf {
 interface Walk {
   shelf: MediaShelf;
   streamed: boolean;
-  /** Fields that hold a recording in bare base64, declared by the operation. */
+  /** Fields that hold a recording in bare base64, declared by the declaration. */
   audio?: { fields: readonly string[]; mime: string };
 }
 
@@ -238,7 +238,7 @@ const DATA_URL = /^data:([^;,]+)(?:;[^,]*)?;base64,/i;
 
 /** One string of a JSON body: media becomes a reference or a note, an oversized string a note. */
 async function keptString(value: string, key: string | undefined, walk: Walk): Promise<string> {
-  // A recording the operation declares, in bare base64: a piece at a time in a stream.
+  // A recording the declaration declares, in bare base64: a piece at a time in a stream.
   if (key !== undefined && walk.audio?.fields.includes(key) === true) {
     return walk.streamed ? walk.shelf.piece(value, walk.audio.mime) : walk.shelf.placeBase64(value, walk.audio.mime);
   }
@@ -459,7 +459,7 @@ function fileType(file: File): string {
   return typeForExtension(file.name) ?? "application/octet-stream";
 }
 
-/** How one body is read: what its operation declares for it, and whether its answer failed. */
+/** How one body is read: what its declaration declares for it, and whether its answer failed. */
 interface BodyOptions {
   keep: KeptMedia;
   /** Fields that hold a recording in bare base64. */
@@ -512,7 +512,7 @@ async function storedBody(body: CapturedBytes, shelf: MediaShelf, options: BodyO
           kept = entry.length > MAX_STRING_CHARS ? `${OMITTED}text;${entry.length}` : entry;
         } else {
           const file = entry as File;
-          // A field the operation declares as a recording or an image is one,
+          // A field the declaration declares as a recording or an image is one,
           // whatever its file was named or typed.
           const declared = fileType(file);
           const bytes = new Uint8Array(await file.arrayBuffer());
@@ -545,7 +545,7 @@ async function storedBody(body: CapturedBytes, shelf: MediaShelf, options: BodyO
   // Declared newline-delimited JSON is read as such whatever type it was sent with.
   const asJsonLines = isJsonLines(type) || jsonLines;
   if (rawAudio && !isJson(type) && type !== "text/event-stream" && !asJsonLines) {
-    // A body the operation declares a recording: audio, whatever type it was named, even `text/plain`.
+    // A body the declaration declares a recording: audio, whatever type it was named, even `text/plain`.
     const mime = type.startsWith("audio/") ? type : UNKNOWN_AUDIO;
     return { kind: "media", content_type: contentType, bytes: body.totalBytes, content: await shelf.place(body.bytes, mime) };
   }
@@ -597,7 +597,7 @@ export async function conversationRecord(
     jsonLines: false,
     failed: false,
   });
-  // What the operation declares for its answers holds for a successful HTTP status
+  // What the declaration declares for its answers holds for a successful HTTP status
   // only: an error (a 422 with a pretty-printed `detail`) is one JSON document,
   // never a recording or JSON lines. A good status the provider broke off later is
   // still read as its declared format, so a partial recording stays a recording;

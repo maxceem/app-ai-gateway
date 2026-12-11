@@ -5,7 +5,7 @@
  * report a cost, are not declared (v1).
  */
 import { chat, withV1Paths } from "./llm.ts";
-import { defineProvider, type ReadingRules } from "./operation.ts";
+import { defineProvider, type ReadingRules } from "./declaration.ts";
 
 // `priority` and `fast` are one tier there, named fast on OpenAI's models.
 const SERVICE_MODES: ReadingRules["serviceModes"] = [
@@ -41,8 +41,8 @@ export const openrouter = defineProvider({
   // lists here, for a custom path in either style; its own Chat Completions
   // reads `models` alone (`CHAT_RULES`).
   alternativeModels: { paths: ["models[]", "fallbacks[].model"] },
-  endpoints: withV1Paths("openrouter", [chat("openrouter.chat", "v1/chat/completions", { providerCost: "openrouter" })], {
+  endpoints: withV1Paths([chat("v1/chat/completions", { providerCost: "openrouter" })], {
     styles: ["chat"],
     chat: { providerCost: "openrouter" },
-  }).map((operation) => ({ ...operation, rules: CHAT_RULES })),
+  }).map((declaration) => ({ ...declaration, rules: CHAT_RULES })),
 });

@@ -18,7 +18,7 @@ type AdminContext = Context<{ Bindings: Env; Variables: AdminVariables }>;
 interface EstimateRow {
   owner_id: string;
   provider_connection_id: string | null;
-  operation: string;
+  provider_endpoint: string | null;
   model: string | null;
   end_user_id: string | null;
   used_at: number;
@@ -85,7 +85,7 @@ export async function listAppJobs(c: AdminContext): Promise<Response> {
   const [total, page] = await ledger.batch([
     ledger.prepare(`SELECT COUNT(*) AS value ${jobs}`).bind(actor.accountId, appId, since),
     ledger.prepare(
-      `SELECT owner_id, provider_connection_id, operation, model, end_user_id, used_at, cost_nano, measured, price_source,
+      `SELECT owner_id, provider_connection_id, provider_endpoint, model, end_user_id, used_at, cost_nano, measured, price_source,
               (SELECT SUM(fix.cost_nano) FROM charge AS fix
                 WHERE fix.owner_type = 'job' AND fix.owner_id = charge.owner_id AND fix.kind = 'correction'
                   AND fix.account_id = ?1 AND fix.app_id = ?2) AS correction_nano,
@@ -130,7 +130,7 @@ export async function listAppJobs(c: AdminContext): Promise<Response> {
       return {
         id: row.owner_id,
         provider_slug: row.provider_connection_id === null ? null : (slugBy.get(row.provider_connection_id) ?? null),
-        operation: row.operation,
+        provider_endpoint: row.provider_endpoint,
         model: row.model,
         end_user_id: row.end_user_id,
         submitted_at: new Date(row.used_at).toISOString(),

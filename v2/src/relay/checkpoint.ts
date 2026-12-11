@@ -61,6 +61,7 @@ import { STANDARD_MODE } from "../usage/service-modes.ts";
 import { deadlineOf } from "../../relay/src/ticket.js";
 import { CONTRACT_VERSION, ContractRefusal, checkedTicket } from "./contract.ts";
 import { sessionRowOf, SEAL_GRACE_MS, type Ticket } from "./tickets.ts";
+import { sessionDeclaration } from "./session-declaration.ts";
 import { decodeSessionPrice, sessionBillsTime, sessionPricedAsEstimate, sliceUsage, todaySessionPrice } from "./session-price.ts";
 
 /** The token counts a slice may carry, as the relay's adapters report them. */
@@ -371,8 +372,10 @@ function unitsOf(measures: Readonly<Record<string, number>>): Partial<Record<(ty
 export function sliceCharge(ticket: Ticket, slice: SliceInput, price: SlicePrice, now: number, priceKeys: Readonly<Record<string, string>> = validPriceKeys(ticket)): ChargeRow {
   const gap = slice.gapMs > 0 || slice.gaps > 0;
   // Connection time that may be billed is kept as usage, so the sweep can price it later: time the
-  // price billed, or time with no price yet. A gap with no such time stays an unknown cost.
-  const timeMs = sessionBillsTime(ticket.operation) ? billedTime(slice) : 0;
+  // price billed, or time with no price yet. A gap with no such time stays an unknown cost. A session
+  // whose endpoint is gone keeps its time too (`sessionDeclaration`).
+  const declaration = sessionDeclaration(ticket);
+  const timeMs = declaration === null || sessionBillsTime(declaration) ? billedTime(slice) : 0;
   const billableMs = timeMs > 0 && (price.unit === "session_seconds" || price.priceSource === "unresolved") ? timeMs : 0;
   // A slice billed by time, or by the counts the relay keeps itself (text messages, characters), keeps the
   // price of what it knows, marked `partial` below.
@@ -404,7 +407,7 @@ export function sliceCharge(ticket: Ticket, slice: SliceInput, price: SlicePrice
     seq: slice.seq,
     providerType: ticket.providerType,
     providerConnectionId: ticket.connection,
-    operation: ticket.operation,
+    providerEndpoint: ticket.providerEndpoint,
     customEndpoint: null,
     model: ticket.model,
     status: "ok",
@@ -415,7 +418,7 @@ export function sliceCharge(ticket: Ticket, slice: SliceInput, price: SlicePrice
     measured: gap ? "partial" : price.measured,
     priceSource: price.priceSource,
     // A session billed at a base rate (ElevenLabs agents) is an estimate once priced, till its record settles it.
-    priceIsEstimate: price.estimated || (price.costNano !== null && sessionPricedAsEstimate(ticket.operation)),
+    priceIsEstimate: price.estimated || (price.costNano !== null && declaration !== null && sessionPricedAsEstimate(declaration)),
     inputTokens: tokens.input_tokens,
     cachedInputTokens: tokens.cached_input_tokens,
     cacheWriteTokens: tokens.cache_write_tokens,
@@ -622,7 +625,9 @@ export interface LedgerCheckpointInput {
 function sliceAtSavedPrice(ticket: Ticket, slice: SliceInput, now: number): SliceAtSavedPrice {
   const facts = { app: ticket.app, session: ticket.sid };
   // A session billed by tokens alone (OpenAI Realtime) bills no connection time: it counts for plan minutes only.
-  const timeMs = sessionBillsTime(ticket.operation) ? billedTime(slice) : 0;
+  // One whose endpoint is gone (`sessionDeclaration`) keeps its time and tokens unpriced, for the sweep.
+  const declaration = sessionDeclaration(ticket);
+  const timeMs = declaration === null || sessionBillsTime(declaration) ? billedTime(slice) : 0;
   // Read once for the slice: its price and its charge's measures. Keyterms Deepgram confirmed mid-stream
   // switch the add-on on for the slice, where the session prices it (Sol, #273 round 3).
   const signed = validPriceKeys(ticket);
@@ -633,7 +638,9 @@ function sliceAtSavedPrice(ticket: Ticket, slice: SliceInput, now: number): Slic
     id: `${ticket.sid}:slice:${slice.seq}`,
     priceAt: (saved) => {
       let price = unpriced;
-      if (saved === null) {
+      if (declaration === null) {
+        // Logged by `sessionDeclaration`: `unresolved` whatever price was saved.
+      } else if (saved === null) {
         if (unpriced.priceSource === "unresolved") log("warn", "checkpoint_price_unsaved", facts);
       } else if (saved !== "") {
         try {

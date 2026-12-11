@@ -8,7 +8,7 @@
  * path is always rebuilt from the checked segments, never copied from the
  * request.
  *
- * Template rules are in `./operation.ts`.
+ * Template rules are in `./declaration.ts`.
  */
 
 export type NormalizedPath =

@@ -243,16 +243,16 @@ describe("apps", () => {
     const key = await seedManagementKey();
     const provider = await createProvider(key);
     const slug = provider.body.provider.slug as string;
-    const app = await request(key, "POST", "/v2/admin/apps", { name: "Live", config: apiKeyConfig({ [slug]: { operations: ["openai.live"], models: ["gpt-live-1", "gpt-6-luna"] } }) });
+    const app = await request(key, "POST", "/v2/admin/apps", { name: "Live", config: apiKeyConfig({ [slug]: { provider_endpoints: ["WS /v1/live/sessions"], models: ["gpt-live-1", "gpt-6-luna"] } }) });
     expect(app.status).toBe(201);
-    const unpriced = await request(key, "POST", "/v2/admin/apps", { name: "Live 2", config: apiKeyConfig({ [slug]: { operations: ["openai.live"], models: ["gpt-live-1", "house-backend"] } }) });
+    const unpriced = await request(key, "POST", "/v2/admin/apps", { name: "Live 2", config: apiKeyConfig({ [slug]: { provider_endpoints: ["WS /v1/live/sessions"], models: ["gpt-live-1", "house-backend"] } }) });
     expect(unpriced).toMatchObject({ status: 400, body: { error: { code: "pricing_not_configured" } } });
     // A backend model is judged by its literal name, as the ticket judges it: a rewrite never applies (Sol, #272 round 3).
     const rewritten = await request(key, "POST", "/v2/admin/apps", {
       name: "Live 3",
       config: {
         authentication: { type: "api_key", end_user: { source: "none" } },
-        routing: { providers: { [slug]: { operations: ["openai.live"], models: ["gpt-live-1", "whisper-1"] } }, model_rewrites: { "whisper-1": "gpt-6-luna" } },
+        routing: { providers: { [slug]: { provider_endpoints: ["WS /v1/live/sessions"], models: ["gpt-live-1", "whisper-1"] } }, model_rewrites: { "whisper-1": "gpt-6-luna" } },
       },
     });
     expect(rewritten).toMatchObject({ status: 400, body: { error: { code: "pricing_not_configured" } } });
@@ -264,7 +264,7 @@ describe("apps", () => {
     const id = provider.body.provider.id as string;
     const tokens = await request(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, pricing: { "gpt-live-1": { input: 1, output: 1 } } });
     expect(tokens).toMatchObject({ status: 400, body: { error: { code: "invalid_request" } } });
-    expect(String(tokens.body.error.message)).toContain("openai.live needs per_minute as a base rate, with no by");
+    expect(String(tokens.body.error.message)).toContain("WS /v1/live/sessions needs per_minute as a base rate, with no by");
   });
 
   it("refuses an update that prices xAI's voice model in a way its sessions can't bill: by key value, or minutes alone; both base rates save (Sol, #266 rounds 2 and 3)", async () => {
@@ -272,18 +272,18 @@ describe("apps", () => {
     const xai = await createProvider(key, { type: "xai", name: "xAI", slug: `xai-${crypto.randomUUID().slice(0, 6)}` });
     const id = xai.body.provider.id as string;
     const slug = xai.body.provider.slug as string;
-    const app = await request(key, "POST", "/v2/admin/apps", { name: "Voice", config: apiKeyConfig({ [slug]: { operations: ["xai.realtime"], models: ["grok-voice-3.0"] } }) });
+    const app = await request(key, "POST", "/v2/admin/apps", { name: "Voice", config: apiKeyConfig({ [slug]: { provider_endpoints: ["WS /v1/realtime"], models: ["grok-voice-3.0"] } }) });
     expect(app.status).toBe(201);
     const keyed = await request(key, "PUT", `/v2/admin/providers/${id}`, {
       revision: 1,
       pricing: { "grok-voice-3.0": { per_minute: 0.08, per_text_message: 0.004, by: { voice: { eve: { per_minute: 0.1, per_text_message: 0.004 } } } } },
     });
     expect(keyed).toMatchObject({ status: 400, body: { error: { code: "invalid_request" } } });
-    expect(String(keyed.body.error.message)).toContain("xai.realtime needs per_minute and per_text_message as base rates, with no by");
+    expect(String(keyed.body.error.message)).toContain("WS /v1/realtime needs per_minute and per_text_message as base rates, with no by");
     // A rate per minute alone could bill transcriptions, but not its sessions' text messages (Sol, #266 round 3).
     const minutesOnly = await request(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, pricing: { "grok-voice-3.0": { per_minute: 0.08 } } });
     expect(minutesOnly).toMatchObject({ status: 400, body: { error: { code: "invalid_request" } } });
-    expect(String(minutesOnly.body.error.message)).toContain("xai.realtime needs per_minute and per_text_message as base rates, with no by");
+    expect(String(minutesOnly.body.error.message)).toContain("WS /v1/realtime needs per_minute and per_text_message as base rates, with no by");
     expect(await request(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, pricing: { "grok-voice-3.0": { per_minute: 0.1, per_text_message: 0.005 } } })).toMatchObject({ status: 200 });
   });
 
@@ -293,7 +293,7 @@ describe("apps", () => {
     const id = gemini.body.provider.id as string;
     const perImage = await request(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, pricing: { "gemini-3.8-live": { per_image: 0.01 } } });
     expect(perImage).toMatchObject({ status: 400, body: { error: { code: "invalid_request" } } });
-    expect(String(perImage.body.error.message)).toContain("gemini.live.v1beta needs token rates or a time rate");
+    expect(String(perImage.body.error.message)).toContain("WS /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent needs token rates or a time rate");
     expect(await request(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, pricing: { "gemini-3.8-live": { input: 1, output: 10, audio_input: 4, audio_output: 15 } } })).toMatchObject({ status: 200 });
   });
 
@@ -303,7 +303,7 @@ describe("apps", () => {
     const id = openai.body.provider.id as string;
     const perImage = await request(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, pricing: { "gpt-realtime-2.1": { per_image: 0.01 } } });
     expect(perImage).toMatchObject({ status: 400, body: { error: { code: "invalid_request" } } });
-    expect(String(perImage.body.error.message)).toMatch(/openai\.realtime needs token rates$/u);
+    expect(String(perImage.body.error.message)).toMatch(/WS \/v1\/realtime needs token rates$/u);
     expect(await request(key, "PUT", `/v2/admin/providers/${id}`, { revision: 1, pricing: { "gpt-realtime-2.1": { input: 4, output: 24, audio_input: 32, audio_output: 64 } } })).toMatchObject({ status: 200 });
   });
 
@@ -322,20 +322,20 @@ describe("apps", () => {
     const create = (routing: Record<string, unknown>) =>
       request(key, "POST", "/v2/admin/apps", { name: "Units", config: apiKeyConfig(routing) });
     // xAI's chat reports its own cost, so it needs no price of ours; its Messages API does.
-    expect((await create({ [xaiSlug]: { operations: ["xai.chat"], models: ["grok-unpriced-zz"] } })).status).toBe(201);
-    expect(await create({ [xaiSlug]: { operations: ["xai.chat", "xai.messages"], models: ["grok-unpriced-zz"] } })).toMatchObject({
+    expect((await create({ [xaiSlug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["grok-unpriced-zz"] } })).status).toBe(201);
+    expect(await create({ [xaiSlug]: { provider_endpoints: ["POST /v1/chat/completions", "POST /v1/messages"], models: ["grok-unpriced-zz"] } })).toMatchObject({
       status: 400,
-      body: { error: { code: "pricing_not_configured", data: { operation: "xai.messages" } } },
+      body: { error: { code: "pricing_not_configured", data: { provider_endpoint: "POST /v1/messages" } } },
     });
     // A price per minute cannot bill a token operation, so whisper-1 needs an operation that can.
     const openai = await createProvider(key);
     const openaiSlug = openai.body.provider.slug as string;
-    expect(await create({ [openaiSlug]: { operations: ["openai.chat"], models: ["whisper-1"] } })).toMatchObject({
+    expect(await create({ [openaiSlug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["whisper-1"] } })).toMatchObject({
       status: 400,
       body: { error: { code: "pricing_not_configured" } },
     });
     // Beside chat models, for transcriptions, it is saved: one enabled operation can bill it.
-    expect((await create({ [openaiSlug]: { operations: ["openai.chat", "openai.transcription"], models: ["gpt-4o-mini", "whisper-1"] } })).status).toBe(201);
+    expect((await create({ [openaiSlug]: { provider_endpoints: ["POST /v1/chat/completions", "POST /v1/audio/transcriptions"], models: ["gpt-4o-mini", "whisper-1"] } })).status).toBe(201);
   });
 
   it("refuses a provider's key header as the end user header when saved", async () => {
@@ -350,14 +350,14 @@ describe("apps", () => {
     const slug = body.provider.slug as string;
     const create = (routing: Record<string, unknown>) =>
       request(key, "POST", "/v2/admin/apps", { name: "My App", config: apiKeyConfig(routing) });
-    expect(await create({ "no-such-slug": { operations: ["openai.chat"] } })).toMatchObject({ status: 400 });
-    expect(await create({ [slug]: { operations: ["openai.nothing"] } })).toMatchObject({ status: 400 });
-    expect(await create({ [slug]: { operations: [] } })).toMatchObject({ status: 400 });
-    expect(await create({ [slug]: { operations: ["openai.chat"], models: ["gpt-unpriced-zz"] } })).toMatchObject({
+    expect(await create({ "no-such-slug": { provider_endpoints: ["POST /v1/chat/completions"] } })).toMatchObject({ status: 400 });
+    expect(await create({ [slug]: { provider_endpoints: ["openai.nothing"] } })).toMatchObject({ status: 400 });
+    expect(await create({ [slug]: { provider_endpoints: [] } })).toMatchObject({ status: 400 });
+    expect(await create({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-unpriced-zz"] } })).toMatchObject({
       status: 400,
       body: { error: { code: "pricing_not_configured" } },
     });
-    const created = await create({ [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } });
+    const created = await create({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } });
     expect(created.status).toBe(201);
     expect(created.body.app.id).toMatch(/^my-app-[a-z0-9]{6}$/u);
     expect(created.body.api_key).toMatchObject({ key: expect.stringMatching(/^sec_/u), name: "Initial key" });
@@ -406,7 +406,7 @@ describe("a call made with what the management API created", () => {
     const slug = body.provider.slug as string;
     const app = await request(key, "POST", "/v2/admin/apps", {
       name: "End to end",
-      config: apiKeyConfig({ [slug]: { operations: ["openai.chat"] } }),
+      config: apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } }),
     });
     const appKey = app.body.api_key.key as string;
     const fetchSpy = vi
@@ -504,7 +504,7 @@ describe("an app that reaches every provider (all_providers)", () => {
     const provider = await createProvider(key);
     const none = await request(key, "POST", "/v2/admin/apps", {
       name: "None",
-      config: { ...apiKeyConfig(), routing: { providers: { [provider.body.provider.slug]: { operations: [] } } } },
+      config: { ...apiKeyConfig(), routing: { providers: { [provider.body.provider.slug]: { provider_endpoints: [] } } } },
     });
     expect(none.status).toBe(400);
   });

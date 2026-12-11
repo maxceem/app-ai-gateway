@@ -151,7 +151,7 @@ export async function listAppRejectionEvents(c: AdminContext): Promise<Response>
     table: "app_rejection_event",
     accountId: actor.accountId,
     columns:
-      "id, user_id, install_id, app_key_id, reason, scope, provider_slug, model, operation, app_version, auth_method, latency_ms, created_at",
+      "id, user_id, install_id, app_key_id, reason, scope, provider_slug, model, provider_endpoint, app_version, auth_method, latency_ms, created_at",
     appId,
     query,
     filters: [

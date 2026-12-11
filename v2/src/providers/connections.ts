@@ -21,7 +21,7 @@ import type { StoredCopies } from "../vault/client.ts";
 import { builtInProvider } from "./index.ts";
 import type { PassthroughPath } from "./matcher.ts";
 import { CUSTOM_PROVIDER_TYPE, customDescription } from "./custom.ts";
-import type { ProviderAuth, ProviderDescription } from "./operation.ts";
+import type { ProviderAuth, ProviderDescription } from "./declaration.ts";
 import { readCustomAuth, readPassthrough } from "./passthrough.ts";
 
 /** A connection's Cloudflare AI Gateway setting, as stored (D13). The token is sealed. */
@@ -331,9 +331,9 @@ function connectionCredentials(connection: ConnectionRecord): SealedCredentials 
  * request there, never to the provider's own hosts, so its key goes only
  * where the customer pointed it: the main host at the base URL itself, any
  * other host (fal's `queue`) under a path named after it, such as
- * `<base URL>queue/`. For a declared operation, a base URL that is one of
+ * `<base URL>queue/`. For a declared endpoint, a base URL that is one of
  * the provider's own declared hosts (fal's `https://queue.fal.run/`) is the
- * same as none: the operation goes to its own declared host. A listed
+ * same as none: the declaration goes to its own declared host. A listed
  * passthrough path always goes to the base URL the customer set.
  */
 export function upstreamOrigin(

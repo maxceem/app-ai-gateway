@@ -48,7 +48,7 @@ export const commands = {
   "provider rotate-key": { args: 1, flags: secret, summary: "Replace a provider's key, by id or slug" },
   "app add": {
     args: 0,
-    flags: "type name team-id bundle-id attest-environments* user-header providers* status file key-output no-open! dry-run!",
+    flags: "type name team-id bundle-id attest-environments* user-header provider* status file key-output no-open! dry-run!",
     summary: "Add an iOS or server app; you make its key in the browser with your passkey",
   },
   "app key add": { args: 1, flags: "name key-output no-open!", summary: "Create an app key; you make it in the browser with your passkey" },
@@ -95,7 +95,7 @@ export interface Flags {
   pricing?: string;
   "team-id"?: string;
   "attest-environments"?: string | string[];
-  providers?: string | string[];
+  provider?: string | string[];
   "key-header"?: string;
   "key-format"?: string;
   path?: string | string[];
@@ -221,7 +221,7 @@ export function parse(argv: string[]): ParseResult {
     ["file", "type"],
     // Only the flags this release added: --file has always won over --team-id, --bundle-id and --user-header.
     ["file", "attest-environments"],
-    ["file", "providers"],
+    ["file", "provider"],
     ["file", "status"],
   ]) {
     if (group.filter((k) => collected[k] !== undefined).length > 1)

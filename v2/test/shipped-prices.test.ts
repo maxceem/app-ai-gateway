@@ -16,7 +16,7 @@ import models from "../src/pricing/models.json";
 import { keyCandidates, loadPriceFile, priceInMode, type ModelPrice } from "../src/pricing/prices.ts";
 import { UNIT_RATES } from "../src/pricing/units.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
-import type { ProviderEndpointDeclaration } from "../src/providers/operation.ts";
+import type { ProviderEndpointDeclaration } from "../src/providers/declaration.ts";
 import { parseServiceModeName } from "../src/usage/service-modes.ts";
 import { RATE_FIELDS } from "../src/usage/token-rates.ts";
 

@@ -12,7 +12,7 @@ export function testApp(overrides: Record<string, unknown> = {}) {
         type: "api_key",
         end_user: { source: "header", header: "x-end-user-id" },
       },
-      routing: { providers: { openai: { operations: ["openai.chat"] } } },
+      routing: { providers: { openai: { provider_endpoints: ["POST /v1/chat/completions"] } } },
       limits: {
         per_user: { requests: { per_minute: null, per_day: null }, spending: { monthly_nano: null } },
         per_app: { requests: { per_minute: null, per_day: null }, spending: { monthly_nano: null } },

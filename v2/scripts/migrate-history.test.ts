@@ -308,12 +308,12 @@ test("costs move once to nano-dollars, a paid one never free; ids, times and ide
   // SQLite's own time format reads as UTC: the day is v1's day.
   assert.equal(chargeRow(ledgers, "ev_cheap")!.usage_day, daysAgo(4).slice(0, 10));
   const list = chargeRow(ledgers, "ev_list")!;
-  assert.deepEqual([list.owner_type, list.owner_id, list.endpoint, list.end_user_id, list.app_version, list.operation], ["call", "ev_list", "think", "end-a", "1.4.2 (45)", "openai.responses"]);
+  assert.deepEqual([list.owner_type, list.owner_id, list.custom_endpoint, list.end_user_id, list.app_version, list.provider_endpoint], ["call", "ev_list", "think", "end-a", "1.4.2 (45)", "POST /v1/responses"]);
   assert.equal(list.written_at, list.used_at, "v1's one time is both the usage time and the write time");
-  // A version v2 would not store is not stored; the passthrough call names its operation.
+  // A version v2 would not store is not stored; a passthrough call names no provider endpoint.
   assert.equal(chargeRow(ledgers, "ev_aborted")!.app_version, null);
-  assert.equal(chargeRow(ledgers, "ev_pass")!.operation, "passthrough");
-  assert.equal(chargeRow(ledgers, "ev_gemini")!.operation, "gemini.generate.v1beta");
+  assert.equal(chargeRow(ledgers, "ev_pass")!.provider_endpoint, null);
+  assert.equal(chargeRow(ledgers, "ev_gemini")!.provider_endpoint, "POST /v1beta/models/{model}:generateContent");
   assert.equal(chargeRow(ledgers, "ev_gone")!.app_id, "gone");
 });
 
@@ -423,11 +423,20 @@ test("v2's charge retention agrees with the second run's cutoff", () => {
   assert.equal(Number(/export const USAGE_DETAIL_RETENTION_DAYS = (\d+);/u.exec(retention)?.[1]), V2_KEEPS_CHARGES_DAYS);
 });
 
-test("an event that names no known operation shows as unrecognized, and is reported", () => {
+test("an event whose route is no provider endpoint records none, and is reported", () => {
   const built = chargeOf({ event_id: "x", app_id: "a", organization_id: "o", user_id: null, api_key_id: null, install_id: null, apple_account_id: null, provider_type: "openai", provider_id: null, provider_slug: "openai", model: "m", route: "openai/v9/unknown", endpoint_slug: null, input_tokens: 1, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 1, modality_tokens: null, token_variants: null, service_mode: null, cost_usd: 0.01, cost_source: "computed", app_version: null, auth_method: "api_key", status: "ok", error: null, client_aborted: null, latency_ms: 5, client_trace_id: null, created_at: "2026-11-01T00:00:00Z" }, new Map());
   assert.ok("charge" in built);
-  assert.equal(built.charge.operation, "unrecognized");
-  assert.deepEqual(built.codes, ["charge_operation_unrecognized"]);
+  assert.equal(built.charge.provider_endpoint, null);
+  assert.deepEqual(built.codes, ["charge_provider_endpoint_unrecognized"]);
+  // A v1 passthrough call (no cost source) records none too, and is not reported: it never had one.
+  const event = { event_id: "x", app_id: "a", organization_id: "o", user_id: null, api_key_id: null, install_id: null, apple_account_id: null, provider_type: "openai", provider_id: null, provider_slug: "openai", model: "m", route: "openai/v9/unknown", endpoint_slug: null, input_tokens: 1, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 1, modality_tokens: null, token_variants: null, service_mode: null, cost_usd: 0.01, cost_source: "computed", app_version: null, auth_method: "api_key", status: "ok", error: null, client_aborted: null, latency_ms: 5, client_trace_id: null, created_at: "2026-11-01T00:00:00Z" };
+  const passthrough = chargeOf({ ...event, route: "openai/v1/files", cost_source: null, cost_usd: 0 }, new Map());
+  assert.ok("charge" in passthrough);
+  assert.deepEqual([passthrough.charge.provider_endpoint, passthrough.codes], [null, []]);
+  // Even on a path a declaration matches: v1 kept no method, and passthrough allowed any.
+  const overlapping = chargeOf({ ...event, provider_type: "deepgram", provider_slug: "deepgram", route: "deepgram/v1/listen", cost_source: null, cost_usd: 0 }, new Map());
+  assert.ok("charge" in overlapping);
+  assert.deepEqual([overlapping.charge.provider_endpoint, overlapping.codes], [null, []]);
 });
 
 // ---------------------------------------------------------------- provider keys in every vault mode
@@ -509,9 +518,9 @@ test("each passthrough case of plan 9.1 has its outcome, with its code in the re
   assert.equal(openai.passthrough_json, null);
   const endpoints = (id: string) => (config(id).routing.providers.openai!.passthrough ?? []).map((one) => `${one.method} ${one.path}`);
   assert.deepEqual(endpoints("app2"), ["GET v1/files", "POST v1/files", "POST v1/uploads", "POST v1/realtime/client_secrets"]);
-  assert.ok(!config("app2").routing.providers.openai!.operations!.includes("passthrough"));
+  assert.ok(!config("app2").routing.providers.openai!.provider_endpoints!.includes("passthrough"));
   // app3 had passthrough paths only: it gets no operation, only its own endpoints.
-  assert.deepEqual(config("app3").routing.providers.openai!.operations, []);
+  assert.deepEqual(config("app3").routing.providers.openai!.provider_endpoints, []);
   assert.deepEqual(endpoints("app3"), ["POST v1/batches", "POST v1/batches/cancel"]);
   // app1 allows every connection, which v2 keeps (all_providers): it reaches everything each one offers, but never another app's passthrough endpoints.
   assert.equal(config("app1").routing.all_providers, true);
@@ -521,7 +530,7 @@ test("each passthrough case of plan 9.1 has its outcome, with its code in the re
   assert.ok(codes("app app2").includes("safe_defaults"));
   assert.ok(config("app2").routing.providers.openai!.passthrough!.find((one) => one.path === "v1/realtime/client_secrets")!.set_fields!.length > 0);
   // 4. A listed path a declared operation serves becomes that operation, with its clamp and fixed model reported.
-  assert.ok(config("app2").routing.providers.openai!.operations!.some((name) => name.startsWith("openai.chat")));
+  assert.ok(config("app2").routing.providers.openai!.provider_endpoints!.some((name) => name.startsWith("POST /v1/chat/completions")));
   assert.ok(codes("app app2").includes("fixed_model"));
 
   // 3, 5 and 6 are shapes production does not have (production-shapes: all paths plain, no custom base URLs). They are left out and reported, never moved silently.

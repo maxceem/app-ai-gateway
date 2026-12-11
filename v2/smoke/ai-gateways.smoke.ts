@@ -60,7 +60,7 @@ before(async () => {
   assert.equal(vercel.status, 201, JSON.stringify(vercel.body));
   providerIds.push(vercel.body.provider.id);
   const providers: Record<string, unknown> = {
-    [vercelSlug]: { operations: ["vercel.chat", "vercel.messages"], models: ["openai/gpt-4o-mini", "anthropic/claude-sonnet-5"] },
+    [vercelSlug]: { provider_endpoints: ["POST /v1/chat/completions", "POST /v1/messages"], models: ["openai/gpt-4o-mini", "anthropic/claude-sonnet-5"] },
   };
   if (skipCloudflare === false) {
     // No provider key: through Cloudflare, the keys it stores are used.
@@ -73,7 +73,7 @@ before(async () => {
     assert.equal(cloudflare.status, 201, JSON.stringify(cloudflare.body));
     assert.equal(cloudflare.body.provider.secretHint, null);
     providerIds.push(cloudflare.body.provider.id);
-    providers[cloudflareSlug] = { operations: ["openai.chat"] };
+    providers[cloudflareSlug] = { provider_endpoints: ["POST /v1/chat/completions"] };
     // With its own provider key as well: the key goes through the same gateway.
     const withKey = await admin("POST", "/v2/admin/providers", {
       type: "openai",
@@ -84,7 +84,7 @@ before(async () => {
     });
     assert.equal(withKey.status, 201, JSON.stringify(withKey.body));
     providerIds.push(withKey.body.provider.id);
-    providers[cloudflareKeySlug] = { operations: ["openai.chat"] };
+    providers[cloudflareKeySlug] = { provider_endpoints: ["POST /v1/chat/completions"] };
   }
   const app = await admin("POST", "/v2/admin/apps", {
     name: "Smoke AI gateways",

@@ -19,7 +19,7 @@ function charge(fields: Record<string, unknown>): Record<string, unknown> {
     owner_id: "call1",
     seq: 1,
     provider_type: "openai",
-    operation: "openai.chat",
+    provider_endpoint: "POST /v1/chat/completions",
     model: "gpt-test",
     status: "ok",
     cost_nano: 1_500,

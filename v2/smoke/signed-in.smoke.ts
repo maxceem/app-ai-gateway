@@ -95,7 +95,7 @@ before(async () => {
           },
         },
       },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } },
       limits: {
         per_user: {
           requests: { per_minute: PER_MINUTE, per_day: PER_DAY },

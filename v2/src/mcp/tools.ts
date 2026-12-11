@@ -454,11 +454,11 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "list_provider_types",
     title: "List provider types",
     description:
-      "Returns every provider type a connection can be added for: its label, the API styles its operations speak, the names of its operations (which an app's routing allows), whether it may go through Cloudflare AI Gateway, and whether it is the custom type. Use it to choose a type before adding a provider connection, or an operation before allowing one in an app. A custom provider needs a base URL and how its key is sent, and speaks the styles its listed paths name.",
+      "Returns every provider type a connection can be added for: its label, the API styles its endpoints speak, its provider endpoints such as POST /v1/chat/completions (which an app's routing allows, in config.routing.providers.<slug>.provider_endpoints), whether it may go through Cloudflare AI Gateway, and whether it is the custom type. Use it to choose a type before adding a provider connection, or a provider endpoint before allowing one in an app. A custom provider's endpoints are the paths its connection lists, such as POST /v1/rerank or WS /v1/stream. A custom provider needs a base URL and how its key is sent, and speaks the styles its listed paths name.",
     operation: "listProviderTypes",
     cli: {
       command: "provider types",
-      view: { rows: "types", columns: ["type", "label", "cloudflareGateway=Cloudflare", "custom", "operations"], wide: ["operations"] },
+      view: { rows: "types", columns: ["type", "label", "cloudflareGateway=Cloudflare", "custom", "provider_endpoints=Provider endpoints"], wide: ["provider_endpoints"] },
     },
     summary: ({ types }) => `${plural(types.length, "provider type")}: ${listed(types.map((entry) => entry.type), 30)}.`,
   }),
@@ -546,12 +546,12 @@ export const MCP_TOOLS: readonly McpTool[] = [
       command: "app snippet",
       summary: "Show first requests for an app: curl for an app called with a key, Swift for an iOS app",
       args: ["app"],
-      view: { rows: "examples", columns: ["provider", "custom_endpoint=Custom Endpoint", "operation", "model"], notes: ["notes"], blocks: ["examples.*.curl", "examples.*.swift"], blockTitle: ["provider", "custom_endpoint", "operation", "model"] },
+      view: { rows: "examples", columns: ["provider", "custom_endpoint=Custom Endpoint", "provider_endpoint=Provider endpoint", "model"], notes: ["notes"], blocks: ["examples.*.curl", "examples.*.swift"], blockTitle: ["provider", "custom_endpoint", "provider_endpoint", "model"] },
     },
     summary: ({ app_id, examples }) =>
       examples.length === 0
         ? `No example requests for app ${app_id} yet; the notes say why.`
-        : `${plural(examples.length, "example request")} for app ${app_id}: ${listed(examples.map((example) => `${example.provider ?? `Custom Endpoint ${example.custom_endpoint}`} ${example.style ?? example.operation}`))}.`,
+        : `${plural(examples.length, "example request")} for app ${app_id}: ${listed(examples.map((example) => `${example.provider ?? `Custom Endpoint ${example.custom_endpoint}`} ${example.provider_endpoint}`))}.`,
   }),
   {
     name: "validate_app",
@@ -692,11 +692,12 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "get_usage_breakdown",
     title: "Get an app's usage by one dimension",
     description:
-      "Returns an app's usage grouped by one dimension over a day range (from, to), largest cost first. From day totals, over at most 400 days: model, provider, connection, status, unit. From the charges (kept 90 days), over at most 31 days: user, install, operation, custom_endpoint, price_source, measured, app_version. Use it to find what drives an app's cost or failures.",
+      "Returns an app's usage grouped by one dimension over a day range (from, to), largest cost first. From day totals, over at most 400 days: model, provider, connection, status, unit. From the charges (kept 90 days), over at most 31 days: user, install, provider_endpoint, custom_endpoint, price_source, measured, app_version. Use it to find what drives an app's cost or failures.",
     operation: "getAppUsageBreakdown",
     cli: {
       command: "usage breakdown",
-      view: { rows: "rows", columns: ["key", "label", "charges", "failed", "input_tokens=In", "output_tokens=Out", "cost_usd=Cost $"] },
+      // A provider endpoint's rows are one per connection and endpoint: each names its connection.
+      view: { rows: "rows", columns: ["key", "label", "connection", "charges", "failed", "input_tokens=In", "output_tokens=Out", "cost_usd=Cost $"] },
     },
     summary: (result) => `${plural(result.rows.length, "row")} by ${result.by} for ${result.app_id} from ${result.from} to ${result.to}.`,
   }),
@@ -716,7 +717,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "list_app_charges",
     title: "List an app's charges",
     description:
-      "Returns an app's ledger rows one each, newest first: each upstream attempt, session slice and job estimate, and each correction as its own row naming the charge it corrects. Each has its status, provider, model, user, tokens, cost (null for a failed attempt that cost nothing), how it was measured and where its price came from. Filter by kind, status (or failed), provider, connection, model, user, install, operation, owner (a call, session or job id), price_source, measured, trace and a day range; page back with before. Kept 90 days. Filters other than owner and user cover at most 31 days, by default the last 30, unless owner or user is given too. Use it to debug failures or trace one user's traffic; for totals use get_usage.",
+      "Returns an app's ledger rows one each, newest first: each upstream attempt, session slice and job estimate, and each correction as its own row naming the charge it corrects. Each has its status, provider, model, user, tokens, cost (null for a failed attempt that cost nothing), how it was measured and where its price came from. Filter by kind, status (or failed), provider, connection, model, user, install, provider_endpoint (such as POST /v1/chat/completions), owner (a call, session or job id), price_source, measured, trace and a day range; page back with before. Kept 90 days. Filters other than owner and user cover at most 31 days, by default the last 30, unless owner or user is given too. Use it to debug failures or trace one user's traffic; for totals use get_usage.",
     operation: "listAppCharges",
     cli: {
       command: "app charge list",
@@ -869,7 +870,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "add_app",
     title: "Create an app",
     description:
-      "Creates an app from a document {name, config, status?}, the same one validate_app judges: call validate_app first. An endpoint the gateway does not support is listed per provider, in config.routing.providers.<slug>.passthrough ({method, path} each); leaving operations out or all_providers never includes one. Two calls: without handle it checks the document and reserves the creation, creating nothing; with the same document and the answer's handle it creates the app, once. Repeating that call answers the same app again rather than creating another. The gateway assigns the app's id. No key is made with the app: call make_app_key with the new app's id for a person to make its first key with their passkey. When the answer has reveal_url instead, the gateway made the key itself, and a person signed in as an owner or admin sees it once on that page.",
+      "Creates an app from a document {name, config, status?}, the same one validate_app judges: call validate_app first. An endpoint the gateway does not support is listed per provider, in config.routing.providers.<slug>.passthrough ({method, path} each); leaving provider_endpoints out or all_providers never includes one. Two calls: without handle it checks the document and reserves the creation, creating nothing; with the same document and the answer's handle it creates the app, once. Repeating that call answers the same app again rather than creating another. The gateway assigns the app's id. No key is made with the app: call make_app_key with the new app's id for a person to make its first key with their passkey. When the answer has reveal_url instead, the gateway made the key itself, and a person signed in as an owner or admin sees it once on that page.",
     operations: ["createReservedApp"],
     input: z.object({
       config: APP_DOCUMENT.meta({
@@ -929,7 +930,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "patch_app",
     title: "Change part of an app",
     description:
-      "Changes only the settings named, leaving the rest of the app as it is: the way to make a small edit. Either send operations, or shortcut arguments, not both. Operations are RFC 6902 add, replace or remove, applied in order, each at a JSON Pointer into get_app's app document: /name, /status, or under /config, such as /config/limits/per_app/requests/per_minute, or /config/routing/providers/<slug>/passthrough for the endpoints the gateway does not support that this app sends to that provider as they are ({method, path} each; operations [] with them allows only those). A value is written as given, so null means unlimited for a limit; only remove deletes. Operations need the revision get_app returned. The common settings have shortcut arguments (name, status, team_id, bundle_id, attest_environments), which may be sent without a revision: they apply to the app as it is now. The result is judged exactly as update_app would judge the whole document, and nothing is saved unless every change applies and the result is accepted.",
+      "Changes only the settings named, leaving the rest of the app as it is: the way to make a small edit. Either send operations, or shortcut arguments, not both. Operations are RFC 6902 add, replace or remove, applied in order, each at a JSON Pointer into get_app's app document: /name, /status, or under /config, such as /config/limits/per_app/requests/per_minute, or /config/routing/providers/<slug>/passthrough for the endpoints the gateway does not support that this app sends to that provider as they are ({method, path} each; provider_endpoints [] with them allows only those). A value is written as given, so null means unlimited for a limit; only remove deletes. Operations need the revision get_app returned. The common settings have shortcut arguments (name, status, team_id, bundle_id, attest_environments), which may be sent without a revision: they apply to the app as it is now. The result is judged exactly as update_app would judge the whole document, and nothing is saved unless every change applies and the result is accepted.",
     operations: ["patchApp", "getApp"],
     input: z
       .object({

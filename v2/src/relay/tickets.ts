@@ -21,7 +21,7 @@ import type { SealedCredentials } from "../providers/connections.ts";
 import type { SessionMode, SessionSlot } from "../ledger/labels.ts";
 import type { SessionRow } from "../ledger/sessions.ts";
 import { vault, type CopyRequest } from "../vault/client.ts";
-import { declaredOperation } from "../providers/custom-endpoints.ts";
+import { sessionDeclaration } from "./session-declaration.ts";
 import { base64url, fromBase64url, TICKET_VERSION, verifyTicket as verifyWithPublicKey, type Ticket } from "../../relay/src/ticket.js";
 
 export type { Ticket } from "../../relay/src/ticket.js";
@@ -97,7 +97,8 @@ export interface TicketRequest {
   readonly appKeyId: string | null;
   readonly providerType: string;
   readonly connectionId: string | null;
-  readonly operation: string;
+  /** The session's provider endpoint, such as `WS /v1/realtime`. */
+  readonly providerEndpoint: string;
   readonly model: string | null;
   readonly mode: SessionMode;
   readonly slot: SessionSlot;
@@ -108,9 +109,9 @@ export interface TicketRequest {
   /** The connection's credentials, still sealed, with the header and format the key goes in. */
   readonly credentials: SealedCredentials;
   readonly keyPlacement: { readonly header: string; readonly format: string } | null;
-  /** The models the session's backend may call (GPT-Live's, 9g), when its operation has one. */
+  /** The models the session's backend may call (GPT-Live's, 9g), when its declaration has one. */
   readonly backend?: readonly string[];
-  /** The session's price key values, read from its request (Deepgram's stream, 10a), when its operation has any. */
+  /** The session's price key values, read from its request (Deepgram's stream, 10a), when its declaration has any. */
   readonly priceKeys?: Readonly<Record<string, string>>;
   /** A listed WebSocket path's rate a minute, in nano-dollars, as the session started (10b): its slices are priced at it. */
   readonly perMinuteNano?: number;
@@ -173,7 +174,7 @@ export async function issueTicket(
     appKey: request.appKeyId,
     providerType: request.providerType,
     connection: request.connectionId,
-    operation: request.operation,
+    providerEndpoint: request.providerEndpoint,
     model: request.model,
     mode: request.mode,
     slot: request.slot,
@@ -208,14 +209,14 @@ export function sessionRowOf(ticket: Ticket): SessionRow {
     appKeyId: ticket.appKey,
     providerType: ticket.providerType,
     providerConnectionId: ticket.connection,
-    operation: ticket.operation,
+    providerEndpoint: ticket.providerEndpoint,
     model: ticket.model,
     mode: ticket.mode,
     slot: ticket.slot,
     timeCapMs: ticket.cap,
     startedAt: ticket.start,
     expectsSessionTotal: ticket.sessionTotal,
-    // The provider whose record settles it, by its operation (an ElevenLabs agent, 11a): only with a total expected.
-    lookup: ticket.sessionTotal ? (declaredOperation(ticket.operation)?.session?.lookup ?? null) : null,
+    // The provider whose record settles it, by its declaration (an ElevenLabs agent, 11a): only with a total expected.
+    lookup: ticket.sessionTotal ? (sessionDeclaration(ticket)?.session?.lookup ?? null) : null,
   };
 }

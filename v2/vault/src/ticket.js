@@ -33,7 +33,7 @@ export const TICKET_VERSION = 1;
  *   appKey: string | null,
  *   providerType: string,
  *   connection: string | null,
- *   operation: string,
+ *   providerEndpoint: string,
  *   model: string | null,
  *   mode: "relayed" | "observed",
  *   slot: "conversational" | "streaming",
@@ -48,7 +48,7 @@ export const TICKET_VERSION = 1;
  *   perMinuteNano?: number,
  *   providerUserId?: string,
  * }} Ticket
- * `backend`: the models the session's backend may call (GPT-Live's, 9g), when its operation has one.
+ * `backend`: the models the session's backend may call (GPT-Live's, 9g), when its provider endpoint has one.
  * `priceKeys`: the session's price key values, read from its request when it is asked for (Deepgram's
  * stream, 10a): its slices are priced with them. Signed, so the app can't change them after.
  * `perMinuteNano`: a listed WebSocket path's rate as the session started (10b), for the gateway to price
@@ -94,7 +94,7 @@ function readPayload(value) {
   if (typeof value !== "object" || value === null) return null;
   const t = /** @type {Record<string, unknown>} */ (value);
   if (t.v !== TICKET_VERSION) return null;
-  if (![t.sid, t.account, t.app, t.providerType, t.operation, t.url].every(isText)) return null;
+  if (![t.sid, t.account, t.app, t.providerType, t.providerEndpoint, t.url].every(isText)) return null;
   if (![t.endUser, t.install, t.appleAccount, t.appKey, t.connection, t.model].every(isTextOrNull)) return null;
   if (t.mode !== "relayed" && t.mode !== "observed") return null;
   if (t.slot !== "conversational" && t.slot !== "streaming") return null;

@@ -41,7 +41,7 @@ async function request(overrides: Partial<TicketRequest> = {}): Promise<TicketRe
     appKeyId: null,
     providerType: "openai",
     connectionId: null,
-    operation: "openai.realtime",
+    providerEndpoint: "WS /v1/realtime",
     model: "gpt-4o-mini",
     mode: "relayed",
     slot: "conversational",
@@ -97,6 +97,16 @@ describe(`checkpoint (split keys ${splitKeysOn ? "on" : "off"})`, () => {
     expect(await checkpointForRelay(env, text, live(one))).toEqual({ version: 2, decision: "continue", reasons: [], written: true });
     const expected = priceTokens(listPrice("openai", "gpt-4o-mini")!, { inputTokens: 1_000, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 200 })!.cost;
     expect(await charges(ticket.sid)).toEqual([{ id: `${ticket.sid}:slice:1`, cost_nano: expected, price_source: "list_rate", session_ms: MINUTE, measured: "complete" }]);
+  });
+
+  it("refuses to open a session whose provider endpoint is gone, and leaves its slice unpriced rather than guess", async () => {
+    // A ticket issued before a release that dropped its endpoint: nothing says which adapter reads it, or how it bills.
+    const { text, ticket } = await ticketFor({ providerEndpoint: "WS /v1/gone" });
+    await expect(openForRelay(env, text)).rejects.toThrow("provider_unavailable");
+    await checkpointForRelay(env, text, live(slice(ticket, 1, { input_tokens: 1_000, output_tokens: 200 })));
+    expect(await charges(ticket.sid)).toMatchObject([{ cost_nano: null, price_source: "unresolved" }]);
+    // The sweep cannot price it either: it stays unresolved.
+    expect(await priceUnresolvedCharge(ledger(), env.DB, { chargeId: `${ticket.sid}:slice:1`, now: Date.now() })).toEqual({ status: "no_price" });
   });
 
   it("books a slice once when two calls for it overlap, as a retry racing a slow first call would", async () => {
@@ -428,7 +438,7 @@ describe(`checkpoint (split keys ${splitKeysOn ? "on" : "off"})`, () => {
   /** Rates for the house model, saved form: nano-dollars, per minute of connection or per token. */
   const perMinute = (nanoPerMinute: number) => JSON.stringify({ "house-realtime": { per_minute: nanoPerMinute } });
   /** A session whose operation bills connection time (the wall clock meter); OpenAI Realtime bills tokens alone. */
-  const CLOCK_SESSION = { providerType: "xai", operation: "xai.realtime" } as const;
+  const CLOCK_SESSION = { providerType: "xai", providerEndpoint: "WS /v1/realtime" } as const;
   const booked = (id: string) =>
     ledger().prepare("SELECT cost_nano, price_source, measured, measures_json FROM charge WHERE id = ?").bind(id).first<{ cost_nano: number | null; price_source: string; measured: string; measures_json: string }>();
   const queued = (id: string) => ledger().prepare("SELECT kind FROM open_work WHERE charge_id = ?").bind(id).first();
@@ -453,7 +463,7 @@ describe(`checkpoint (split keys ${splitKeysOn ? "on" : "off"})`, () => {
   it("bills an xAI session's minutes and each text message on top, at our list price, and the sweep prices them the same way (step 9b)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const xai = { providerType: "xai", operation: "xai.realtime", model: "grok-voice-3.0", url: "https://api.x.ai/v1/realtime?model=grok-voice-3.0" };
+    const xai = { providerType: "xai", providerEndpoint: "WS /v1/realtime", model: "grok-voice-3.0", url: "https://api.x.ai/v1/realtime?model=grok-voice-3.0" };
     const listed = await ticketFor(xai);
     // 90 s at $0.08 a minute, and two text messages at $0.004 each: $0.12 + $0.008, exactly.
     await checkpointForRelay(env, listed.text, live(slice(listed.ticket, 1, { text_messages: 2 }, { sessionMs: 90_000 })));
@@ -564,7 +574,7 @@ describe(`checkpoint (split keys ${splitKeysOn ? "on" : "off"})`, () => {
   });
 
   it("bills a GPT-Live session's time by the minute, and books each backend call apart at its own model's price, the 12-hour write at its rate (step 9g)", async () => {
-    const live1 = { operation: "openai.live", model: "gpt-live-1", url: "https://api.openai.com/v1/live/sessions" };
+    const live1 = { providerEndpoint: "WS /v1/live/sessions", model: "gpt-live-1", url: "https://api.openai.com/v1/live/sessions" };
     const { text, ticket } = await ticketFor(live1);
     const backend = {
       backend_input_tokens: 1_000,

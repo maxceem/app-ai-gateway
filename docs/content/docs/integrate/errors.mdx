@@ -51,7 +51,7 @@ provider's last answer, but holds only the job ID and the gateway's links.
 | `issuer_claims_missing` | 403 | The sign-in token passed, but a paid user's claim is not in it yet | See [Subscription check](/applications/auth-policy/subscription-check) |
 | `issuer_verification_unavailable` | 503 | The identity provider's keys could not be read | Try again later, waiting longer each time |
 | `auth_method_not_supported` | 400, 403 or 404 | The app is not set up for this call, such as App Attest sign-in on a server app, or `/me` on an app with no users | Fix the app's settings or the call |
-| `invalid_request` | 400 | The request is malformed: a bad body, a missing `X-App-Version` or end-user header, or a field the operation does not allow | Fix the request. The message says what is wrong |
+| `invalid_request` | 400 | The request is malformed: a bad body, a missing `X-App-Version` or end-user header, or a field the provider endpoint does not allow | Fix the request. The message says what is wrong |
 | `rate_limited` | 429 | Too many sign-in calls from one network address. `data.scope` names the route: `app_auth_challenge`, `app_auth_register`, `app_auth_token` or `app_auth_failure` | Wait `Retry-After` seconds. A real app almost never gets this: look for a retry loop |
 
 `rate_limited` protects the sign-in routes themselves: 60 calls a minute to
@@ -74,9 +74,9 @@ See [Limits and blocking](/how-it-works/limits) for how they are counted.
 
 | Code | Status | Meaning | What to do |
 | --- | --- | --- | --- |
-| `path_not_allowed` | 403 | The app does not allow this operation, or the gateway does not know this path for the provider | Use an allowed path, or allow the operation on the app's **Providers** tab |
+| `path_not_allowed` | 403 | The app does not allow this provider endpoint, or the gateway does not know this path for the provider. The message names the endpoint, such as `This app does not allow POST /v1/chat/completions` | Use an allowed path, or allow the endpoint on the app's **Providers** tab |
 | `model_not_allowed` | 403 | The model is not in the app's models list | Use an allowed model |
-| `pricing_not_configured` | 400 | The model has no price the operation can charge | Use a priced model, or add a price. See [Model pricing](/providers/model-pricing) |
+| `pricing_not_configured` | 400 | The model has no price the provider endpoint can charge | Use a priced model, or add a price. See [Model pricing](/providers/model-pricing) |
 | `endpoint_not_found` | 404 | The app has no Custom Endpoint with this name | Check the name |
 | `job_not_found` | 404 | No job with this ID belongs to this app and user, or its connection was removed or now sends requests somewhere else | Use the links the gateway answered with, and check the connection |
 | `app_not_found` | 404 | No app has this ID | Check the app ID |
