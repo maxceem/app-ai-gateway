@@ -234,9 +234,10 @@ export function chargeOf(event: V1UsageEvent, customerRated: ReadonlyMap<string,
   }
   if (aborted) measured = "partial";
   const failed = event.status === "ok" ? null : failure(event.error);
-  // A route v2 declares records its endpoint. A v1 passthrough call and an unmatched route record none;
-  // only the unmatched one is reported.
-  const providerEndpoint = providerEndpointFor(event.provider_type, event.route);
+  // A route v2 declares records its endpoint. A v1 passthrough call records none: v1 kept no method,
+  // and passthrough allowed any, so even a path a declaration matches names no one endpoint.
+  // An unmatched route that is not passthrough records none too, and is reported.
+  const providerEndpoint = passthrough ? null : providerEndpointFor(event.provider_type, event.route);
   if (providerEndpoint === null && !passthrough) codes.push("charge_provider_endpoint_unrecognized");
   const charge: ImportRow = {
     id: event.event_id,

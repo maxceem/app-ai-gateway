@@ -433,6 +433,10 @@ test("an event whose route is no provider endpoint records none, and is reported
   const passthrough = chargeOf({ ...event, route: "openai/v1/files", cost_source: null, cost_usd: 0 }, new Map());
   assert.ok("charge" in passthrough);
   assert.deepEqual([passthrough.charge.provider_endpoint, passthrough.codes], [null, []]);
+  // Even on a path a declaration matches: v1 kept no method, and passthrough allowed any.
+  const overlapping = chargeOf({ ...event, provider_type: "deepgram", provider_slug: "deepgram", route: "deepgram/v1/listen", cost_source: null, cost_usd: 0 }, new Map());
+  assert.ok("charge" in overlapping);
+  assert.deepEqual([overlapping.charge.provider_endpoint, overlapping.codes], [null, []]);
 });
 
 // ---------------------------------------------------------------- provider keys in every vault mode
