@@ -233,14 +233,14 @@ export function TurnOn({
   const submit = () =>
     run(async () => {
       const person = session.user.email ?? session.user.name;
-      const made = await createPasskey(split.prf_salt, { name: `${person} (${account.name})`, displayName: `${account.name}` });
+      const made = await createPasskey(split, { name: `${person} (${account.name})`, displayName: `${account.name}` });
       setUnconfirmed(made.credentialId);
       if (made.prf !== null) await finish(made.credentialId, made.prf);
     });
 
   const confirm = () =>
     run(async () => {
-      const used = await evaluatePasskey(split.prf_salt, [unconfirmed!]);
+      const used = await evaluatePasskey(split, [unconfirmed!]);
       await finish(used.credentialId, used.prf);
     });
 
@@ -575,11 +575,11 @@ function AddPasskey({ split, onClose }: { split: SplitKeys; onClose: () => void 
         toast.success(`The passkey "${made.name}" was added.`);
         onClose();
       } else if (unconfirmed !== null) {
-        const used = await evaluatePasskey(split.prf_salt, [unconfirmed]);
+        const used = await evaluatePasskey(split, [unconfirmed]);
         setMade({ credentialId: used.credentialId, name: trimmed, publicKey: await publicKeyFrom(used.prf) });
       } else {
         const person = session.user.email ?? session.user.name;
-        const created = await createPasskey(split.prf_salt, { name: `${person} (${account.name})`, displayName: `${account.name}` });
+        const created = await createPasskey(split, { name: `${person} (${account.name})`, displayName: `${account.name}` });
         if (created.prf === null) setUnconfirmed(created.credentialId);
         else setMade({ credentialId: created.credentialId, name: trimmed, publicKey: await publicKeyFrom(created.prf) });
       }

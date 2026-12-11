@@ -173,6 +173,21 @@ function slotData(accountId: string, credentialId: string, kind: SlotKind): Uint
 // Passkeys (WebAuthn with the PRF extension)
 
 const RP_NAME = "App AI Gateway";
+
+/** What a passkey prompt needs from the account's split-key state: the PRF salt, and the domain passkeys belong to. */
+export type PasskeyScope = Pick<SplitKeys, "prf_salt" | "passkey_domain">;
+
+/**
+ * The domain passkeys belong to (their relying party id), when the deployment
+ * names one and this page is on it or under it. Otherwise undefined, and the
+ * browser uses this page's host name, as it would refuse a domain this page is
+ * not under.
+ */
+export function passkeyRpId(scope: PasskeyScope, hostname: string = window.location.hostname): string | undefined {
+  const domain = scope.passkey_domain;
+  if (domain === undefined) return undefined;
+  return hostname === domain || hostname.endsWith(`.${domain}`) ? domain : undefined;
+}
 const PROMPT_TIMEOUT_MS = 120_000;
 
 /**
@@ -261,14 +276,15 @@ function asPasskey(credential: Credential | null): PublicKeyCredential {
  * `prf` is null when the authenticator gives its output only when the passkey
  * is used, not when it is made: then {@link evaluatePasskey} asks once more.
  */
-export async function createPasskey(salt: string, person: { name: string; displayName: string }): Promise<{ credentialId: string; prf: Uint8Array | null }> {
+export async function createPasskey(scope: PasskeyScope, person: { name: string; displayName: string }): Promise<{ credentialId: string; prf: Uint8Array | null }> {
   requirePasskeys();
+  const rpId = passkeyRpId(scope);
   let credential: PublicKeyCredential;
   try {
     credential = asPasskey(
       await navigator.credentials.create({
         publicKey: {
-          rp: { name: RP_NAME },
+          rp: { name: RP_NAME, ...(rpId === undefined ? {} : { id: rpId }) },
           // Random, so a new passkey never replaces another one on the authenticator.
           user: { id: crypto.getRandomValues(new Uint8Array(16)), name: person.name, displayName: person.displayName },
           // The server never checks passkey signatures: a wrong passkey simply can't open its keyslot.
@@ -281,7 +297,7 @@ export async function createPasskey(salt: string, person: { name: string; displa
           authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
           attestation: "none",
           timeout: PROMPT_TIMEOUT_MS,
-          extensions: prfInput(salt),
+          extensions: prfInput(scope.prf_salt),
         },
       }),
     );
@@ -295,18 +311,20 @@ export async function createPasskey(salt: string, person: { name: string; displa
 }
 
 /** Asks for one of these passkeys, and gives the PRF output for the account's salt. */
-export async function evaluatePasskey(salt: string, credentialIds: readonly string[]): Promise<{ credentialId: string; prf: Uint8Array }> {
+export async function evaluatePasskey(scope: PasskeyScope, credentialIds: readonly string[]): Promise<{ credentialId: string; prf: Uint8Array }> {
   requirePasskeys();
+  const rpId = passkeyRpId(scope);
   let credential: PublicKeyCredential;
   try {
     credential = asPasskey(
       await navigator.credentials.get({
         publicKey: {
           challenge: crypto.getRandomValues(new Uint8Array(32)),
+          ...(rpId === undefined ? {} : { rpId }),
           allowCredentials: credentialIds.map((id) => ({ type: "public-key", id: fromBase64Url(id) })),
           userVerification: "required",
           timeout: PROMPT_TIMEOUT_MS,
-          extensions: prfInput(salt),
+          extensions: prfInput(scope.prf_salt),
         },
       }),
     );
@@ -600,9 +618,9 @@ async function withFirstPasskey<T>(split: SplitKeys, first: FirstPasskey, make: 
   let credentialId: string;
   let prf: Uint8Array;
   if (first.confirm !== null) {
-    ({ credentialId, prf } = await evaluatePasskey(split.prf_salt, [first.confirm]));
+    ({ credentialId, prf } = await evaluatePasskey(split, [first.confirm]));
   } else {
-    const made = await createPasskey(split.prf_salt, first.person);
+    const made = await createPasskey(split, first.person);
     if (made.prf === null) throw new PasskeyToConfirm(made.credentialId);
     ({ credentialId, prf } = { credentialId: made.credentialId, prf: made.prf });
   }
@@ -677,7 +695,7 @@ export async function withUnlockedRoot<T, Read = undefined>(
     throw new SplitKeyError("Split keys are off for this account, so there is nothing to unlock. Reload the page.");
   }
   const { credentialId, prf } = await evaluatePasskey(
-    split.prf_salt,
+    split,
     split.passkeys.map((passkey) => passkey.credential_id),
   );
   let privateKey: Uint8Array;

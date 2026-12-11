@@ -166,6 +166,10 @@ export const SplitKeysResponseSchema = z
         "The salt to evaluate each passkey's PRF extension with, base64url: the same for every passkey of the account. The browser derives the passkey's key pair from the PRF output, which never reaches the server.",
     }),
     passkeys: z.array(PasskeySchema),
+    passkey_domain: z.string().optional().meta({
+      description:
+        "The domain every passkey of this deployment belongs to (its WebAuthn relying party id), such as `example.com`, so a passkey keeps working on any console address under it. Absent when the deployment sets none: a passkey then belongs to the console's own host name.",
+    }),
     signing_public_key: z.string().nullable().optional().meta({
       description:
         "The ML-DSA-44 public key (1312 bytes) of the signing key the account's root gives, base64url, which every root-made tag checks out with. Null while split keys are off, or for a root made before tags existed.",

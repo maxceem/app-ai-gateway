@@ -131,6 +131,8 @@ describe("split keys off: everything works as before, and nothing that needs a r
     expect(state).toMatchObject({ status: 200, body: { account_id: accountId, mode: "off", root_public_key: null, passkeys: [] } });
     expect(state.body.prf_salt).toBe(await prfSalt(accountId));
     expect(state.body.prf_salt).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    // With no PASSKEY_DOMAIN, passkeys belong to the console's own host: the field is left out.
+    expect(state.body).not.toHaveProperty("passkey_domain");
 
     // Any 32 bytes stand in for a root: nothing is sealed to it, since every call is refused.
     const fakeRoot = crypto.getRandomValues(new Uint8Array(32));
@@ -427,5 +429,29 @@ describe("split keys on", () => {
       expect(saved).toMatchObject({ status: 409, body: { error: { code: "split_keys_unsupported", message: expect.stringContaining("don't work with split keys on yet") } } });
       expect(fetchSpy).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("the domain passkeys belong to", () => {
+  const withDomain = (domain: string) => ({ ...env, PASSKEY_DOMAIN: domain }) as unknown as Env;
+
+  it("is sent with the split-key state when it is the console's host or a domain above it", async () => {
+    const { caller } = await person(false);
+    // The tests' console is at https://console.gateway.test.
+    for (const domain of ["gateway.test", "console.gateway.test", " Gateway.Test "]) {
+      const state = await send(caller, "GET", "/v2/admin/split-keys", undefined, withDomain(domain));
+      expect(state.body.passkey_domain).toBe(domain.trim().toLowerCase());
+    }
+  });
+
+  it("is left out, and logged, when a browser would refuse it", async () => {
+    const { caller } = await person(false);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const domain of ["other.test", "sole.gateway.test", "https://gateway.test", "gateway.test:443"]) {
+      const state = await send(caller, "GET", "/v2/admin/split-keys", undefined, withDomain(domain));
+      expect(state.status).toBe(200);
+      expect(state.body).not.toHaveProperty("passkey_domain");
+    }
+    warn.mockRestore();
   });
 });

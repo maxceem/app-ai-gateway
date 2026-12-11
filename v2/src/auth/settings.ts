@@ -22,6 +22,9 @@
  * - `MCP_ALLOWED_ORIGINS`: browser origins, besides the console's, that may
  *   call the OAuth endpoints.
  * - `TERMS_OF_SERVICE_URL`, `PRIVACY_POLICY_URL`: shown on the sign-up page.
+ * - `PASSKEY_DOMAIN`: the domain split-key passkeys belong to, such as
+ *   `example.com`, so they keep working on any console address under it.
+ *   Without it, a passkey belongs to the console's own host name.
  */
 import { billingBinding } from "../billing/contract.ts";
 import { log } from "../core/log.ts";
@@ -71,6 +74,28 @@ export function consoleOrigin(env: Env): string | null {
     return null;
   }
   return url.origin;
+}
+
+/** A lower-case host name: labels of letters, digits and inner hyphens, with no port or trailing dot. */
+const HOST_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+
+/**
+ * `PASSKEY_DOMAIN`, the domain the console's passkeys belong to (their
+ * WebAuthn relying party id), or undefined to leave it to the browser: the
+ * console's own host name. It must be the console's host or a domain above
+ * it; otherwise it is ignored and logged once, since a browser would refuse
+ * every passkey prompt with it.
+ */
+export function passkeyDomain(env: Env): string | undefined {
+  const domain = setting(env, "PASSKEY_DOMAIN")?.toLowerCase();
+  if (domain === undefined) return undefined;
+  const origin = consoleOrigin(env);
+  const host = origin === null ? null : new URL(origin).hostname;
+  if (!HOST_NAME.test(domain) || (host !== null && host !== domain && !host.endsWith(`.${domain}`))) {
+    warnOnce("passkey_domain_ignored", "PASSKEY_DOMAIN must be the console's host name or a domain above it");
+    return undefined;
+  }
+  return domain;
 }
 
 /** The OAuth issuer: the console origin, as v1's, or null where there is no console origin. */

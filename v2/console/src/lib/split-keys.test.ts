@@ -16,6 +16,8 @@ import { publicKeyOf } from "@vault/hpke.js";
 import { fakePasskeys } from "@/test/passkeys";
 import {
   checkRoot,
+  createPasskey,
+  evaluatePasskey,
   newAppKey,
   newIosAppKey,
   newPasskeySlot,
@@ -24,6 +26,7 @@ import {
   passkeyConfirmation,
   passkeyPublicKey,
   passkeyWithoutPrf,
+  passkeyRpId,
   planRotation,
   withUnlockedRoot,
   type SplitKeyCredential,
@@ -365,5 +368,32 @@ describe("unlocking for one action", () => {
     });
     expect(fetchMock.mock.calls.length).toBe(sentBefore);
     expect(seen!.every((byte) => byte === 0)).toBe(true);
+  });
+});
+
+describe("the domain passkeys belong to", () => {
+  it("is the deployment's domain on its host or under it, and the page's own host elsewhere", () => {
+    const scope = { prf_salt: SALT, passkey_domain: "example.com" };
+    expect(passkeyRpId(scope, "example.com")).toBe("example.com");
+    expect(passkeyRpId(scope, "console.next.example.com")).toBe("example.com");
+    // A browser refuses a domain the page is not under, so the page's own host is used there.
+    expect(passkeyRpId(scope, "gateway.workers.dev")).toBeUndefined();
+    expect(passkeyRpId(scope, "badexample.com")).toBeUndefined();
+    expect(passkeyRpId({ prf_salt: SALT }, "console.example.com")).toBeUndefined();
+  });
+
+  it("goes into every passkey prompt, and is left out without one", async () => {
+    const passkeys = fakePasskeys();
+    // The tests' page is at localhost.
+    const scope = { prf_salt: SALT, passkey_domain: "localhost" };
+    const made = await createPasskey(scope, { name: "Ada (Acme)", displayName: "Acme" });
+    expect(passkeys.create.mock.calls[0]![0].publicKey!.rp.id).toBe("localhost");
+    await evaluatePasskey(scope, [made.credentialId]);
+    expect(passkeys.get.mock.calls[0]![0].publicKey!.rpId).toBe("localhost");
+
+    await createPasskey({ prf_salt: SALT }, { name: "Ada (Acme)", displayName: "Acme" });
+    expect(passkeys.create.mock.calls[1]![0].publicKey!.rp).toEqual({ name: "App AI Gateway" });
+    await evaluatePasskey({ prf_salt: SALT }, [made.credentialId]);
+    expect(passkeys.get.mock.calls[1]![0].publicKey!).not.toHaveProperty("rpId");
   });
 });
