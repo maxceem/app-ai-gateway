@@ -2,12 +2,9 @@ import { CUSTOM_PATH_STYLES, CUSTOM_PROVIDER_TYPE } from "@contracts/admin";
 import { destinationText, keyDestinations, type RouteSetting } from "@providers/destinations";
 import { BUILT_IN_PROVIDERS } from "@providers/index";
 import { providerTypes } from "@providers/provider-types";
-import { AGENT_OPERATION } from "@contracts/app-config";
-import { connectionOperations, CUSTOM_PATHS_OPERATION } from "@contracts/connection-operations";
-import { declaredOperation } from "@providers/custom-endpoints";
 import { compilePassthrough, ProviderMatcher, upstreamRoute } from "@providers/matcher";
-import { LIVE_TOKEN, PASSTHROUGH, WEBSOCKET } from "@providers/passthrough";
 import type { HttpMethod, SuggestedPath } from "@providers/operation";
+import { listedEndpointOf, providerEndpointOf } from "@providers/provider-endpoint";
 
 /** What people call each built-in provider, and a custom one. A type this build does not know shows as itself. */
 export function providerLabel(type: string): string {
@@ -71,7 +68,7 @@ export const CUSTOM_STYLES: readonly string[] = CUSTOM_PATH_STYLES;
 
 /**
  * What an app may use a provider for, in words people choose by: each groups
- * the operations that do it, in every API shape and path the provider takes.
+ * the provider endpoints that do it, in every API shape and path the provider takes.
  * In the order the console lists them.
  */
 export const CAPABILITIES = {
@@ -101,21 +98,21 @@ const STYLE_CAPABILITIES: Record<string, Capability> = {
   "openai-transcription": "transcription",
 };
 
-/** What an operation is for, from its API style, or else from the kind of model it serves. */
-function capabilityOf(operation: { style?: string | undefined; modelKinds?: readonly string[] | undefined; session?: unknown }): Capability {
-  if (operation.style !== undefined && Object.hasOwn(STYLE_CAPABILITIES, operation.style)) return STYLE_CAPABILITIES[operation.style]!;
-  const kinds = operation.modelKinds ?? [];
+/** What a declared endpoint is for, from its API style, or else from the kind of model it serves. */
+function capabilityOf(declaration: { style?: string | undefined; modelKinds?: readonly string[] | undefined; session?: unknown }): Capability {
+  if (declaration.style !== undefined && Object.hasOwn(STYLE_CAPABILITIES, declaration.style)) return STYLE_CAPABILITIES[declaration.style]!;
+  const kinds = declaration.modelKinds ?? [];
   if (kinds.includes("speech")) return "speech";
   if (kinds.includes("transcription")) return "transcription";
   if (kinds.includes("agent")) return "agents";
-  if (operation.session !== undefined) return "live";
+  if (declaration.session !== undefined) return "live";
   return "media";
 }
 
-export interface OperationChoice {
-  name: string;
-  /** A live session, which the relay serves in a later release. */
-  session: boolean;
+/** One provider endpoint an app may allow on a connection. */
+export interface EndpointChoice {
+  /** Its text, as an app's routing names it, such as `POST /v1/chat/completions`. */
+  endpoint: string;
   /** What it is for. */
   capability: Capability;
   /**
@@ -123,11 +120,11 @@ export interface OperationChoice {
    * comes with its capability and never stands on its own.
    */
   alias: boolean;
-  /** The requests it serves, each as its method and path, such as `POST v1/chat/completions`. */
-  endpoints: string[];
+  /** Allowed by "everything" only once the route lists models (`routeAllows`): ElevenLabs' agents. */
+  modelListRequired: boolean;
 }
 
-/** What an app may enable on a connection: its type's operations, and what a custom provider's endpoints add. */
+/** What an app may allow on a connection: its type's declared endpoints, and a custom provider's listed paths. */
 interface ConnectionShape {
   readonly type: string;
   readonly passthrough?:
@@ -136,35 +133,35 @@ interface ConnectionShape {
 }
 
 /**
- * The operations an app may enable on a connection, in order: its type's own,
- * a custom provider's operation for each API style it lists, then
- * `custom.paths` when it lists plain or WebSocket endpoints.
+ * The provider endpoints an app may allow on a connection, in order: its type's own declared ones,
+ * or a custom provider's API-style paths, then its plain and WebSocket paths, as the gateway reads
+ * them (`connectionEndpoints`). v1's other paths to the same endpoints come marked `alias`.
  */
-export function operationsOf(connection: ConnectionShape): OperationChoice[] {
-  const description = Object.hasOwn(BUILT_IN_PROVIDERS, connection.type) ? BUILT_IN_PROVIDERS[connection.type] : undefined;
-  const declared = new Map((description?.endpoints ?? []).map((operation) => [operation.name, operation]));
-  return connectionOperations(connection, [...declared.keys()]).map((name) => {
-    const operation = declared.get(name);
-    const paths = name === CUSTOM_PATHS_OPERATION;
-    // `custom.paths` is not an API style: it stands for the plain and WebSocket endpoints.
-    const style = !paths && name.startsWith(`${CUSTOM_PROVIDER_TYPE}.`) ? name.slice(CUSTOM_PROVIDER_TYPE.length + 1) : undefined;
-    const listed = (connection.passthrough ?? []).filter((path) => (paths ? path.style === undefined : style !== undefined && path.style === style));
-    return {
-      name,
-      session: operation?.session !== undefined,
-      capability: paths ? "paths" : capabilityOf(operation ?? { style }),
-      alias: operation?.v1Layout === true,
-      endpoints:
-        operation !== undefined
-          ? [`${operation.match.method} ${operation.match.path}`]
-          : listed.map((path) => `${path.method ?? "POST"} ${path.path ?? ""}${path.websocket === true ? " (WebSocket)" : ""}`),
-    };
+export function endpointChoicesOf(connection: ConnectionShape): EndpointChoice[] {
+  if (Object.hasOwn(BUILT_IN_PROVIDERS, connection.type)) {
+    return BUILT_IN_PROVIDERS[connection.type]!.endpoints.map((declaration) => ({
+      endpoint: providerEndpointOf(declaration),
+      capability: capabilityOf(declaration),
+      alias: declaration.v1Layout === true,
+      modelListRequired: declaration.modelListRequired === true,
+    }));
+  }
+  if (connection.type !== CUSTOM_PROVIDER_TYPE) return [];
+  const paths = connection.passthrough ?? [];
+  const choice = (path: (typeof paths)[number], capability: Capability): EndpointChoice => ({
+    endpoint: listedEndpointOf({ method: (path.method ?? "POST") as HttpMethod, path: path.path ?? "", ...(path.websocket === true ? { websocket: true } : {}) }),
+    capability,
+    alias: false,
+    modelListRequired: false,
   });
+  // An API-style path is a POST, read as its style; the rest are passed through as they are.
+  const styled = paths.filter((path) => path.style !== undefined).map((path) => choice({ ...path, method: "POST" }, capabilityOf({ style: path.style })));
+  return [...styled, ...paths.filter((path) => path.style === undefined).map((path) => choice(path, "paths"))];
 }
 
-/** The capabilities a connection offers, in the console's order: only those it has an operation of its own for. */
-export function capabilitiesOf(operations: readonly OperationChoice[]): Capability[] {
-  const offered = new Set(operations.filter((operation) => !operation.alias).map((operation) => operation.capability));
+/** The capabilities a connection offers, in the console's order: only those it has an endpoint of its own for. */
+export function capabilitiesOf(choices: readonly EndpointChoice[]): Capability[] {
+  const offered = new Set(choices.filter((choice) => !choice.alias).map((choice) => choice.capability));
   return (Object.keys(CAPABILITIES) as Capability[]).filter((capability) => offered.has(capability));
 }
 
@@ -188,31 +185,7 @@ export function capabilityOfKind(kind: string | undefined, capabilities: readonl
   return capability !== undefined && capabilities.includes(capability) ? capability : undefined;
 }
 
-/** Every operation "everything" allows on a connection now: all of them, but agents only once models are listed (`routeAllows`). */
-export function everythingOf(operations: readonly OperationChoice[], modelsListed: boolean): string[] {
-  return operations.filter((operation) => modelsListed || operation.name !== AGENT_OPERATION).map((operation) => operation.name);
-}
-
-/** Words for the requests that have no single path of their own. */
-const OTHER_ENDPOINTS: Readonly<Record<string, string>> = {
-  [PASSTHROUGH]: "Passthrough endpoint",
-  [LIVE_TOKEN]: "Live session token",
-  [WEBSOCKET]: "WebSocket endpoint",
-};
-
-/**
- * Where a request went at its provider, such as `/v1/chat/completions`: what
- * the console shows for an operation, since its internal name (`openai.chat`)
- * means nothing to a person. One this build does not know keeps its name.
- */
-export function endpointLabel(operation: string): string {
-  const declared = declaredOperation(operation);
-  if (declared !== null) return `/${declared.match.path}`;
-  return OTHER_ENDPOINTS[operation] ?? operation;
-}
-
-/** The built-in provider type an operation belongs to, from its name (`openai.chat`), for its mark. */
-export function endpointProvider(operation: string): string | undefined {
-  const type = operation.split(".")[0]!;
-  return operation.includes(".") && Object.hasOwn(BUILT_IN_PROVIDERS, type) ? type : undefined;
+/** Every endpoint "everything" allows on a connection now: all of them, but agents only once models are listed (`routeAllows`). */
+export function everythingOf(choices: readonly EndpointChoice[], modelsListed: boolean): string[] {
+  return choices.filter((choice) => modelsListed || !choice.modelListRequired).map((choice) => choice.endpoint);
 }

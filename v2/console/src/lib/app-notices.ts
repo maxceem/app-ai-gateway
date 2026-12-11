@@ -2,6 +2,7 @@ import { routeAllows, type ProviderRouting } from "@contracts/app-config";
 import { BUILT_IN_PROVIDERS } from "@providers/index";
 import { listedAs } from "@providers/listing";
 import { rewrittenModel } from "@providers/operation";
+import { providerEndpointOf } from "@providers/provider-endpoint";
 import type { App, PriceList, ProviderConnection } from "@/lib/types";
 
 /**
@@ -24,19 +25,19 @@ const textOrNull = (value: unknown): string | null => (typeof value === "string"
 /**
  * Whether a rewrite from `from` applies to any call the app enables on a
  * connection of this type: only a call that carries its model, through an
- * operation the app enables there, is rewritten (`rewrittenModel`).
+ * provider endpoint the app enables there, is rewritten (`rewrittenModel`).
  */
 function rewriteApplies(type: string, route: ProviderRouting, from: string, to: string): boolean {
   const description = Object.hasOwn(BUILT_IN_PROVIDERS, type) ? BUILT_IN_PROVIDERS[type]! : null;
   if (description === null) return false;
-  return description.endpoints.some((operation) => routeAllows(route, operation.name) && rewrittenModel(operation, from, { [from]: to }) === to && from !== to);
+  return description.endpoints.some((declaration) => routeAllows(route, providerEndpointOf(declaration), declaration) && rewrittenModel(declaration, from, { [from]: to }) === to && from !== to);
 }
 
 /**
  * The models an app names with the connection types they are called through:
  * its allowed models, its Custom Endpoints and their fallbacks, and its rewrite
  * targets, counted on each connection whose allowed models admit the source
- * and where an enabled operation applies them.
+ * and where an enabled provider endpoint applies them.
  * Each is looked up as our price list names it (`listedAs`), so a gateway's
  * namespaced model, such as Vercel's `openai/gpt-4.1`, finds its entry.
  */

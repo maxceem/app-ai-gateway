@@ -21,7 +21,7 @@ function charge(overrides: Partial<Charge> = {}): Charge {
     error_code: null,
     provider_type: "openai",
     provider_connection_id: "p1",
-    operation: "openai.chat",
+    provider_endpoint: "POST /v1/chat/completions",
     custom_endpoint: null,
     model: "gpt-4o-mini",
     end_user_id: "user-1",
@@ -169,10 +169,9 @@ describe("Usage tab", () => {
     const user = userEvent.setup();
     const { fetchMock } = renderUsage({ charges: [charge()], nextBefore: "cursor-1" });
     await screen.findByText("gpt-4o-mini");
-    // The provider's endpoint, not the operation's internal name.
+    // The provider endpoint, as the app's routing names it.
     expect(screen.getByRole("columnheader", { name: "Endpoint" })).toBeTruthy();
-    expect(screen.getByText("/v1/chat/completions")).toBeTruthy();
-    expect(screen.queryByText("openai.chat")).toBeNull();
+    expect(screen.getByText("POST /v1/chat/completions")).toBeTruthy();
     const older = screen.getByRole("button", { name: "Older" });
     await waitFor(() => expect(older.hasAttribute("disabled")).toBe(false));
     await user.click(older);

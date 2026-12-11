@@ -11,7 +11,7 @@
  *   API's `cost_usd`, worked out from them once on the server.
  * - "Requests" is "Charges": a correction changes a charge's cost and is never
  *   counted as one.
- * - v1's route and cost source are v2's operation and price source. v1's
+ * - v1's route and cost source are v2's provider_endpoint and price source. v1's
  *   endpoint breakdown is v2's custom_endpoint. v1's gateway, credential source,
  *   model author and service mode have no breakdown: v2 records none of
  *   them on a charge.
@@ -39,7 +39,6 @@ import { usePagedList } from "@/lib/paged-list";
 import { RangePicker } from "@/components/pickers";
 import { AuthOutcomeBadge } from "@/components/status-badge";
 import { ProviderIcon, ProviderName } from "@/components/brand-icon";
-import { endpointLabel, endpointProvider } from "@/lib/providers";
 import {
   cachedInputRate,
   daysAgo,
@@ -65,9 +64,9 @@ import { CHARGE_STATUS_FILTERS, USAGE_CHARGE_DIMENSIONS, USAGE_CHARGE_RANGE_MAX_
 const CHART_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--chart-6)", "var(--chart-7)"];
 
 /**
- * Each breakdown, and its table's first column. `operation` reads as the
- * provider's endpoint, which a person knows; `custom_endpoint` is the app's
- * own Custom Endpoint.
+ * Each breakdown, and its table's first column. `provider_endpoint` is the
+ * provider's own endpoint, such as `POST /v1/chat/completions`;
+ * `custom_endpoint` is the app's own Custom Endpoint.
  */
 const BREAKDOWNS: { value: UsageDimension; label: string; column: string }[] = [
   { value: "model", label: "By model", column: "Model" },
@@ -78,7 +77,7 @@ const BREAKDOWNS: { value: UsageDimension; label: string; column: string }[] = [
   { value: "status", label: "By status", column: "Status" },
   { value: "price_source", label: "By price source", column: "Price source" },
   { value: "measured", label: "By measurement", column: "Measurement" },
-  { value: "operation", label: "By endpoint", column: "Endpoint" },
+  { value: "provider_endpoint", label: "By provider endpoint", column: "Provider endpoint" },
   { value: "custom_endpoint", label: "By custom endpoint", column: "Custom endpoint" },
   { value: "unit", label: "By unit", column: "Unit" },
   { value: "app_version", label: "By app version", column: "App version" },
@@ -268,7 +267,8 @@ export function UsageTab({ app }: { app: App }) {
                 </TableRow>
               ) : (
                 breakdown.data?.rows.map((row) => (
-                  <TableRow key={row.key === null ? "none:" : `key:${row.key}`}>
+                  // One endpoint text may come from several connections: each is a row of its own.
+                  <TableRow key={`${row.connection ?? ""}\u0000${row.key === null ? "none:" : `key:${row.key}`}`}>
                     <TableCell className="font-mono text-xs">
                       {row.key === null ? (
                         <span className="font-sans text-muted-foreground">none</span>
@@ -276,8 +276,8 @@ export function UsageTab({ app }: { app: App }) {
                         <span className="inline-flex items-center gap-1.5">
                           {/* By provider, each key is a provider type: led by its mark, as v1 did. */}
                           {dimension === "provider" ? <ProviderIcon type={row.key} /> : null}
-                          {dimension === "operation" && endpointProvider(row.key) !== undefined ? <ProviderIcon type={endpointProvider(row.key)!} /> : null}
-                          {dimension === "operation" ? endpointLabel(row.key) : (row.label ?? row.key)}
+                          {dimension === "provider_endpoint" && row.provider_type !== undefined ? <ProviderIcon type={row.provider_type} /> : null}
+                          {row.label ?? row.key}
                         </span>
                       )}
                     </TableCell>
@@ -466,7 +466,7 @@ function ChargeRow({ charge, installs }: { charge: Charge; installs: boolean }) 
       </TableCell>
       <TableCell className="max-w-56 font-mono text-xs whitespace-normal text-muted-foreground">
         {charge.custom_endpoint ? <span className="block">{charge.custom_endpoint} →</span> : null}
-        <span className="block">{endpointLabel(charge.operation)}</span>
+        <span className="block">{charge.provider_endpoint ?? <span className="font-sans">none</span>}</span>
         {charge.kind === "correction" ? (
           <Hint content={`Corrects charge ${charge.corrects_charge_id ?? "of its owner"}: a later figure changed its cost.`}>
             <span className="block font-sans text-amber-600 dark:text-amber-400">correction{charge.correction_kind ? ` (${charge.correction_kind})` : ""}</span>

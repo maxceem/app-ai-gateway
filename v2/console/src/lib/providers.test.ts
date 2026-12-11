@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CAPABILITIES, capabilitiesOf, endpointLabel, endpointProvider, operationsOf, PROVIDER_TYPES, providerLabel, suggestedPath } from "./providers";
+import { CAPABILITIES, capabilitiesOf, endpointChoicesOf, everythingOf, PROVIDER_TYPES, providerLabel, suggestedPath } from "./providers";
 
 describe("provider types", () => {
   it("lists every built-in provider with its label", () => {
@@ -10,56 +10,55 @@ describe("provider types", () => {
     expect(providerLabel("someday")).toBe("someday");
   });
 
-  it("reads each type's operations from its description, marking live sessions", () => {
-    const openai = operationsOf({ type: "openai" });
-    expect(openai.find((operation) => operation.name === "openai.chat")).toEqual({
-      name: "openai.chat",
-      session: false,
+  it("reads each type's provider endpoints from its description, v1's other paths marked as aliases", () => {
+    const openai = endpointChoicesOf({ type: "openai" });
+    expect(openai.find((choice) => choice.endpoint === "POST /v1/chat/completions")).toEqual({
+      endpoint: "POST /v1/chat/completions",
       capability: "text",
       alias: false,
-      endpoints: ["POST v1/chat/completions"],
+      modelListRequired: false,
     });
-    expect(openai.find((operation) => operation.name === "openai.chat.bare")).toMatchObject({ capability: "text", alias: true });
-    expect(openai.find((operation) => operation.name === "openai.realtime")?.session).toBe(true);
-    expect(operationsOf({ type: "nothing" })).toEqual([]);
+    expect(openai.find((choice) => choice.endpoint === "POST /chat/completions")).toMatchObject({ capability: "text", alias: true });
+    expect(openai.find((choice) => choice.endpoint === "WS /v1/realtime")?.capability).toBe("live");
+    expect(endpointChoicesOf({ type: "elevenlabs" }).find((choice) => choice.endpoint === "WS /v1/convai/conversation")).toMatchObject({ capability: "agents", modelListRequired: true });
+    expect(endpointChoicesOf({ type: "nothing" })).toEqual([]);
   });
 
-  it("names the endpoints a custom provider's paths add: each API style's path, and the plain ones under custom.paths", () => {
-    const custom = operationsOf({
+  it("names each path a custom provider lists as a provider endpoint: API-style paths first, then the plain and WebSocket ones", () => {
+    const custom = endpointChoicesOf({
       type: "custom",
       passthrough: [
-        { method: "POST", path: "chat/completions", style: "openai-chat" },
         { method: "GET", path: "models/{model_id}" },
+        { method: "POST", path: "chat/completions", style: "openai-chat" },
         { method: "GET", path: "live", websocket: true },
       ],
     });
-    expect(custom.map(({ name, endpoints }) => ({ name, endpoints }))).toEqual([
-      { name: "custom.openai-chat", endpoints: ["POST chat/completions"] },
-      { name: "custom.paths", endpoints: ["GET models/{model_id}", "GET live (WebSocket)"] },
-    ]);
-  });
-
-  it("offers custom.paths as Other endpoints, never as an API style, and nothing for a built-in provider's stored paths", () => {
-    expect(operationsOf({ type: "custom", passthrough: [{ method: "POST", path: "chat", style: "openai-chat" }, { method: "GET", path: "models" }] })).toEqual([
-      { name: "custom.openai-chat", session: false, capability: "text", alias: false, endpoints: ["POST chat"] },
-      { name: "custom.paths", session: false, capability: "paths", alias: false, endpoints: ["GET models"] },
+    expect(custom.map(({ endpoint, capability }) => ({ endpoint, capability }))).toEqual([
+      { endpoint: "POST /chat/completions", capability: "text" },
+      { endpoint: "GET /models/{model_id}", capability: "paths" },
+      { endpoint: "WS /live", capability: "paths" },
     ]);
     expect(CAPABILITIES.paths).toBe("Other endpoints");
-    expect(capabilitiesOf(operationsOf({ type: "custom", passthrough: [{ method: "GET", path: "models" }] }))).toEqual(["paths"]);
+    expect(capabilitiesOf(endpointChoicesOf({ type: "custom", passthrough: [{ method: "GET", path: "models" }] }))).toEqual(["paths"]);
     // A built-in connection's stored paths are ignored: an app lists its own passthrough endpoints.
-    const openai = operationsOf({ type: "openai", passthrough: [{ method: "GET", path: "v1/files" }] });
-    expect(openai.map((operation) => operation.name)).toEqual(operationsOf({ type: "openai" }).map((operation) => operation.name));
-    expect(openai.some((operation) => operation.capability === "paths")).toBe(false);
-    expect(operationsOf({ type: "custom" })).toEqual([]);
+    const openai = endpointChoicesOf({ type: "openai", passthrough: [{ method: "GET", path: "v1/files" }] });
+    expect(openai).toEqual(endpointChoicesOf({ type: "openai" }));
+    expect(endpointChoicesOf({ type: "custom" })).toEqual([]);
   });
 
-  it("groups each provider's operations into plain capabilities, aliases only beside their own", () => {
-    expect(capabilitiesOf(operationsOf({ type: "openai" }))).toEqual(["text", "images", "embeddings", "speech", "transcription", "live"]);
+  it("allows everything but agents until the route lists models", () => {
+    const elevenlabs = endpointChoicesOf({ type: "elevenlabs" });
+    expect(everythingOf(elevenlabs, false)).not.toContain("WS /v1/convai/conversation");
+    expect(everythingOf(elevenlabs, true)).toContain("WS /v1/convai/conversation");
+  });
+
+  it("groups each provider's endpoints into plain capabilities, aliases only beside their own", () => {
+    expect(capabilitiesOf(endpointChoicesOf({ type: "openai" }))).toEqual(["text", "images", "embeddings", "speech", "transcription", "live"]);
     // Anthropic takes v1's transcription paths by their shape alone, but transcribes nothing itself.
-    expect(capabilitiesOf(operationsOf({ type: "anthropic" }))).toEqual(["text"]);
-    expect(capabilitiesOf(operationsOf({ type: "elevenlabs" }))).toEqual(["speech", "transcription", "agents"]);
-    expect(capabilitiesOf(operationsOf({ type: "deepgram" }))).toEqual(["transcription"]);
-    expect(capabilitiesOf(operationsOf({ type: "fal" }))).toEqual(["media"]);
+    expect(capabilitiesOf(endpointChoicesOf({ type: "anthropic" }))).toEqual(["text"]);
+    expect(capabilitiesOf(endpointChoicesOf({ type: "elevenlabs" }))).toEqual(["speech", "transcription", "agents"]);
+    expect(capabilitiesOf(endpointChoicesOf({ type: "deepgram" }))).toEqual(["transcription"]);
+    expect(capabilitiesOf(endpointChoicesOf({ type: "fal" }))).toEqual(["media"]);
   });
 });
 
@@ -74,16 +73,5 @@ describe("suggestedPath", () => {
     // A connection that leaves the fields out goes straight to the provider.
     expect(suggestedPath("openai", "POST", "realtime/client_secrets", {})).toBeNull();
     expect(suggestedPath("openai", "POST", "realtime/client_secrets", { baseUrl: null, cloudflareGateway: undefined })).toBeNull();
-  });
-});
-
-describe("endpointLabel", () => {
-  it("shows the path an operation calls at its provider, or words for requests with no single path", () => {
-    expect(endpointLabel("openai.chat")).toBe("/v1/chat/completions");
-    expect(endpointProvider("openai.chat")).toBe("openai");
-    expect(endpointLabel("passthrough")).toBe("Passthrough endpoint");
-    expect(endpointProvider("passthrough")).toBeUndefined();
-    // One this build does not know keeps its name.
-    expect(endpointLabel("future.thing")).toBe("future.thing");
   });
 });

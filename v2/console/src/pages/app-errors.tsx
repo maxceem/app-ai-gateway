@@ -7,7 +7,7 @@
  * - Failed proxied requests come from the usage totals as one count per day
  *   (`failed_charges`), so the failures table shows them as one row; the Usage
  *   tab's breakdown by status splits them.
- * - A refusal names the operation it asked for, not v1's route or endpoint,
+ * - A refusal names the provider endpoint it asked for, not v1's route or endpoint,
  *   and an API key as `app_key_id`. A requested model the gateway does not
  *   know reads `unrecognized`: it was the caller's own text.
  * - Pages go back with the `before` cursor the API hands out, not a numeric id.
@@ -32,7 +32,6 @@ import { AuthOutcomeBadge } from "@/components/status-badge";
 import { foldOutcomes } from "@/lib/auth-events";
 import { formatDateTime, formatDuration, formatNumber, formatPercent } from "@/lib/format";
 import { isAppleNetwork, networkLabel } from "@/lib/networks";
-import { endpointLabel } from "@/lib/providers";
 import { useAuthEventSummary, useAuthEvents, useRejectionEvents, type AuthEventQuery, type RejectionQuery } from "@/lib/queries";
 import { AUTH_EVENT_OUTCOMES, REJECTION_SCOPES } from "@contracts/diagnostics";
 
@@ -325,7 +324,7 @@ export function ErrorsTab({ appId }: { appId: string }) {
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       {event.provider_slug ? <span className="block text-muted-foreground">{event.provider_slug}</span> : null}
-                      {event.operation ? endpointLabel(event.operation) : "—"}
+                      {event.provider_endpoint ?? "—"}
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       {event.model === "unrecognized" ? (

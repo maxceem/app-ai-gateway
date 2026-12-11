@@ -21,7 +21,7 @@ import { Hint } from "@/components/hint";
 import { useConsoleSession } from "@/lib/console-session";
 import { usePrices, useProviders } from "@/lib/queries";
 import { modelKind, suggestedModels } from "@/lib/model-prices";
-import { capabilitiesOf, capabilityOfKind, operationsOf } from "@/lib/providers";
+import { capabilitiesOf, capabilityOfKind, endpointChoicesOf } from "@/lib/providers";
 import { SuggestInput } from "@/components/suggest-input";
 import { StaleDraftNotice } from "@/components/stale-draft-notice";
 import { Problem, ProblemArea, ProblemsShown } from "@/components/problem";
@@ -36,7 +36,8 @@ import { sameJson } from "@contracts/canonical-json";
 import { CUSTOM_PROVIDER_TYPE, customDescription } from "@providers/custom";
 import { BUILT_IN_PROVIDERS } from "@providers/index";
 import type { ProviderDescription } from "@providers/operation";
-import { declaredOperation, customEndpointDeclarationProblem, customEndpointShape } from "@providers/custom-endpoints";
+import { customEndpointDeclarationProblem, customEndpointShape } from "@providers/custom-endpoints";
+import { compiled, providerEndpointOf } from "@providers/provider-endpoint";
 import { sentence } from "@/lib/format";
 
 // ---------------------------------------------------------------------------
@@ -162,7 +163,8 @@ interface FallbackDraft {
   /** The stored fallback this row edits, kept whole so fields the form does not show survive. */
   original: Record<string, unknown> | null;
   provider: string;
-  operation: string;
+  /** The provider endpoint it names, or empty for the first that fits. */
+  providerEndpoint: string;
   model: string;
 }
 
@@ -173,7 +175,7 @@ interface CustomEndpointDraft {
   original: Record<string, unknown> | null;
   slug: string;
   provider: string;
-  operation: string;
+  providerEndpoint: string;
   model: string;
   maxOutputTokens: string;
   params: string;
@@ -184,7 +186,7 @@ interface CustomEndpointDraft {
 
 /**
  * Whether a card is new or saves as something other than what is stored:
- * only those meet their operation's rules, as the gateway judges only new or
+ * only those meet their provider endpoint's rules, as the gateway judges only new or
  * changed Custom Endpoints. Compared as saved, so reformatted parameters alone are no change.
  */
 function isChanged(draft: CustomEndpointDraft): boolean {
@@ -211,14 +213,14 @@ function draftsOf(stored: CustomEndpoints): CustomEndpointDraft[] {
     originalSlug: slug,
     slug,
     provider: customEndpoint.provider,
-    operation: customEndpoint.operation,
+    providerEndpoint: customEndpoint.provider_endpoint,
     model: customEndpoint.model,
     maxOutputTokens: customEndpoint.max_output_tokens === undefined ? "" : String(customEndpoint.max_output_tokens),
     params: textOf(customEndpoint.params),
     fallback: (customEndpoint.fallback ?? []).map((one) => ({
       original: one as unknown as Record<string, unknown>,
       provider: one.provider,
-      operation: one.operation ?? "",
+      providerEndpoint: one.provider_endpoint ?? "",
       model: one.model,
     })),
   }));
@@ -243,7 +245,7 @@ function customEndpointsOf(drafts: CustomEndpointDraft[]): CustomEndpoints {
       const original = draft.original ?? {};
       const customEndpoint = structuredClone(original);
       customEndpoint.provider = draft.provider;
-      customEndpoint.operation = draft.operation;
+      customEndpoint.provider_endpoint = draft.providerEndpoint;
       customEndpoint.model = draft.model.trim();
       if (draft.maxOutputTokens !== (original.max_output_tokens === undefined ? "" : String(original.max_output_tokens))) {
         edited(customEndpoint, "max_output_tokens", draft.maxOutputTokens.trim() === "" ? undefined : Number(draft.maxOutputTokens.trim()));
@@ -254,7 +256,7 @@ function customEndpointsOf(drafts: CustomEndpointDraft[]): CustomEndpoints {
       const fallback = draft.fallback.map((one) => {
         const row = structuredClone(one.original ?? {});
         row.provider = one.provider;
-        edited(row, "operation", one.operation === "" ? undefined : one.operation);
+        edited(row, "provider_endpoint", one.providerEndpoint === "" ? undefined : one.providerEndpoint);
         row.model = one.model.trim();
         return row;
       });
@@ -267,26 +269,25 @@ function customEndpointsOf(drafts: CustomEndpointDraft[]): CustomEndpoints {
 }
 
 /**
- * The operations of a connection a Custom Endpoint may use: a call measured from its
+ * The provider endpoints of a connection a Custom Endpoint may use: a call measured from its
  * answer, a POST, naming its model where the Custom Endpoint can set it. The gateway
  * checks the rest when the Custom Endpoint is saved. A path v1 served by its shape
- * alone, which the provider does not document, is not offered: the list
- * names each operation by its path. One already saved still shows.
+ * alone, which the provider does not document, is not offered. One already saved still shows.
  */
-export function customEndpointOperations(connection: { type: string; baseUrl?: string | null; passthrough?: ProviderConnection["passthrough"] }): string[] {
+export function customEndpointChoices(connection: { type: string; baseUrl?: string | null; passthrough?: ProviderConnection["passthrough"] }): string[] {
   const description = describe(connection);
   if (description === null) return [];
-  // The gateway's own rule (`customEndpointDeclarationProblem`), on the operations at the paths this connection really has.
-  const names = description.endpoints
-    .filter((operation) => operation.v1Layout !== true && customEndpointDeclarationProblem(description, operation) === null)
-    .map((operation) => operation.name);
-  return [...new Set(names)];
+  // The gateway's own rule (`customEndpointDeclarationProblem`), on the endpoints at the paths this connection really has.
+  const endpoints = description.endpoints
+    .filter((declaration) => declaration.v1Layout !== true && customEndpointDeclarationProblem(description, declaration) === null)
+    .map(providerEndpointOf);
+  return [...new Set(endpoints)];
 }
 
 /**
  * A connection's description, as the gateway builds it: a built-in type's
  * own, or a custom provider's from its base URL and listed paths. The key
- * header does not change which operations it has, so a stand-in is used.
+ * header does not change which endpoints it has, so a stand-in is used.
  */
 function describe(connection: { type: string; baseUrl?: string | null; passthrough?: ProviderConnection["passthrough"] }): ProviderDescription | null {
   if (Object.hasOwn(BUILT_IN_PROVIDERS, connection.type)) return BUILT_IN_PROVIDERS[connection.type]!;
@@ -294,14 +295,10 @@ function describe(connection: { type: string; baseUrl?: string | null; passthrou
   return customDescription({ baseUrl: connection.baseUrl, auth: { header: "authorization", format: "{key}" }, paths: connection.passthrough ?? [] });
 }
 
-/**
- * How an operation reads in a list: the path it calls at the provider, such as
- * `/v1/chat/completions`, which says more than its name. All of them are POST.
- * One this build does not know keeps its name.
- */
-function operationPath(connection: ProviderConnection | undefined, name: string): string {
-  const operation = (connection === undefined ? undefined : describe(connection)?.endpoints.find((item) => item.name === name)) ?? declaredOperation(name);
-  return operation === null ? name : `/${operation.match.path}`;
+/** The API style of a connection's provider endpoint, or undefined when it has none or no such endpoint. */
+function styleOf(connection: ProviderConnection | undefined, endpoint: string): string | undefined {
+  const description = connection === undefined ? null : describe(connection);
+  return description === null ? undefined : (compiled(description).declaration(endpoint)?.style ?? undefined);
 }
 
 /** Whether a parsed value holds a number JSON cannot carry: one too large, which reads as Infinity and would be sent as null. */
@@ -312,13 +309,13 @@ function hasNonFinite(value: unknown): boolean {
   return false;
 }
 
-/** What is wrong with one Custom Endpoint draft, by field, in words: the form's own rules, and the chosen operation's. */
+/** What is wrong with one Custom Endpoint draft, by field, in words: the form's own rules, and the chosen endpoint's. */
 function customEndpointProblems(draft: CustomEndpointDraft, slugs: string[], connections: ProviderConnection[]): Record<string, string> {
   const problems: Record<string, string> = {};
   if (!CUSTOM_ENDPOINT_SLUG_PATTERN.test(draft.slug)) problems.slug = "Use 1 to 64 characters from a-z, 0-9 and -.";
   else if (slugs.filter((slug) => slug === draft.slug).length > 1) problems.slug = "Another Custom Endpoint has this name.";
   if (draft.provider === "") problems.provider = "Choose a provider.";
-  if (draft.operation === "") problems.operation = "Choose a provider endpoint.";
+  if (draft.providerEndpoint === "") problems.provider_endpoint = "Choose a provider endpoint.";
   if (draft.model.trim() === "") problems.model = "Name the model.";
   if (draft.maxOutputTokens.trim() !== "" && !/^[1-9]\d*$/u.test(draft.maxOutputTokens.trim())) problems.max_output_tokens = "Use a whole number, or leave it empty.";
   if (draft.params.trim() !== "") {
@@ -342,7 +339,7 @@ function customEndpointProblems(draft: CustomEndpointDraft, slugs: string[], con
   });
   if (!shape.ok) {
     const [first, position] = shape.path.split(".");
-    problems[first === "fallback" ? `fallback.${position}` : (first ?? "operation")] = shape.message;
+    problems[first === "fallback" ? `fallback.${position}` : (first ?? "provider_endpoint")] = shape.message;
   }
   return problems;
 }
@@ -355,13 +352,13 @@ const EXAMPLE_MODEL = "gpt-5.5-mini";
 /**
  * The models a Custom Endpoint's model field suggests: the provider's priced models,
  * leaving out those the price list says are for another use than the
- * operation's, such as a speech model for a chat operation.
+ * endpoint's, such as a speech model for a chat endpoint.
  */
-function customEndpointModels(connection: ProviderConnection | undefined, operation: string, prices: PriceList | undefined): string[] {
+function customEndpointModels(connection: ProviderConnection | undefined, endpoint: string, prices: PriceList | undefined): string[] {
   if (connection === undefined || prices === undefined) return [];
   const all = suggestedModels(connection, prices);
-  const choices = operationsOf(connection);
-  const use = choices.find((choice) => choice.name === operation)?.capability;
+  const choices = endpointChoicesOf(connection);
+  const use = choices.find((choice) => choice.endpoint === endpoint)?.capability;
   if (use === undefined) return all;
   const uses = capabilitiesOf(choices);
   return all.filter((model) => {
@@ -433,7 +430,7 @@ export function CustomEndpointsTab({ app }: { app: App }) {
 
   const add = () => {
     const key = nextKey++;
-    change([...drafts, { key, original: null, slug: "", provider: "", operation: "", model: "", maxOutputTokens: "", params: "", fallback: [], originalSlug: null }]);
+    change([...drafts, { key, original: null, slug: "", provider: "", providerEndpoint: "", model: "", maxOutputTokens: "", params: "", fallback: [], originalSlug: null }]);
     // A new Custom Endpoint starts open: it has nothing to read yet.
     setExpanded((current) => ({ ...current, [key]: true }));
   };
@@ -460,9 +457,9 @@ export function CustomEndpointsTab({ app }: { app: App }) {
               {drafts.map((draft) => {
                 const found = problems.get(draft.key) ?? {};
                 const connection = connections.find((item) => item.slug === draft.provider);
-                const operations = connection ? customEndpointOperations(connection) : [];
-                const style = declaredOperation(draft.operation)?.style;
-                const models = customEndpointModels(connection, draft.operation, priceList);
+                const endpoints = connection ? customEndpointChoices(connection) : [];
+                const style = styleOf(connection, draft.providerEndpoint);
+                const models = customEndpointModels(connection, draft.providerEndpoint, priceList);
                 const open = expanded[draft.key] ?? false;
                 const name = draft.slug || "new endpoint";
                 const panelId = `endpoint-${draft.key}`;
@@ -535,9 +532,9 @@ export function CustomEndpointsTab({ app }: { app: App }) {
                             disabled={disabled}
                             onValueChange={(slug) => {
                               const next = connections.find((item) => item.slug === slug);
-                              const offered = next ? customEndpointOperations(next) : [];
-                              // The chosen operation stays when the new provider has it too; otherwise the person chooses one, never another API picked for them.
-                              update(draft.key, { provider: slug, operation: offered.includes(draft.operation) ? draft.operation : "" });
+                              const offered = next ? customEndpointChoices(next) : [];
+                              // The chosen endpoint stays when the new provider has it too; otherwise the person chooses one, never another API picked for them.
+                              update(draft.key, { provider: slug, providerEndpoint: offered.includes(draft.providerEndpoint) ? draft.providerEndpoint : "" });
                             }}
                           >
                             <SelectTrigger id={`endpoint-provider-${draft.key}`} className="w-full bg-background">
@@ -556,21 +553,25 @@ export function CustomEndpointsTab({ app }: { app: App }) {
                           </Select>
                           <Problem>{found.provider ?? refusedAt(draft.slug, "provider")}</Problem>
                         </Field>
-                        <Field label="Provider endpoint" htmlFor={`endpoint-operation-${draft.key}`}>
-                          <Select value={draft.operation} disabled={disabled || connection === undefined} onValueChange={(operation) => update(draft.key, { operation })}>
-                            <SelectTrigger id={`endpoint-operation-${draft.key}`} className="w-full bg-background">
+                        <Field label="Provider endpoint" htmlFor={`endpoint-provider-endpoint-${draft.key}`}>
+                          <Select
+                            value={draft.providerEndpoint}
+                            disabled={disabled || connection === undefined}
+                            onValueChange={(providerEndpoint) => update(draft.key, { providerEndpoint })}
+                          >
+                            <SelectTrigger id={`endpoint-provider-endpoint-${draft.key}`} className="w-full bg-background">
                               <SelectValue placeholder="Select an endpoint" />
                             </SelectTrigger>
                             <SelectContent>
-                              {/* A stored operation this build does not list still shows, so it is not lost. */}
-                              {[...new Set([...(draft.operation ? [draft.operation] : []), ...operations])].map((operationName) => (
-                                <SelectItem key={operationName} value={operationName}>
-                                  {operationPath(connection, operationName)}
+                              {/* A stored endpoint this build does not list still shows, so it is not lost. */}
+                              {[...new Set([...(draft.providerEndpoint ? [draft.providerEndpoint] : []), ...endpoints])].map((endpoint) => (
+                                <SelectItem key={endpoint} value={endpoint}>
+                                  {endpoint}
                                 </SelectItem>
                               ))}
                             </SelectContent>
                           </Select>
-                          <Problem>{found.operation ?? refusedAt(draft.slug, "operation")}</Problem>
+                          <Problem>{found.provider_endpoint ?? refusedAt(draft.slug, "provider_endpoint")}</Problem>
                         </Field>
                         <Field
                           label="Model"
@@ -630,7 +631,7 @@ export function CustomEndpointsTab({ app }: { app: App }) {
                               variant="outline"
                               size="sm"
                               disabled={disabled || connections.length === 0}
-                              onClick={() => update(draft.key, { fallback: [...draft.fallback, { original: null, provider: "", operation: "", model: "" }] })}
+                              onClick={() => update(draft.key, { fallback: [...draft.fallback, { original: null, provider: "", providerEndpoint: "", model: "" }] })}
                             >
                               <Plus className="size-3.5" />
                               Add fallback
@@ -639,11 +640,11 @@ export function CustomEndpointsTab({ app }: { app: App }) {
                           {draft.fallback.length === 0 ? <EmptyState>No fallback. A failing provider is returned to the client as-is.</EmptyState> : null}
                           {draft.fallback.map((one, index) => {
                             const fallbackConnection = connections.find((item) => item.slug === one.provider);
-                            const fallbackOperations = (fallbackConnection ? customEndpointOperations(fallbackConnection) : []).filter(
-                              (operationName) => style === undefined || declaredOperation(operationName)?.style === style,
+                            const fallbackEndpoints = (fallbackConnection ? customEndpointChoices(fallbackConnection) : []).filter(
+                              (endpoint) => style === undefined || styleOf(fallbackConnection, endpoint) === style,
                             );
-                            // A fallback with no operation named speaks the Custom Endpoint's API, so its models are judged by that.
-                            const fallbackModels = customEndpointModels(fallbackConnection, one.operation || draft.operation, priceList);
+                            // A fallback with no endpoint named speaks the Custom Endpoint's API, so its models are judged by that.
+                            const fallbackModels = customEndpointModels(fallbackConnection, one.providerEndpoint || draft.providerEndpoint, priceList);
                             const setFallback = (next: Partial<FallbackDraft>) =>
                               update(draft.key, { fallback: draft.fallback.map((item, position) => (position === index ? { ...item, ...next } : item)) });
                             return (
@@ -654,7 +655,7 @@ export function CustomEndpointsTab({ app }: { app: App }) {
                                     <Label htmlFor={`fallback-provider-${draft.key}-${index}`} className="text-xs text-muted-foreground">
                                       Provider
                                     </Label>
-                                    {/* A named operation is kept as it is: where the new provider does not offer it, the row says so and
+                                    {/* A named endpoint is kept as it is: where the new provider does not offer it, the row says so and
                                         Save waits for a choice, and going back to the first provider finds it unchanged. */}
                                     <Select value={one.provider} disabled={disabled} onValueChange={(provider) => setFallback({ provider })}>
                                       <SelectTrigger id={`fallback-provider-${draft.key}-${index}`} className="w-full bg-background">
@@ -673,22 +674,22 @@ export function CustomEndpointsTab({ app }: { app: App }) {
                                     </Select>
                                   </div>
                                   <div className="min-w-[150px] flex-1 space-y-1.5">
-                                    <Label htmlFor={`fallback-operation-${draft.key}-${index}`} className="text-xs text-muted-foreground">
+                                    <Label htmlFor={`fallback-provider-endpoint-${draft.key}-${index}`} className="text-xs text-muted-foreground">
                                       Endpoint
                                     </Label>
                                     <Select
-                                      value={one.operation || "first"}
+                                      value={one.providerEndpoint || "first"}
                                       disabled={disabled || fallbackConnection === undefined}
-                                      onValueChange={(operation) => setFallback({ operation: operation === "first" ? "" : operation })}
+                                      onValueChange={(endpoint) => setFallback({ providerEndpoint: endpoint === "first" ? "" : endpoint })}
                                     >
-                                      <SelectTrigger id={`fallback-operation-${draft.key}-${index}`} className="w-full bg-background">
+                                      <SelectTrigger id={`fallback-provider-endpoint-${draft.key}-${index}`} className="w-full bg-background">
                                         <SelectValue />
                                       </SelectTrigger>
                                       <SelectContent>
                                         <SelectItem value="first">The first that fits</SelectItem>
-                                        {[...new Set([...(one.operation ? [one.operation] : []), ...fallbackOperations])].map((operationName) => (
-                                          <SelectItem key={operationName} value={operationName}>
-                                            {operationPath(fallbackConnection, operationName)}
+                                        {[...new Set([...(one.providerEndpoint ? [one.providerEndpoint] : []), ...fallbackEndpoints])].map((endpoint) => (
+                                          <SelectItem key={endpoint} value={endpoint}>
+                                            {endpoint}
                                           </SelectItem>
                                         ))}
                                       </SelectContent>
