@@ -469,6 +469,26 @@ describe("saving a custom provider", () => {
     expect(swapped.body.error.code).toBe("pricing_not_configured");
   });
 
+  it("refuses another billable API style on a path a Custom Endpoint names, and allows it where none does", async () => {
+    const key = await seedManagementKey();
+    const run = { method: "POST", path: "v1/run", style: "openai-chat" };
+    const named = await createCustom(key, { passthrough: [run], pricing: PRICING });
+    const slug = named.body.provider.slug as string;
+    const config = {
+      authentication: { type: "api_key", end_user: { source: "none" } },
+      routing: { providers: {} },
+      custom_endpoints: { run: { provider: slug, provider_endpoint: "POST /v1/run", model: "local-llm" } },
+    };
+    expect((await admin(key, "POST", "/v2/admin/apps", { name: "Run", config })).status).toBe(201);
+    // Responses bills the same rates, but a chat Custom Endpoint cannot speak it.
+    const responses = { ...run, style: "openai-responses" };
+    const swapped = await admin(key, "PUT", `/v2/admin/providers/${named.body.provider.id}`, { revision: 1, passthrough: [responses] });
+    expect(swapped.status, JSON.stringify(swapped.body)).toBe(400);
+    expect(swapped.body.error).toMatchObject({ code: "invalid_request", data: { slug, provider_endpoint: "POST /v1/run" } });
+    const unnamed = await createCustom(key, { passthrough: [run], pricing: PRICING });
+    expect((await admin(key, "PUT", `/v2/admin/providers/${unnamed.body.provider.id}`, { revision: 1, passthrough: [responses] })).status).toBe(200);
+  });
+
   it("judges the calls a change makes reachable again: an API style re-listed for a model with no rate is refused", async () => {
     const key = await seedManagementKey();
     const chatPath = { method: "POST", path: "chat/completions", style: "openai-chat" };

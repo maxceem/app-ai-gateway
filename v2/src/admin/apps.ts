@@ -556,7 +556,8 @@ export interface ConnectionState {
  * after is refused, naming the apps. Its exact text is compared
  * (`compiled(…).has`), so renaming a path part, such as `{id}` to `{item}`,
  * is caught too, and so is a custom path that keeps its text but loses its
- * API style: it is then only a listed path, served without metering. An
+ * API style: it is then only a listed path, served without metering. A path
+ * a Custom Endpoint or fallback names may not change its style either. An
  * endpoint the connection did not have before is not judged again, so a
  * change of rates alone never fails on one.
  */
@@ -597,9 +598,13 @@ export async function checkConnectionChange(
     }
     if (config === null) continue;
     if (had !== null) {
-      for (const endpoint of storedEndpoints(config, connection.slug)) {
+      for (const { endpoint, custom } of storedEndpoints(config, connection.slug)) {
         // Gone, or kept only as a listed path: a path that loses its API style is no longer the endpoint the app named.
-        const lost = (had.has(endpoint) && !has.has(endpoint)) || (had.declaration(endpoint) !== null && has.declaration(endpoint) === null);
+        // A Custom Endpoint or fallback speaks one API style: another style on the same path cannot serve it.
+        const lost =
+          (had.has(endpoint) && !has.has(endpoint)) ||
+          (had.declaration(endpoint) !== null && has.declaration(endpoint) === null) ||
+          (custom && had.declaration(endpoint)?.style !== has.declaration(endpoint)?.style);
         if (lost) removed.set(endpoint, (removed.get(endpoint) ?? new Set()).add(app.name));
       }
     }
@@ -638,12 +643,17 @@ export async function checkConnectionChange(
   }
 }
 
-/** Every provider endpoint an app names for one connection: its route's list, and its Custom Endpoints' and fallbacks'. */
-function storedEndpoints(config: AppCallConfig, slug: string): string[] {
-  const named = [...(Object.hasOwn(config.routing.providers, slug) ? (config.routing.providers[slug]!.provider_endpoints ?? []) : [])];
+/**
+ * Every provider endpoint an app names for one connection: its route's list, and its Custom Endpoints' and
+ * fallbacks' (`custom`).
+ */
+function storedEndpoints(config: AppCallConfig, slug: string): { endpoint: string; custom: boolean }[] {
+  const named = (Object.hasOwn(config.routing.providers, slug) ? (config.routing.providers[slug]!.provider_endpoints ?? []) : []).map((endpoint) => ({ endpoint, custom: false }));
   for (const customEndpoint of Object.values(config.custom_endpoints ?? {})) {
-    if (customEndpoint.provider === slug) named.push(customEndpoint.provider_endpoint);
-    for (const fallback of customEndpoint.fallback ?? []) if (fallback.provider === slug && fallback.provider_endpoint !== undefined) named.push(fallback.provider_endpoint);
+    if (customEndpoint.provider === slug) named.push({ endpoint: customEndpoint.provider_endpoint, custom: true });
+    for (const fallback of customEndpoint.fallback ?? []) {
+      if (fallback.provider === slug && fallback.provider_endpoint !== undefined) named.push({ endpoint: fallback.provider_endpoint, custom: true });
+    }
   }
   return named;
 }
