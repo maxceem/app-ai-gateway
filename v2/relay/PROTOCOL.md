@@ -296,7 +296,7 @@ call its backend model makes, at that model's own price.
 
 ### A provider the gateway does not know
 
-A custom provider's listed WebSocket path (operation `websocket`) uses the
+A custom provider's listed WebSocket path (its provider endpoint `WS /<path>`) uses the
 `generic` adapter. It is billed by connection time alone, at the per-minute
 price the path is listed with.
 
@@ -387,7 +387,7 @@ An observed session has no client socket (plan section 5). Media goes between
 the app and the provider directly; the relay holds only the call's side
 channel. OpenAI Realtime over WebRTC is the one observed session (plan step
 12): the app asks the gateway for a session with the path `v1/realtime/calls`
-(operation `openai.realtime.calls`), and the answer's `relay_url` is an
+(provider endpoint `POST /v1/realtime/calls`), and the answer's `relay_url` is an
 `https` address.
 
 - **Starting:** the app sends its offer to the session path in a `POST`, with

@@ -2,9 +2,9 @@ import { CUSTOM_PATH_STYLES, CUSTOM_PROVIDER_TYPE } from "@contracts/admin";
 import { destinationText, keyDestinations, type RouteSetting } from "@providers/destinations";
 import { BUILT_IN_PROVIDERS } from "@providers/index";
 import { providerTypes } from "@providers/provider-types";
-import { compilePassthrough, ProviderMatcher, upstreamRoute } from "@providers/matcher";
+import { compilePassthrough, upstreamRoute } from "@providers/matcher";
 import type { HttpMethod, SuggestedPath } from "@providers/declaration";
-import { listedEndpointOf, providerEndpointOf } from "@providers/provider-endpoint";
+import { compiled, listedEndpointOf, providerEndpointOf } from "@providers/provider-endpoint";
 
 /** What people call each built-in provider, and a custom one. A type this build does not know shows as itself. */
 export function providerLabel(type: string): string {
@@ -38,8 +38,6 @@ export interface ConnectionRoute {
   readonly cloudflareGateway?: object | null | undefined;
 }
 
-const MATCHERS = new Map<string, ProviderMatcher>();
-
 /**
  * A provider's suggested passthrough endpoint for a method and path (plan section 4.5): its safe defaults,
  * and whether it mints a live-session secret. Judged where the provider reads the path, as saving judges it,
@@ -49,18 +47,16 @@ export function suggestedPath(type: string, method: string, path: string, route?
   if (!Object.hasOwn(BUILT_IN_PROVIDERS, type)) return null;
   const description = BUILT_IN_PROVIDERS[type]!;
   if ((description.suggestedPaths ?? []).length === 0) return null;
-  let compiled;
+  let listing;
   try {
-    compiled = compilePassthrough([{ method: method as HttpMethod, path }])[0];
+    listing = compilePassthrough([{ method: method as HttpMethod, path }])[0];
   } catch {
     return null;
   }
-  if (compiled === undefined) return null;
-  let matcher = MATCHERS.get(type);
-  if (matcher === undefined) MATCHERS.set(type, (matcher = new ProviderMatcher(description)));
+  if (listing === undefined) return null;
   // A field left out means none: never read as "through Cloudflare".
   const setting = { baseUrl: route?.baseUrl ?? null, cloudflareGateway: route?.cloudflareGateway ?? null };
-  return matcher.suggestionFor(compiled, upstreamRoute(description, setting));
+  return compiled(description).matcher.suggestionFor(listing, upstreamRoute(description, setting));
 }
 
 /** The API styles a custom provider's path may speak. */
