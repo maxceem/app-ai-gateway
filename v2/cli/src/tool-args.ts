@@ -165,8 +165,8 @@ function scalarValue(field: Pick<Field, "flag">, kind: Exclude<FieldKind, "list"
 
 /**
  * The values one list flag gives: a JSON array as the whole list, otherwise
- * comma-separated values, so `--providers a,b` and `--providers a --providers
- * b` say the same. A value holding a comma is written in a JSON array.
+ * comma-separated values, so `--models a,b` and `--models a --models b` say
+ * the same. A value holding a comma is written in a JSON array.
  */
 export function listValues(field: Pick<Field, "flag" | "item">, text: string): unknown[] {
   if (text.trimStart().startsWith("[")) {

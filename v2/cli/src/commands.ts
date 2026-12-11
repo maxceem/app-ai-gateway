@@ -282,7 +282,7 @@ async function appDocument(flags: Flags): Promise<AppDocument> {
   if (!name) fail("invalid_input", "--name is required, or --file with a whole app document.");
   if (flags.status !== undefined && !STATUSES.has(flags.status)) fail("invalid_input", `--status must be one of ${APP_STATUSES.join(", ")}.`);
   const status = flags.status === undefined ? {} : { status: flags.status as AppDocument["status"] & string };
-  const routing = routingOf(listOf(flags.providers));
+  const routing = routingOf(flagList(flags.provider));
   const type = flags.type ?? "ios";
   if (type === "ios") {
     if (!flags["team-id"] || !flags["bundle-id"])
@@ -318,26 +318,33 @@ async function appDocument(flags: Flags): Promise<AppDocument> {
 }
 
 /**
- * `--providers`, as the app's routing: each `slug`, or `slug=operation+operation`.
- * A bare slug allows everything the connection offers, as the console does
- * when a connection is allowed: its entry names no operations. A custom
- * provider's plain and WebSocket endpoints are the operation `custom.paths`.
- * An app's own passthrough endpoints are not operations: they go in the app
- * config (`--file`, or `agw app update --patch`). Nothing when the flag
- * is not given.
+ * `--provider`, as the app's routing. Each one is a `slug`, or
+ * `slug=ENDPOINT` with one provider endpoint, such as
+ * `openai="POST /v1/chat/completions"`; repeat it to allow more endpoints on
+ * the same connection. A bare slug allows everything the connection offers,
+ * as the console does when a connection is allowed: its entry names no
+ * provider endpoints. An app's own passthrough endpoints go in the app config
+ * instead (`--file`, or `agw app update --patch`). Nothing when the flag is
+ * not given. The gateway checks each endpoint when the app is saved.
  */
-function routingOf(entries: string[]): { routing?: { providers: Record<string, { operations?: string[] }> } } {
+function routingOf(entries: string[]): { routing?: { providers: Record<string, { provider_endpoints?: string[] }> } } {
   if (entries.length === 0) return {};
-  const providers: Record<string, { operations?: string[] }> = {};
+  const hint = 'Write a slug, or slug="METHOD /path", such as openai="POST /v1/chat/completions".';
+  const named = new Map<string, string[] | null>();
   for (const entry of entries) {
     const at = entry.indexOf("=");
     const slug = (at < 0 ? entry : entry.slice(0, at)).trim();
-    if (slug === "") fail("invalid_input", `--providers: ${entry} names no provider connection.`, "Write a slug, or slug=operation+operation.");
-    if (Object.hasOwn(providers, slug)) fail("invalid_input", `--providers names ${slug} twice.`);
-    const named = at < 0 ? [] : entry.slice(at + 1).split("+").map((operation) => operation.trim()).filter((operation) => operation !== "");
-    if (at >= 0 && named.length === 0) fail("invalid_input", `--providers: ${slug}= names no operation.`, "Write slug=operation+operation, or the slug alone.");
-    providers[slug] = named.length > 0 ? { operations: named } : {};
+    if (slug === "") fail("invalid_input", `--provider ${entry} names no provider connection.`, hint);
+    const endpoint = at < 0 ? null : entry.slice(at + 1).trim().replace(/\s+/gu, " ");
+    if (endpoint === "") fail("invalid_input", `--provider ${slug}= names no provider endpoint.`, hint);
+    const before = named.get(slug);
+    if (before !== undefined && (before === null || endpoint === null))
+      fail("invalid_input", `--provider names ${slug} alone and with an endpoint.`, "A slug alone allows every endpoint: give it alone, or name each endpoint.");
+    if (endpoint === null) named.set(slug, null);
+    else if (before?.includes(endpoint)) fail("invalid_input", `--provider names ${slug}="${endpoint}" twice.`);
+    else named.set(slug, [...(before ?? []), endpoint]);
   }
+  const providers = Object.fromEntries([...named].map(([slug, endpoints]) => [slug, endpoints === null ? {} : { provider_endpoints: endpoints }]));
   return { routing: { providers } };
 }
 

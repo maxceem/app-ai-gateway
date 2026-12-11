@@ -82,9 +82,11 @@ From v2 on, every `agw` 2.x keeps working against every later v2 gateway:
 
 agw 2 keeps most of agw 1.x's commands and flags. A few work differently:
 
-- `agw app add --providers <slug>` allows the connection's first operation,
-  as the console does when a connection is allowed. agw 1.x allowed all of
-  them. Name the operations to allow more: `--providers <slug>=<operation>+<operation>`
+- `agw app add` takes `--provider` instead of agw 1.x's `--providers`.
+  `--provider <slug>` allows everything the connection offers, as the
+  console does when a connection is allowed. To allow only some endpoints,
+  name one provider endpoint each time:
+  `--provider <slug>="POST /v1/chat/completions" --provider <slug>="POST /v1/embeddings"`
   (`agw provider types` lists them).
 - A Cloudflare AI Gateway is set on the connection itself:
   `agw provider add --cloudflare-account-id <id> --cloudflare-gateway-id <id> --browser`.
