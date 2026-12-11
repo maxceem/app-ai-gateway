@@ -209,13 +209,19 @@ describe("Usage tab", () => {
     const rows = [
       { key: "POST /v1/chat/completions", label: null, provider_type: "openai", connection: "p1", ...totals, charges: 2 },
       { key: "POST /v1/chat/completions", label: null, provider_type: "openai", connection: "deadbeefdeadbeef0123", ...totals, charges: 1 },
+      // Imported passthrough charges have no endpoint, but keep their connection.
+      { key: null, label: null, provider_type: "openai", connection: "p2", ...totals, charges: 3 },
+      { key: null, label: null, provider_type: "openai", connection: "p3", ...totals, charges: 4 },
     ];
     // The second connection is gone from the list: it keeps its shortened id.
-    renderUsage({ rows, routes: { "/v2/admin/providers": { body: { providers: [{ id: "p1", slug: "openai-main" }] } } } });
+    const providers = [{ id: "p1", slug: "openai-main" }, { id: "p2", slug: "openai-second" }, { id: "p3", slug: "openai-third" }];
+    renderUsage({ rows, routes: { "/v2/admin/providers": { body: { providers } } } });
     await user.click(screen.getByRole("combobox", { name: "Breakdown" }));
     await user.click(await screen.findByRole("option", { name: "By provider endpoint" }));
     expect(await screen.findByText("on openai-main")).toBeTruthy();
     expect(screen.getByText("on deadbe…0123")).toBeTruthy();
+    expect(screen.getByText("on openai-second")).toBeTruthy();
+    expect(screen.getByText("on openai-third")).toBeTruthy();
   });
 
   it("says how many charges in a breakdown row are still without a price", async () => {

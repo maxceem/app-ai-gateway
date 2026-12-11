@@ -271,7 +271,11 @@ export function UsageTab({ app }: { app: App }) {
                   <TableRow key={`${row.connection ?? ""}\u0000${row.key === null ? "none:" : `key:${row.key}`}`}>
                     <TableCell className="font-mono text-xs">
                       {row.key === null ? (
-                        <span className="font-sans text-muted-foreground">none</span>
+                        <span className="inline-flex items-center gap-1.5 font-sans text-muted-foreground">
+                          none
+                          {/* An imported passthrough or unmatched charge has no endpoint but keeps its connection. */}
+                          {dimension === "provider_endpoint" && row.connection != null ? <ConnectionName id={row.connection} /> : null}
+                        </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5">
                           {/* By provider, each key is a provider type: led by its mark, as v1 did. */}
