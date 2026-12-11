@@ -83,8 +83,8 @@ describe("AppsPage", () => {
     expect(await screen.findByText("$3.50")).toBeTruthy();
     expect(screen.getByText(/^in \w+ \d{4} · includes 1 deleted app · 1 unpriced$/u)).toBeTruthy();
     expect(screen.getByText("12")).toBeTruthy();
-    // Errors: the failed requests, and their share of all requests.
-    expect(screen.getByText(/^in \w+ \d{4} · 16\.7% of requests$/u)).toBeTruthy();
+    // Errors: the failed requests, with no share of all requests beside them.
+    expect(screen.queryByText(/of requests$/u)).toBeNull();
     expect(screen.getByText("all time")).toBeTruthy();
     // The app's users, as the card's total and its own cell, with the blocked ones under it.
     await waitFor(() => expect(screen.getAllByText("5")).toHaveLength(2));
@@ -121,7 +121,6 @@ describe("AppsPage", () => {
     // Spend, Requests and Errors; Users comes from another read.
     expect((await screen.findAllByText("unavailable")).length).toBe(3);
     expect(screen.queryByText(/^in \w+ \d{4}/u)).toBeNull();
-    expect(screen.queryByText(/of requests$/u)).toBeNull();
   });
 
   it("creates a server app and shows its first key once, as v1 did", async () => {

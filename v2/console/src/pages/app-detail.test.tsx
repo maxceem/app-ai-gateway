@@ -218,7 +218,7 @@ describe("AppDetailPage", () => {
     await userEvent.click(await screen.findByText("OpenAI EU"));
     expect(screen.getByRole("button", { name: "Limits for openai-eu" }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Switch openai-eu on to change these settings.")).toBeTruthy();
-    const endpoints = () => screen.getByRole("radio", { name: "Selected endpoints" }) as HTMLButtonElement;
+    const endpoints = () => screen.getByRole("switch", { name: "All supported endpoints" }) as HTMLButtonElement;
     expect(endpoints().disabled).toBe(true);
     // A click on the locked settings points at the switch.
     await userEvent.click(document.querySelector("#routing-openai-eu > .cursor-not-allowed")!);
@@ -235,7 +235,7 @@ describe("AppDetailPage", () => {
     renderTab("providers");
 
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
-    await userEvent.click(screen.getByRole("radio", { name: "Selected models" }));
+    await userEvent.click(screen.getByRole("switch", { name: "All models" }));
     const models = screen.getByRole("textbox", { name: "Models" }) as HTMLInputElement;
     // The field clears itself through the input's native value setter, which userEvent's typing does not track, so
     // each step sets the text as the browser has it after a key: a word, then the key that ends it.
@@ -272,7 +272,7 @@ describe("AppDetailPage", () => {
 
     // openai allows chat only.
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
-    await userEvent.click(screen.getByRole("radio", { name: "Selected models" }));
+    await userEvent.click(screen.getByRole("switch", { name: "All models" }));
     const models = (await screen.findByRole("combobox", { name: "Models" })) as HTMLInputElement;
     const tags = () => [...document.querySelectorAll("[data-part=item-text]")].map((tag) => tag.textContent);
     await userEvent.click(models);
@@ -299,7 +299,7 @@ describe("AppDetailPage", () => {
     renderTab("providers");
 
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
-    await userEvent.click(screen.getByRole("radio", { name: "Selected models" }));
+    await userEvent.click(screen.getByRole("switch", { name: "All models" }));
     // With suggestions, the field is a combobox: it offers a list, and still takes any name typed.
     const models = (await screen.findByRole("combobox", { name: "Models" })) as HTMLInputElement;
     // Only the models still offered are suggested, in a list under the field.
@@ -330,7 +330,7 @@ describe("AppDetailPage", () => {
     renderTab("providers");
 
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
-    await userEvent.click(screen.getByRole("radio", { name: "Selected models" }));
+    await userEvent.click(screen.getByRole("switch", { name: "All models" }));
     const models = (await screen.findByRole("combobox", { name: "Models" })) as HTMLInputElement;
     const tags = () => [...document.querySelectorAll("[data-part=item-text]")].map((tag) => tag.textContent);
     await userEvent.click(models);
@@ -365,7 +365,7 @@ describe("AppDetailPage", () => {
     // Every provider is on, so no row has a switch.
     expect(screen.queryByRole("switch", { name: "Enable openai-eu" })).toBeNull();
     // openai allows chat only: settings of its own, marked with a dot on its row.
-    expect(screen.getAllByRole("img", { name: "Custom settings" })).toHaveLength(1);
+    expect(screen.getAllByRole("img", { name: "Some settings configured" })).toHaveLength(1);
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
@@ -379,7 +379,7 @@ describe("AppDetailPage", () => {
     renderTab("providers");
 
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
-    expect(screen.getByRole("radio", { name: "Selected endpoints" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("switch", { name: "All supported endpoints" }).getAttribute("aria-checked")).toBe("false");
     for (const box of screen.getAllByRole("checkbox")) expect(box.getAttribute("aria-checked")).toBe("true");
   });
 
@@ -407,7 +407,7 @@ describe("AppDetailPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Limits for openai" }));
     await userEvent.click(screen.getByRole("button", { name: "Reset to defaults" }));
     expect(screen.queryByRole("button", { name: "Reset to defaults" })).toBeNull();
-    expect(screen.queryByRole("img", { name: "Custom settings" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Some settings configured" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(putBody(fetchMock)).toBeTruthy());
@@ -977,9 +977,9 @@ describe("passthrough endpoints on the app page", () => {
     await addEndpoint("GET", "v1/moderations");
     expect(screen.getByText("Only the passthrough endpoints below.")).toBeTruthy();
     // To all and back: the row stays.
-    await userEvent.click(screen.getByRole("radio", { name: "All supported endpoints" }));
+    await userEvent.click(screen.getByRole("switch", { name: "All supported endpoints" }));
     expect(pathValue()).toEqual(["v1/moderations"]);
-    await userEvent.click(screen.getByRole("radio", { name: "Selected endpoints" }));
+    await userEvent.click(screen.getByRole("switch", { name: "All supported endpoints" }));
     expect(pathValue()).toEqual(["v1/moderations"]);
     // Choosing again starts from every use: untick them for a passthrough-only route.
     for (const box of screen.getAllByRole("checkbox")) if ((box as HTMLButtonElement).getAttribute("aria-checked") === "true") await userEvent.click(box);
@@ -1094,7 +1094,7 @@ describe("passthrough endpoints on the app page", () => {
     await userEvent.click(await screen.findByRole("switch", { name: "Enable my-llm" }));
     await userEvent.click(screen.getByRole("button", { name: "Limits for my-llm" }));
     expect(screen.getByText("All supported endpoints")).toBeTruthy();
-    await userEvent.click(screen.getByRole("radio", { name: "Selected endpoints" }));
+    await userEvent.click(screen.getByRole("switch", { name: "All supported endpoints" }));
     const other = screen.getByText("Other endpoints").closest("label")!;
     expect(other.getAttribute("aria-description")).toBe("GET models/{model_id}");
     expect(screen.getByRole("checkbox", { name: "Chat and text" })).toBeTruthy();

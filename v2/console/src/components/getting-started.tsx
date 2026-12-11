@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Check, ExternalLink, RefreshCw } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { GuardedButton } from "@/components/guarded-button";
 import { FirstRequestDialog, QUICKSTART_URL } from "@/components/first-request";
@@ -53,7 +54,7 @@ function Step({
 
 /**
  * The third step's state for as long as the checklist exists. Nothing in the
- * console can finish it: the whole panel goes once the first request lands.
+ * console can finish it: the first request does, from the app.
  *
  * v1 asked again every 15 seconds. v2 reads it once per load and again on
  * "Check again", as the app's first-call check does (owner, 2026-11-22), so
@@ -154,6 +155,60 @@ function Checklist({ checking, onCheck }: { checking: boolean; onCheck: () => vo
   );
 }
 
+/** Whether the person asked for less motion. Without a way to tell, as in tests, it closes at once. */
+function prefersLessMotion(): boolean {
+  return typeof window.matchMedia !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * The checklist once the first request has landed while it was on screen: every
+ * step ticked and a line that says so. It stays until "Done", with no timer,
+ * since the person is often in their terminal or app when the request lands.
+ * "Done" folds it away; with less motion asked for, it just goes.
+ */
+function AllSet({ usageLink, onDone }: { usageLink: string; onDone: () => void }) {
+  const [closing, setClosing] = useState(false);
+  return (
+    <div
+      className={cn(
+        "grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
+        closing ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr]",
+      )}
+      onTransitionEnd={(event) => {
+        if (closing && event.target === event.currentTarget) onDone();
+      }}
+    >
+      <div className="min-h-0 overflow-hidden">
+        <section aria-label="You’re all set" className="mx-3 mb-3 rounded-lg border border-sidebar-border bg-sidebar-accent/40 px-2 py-2.5">
+          <h2 className="px-1 pb-1.5 text-xs font-semibold">You’re all set</h2>
+          <ol>
+            <Step index={1} label="Add provider" done completedLabel="Provider added" />
+            <Step index={2} label="Create app" done completedLabel="App created" />
+            <Step index={3} label="Send a request" done completedLabel="Received" />
+          </ol>
+          <p role="status" className="px-1 pt-1.5 text-xs text-muted-foreground">
+            Your first request reached the gateway.
+          </p>
+          <div className="flex items-center justify-between gap-2 px-1 pt-2">
+            <Button asChild size="xs" variant="outline">
+              <Link to={usageLink}>See usage</Link>
+            </Button>
+            <Button
+              size="xs"
+              onClick={() => {
+                if (prefersLessMotion()) onDone();
+                else setClosing(true);
+              }}
+            >
+              Done
+            </Button>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
 /**
  * v1's first-run checklist, in the sidebar until the account's first request
  * lands. Completion is read from the data, not remembered: the account has a
@@ -163,9 +218,24 @@ function Checklist({ checking, onCheck }: { checking: boolean; onCheck: () => vo
  * "Has made a call" is the account usage's `first_usage_day`, which is null
  * only while the account has never made one (v1's `has_proxied_requests`).
  * The same read as the apps page's, so on that page it costs nothing extra.
+ *
+ * A first request that lands while the checklist is on screen turns it into
+ * "You’re all set" until "Done". Nothing is stored: on the next load the
+ * account has a request, so neither shows. One made before the page loaded
+ * shows nothing, as the person never saw the checklist wait for it.
  */
 export function GettingStarted() {
   const usage = useAccountUsage(currentMonth());
-  if (!usage.isSuccess || usage.data.first_usage_day !== null) return null;
-  return <Checklist checking={usage.isFetching} onCheck={() => void usage.refetch({ cancelRefetch: false })} />;
+  const [sawWaiting, setSawWaiting] = useState(false);
+  const [done, setDone] = useState(false);
+  if (!usage.isSuccess) return null;
+  const waiting = usage.data.first_usage_day === null;
+  if (waiting) {
+    if (!sawWaiting) setSawWaiting(true);
+    return <Checklist checking={usage.isFetching} onCheck={() => void usage.refetch({ cancelRefetch: false })} />;
+  }
+  if (!sawWaiting || done) return null;
+  // The app that made the request, when there is one to open; otherwise the apps page, with the month's totals.
+  const app = usage.data.apps.find((line) => !line.deleted);
+  return <AllSet usageLink={app ? `/apps/${encodeURIComponent(app.app_id)}/usage` : "/apps"} onDone={() => setDone(true)} />;
 }

@@ -517,63 +517,61 @@ export function EndpointsTab({ app }: { app: App }) {
                     </div>
                     {open ? (
                       <div id={panelId} className="space-y-5 border-t bg-muted/30 px-6 py-4">
-                        <div className="flex flex-wrap gap-3">
-                          <Field label="Slug" htmlFor={`endpoint-slug-${draft.key}`} className="min-w-[180px] flex-1">
-                            <Input
-                              id={`endpoint-slug-${draft.key}`}
-                              value={draft.slug}
-                              placeholder="chat"
-                              className="bg-background font-mono text-xs"
-                              autoComplete="off"
-                              disabled={disabled}
-                              onChange={(event) => update(draft.key, { slug: event.target.value })}
-                            />
-                            <Problem>{found.slug}</Problem>
-                          </Field>
-                          <Field label="Provider" htmlFor={`endpoint-provider-${draft.key}`} className="min-w-[180px] flex-1">
-                            <Select
-                              value={draft.provider}
-                              disabled={disabled}
-                              onValueChange={(slug) => {
-                                const next = connections.find((item) => item.slug === slug);
-                                const offered = next ? endpointOperations(next) : [];
-                                // The chosen operation stays when the new provider has it too; otherwise the person chooses one, never another API picked for them.
-                                update(draft.key, { provider: slug, operation: offered.includes(draft.operation) ? draft.operation : "" });
-                              }}
-                            >
-                              <SelectTrigger id={`endpoint-provider-${draft.key}`} className="w-full bg-background">
-                                <SelectValue placeholder="Select a provider" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {connections.map((item) => (
-                                  <SelectItem key={item.slug} value={item.slug}>
-                                    <span className="inline-flex items-center gap-1.5">
-                                      <ProviderIcon type={item.type} />
-                                      {item.slug}
-                                    </span>
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                            <Problem>{found.provider ?? refusedAt(draft.slug, "provider")}</Problem>
-                          </Field>
-                          <Field label="Provider endpoint" htmlFor={`endpoint-operation-${draft.key}`} className="min-w-[180px] flex-1">
-                            <Select value={draft.operation} disabled={disabled || connection === undefined} onValueChange={(operation) => update(draft.key, { operation })}>
-                              <SelectTrigger id={`endpoint-operation-${draft.key}`} className="w-full bg-background">
-                                <SelectValue placeholder="Select an endpoint" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {/* A stored operation this build does not list still shows, so it is not lost. */}
-                                {[...new Set([...(draft.operation ? [draft.operation] : []), ...operations])].map((operationName) => (
-                                  <SelectItem key={operationName} value={operationName}>
-                                    {operationPath(connection, operationName)}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                            <Problem>{found.operation ?? refusedAt(draft.slug, "operation")}</Problem>
-                          </Field>
-                        </div>
+                        <Field label="Slug" htmlFor={`endpoint-slug-${draft.key}`}>
+                          <Input
+                            id={`endpoint-slug-${draft.key}`}
+                            value={draft.slug}
+                            placeholder="chat"
+                            className="bg-background font-mono text-xs"
+                            autoComplete="off"
+                            disabled={disabled}
+                            onChange={(event) => update(draft.key, { slug: event.target.value })}
+                          />
+                          <Problem>{found.slug}</Problem>
+                        </Field>
+                        <Field label="Provider" htmlFor={`endpoint-provider-${draft.key}`}>
+                          <Select
+                            value={draft.provider}
+                            disabled={disabled}
+                            onValueChange={(slug) => {
+                              const next = connections.find((item) => item.slug === slug);
+                              const offered = next ? endpointOperations(next) : [];
+                              // The chosen operation stays when the new provider has it too; otherwise the person chooses one, never another API picked for them.
+                              update(draft.key, { provider: slug, operation: offered.includes(draft.operation) ? draft.operation : "" });
+                            }}
+                          >
+                            <SelectTrigger id={`endpoint-provider-${draft.key}`} className="w-full bg-background">
+                              <SelectValue placeholder="Select a provider" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {connections.map((item) => (
+                                <SelectItem key={item.slug} value={item.slug}>
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <ProviderIcon type={item.type} />
+                                    {item.slug}
+                                  </span>
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Problem>{found.provider ?? refusedAt(draft.slug, "provider")}</Problem>
+                        </Field>
+                        <Field label="Provider endpoint" htmlFor={`endpoint-operation-${draft.key}`}>
+                          <Select value={draft.operation} disabled={disabled || connection === undefined} onValueChange={(operation) => update(draft.key, { operation })}>
+                            <SelectTrigger id={`endpoint-operation-${draft.key}`} className="w-full bg-background">
+                              <SelectValue placeholder="Select an endpoint" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {/* A stored operation this build does not list still shows, so it is not lost. */}
+                              {[...new Set([...(draft.operation ? [draft.operation] : []), ...operations])].map((operationName) => (
+                                <SelectItem key={operationName} value={operationName}>
+                                  {operationPath(connection, operationName)}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Problem>{found.operation ?? refusedAt(draft.slug, "operation")}</Problem>
+                        </Field>
                         <Field
                           label="Model"
                           htmlFor={`endpoint-model-${draft.key}`}

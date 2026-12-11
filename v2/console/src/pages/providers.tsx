@@ -8,6 +8,7 @@ import {
   CircleCheck,
   CircleX,
   Info,
+  Loader2,
   Plus,
   Trash2,
   TriangleAlert,
@@ -618,6 +619,7 @@ function AddProviderDialog({
           disabled={!ready || test.pending}
           onClick={() => test.run({ type, ...(secret ? { secret } : {}), ...route })}
         >
+          {test.pending ? <Loader2 className="size-4 animate-spin" /> : null}
           Test provider
         </Button>
       }
@@ -1352,6 +1354,7 @@ export function ReplaceKeyDialog({ provider, onClose }: { provider: ProviderConn
               test.run({ type: provider.type, secret, ...(provider.baseUrl ? { baseUrl: provider.baseUrl } : {}), ...(provider.auth ? { auth: provider.auth } : {}) })
             }
           >
+            {test.pending ? <Loader2 className="size-4 animate-spin" /> : null}
             Test key
           </Button>
         )
@@ -1643,6 +1646,7 @@ export function HostDialog({ provider, onClose }: { provider: ProviderConnection
             disabled={!secret || invalid || !provider || test.pending || opened.conflict}
             onClick={() => provider && test.run({ type: provider.type, secret, ...(next === "" ? {} : { baseUrl: next }) })}
           >
+            {test.pending ? <Loader2 className="size-4 animate-spin" /> : null}
             Test key
           </Button>
         ) : null

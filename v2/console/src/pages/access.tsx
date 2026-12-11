@@ -159,7 +159,7 @@ export function AccessPage() {
       setName("");
       setGrant("manage");
       revealSecret({
-        title: "Copy your new key now",
+        title: "Save your management key",
         description: (
           <>
             This is the only time the plaintext for <span className="font-medium text-foreground">{result.credential.name}</span> is
@@ -313,7 +313,7 @@ export function AccessPage() {
       <FormDialog
         open={creating}
         onOpenChange={setCreating}
-        title="Create a management key"
+        title="Create management key"
         submitLabel="Create key"
         pending={createKey.isPending}
         disabled={!name.trim()}

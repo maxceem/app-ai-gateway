@@ -177,11 +177,7 @@ export function AppsPage() {
         />
         {/* Requests are v2's charges: calls, live-session slices and job estimates. */}
         <StatCard label="Requests" value={figure(formatNumber(totals?.charges))} detail={detail(inMonth)} />
-        <StatCard
-          label="Errors"
-          value={figure(formatNumber(totals?.failed))}
-          detail={detail(totals && totals.charges > 0 ? `${inMonth} · ${shareOf(totals.failed, totals.charges)} of requests` : inMonth)}
-        />
+        <StatCard label="Errors" value={figure(formatNumber(totals?.failed))} detail={detail(inMonth)} />
         {/* Last, and "all time": the one card that is not for the month above. */}
         <StatCard label="Users" value={usersValue} detail="all time" />
       </div>
@@ -312,13 +308,6 @@ function startingDraft(kind: Kind, identity?: AppAttestSettings): SignInDraft {
 }
 
 type StepId = "basics" | "identity" | "users" | "provider" | "paid";
-
-/** One count as a share of another, for a card's detail line: "2.5%", or "<0.1%" for a share too small to round to it. */
-function shareOf(part: number, whole: number): string {
-  const percent = (part / whole) * 100;
-  if (part > 0 && percent < 0.1) return "<0.1%";
-  return `${Number(percent.toFixed(1))}%`;
-}
 
 /** v1's steps: the name read out for each footer dot, and the heading and line above each step after the first. */
 const STEPS: Record<StepId, { label: string; subtitle?: string; text?: string }> = {

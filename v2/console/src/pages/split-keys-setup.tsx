@@ -635,7 +635,6 @@ function ServerAppRow({ app, split, later, onLater, check }: { app: ServerApp; s
       action: (
         <NewKeyButton
           appId={app.appId}
-          appName={app.name}
           kind="server"
           defaultName={app.oldKeys.length === 1 ? app.oldKeys[0]!.name : `${app.name} key`}
           split={split}
@@ -727,13 +726,11 @@ function OldKeyRow({ appId, oldKey }: { appId: string; oldKey: OldKey }) {
 /** Makes a new key for a server app here, with the passkey: the gateway stores only its hash. */
 function NewKeyButton({
   appId,
-  appName,
   kind,
   defaultName,
   split,
 }: {
   appId: string;
-  appName: string;
   kind: "server" | "ios";
   /** What the name field starts with. */
   defaultName: string;
@@ -753,7 +750,7 @@ function NewKeyButton({
       setNaming(false);
       // Shown at the console's root: once the key exists, this step is done and its button goes away.
       revealSecret({
-        title: `Copy your new ${ios ? "publishable" : "secret"} key now`,
+        title: `Save your ${ios ? "publishable" : "secret"} key`,
         description: ios ? PUBLISHABLE_KEY_NOTE : SECRET_KEY_NOTE,
         label: ios ? "Publishable key" : "Secret key",
         secret: key,
@@ -783,7 +780,7 @@ function NewKeyButton({
       <FormDialog
         open={naming}
         onOpenChange={setNaming}
-        title={`New key for ${appName}`}
+        title={`Create ${ios ? "publishable" : "secret"} key`}
         error={failure}
         submitLabel="Make key"
         passkey
@@ -820,7 +817,7 @@ function IosAppRow({ app, split, later, onLater, check }: { app: IosApp; split: 
     {
       text: "Make a new publishable key.",
       done: app.active_keys > 0,
-      action: <NewKeyButton appId={app.app_id} appName={app.name} kind="ios" defaultName="First version" split={split} />,
+      action: <NewKeyButton appId={app.app_id} kind="ios" defaultName="First version" split={split} />,
     },
     {
       text: "Release an app update with the new publishable key configured.",

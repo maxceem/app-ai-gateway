@@ -125,12 +125,12 @@ describe("app keys", () => {
       </Routes>,
       { route: "/apps/my-app/keys", state: { newKey: true } },
     );
-    expect(await screen.findByRole("dialog", { name: "Create the app's first secret key" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Create secret key" })).toBeTruthy();
     // The flag leaves the history entry, so a reload or a step back doesn't open the dialog again.
     await waitFor(() => expect(router.location.state ?? null).toBeNull());
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await userEvent.click(await screen.findByRole("button", { name: /new key/i }));
-    expect(await screen.findByRole("dialog", { name: "Create a secret key" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Create secret key" })).toBeTruthy();
   });
 
   it("shows the server's 409 as it is", async () => {
