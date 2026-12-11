@@ -4,7 +4,7 @@
  * `authentication` is ported from v1 with the same fields and rules.
  * `routing` says which provider connections an app may call, which of their
  * declared operations, which models, an output cap, and model rewrites (v1's
- * `routing.model_rewrites`). `endpoints` are Custom Endpoints, as in v1
+ * `routing.model_rewrites`). `custom_endpoints` are Custom Endpoints, as in v1
  * (plan section 4.4), each with its fallback chain. `conversations` is v1's
  * conversation storage (step 7), an optional key.
  *
@@ -397,14 +397,14 @@ export function routeAllows(route: { readonly operations?: readonly string[] | u
 }
 export type RoutingConfig = z.output<typeof RoutingConfigSchema>;
 
-/** An endpoint's slug, as in `/v2/apps/{app}/endpoints/{slug}`. */
+/** A Custom Endpoint's slug, as in `/v2/apps/{app}/endpoints/{slug}`. */
 export const CUSTOM_ENDPOINT_SLUG_PATTERN = /^[a-z0-9-]{1,64}$/;
 
 const OperationNameSchema = z.string().trim().min(1).max(100);
 
 /**
- * One more provider connection and model an endpoint tries when the one before
- * failed (a fallback). Its operation must speak the endpoint's API style; left
+ * One more provider connection and model a Custom Endpoint tries when the one
+ * before failed (a fallback). Its operation must speak the Custom Endpoint's API style; left
  * out, it is the connection's first operation of that style.
  */
 const CustomEndpointFallbackSchema = z

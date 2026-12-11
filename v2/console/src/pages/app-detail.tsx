@@ -149,7 +149,7 @@ export const APP_TABS: Tab[] = [
 export const DEFAULT_APP_TAB = "keys";
 
 /** Slugs that open another section: older addresses, such as an iOS app's former `ios-shares`. */
-const TAB_ALIASES: Record<string, string> = { "ios-shares": "keys", auth: "sign-in" };
+const TAB_ALIASES: Record<string, string> = { "ios-shares": "keys", auth: "sign-in", endpoints: "custom-endpoints" };
 
 /** The section a URL's tab segment opens. */
 export const appTabFor = (requested: string): string => TAB_ALIASES[requested] ?? requested;

@@ -148,6 +148,12 @@ describe("AppDetailPage", () => {
     await waitFor(() => expect(router.location.pathname).toBe("/apps/my-app/limits"));
   });
 
+  it("opens the Custom endpoints section at v1's old endpoints address", async () => {
+    stub({});
+    renderWithRail("endpoints");
+    expect((await screen.findByRole("link", { name: "Custom endpoints" })).getAttribute("aria-current")).toBe("page");
+  });
+
   it("allows another connection for everything it offers, saving at the read revision", async () => {
     const fetchMock = stub({ [`PUT ${APP_URL}`]: { body: { app: testApp({ revision: 3 }) } } });
     renderTab("providers");
