@@ -23,8 +23,9 @@ On the app's **Custom Endpoints** tab, click **Add Custom Endpoint** and fill in
   the end of the URL, so name it for what it does, such as `chat` or
   `transcribe`, not for the model behind it.
 - **Provider**: one of your provider connections.
-- **Operation**: the kind of request it sends, such as `openai.responses` or
-  `openai.transcription`. Your app's request must be in that operation's format.
+- **Provider endpoint**: where it sends the request at the provider, such as
+  `/v1/responses` or `/v1/audio/transcriptions`. Your app's request must be in
+  that endpoint's format.
 - **Model**: change it at any time; the app keeps calling the same name. Saving
   is refused unless the model's cost can be counted: a price for it, or a
   provider that reports each request's cost itself.
