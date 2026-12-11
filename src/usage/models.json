@@ -2229,6 +2229,14 @@
     }
   },
   "together": {
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot": {
+      "kind": "text",
+      "input": 0.2,
+      "cached_input": 0.004,
+      "output": 0.8,
+      "author": "DeepSeek",
+      "release_date": "2026-12-11"
+    },
     "stepfun-ai/Step-5": {
       "kind": "text",
       "input": 1.0,
@@ -2438,9 +2446,9 @@
     },
     "zai-org/GLM-5.3": {
       "kind": "text",
-      "input": 1.4,
-      "cached_input": 0.26,
-      "output": 4.4,
+      "input": 1.26,
+      "cached_input": 0.234,
+      "output": 3.96,
       "author": "Z.ai",
       "modes": {
         "us": { "factor": 1.25 }
