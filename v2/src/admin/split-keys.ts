@@ -21,6 +21,7 @@
  * loaded on first use (`../management/app.ts`).
  */
 import type { Context } from "hono";
+import { passkeyDomain } from "../auth/settings.ts";
 import { GatewayError } from "../core/errors.ts";
 import type { OperationResponse } from "../contracts/catalog.ts";
 import {
@@ -204,8 +205,10 @@ async function splitKeysView(env: Env, accountId: string): Promise<OperationResp
   const mode = root?.mode ?? "off";
   // Each written only when it holds, so older clients meet neither until it does.
   const byDefault = root === null && (await onByDefault(env, accountId));
+  const domain = passkeyDomain(env);
   return {
     ...(byDefault ? { on_by_default: true as const } : {}),
+    ...(domain === undefined ? {} : { passkey_domain: domain }),
     ...(root?.mode === "off" ? { turned_off_at: iso(root.updated_at) } : {}),
     account_id: accountId,
     mode,
