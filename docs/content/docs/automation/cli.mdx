@@ -117,7 +117,7 @@ agw app remove <app>
   whole app document, `{ name, config, status? }`, from a file.
 - `app add` opens the new app's first key in the console: see
   [App keys](#app-keys).
-- `app update --operations` applies a JSON Patch to the app, with `--revision`
+- `app update --patch` applies a JSON Patch to the app, with `--revision`
   from `app show`. See [Changing an app](/automation/api#changing-an-app).
 - `app replace` saves a whole document, with the `revision` inside it.
   `app validate` takes the same document without `revision`, which it refuses.

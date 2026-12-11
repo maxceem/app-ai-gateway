@@ -213,11 +213,11 @@ test("app update --status reads the revision and sends it once more after someon
   assert.equal(patches, 2);
 });
 
-test("app update with --operations needs --revision and sends the patch as given", async () => {
-  const missing = await run(["app", "update", "app_1", "--operations", "[]", "--json"], () => assert.fail("nothing is sent"));
+test("app update with --patch needs --revision and sends the patch as given", async () => {
+  const missing = await run(["app", "update", "app_1", "--patch", "[]", "--json"], () => assert.fail("nothing is sent"));
   assert.equal(missing.json().error.code, "invalid_input");
   const ops = [{ op: "replace", path: "/config/limits/per_app/requests/per_minute", value: 10 }];
-  const result = await run(["app", "update", "app_1", "--operations", JSON.stringify(ops), "--revision", "3", "--json"], (_path, options) => {
+  const result = await run(["app", "update", "app_1", "--patch", JSON.stringify(ops), "--revision", "3", "--json"], (_path, options) => {
     assert.deepEqual(options.body, { revision: 3, operations: ops });
     return { app: APP };
   });

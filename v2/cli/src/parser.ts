@@ -59,7 +59,7 @@ export const commands = {
   },
   "app update": {
     args: 1,
-    flags: "name status operations revision",
+    flags: "name status patch revision",
     summary: "Rename an app, turn it on or off, or apply a JSON patch",
   },
   "operation wait": { args: 1, flags: "timeout", summary: "Wait for a browser step this CLI opened" },
@@ -106,7 +106,7 @@ export interface Flags {
   "user-header"?: string;
   file?: string;
   "key-output"?: string;
-  operations?: string;
+  patch?: string;
   revision?: string;
   timeout?: string;
   from?: string;
