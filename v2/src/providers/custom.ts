@@ -1,10 +1,11 @@
 /**
  * Custom providers (plan section 4.5, D10): a provider the gateway does not
  * know. The customer sets its base URL, how its key is sent, and the paths
- * it lists. Each listed path is a passthrough path, served by the same code
- * as a built-in provider's (`./passthrough.ts`), unless it names a built-in
- * API style: then it is an operation of that style, metered by the style's
- * usage reader and priced at the connection's own rates.
+ * it lists. Each listed path is a provider endpoint. A plain or WebSocket
+ * path is served by the same code as an app's own listed paths
+ * (`./passthrough.ts`). A path that names a built-in API style is a declared
+ * endpoint of that style, metered by the style's usage reader and priced at
+ * the connection's own rates.
  *
  * A connection's description is built here from what it stores, so every
  * part of the gateway (matching, routing, pricing, saving) reads a custom
@@ -15,7 +16,7 @@
  *   refused when saved: a built-in connection's own setting goes there.
  * - **Its paths.** Only the paths the customer lists are served, nothing
  *   else (plan section 4.5).
- * - **Its styles.** An API-style path is a built-in provider's own operation
+ * - **Its styles.** An API-style path is a built-in provider's own declaration
  *   of that style, at the listed path, with that provider's rules for reading
  *   it (`rules`: service modes, metered transcription formats): the base URL's
  *   own provider where it declares the style, else the style's home provider.
@@ -48,15 +49,15 @@ export const CUSTOM_LABEL = "Custom provider";
  * providers use (`./llm.ts`), for a style its source provider does not
  * declare itself.
  */
-const STYLE_BUILDERS: Readonly<Record<(typeof CUSTOM_PATH_STYLES)[number], (name: string, path: string) => ProviderEndpointDeclaration>> = {
-  "openai-chat": (name: string, path: string) => chat(name, path),
-  "openai-completions": (name: string, path: string) => completions(name, path),
-  "openai-responses": (name: string, path: string) => responses(name, path),
-  "anthropic-messages": (name: string, path: string) => messages(name, path),
-  "openai-embeddings": (name: string, path: string) => embeddings(name, path),
-  "openai-images": (name: string, path: string) => images(name, path),
-  "openai-transcription": (name: string, path: string) => transcription(name, path),
-  "openai-speech": (name: string, path: string) => speech(name, path),
+const STYLE_BUILDERS: Readonly<Record<(typeof CUSTOM_PATH_STYLES)[number], (path: string) => ProviderEndpointDeclaration>> = {
+  "openai-chat": (path: string) => chat(path),
+  "openai-completions": (path: string) => completions(path),
+  "openai-responses": (path: string) => responses(path),
+  "anthropic-messages": (path: string) => messages(path),
+  "openai-embeddings": (path: string) => embeddings(path),
+  "openai-images": (path: string) => images(path),
+  "openai-transcription": (path: string) => transcription(path),
+  "openai-speech": (path: string) => speech(path),
 };
 
 /** A style a custom path may name. Each is a built-in API style: a compile error otherwise. */
@@ -65,7 +66,7 @@ const EVERY_STYLE_IS_AN_API_STYLE: readonly ApiStyle[] = [] as CustomStyle[];
 void EVERY_STYLE_IS_AN_API_STYLE;
 
 /**
- * The built-in provider whose API defines each style: its operation of the
+ * The built-in provider whose API defines each style: its declaration of the
  * style, and its rules for reading it (service modes, metered transcription
  * formats), are what a custom path of the style is, on a host the gateway
  * does not know.
@@ -88,22 +89,13 @@ export function isCustomStyle(value: string): value is CustomStyle {
 }
 
 /**
- * The operation name a custom path of `style` is enabled and charged as. One
- * path per style, so the name stays the same when other paths are listed or
- * removed.
- */
-export function customOperationName(style: CustomStyle): string {
-  return `${CUSTOM_PROVIDER_TYPE}.${style}`;
-}
-
-/**
  * How each field of a built-in definition is carried onto a custom path. A
  * new field of `ProviderEndpointDeclaration` is a compile error here until it is
  * decided, so none is dropped without a word.
  *
  * - `kept`: the definition's request rules, as they are: its model, its
  *   policy, outbound and background fields, price keys, transport.
- * - `replaced`: its name and path are the custom path's; its meter bills at
+ * - `replaced`: its path is the custom path's; its meter bills at
  *   the connection's rates only, never at the provider's own dollar report;
  *   its reading rules are its provider's (`rules`).
  * - `refused`: a definition that has it cannot be a custom path (its path is
@@ -111,7 +103,6 @@ export function customOperationName(style: CustomStyle): string {
  *   style there (`customStyleProblem`), rather than serving it without.
  */
 export const CARRIED: { readonly [Field in keyof Required<ProviderEndpointDeclaration>]: "kept" | "replaced" | "refused" } = {
-  name: "replaced",
   match: "replaced",
   multiSegment: "refused",
   upstream: "refused",
@@ -126,6 +117,8 @@ export const CARRIED: { readonly [Field in keyof Required<ProviderEndpointDeclar
   background: "kept",
   meter: "replaced",
   priceKeys: "kept",
+  // Only a session has one (ElevenLabs agents), and sessions are refused.
+  modelListRequired: "refused",
   // Its own section of our price list: only a session has one (Deepgram's stream), and sessions are refused.
   priceList: "refused",
   // Only a session has one (ElevenLabs agents), and sessions are refused.
@@ -151,7 +144,7 @@ export const CARRIED: { readonly [Field in keyof Required<ProviderEndpointDeclar
 };
 
 /**
- * A provider's own operation of `style`: a POST with its model in the body or
+ * A provider's own declaration of `style`: a POST with its model in the body or
  * a form field. The one declared at `path`, the path on the provider's host
  * the custom path sends to, when there is one (Perplexity's
  * `orchestrator/v1/responses` is not its Agent API, though both speak
@@ -159,9 +152,9 @@ export const CARRIED: { readonly [Field in keyof Required<ProviderEndpointDeclar
  */
 function definitionOf(provider: ProviderDescription, style: CustomStyle, path: string | null): ProviderEndpointDeclaration | null {
   const usable = provider.endpoints.filter(
-    (operation) => operation.style === style && operation.match.method === "POST" && (operation.model.in === "body" || operation.model.in === "form"),
+    (declaration) => declaration.style === style && declaration.match.method === "POST" && (declaration.model.in === "body" || declaration.model.in === "form"),
   );
-  return usable.find((operation) => operation.match.path === path) ?? usable[0] ?? null;
+  return usable.find((declaration) => declaration.match.path === path) ?? usable[0] ?? null;
 }
 
 /** The path on the base URL's host a custom path sends to: the base URL's own path, then the listed one, without a leading slash. */
@@ -177,7 +170,7 @@ export function hostPath(baseUrl: string, path: string): string | null {
 
 /**
  * Where a custom path of `style` takes its definition and rules from: the
- * base URL's own provider where it declares the style (its operation at
+ * base URL's own provider where it declares the style (its declaration at
  * `path` on its host, where it declares one), else the style's home provider.
  */
 export function styleSource(
@@ -208,21 +201,20 @@ export function customStyleProblem(style: CustomStyle, baseUrl: string, path: st
     const refused = (Object.keys(CARRIED) as (keyof ProviderEndpointDeclaration)[]).find((field) => CARRIED[field] === "refused" && definition[field] !== undefined);
     if (refused !== undefined) return `${provider.label} serves ${style} in a way a listed path cannot (${refused}); use its built-in connection instead`;
   }
-  const unmetered = meterCases(customOperation(style, style, owner, at)).some((way) => way.some((usage) => !hasMeasure(usage)));
+  const unmetered = meterCases(customDeclaration(style, style, owner, at)).some((way) => way.some((usage) => !hasMeasure(usage)));
   if (unmetered) return `${provider.label}'s ${style} answers can report only their cost, which a custom path does not bill; use its built-in connection instead`;
   return null;
 }
 
 /**
- * The operation a custom path of `style` is served as: a built-in
+ * The declaration a custom path of `style` is served as: a built-in
  * provider's own definition of the style (`styleSource`), carried field by
  * field (`CARRIED`), at the listed path, with that provider's rules for
  * reading it (`rules`). Its meter bills at the connection's rates only.
  */
-export function customOperation(style: CustomStyle, path: string, owner: ProviderDescription | null = null, at: string | null = null): ProviderEndpointDeclaration {
-  const name = customOperationName(style);
+export function customDeclaration(style: CustomStyle, path: string, owner: ProviderDescription | null = null, at: string | null = null): ProviderEndpointDeclaration {
   const { provider: source, definition: found } = styleSource(style, owner, at);
-  const definition = found ?? STYLE_BUILDERS[style](name, path);
+  const definition = found ?? STYLE_BUILDERS[style](path);
   const carried: Record<string, unknown> = {};
   for (const field of Object.keys(CARRIED) as (keyof ProviderEndpointDeclaration)[]) {
     if (CARRIED[field] === "kept" && definition[field] !== undefined) carried[field] = definition[field];
@@ -232,9 +224,8 @@ export function customOperation(style: CustomStyle, path: string, owner: Provide
   const billedMeter =
     meter.kind === "response_json" || meter.kind === "response_header" ? (({ providerCost: _report, ...rest }) => rest)(meter as typeof meter & { providerCost?: unknown }) : meter;
   return {
-    ...(carried as Omit<ProviderEndpointDeclaration, "name" | "match" | "meter">),
-    name,
-    match: { method: "POST", path },
+    ...(carried as Omit<ProviderEndpointDeclaration, "match" | "meter">),
+    match: { method: "POST", path: path.replace(/^\/+/u, "") },
     meter: billedMeter as ProviderEndpointDeclaration["meter"],
     // A listed path of an image style may be a generation or an edit.
     ...(style === "openai-images" ? { uploads: true as const } : {}),
@@ -271,13 +262,6 @@ function rulesOf(rules: ReadingRules): ReadingRules {
     ...(rules.modelNamespaces !== undefined ? { modelNamespaces: rules.modelNamespaces } : {}),
   };
 }
-
-/**
- * Every custom operation, at a stand-in path: what an operation of each name
- * is, wherever a connection lists it. For checks that read an operation by
- * name alone (an endpoint's style, a rewrite's target).
- */
-export const CUSTOM_OPERATIONS: readonly ProviderEndpointDeclaration[] = CUSTOM_STYLES.map((style) => customOperation(style, style));
 
 /** The host name of a base URL, lower-cased, or null when it does not read. */
 function hostOf(baseUrl: string): string | null {
@@ -319,16 +303,16 @@ export interface CustomSetting {
 }
 
 /**
- * A custom connection's description: its API-style paths as operations, and
- * its base URL's host. Its plain listed paths are passthrough paths, which
- * the description does not hold, as for a built-in provider.
+ * A custom connection's description: its API-style paths as declarations
+ * (`endpoints`), its plain and WebSocket paths as they are (`listed`), and its
+ * base URL's host.
  */
 export function customDescription(setting: CustomSetting): ProviderDescription {
   const owner = knownHostOwner(setting.baseUrl);
   const host = hostOf(setting.baseUrl) ?? "";
   const endpoints = setting.paths.flatMap((listed) =>
     listed.style !== undefined && isCustomStyle(listed.style) && listed.method === "POST"
-      ? [customOperation(listed.style, listed.path, owner, hostPath(setting.baseUrl, listed.path))]
+      ? [customDeclaration(listed.style, listed.path, owner, hostPath(setting.baseUrl, listed.path))]
       : [],
   );
   return {
@@ -338,6 +322,7 @@ export function customDescription(setting: CustomSetting): ProviderDescription {
     auth: setting.auth,
     serviceModes: NO_SERVICE_TIERS,
     endpoints,
+    listed: setting.paths.filter((listed) => listed.style === undefined),
   };
 }
 

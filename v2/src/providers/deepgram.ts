@@ -84,7 +84,6 @@ export const deepgram = defineProvider({
   probe: { path: "v1/models" },
   endpoints: [
     declareEndpoint({
-      name: "deepgram.listen",
       match: { method: "POST", path: "v1/listen" },
       lifecycle: "call",
       transport: "http",
@@ -122,8 +121,7 @@ export const deepgram = defineProvider({
     // add-ons as price keys. It settles on those minutes when it ends, with no lookup afterwards: they
     // matched Deepgram's own exactly in a real run.
     declareEndpoint({
-      name: "deepgram.listen_stream",
-      match: { method: "GET", path: "v1/listen" },
+      match: { method: "WS", path: "v1/listen" },
       lifecycle: "session",
       transport: "websocket",
       // With no model named, the gateway's default is Nova-3, priced for streaming: Deepgram's own,
@@ -146,7 +144,7 @@ export const deepgram = defineProvider({
       },
       // A credential in its query (`token`, `access_token`) is never sent: `credentialField` in `../relay/start-session.ts`.
       meter: { kind: "wall_clock" },
-      session: { slot: "streaming", mode: "relayed", queryOptions: true },
+      session: { slot: "streaming", mode: "relayed", adapter: "deepgram", queryOptions: true },
     }),
   ],
 });

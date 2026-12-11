@@ -26,7 +26,7 @@ function setup() {
     log: (event: Record<string, unknown>) => logs.push(event),
     vault: { sessionKey: async () => ({ key: { value: "xai-key", header: "authorization", format: "Bearer {key}" }, target: "https://api.x.ai/v1/realtime" }) as never },
     main: {
-      open: async () => ({ deadline: now + 30 * 60_000, mode: "relayed", operation: "xai.realtime", checkpointIntervalMs: 60_000, version: 2, adapter: "xai" }) as never,
+      open: async () => ({ deadline: now + 30 * 60_000, mode: "relayed", checkpointIntervalMs: 60_000, version: 2, adapter: "xai" }) as never,
       checkpoint: async (_ticket: string, input: { slice: Slice | null }) => {
         checkpoints.push(structuredClone(input.slice));
         return { decision: "continue", reasons: [], written: true } as never;
@@ -38,7 +38,7 @@ function setup() {
     },
     provider: { connect: async () => ({ callId: null, close: () => undefined }) },
   });
-  const { text, ticket } = ticketFor(now, { providerType: "xai", operation: "xai.realtime", model: "grok-voice-3.0", url: "https://api.x.ai/v1/realtime?model=grok-voice-3.0" });
+  const { text, ticket } = ticketFor(now, { providerType: "xai", providerEndpoint: "WS /v1/realtime", model: "grok-voice-3.0", url: "https://api.x.ai/v1/realtime?model=grok-voice-3.0" });
   const client = { close: () => undefined };
   /** Every slice the session sent: the live ones, then the final delivery's. */
   const slices = () => checkpoints.filter((slice): slice is Slice => slice !== null);

@@ -11,7 +11,7 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { parseTicket } from "../relay/src/ticket.js";
-import { adapterFor, closeForRelay } from "../src/relay/contract.ts";
+import { closeForRelay } from "../src/relay/contract.ts";
 import { checkpointForRelay, priceSlice, sliceCharge } from "../src/relay/checkpoint.ts";
 import { billing, billingForCharge, priceSources, savedPriceProblem } from "../src/pricing/billability.ts";
 import { priceKeyValues } from "../src/proxy/request-fields.ts";
@@ -25,13 +25,14 @@ import { sessionBillsTime } from "../src/relay/session-price.ts";
 import { sealForTest, splitKeysOn } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, ledger, seedAccount, seedAppKey, seedRoutedApp } from "./helpers.ts";
 import { ticketFor } from "./relay-stand-ins.ts";
+import { declared, adapterOf } from "./declarations.ts";
 
 const ORIGIN = "https://gateway.test";
 const RELAY_ENV = { ...env, RELAY_URL: "https://relay.test" } as unknown as Env;
 const SECRET = "dg-secret-for-tests-0123456789";
-const stream = deepgram.endpoints.find((op) => op.name === "deepgram.listen_stream")!;
-const prerecorded = deepgram.endpoints.find((op) => op.name === "deepgram.listen")!;
-const tts = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.tts_websocket")!;
+const stream = declared("deepgram", "WS /v1/listen");
+const prerecorded = declared("deepgram", "POST /v1/listen");
+const tts = declared("elevenlabs", "WS /v1/text-to-speech/{voice_id}/stream-input");
 
 beforeEach(() => {
   clearCaches();
@@ -46,7 +47,7 @@ describe(`streaming voice prices and the save rule (step 10a, split keys ${split
   it("prices a Deepgram stream at Deepgram's streaming rates, and leaves the prerecorded rates as they were", () => {
     expect(listPrice("deepgram-streaming", "nova-3")?.rates).toEqual({ per_minute: 4_800_000 });
     expect(billing(stream, none, "nova-3").price?.price.rates).toEqual({ per_minute: 4_800_000 });
-    expect(billingForCharge(none, "nova-3", "deepgram.listen_stream")?.price.rates).toEqual({ per_minute: 4_800_000 });
+    expect(billingForCharge(none, "nova-3", stream)?.price.rates).toEqual({ per_minute: 4_800_000 });
     // Never start refusing, or billing differently, what used to work: the prerecorded call keeps its rate.
     expect(billing(prerecorded, none, "nova-3").price?.price.rates).toEqual({ per_minute: 4_300_000 });
     expect(billingForCharge(none, "nova-3")?.price.rates).toEqual({ per_minute: 4_300_000 });
@@ -68,8 +69,8 @@ describe(`streaming voice prices and the save rule (step 10a, split keys ${split
   });
 
   it("bills an ElevenLabs stream by its characters at the model's rate, never its connection time, and as an estimate under a dictionary", () => {
-    expect(sessionBillsTime("elevenlabs.tts_websocket")).toBe(false);
-    expect(sessionBillsTime("deepgram.listen_stream")).toBe(true);
+    expect(sessionBillsTime(tts)).toBe(false);
+    expect(sessionBillsTime(stream)).toBe(true);
     const flash = billing(tts, priceSources({ type: "elevenlabs", rates: null }), "eleven_flash_v2_5").price;
     expect(flash).not.toBeNull();
     // 1,000 characters at $40 a million: $0.04.
@@ -78,7 +79,7 @@ describe(`streaming voice prices and the save rule (step 10a, split keys ${split
     expect(doubtful).toMatchObject({ estimated: true });
     expect(doubtful.costNano!).toBeGreaterThanOrEqual(40_000_000);
     // A slice with a gap keeps its characters' known cost, marked partial.
-    const { ticket } = ticketFor(Date.now(), { providerType: "elevenlabs", operation: "elevenlabs.tts_websocket", model: "eleven_flash_v2_5", slot: "streaming" });
+    const { ticket } = ticketFor(Date.now(), { providerType: "elevenlabs", providerEndpoint: "WS /v1/text-to-speech/{voice_id}/stream-input", model: "eleven_flash_v2_5", slot: "streaming" });
     const slice = { seq: 2, measures: { characters: 1_000 }, sessionMs: 30_000, gapMs: 5_000, gaps: 1, from: ticket.start, to: ticket.start + 35_000 };
     const charge = sliceCharge(ticket, slice, priceSlice(slice.measures, flash, 0), Date.now());
     expect(charge).toMatchObject({ costNano: 40_000_000, measured: "partial", unit: "characters" });
@@ -129,7 +130,7 @@ describe(`streaming voice prices and the save rule (step 10a, split keys ${split
   it("keeps a stream's price keys on its slice, so the pricing sweep prices an unpriced one the same way", () => {
     const { ticket } = ticketFor(Date.now(), {
       providerType: "deepgram",
-      operation: "deepgram.listen_stream",
+      providerEndpoint: "WS /v1/listen",
       model: "nova-3",
       slot: "streaming",
       priceKeys: { language: "multi", redact: "false", detect_entities: "false", keyterm: "false", diarize: "false" },
@@ -144,7 +145,7 @@ describe(`streaming voice prices and the save rule (step 10a, split keys ${split
     // ElevenLabs: a price in credits alone can't bill streamed text, which has no credits header.
     expect(savedPriceProblem({ eleven_flash_v2_5: { per_credit: 80_000 } }, "eleven_flash_v2_5", "elevenlabs", elevenlabs.endpoints)).toMatchObject({
       kind: "session_rates",
-      operation: "elevenlabs.tts_websocket",
+      providerEndpoint: "WS /v1/text-to-speech/{voice_id}/stream-input",
       rates: ["per_million_characters"],
       byClock: false,
     });
@@ -155,7 +156,7 @@ describe(`streaming voice prices and the save rule (step 10a, split keys ${split
     ).toBeNull();
     expect(savedPriceProblem({ "nova-3": { input: 1_000_000 } }, "nova-3", "deepgram", deepgram.endpoints)).toMatchObject({
       kind: "session_rates",
-      operation: "deepgram.listen_stream",
+      providerEndpoint: "WS /v1/listen",
       rates: ["per_minute"],
       byClock: true,
       withoutBy: false,
@@ -184,7 +185,7 @@ async function seedConnection(type: string): Promise<{ id: string; slug: string 
 
 async function setup(type: string, operation: string) {
   const connection = await seedConnection(type);
-  const appId = await seedRoutedApp({ type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, { providers: { [connection.slug]: { operations: [operation] } } });
+  const appId = await seedRoutedApp({ type: "api_key", end_user: { source: "header", header: "x-end-user-id" } }, { providers: { [connection.slug]: { provider_endpoints: [operation] } } });
   const key = await seedAppKey(appId);
   return { appId, slug: connection.slug, connectionId: connection.id, key: key.key };
 }
@@ -213,14 +214,14 @@ async function lookupRow(sessionId: string) {
 
 describe(`starting a stream (step 10a, split keys ${splitKeysOn ? "on" : "off"})`, () => {
   it("starts an ElevenLabs stream on a streaming slot: the app's options go on, its own credentials don't, and the model is the session's", async () => {
-    const { appId, slug, key } = await setup("elevenlabs", "elevenlabs.tts_websocket");
+    const { appId, slug, key } = await setup("elevenlabs", "WS /v1/text-to-speech/{voice_id}/stream-input");
     const path = "v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/stream-input?output_format=pcm_16000&model_id=eleven_v3&authorization=Bearer%20theirs&single_use_token=t";
     const response = await start(appId, slug, key, { path, model: "eleven_flash_v2_5" });
     expect(response.status).toBe(201);
     const { payload } = parseTicket(((await response.json()) as { ticket: string }).ticket)!;
-    expect(payload).toMatchObject({ operation: "elevenlabs.tts_websocket", model: "eleven_flash_v2_5", slot: "streaming", mode: "relayed", sessionTotal: false });
+    expect(payload).toMatchObject({ providerEndpoint: "WS /v1/text-to-speech/{voice_id}/stream-input", model: "eleven_flash_v2_5", slot: "streaming", mode: "relayed", sessionTotal: false });
     expect(payload.url).toBe("https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/stream-input?output_format=pcm_16000&model_id=eleven_flash_v2_5");
-    expect(adapterFor(payload)).toBe("elevenlabs_tts");
+    expect(adapterOf(payload)).toBe("elevenlabs_tts");
     // With no model named, ElevenLabs' default, as a call.
     const plain = await start(appId, slug, key, { path: "v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/stream-input" });
     expect(parseTicket(((await plain.json()) as { ticket: string }).ticket)!.payload.model).toBe("eleven_multilingual_v2");
@@ -238,27 +239,27 @@ describe(`starting a stream (step 10a, split keys ${splitKeysOn ? "on" : "off"})
   });
 
   it("refuses a query on a session that takes no options in it, as before: never a client's own key to Gemini or OpenAI (Sol, #273 round 1)", async () => {
-    const gemini = await setup("gemini", "gemini.live.v1beta");
+    const gemini = await setup("gemini", "WS /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent");
     const path = "ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
     const withKey = await start(gemini.appId, gemini.slug, gemini.key, { path: `${path}?key=theirs`, model: "gemini-3.8-live" });
     expect(withKey.status).toBe(403);
     expect(await withKey.json()).toMatchObject({ error: { code: "path_not_allowed" } });
     expect((await start(gemini.appId, gemini.slug, gemini.key, { path, model: "gemini-3.8-live" })).status).toBe(201);
-    const openai = await setup("openai", "openai.realtime");
+    const openai = await setup("openai", "WS /v1/realtime");
     expect((await start(openai.appId, openai.slug, openai.key, { path: "v1/realtime?model=gpt-realtime-2.1", model: "gpt-realtime-2.1" })).status).toBe(403);
   });
 
   it("starts a Deepgram stream with its options, without webhooks or a client's token, its price keys signed, and no lookup after it", async () => {
-    const { appId, slug, key } = await setup("deepgram", "deepgram.listen_stream");
+    const { appId, slug, key } = await setup("deepgram", "WS /v1/listen");
     const path = "v1/listen?model=nova-2&encoding=linear16&sample_rate=16000&language=multi&diarize=true&keyterm=Acme&callback=https%3A%2F%2Fevil.test&token=theirs&api_key=theirs&access_token=theirs";
     const response = await start(appId, slug, key, { path, model: "nova-3" });
     expect(response.status).toBe(201);
     const body = (await response.json()) as { ticket: string; session_id: string };
     const { payload } = parseTicket(body.ticket)!;
-    expect(payload).toMatchObject({ operation: "deepgram.listen_stream", model: "nova-3", slot: "streaming", sessionTotal: false });
+    expect(payload).toMatchObject({ providerEndpoint: "WS /v1/listen", model: "nova-3", slot: "streaming", sessionTotal: false });
     expect(payload.url).toBe("https://api.deepgram.com/v1/listen?model=nova-3&encoding=linear16&sample_rate=16000&language=multi&diarize=true&keyterm=Acme");
     expect(payload.priceKeys).toEqual({ language: "multi", redact: "false", detect_entities: "false", keyterm: "true", diarize: "true" });
-    expect(adapterFor(payload)).toBe("deepgram");
+    expect(adapterOf(payload)).toBe("deepgram");
     // The session settles on its own minutes: it expects no total from Deepgram, and no lookup row is queued.
     const session = await ledger().prepare("SELECT expects_session_total FROM session WHERE id = ?").bind(body.session_id).first<{ expects_session_total: number }>();
     expect(session?.expects_session_total).toBe(0);
@@ -278,7 +279,7 @@ describe(`starting a stream (step 10a, split keys ${splitKeysOn ? "on" : "off"})
 
 /** A Deepgram stream through the endpoint, one slice booked and closed as the relay does; returns its ids. */
 async function closedStream(sliceMs = 30_000, requestId: string | null = "dg-req-1", extra: Record<string, unknown> = {}) {
-  const { appId, slug, key, connectionId } = await setup("deepgram", "deepgram.listen_stream");
+  const { appId, slug, key, connectionId } = await setup("deepgram", "WS /v1/listen");
   const response = await start(appId, slug, key, { path: "v1/listen?encoding=linear16&sample_rate=16000", model: "nova-3" });
   const { ticket, session_id: sessionId } = (await response.json()) as { ticket: string; session_id: string };
   const { payload } = parseTicket(ticket)!;
@@ -350,7 +351,7 @@ describe(`a provider lookup row's key copies (split keys ${splitKeysOn ? "on" : 
       appKeyId: null,
       providerType: "elevenlabs",
       providerConnectionId: null,
-      operation: "elevenlabs.agent",
+      providerEndpoint: "WS /v1/convai/conversation",
       model: "agent_copies",
       mode: "relayed",
       slot: "conversational",

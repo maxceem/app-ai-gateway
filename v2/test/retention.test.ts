@@ -83,7 +83,7 @@ function charge(fields: Partial<ChargeRow> & { usedAt: number }): ChargeRow {
     seq: 1,
     providerType: "openai",
     providerConnectionId: null,
-    operation: "openai.chat",
+    providerEndpoint: "POST /v1/chat/completions",
     customEndpoint: null,
     model: "gpt-4o-mini",
     status: "ok",
@@ -137,8 +137,8 @@ async function openWork(fields: { ownerType: string; ownerId: string; gaveUpAt?:
 
 async function session(id: string, startedAt: number, settlement: "open" | "settled" | "estimate_kept"): Promise<void> {
   await ledger().prepare(
-    `INSERT INTO session (id, account_id, app_id, provider_type, operation, mode, slot, state, time_cap_ms, started_at, settlement, created_at, updated_at)
-     VALUES (?, ?, 'app_retention', 'elevenlabs', 'elevenlabs.agent', 'relayed', 'conversational', 'ended', 1800000, ?, ?, ?, ?)`,
+    `INSERT INTO session (id, account_id, app_id, provider_type, provider_endpoint, mode, slot, state, time_cap_ms, started_at, settlement, created_at, updated_at)
+     VALUES (?, ?, 'app_retention', 'elevenlabs', 'WS /v1/convai/conversation', 'relayed', 'conversational', 'ended', 1800000, ?, ?, ?, ?)`,
   )
     .bind(id, ACCOUNT_ID, startedAt, settlement, startedAt, startedAt)
     .run();

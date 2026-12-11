@@ -31,6 +31,7 @@ import {
   seedManagementKey,
   ledger,
 } from "./helpers.ts";
+import { declared, textOf } from "./declarations.ts";
 
 beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
 
@@ -135,14 +136,14 @@ function unitAttempt(
     credentials: () => Promise<SealedCredentials>;
     body: () => ReturnType<typeof jsonBody>;
     requestId: string;
-    operation: ProviderEndpointDeclaration;
+    declaration: ProviderEndpointDeclaration;
   }> = {},
 ) {
   const description = BUILT_IN_PROVIDERS.openai!;
   return {
     connection: { id: `conn_${seq}`, accountId: ACCOUNT_ID, type: "openai", slug: `openai-unit-${seq}`, status: "active" as const, baseUrl: null, secretBlob: null, rates: null, cloudflareGateway: null, servingProviders: null },
     description,
-    operation: overrides.operation ?? description.endpoints.find((operation) => operation.name === "openai.chat")!,
+    declaration: overrides.declaration ?? declared("openai", "POST /v1/chat/completions"),
     hostKey: "main",
     path: "/v1/chat/completions",
     query: "",
@@ -157,7 +158,7 @@ function unitAttempt(
       providerType: "openai",
       connectionId: `conn_${seq}`,
       providerSlug: `openai-unit-${seq}`,
-      operation: "openai.chat",
+      providerEndpoint: "POST /v1/chat/completions",
       model: "gpt-4o-mini",
       price: null,
       reportsCost: false,
@@ -209,7 +210,7 @@ describe("model rewrites on the proxy", () => {
   it("sends and bills the rewritten model, after judging the one the request named", async () => {
     const slug = await connection("openai");
     const { appId, key } = await appWith({
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["house-model"] } }, model_rewrites: { "house-model": "gpt-4o-mini" } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house-model"] } }, model_rewrites: { "house-model": "gpt-4o-mini" } },
     });
     fetchSpy.mockImplementation(async () => CHAT_OK());
     const { response } = await post(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, key, { model: "house-model", messages: [] });
@@ -224,7 +225,7 @@ describe("model rewrites on the proxy", () => {
     const slug = await connection("gemini");
     const { appId, key } = await appWith({
       routing: {
-        providers: { [slug]: { operations: ["gemini.generate.v1beta"], models: ["house-gemini"] } },
+        providers: { [slug]: { provider_endpoints: ["POST /v1beta/models/{model}:generateContent"], models: ["house-gemini"] } },
         model_rewrites: { "house-gemini": "gemini-2.5-flash" },
       },
     });
@@ -242,36 +243,36 @@ describe("model rewrites on the proxy", () => {
 describe("Custom Endpoints", () => {
   it("defaults a target with no operation to the provider's own path, before the paths v1 served by their shape", () => {
     // Groq documents only openai/v1/...: v1/audio/transcriptions is a 404 there.
-    expect(customEndpointDeclaration(BUILT_IN_PROVIDERS.groq!, "openai-transcription", undefined, "whisper-large-v3")?.name).toBe("groq.transcription.openai");
-    expect(customEndpointDeclaration(BUILT_IN_PROVIDERS.groq!, "openai-chat", undefined, "llama-3.3-70b-versatile")?.name).toBe("groq.chat");
+    expect(textOf(customEndpointDeclaration(BUILT_IN_PROVIDERS.groq!, "openai-transcription", undefined, "whisper-large-v3"))).toBe("POST /openai/v1/audio/transcriptions");
+    expect(textOf(customEndpointDeclaration(BUILT_IN_PROVIDERS.groq!, "openai-chat", undefined, "llama-3.3-70b-versatile"))).toBe("POST /openai/v1/chat/completions");
     // A provider's own operation always comes first, and a named one is used as named.
-    expect(customEndpointDeclaration(BUILT_IN_PROVIDERS.openai!, "openai-transcription", undefined, "whisper-1")?.name).toBe("openai.transcription");
-    expect(customEndpointDeclaration(BUILT_IN_PROVIDERS.groq!, "openai-transcription", "groq.transcription", "whisper-large-v3")?.name).toBe("groq.transcription");
+    expect(textOf(customEndpointDeclaration(BUILT_IN_PROVIDERS.openai!, "openai-transcription", undefined, "whisper-1"))).toBe("POST /v1/audio/transcriptions");
+    expect(textOf(customEndpointDeclaration(BUILT_IN_PROVIDERS.groq!, "openai-transcription", "POST /v1/audio/transcriptions", "whisper-large-v3"))).toBe("POST /v1/audio/transcriptions");
   });
 
   it("defaults a Perplexity target to the API that serves its model's id: Sonar for its own names, the Orchestrator or Agent API for maker/model ids", () => {
     const perplexity = BUILT_IN_PROVIDERS.perplexity!;
-    expect(customEndpointDeclaration(perplexity, "openai-chat", undefined, "sonar-pro")?.name).toBe("perplexity.chat");
-    expect(customEndpointDeclaration(perplexity, "openai-chat", undefined, "openai/gpt-6.2-sol")?.name).toBe("perplexity.orchestrator.chat");
-    expect(customEndpointDeclaration(perplexity, "openai-responses", undefined, "openai/gpt-6.2-sol")?.name).toBe("perplexity.agent");
-    expect(customEndpointDeclaration(perplexity, "anthropic-messages", undefined, "perplexity/glm-5.3")?.name).toBe("perplexity.orchestrator.messages");
+    expect(textOf(customEndpointDeclaration(perplexity, "openai-chat", undefined, "sonar-pro"))).toBe("POST /chat/completions");
+    expect(textOf(customEndpointDeclaration(perplexity, "openai-chat", undefined, "openai/gpt-6.2-sol"))).toBe("POST /orchestrator/v1/chat/completions");
+    expect(textOf(customEndpointDeclaration(perplexity, "openai-responses", undefined, "openai/gpt-6.2-sol"))).toBe("POST /v1/agent");
+    expect(textOf(customEndpointDeclaration(perplexity, "anthropic-messages", undefined, "perplexity/glm-5.3"))).toBe("POST /orchestrator/v1/messages");
     // A named operation is used as named: saving judges its model, serving never starts refusing it.
-    expect(customEndpointDeclaration(perplexity, "openai-chat", "perplexity.chat", "openai/gpt-6.2-sol")?.name).toBe("perplexity.chat");
+    expect(textOf(customEndpointDeclaration(perplexity, "openai-chat", "POST /chat/completions", "openai/gpt-6.2-sol"))).toBe("POST /chat/completions");
     // An Agent-only model goes to the Agent API for Responses. For Chat Completions no Perplexity API serves
     // it: serving sends it where it always went, and saving refuses it (below).
-    expect(customEndpointDeclaration(perplexity, "openai-responses", undefined, "perplexity/sonar")?.name).toBe("perplexity.agent");
-    expect(customEndpointDeclaration(perplexity, "openai-chat", undefined, "perplexity/sonar")?.name).toBe("perplexity.chat");
+    expect(textOf(customEndpointDeclaration(perplexity, "openai-responses", undefined, "perplexity/sonar"))).toBe("POST /v1/agent");
+    expect(textOf(customEndpointDeclaration(perplexity, "openai-chat", undefined, "perplexity/sonar"))).toBe("POST /chat/completions");
     // An Orchestrator-only model goes to the Orchestrator for Responses, not to the Agent API.
-    expect(customEndpointDeclaration(perplexity, "openai-responses", undefined, "openai/gpt-5.4-mini")?.name).toBe("perplexity.orchestrator.responses");
+    expect(textOf(customEndpointDeclaration(perplexity, "openai-responses", undefined, "openai/gpt-5.4-mini"))).toBe("POST /orchestrator/v1/responses");
     // One the Agent API's own pages show it serving, though its model list does not, counts as served there.
-    expect(customEndpointDeclaration(perplexity, "openai-responses", undefined, "openai/gpt-6.1-terra")?.name).toBe("perplexity.agent");
+    expect(textOf(customEndpointDeclaration(perplexity, "openai-responses", undefined, "openai/gpt-6.1-terra"))).toBe("POST /v1/agent");
     // Every other provider's operations serve any id.
-    expect(customEndpointDeclaration(BUILT_IN_PROVIDERS.openrouter!, "openai-chat", undefined, "openai/gpt-4o")?.name).toBe("openrouter.chat");
+    expect(textOf(customEndpointDeclaration(BUILT_IN_PROVIDERS.openrouter!, "openai-chat", undefined, "openai/gpt-4o"))).toBe("POST /v1/chat/completions");
   });
 
   it("bills a target with the same request facts as a direct call: options billed on top, answered keys, switch keys", () => {
     // No built-in endpoint reaches an operation with these yet, so a test operation stands in.
-    const chatOperation = openai.endpoints.find((one) => one.name === "openai.chat")!;
+    const chatOperation = declared("openai", "POST /v1/chat/completions");
     const operation: ProviderEndpointDeclaration = {
       ...chatOperation,
       unpricedOptions: [{ in: "body", field: "web_search", kind: "flag" }],
@@ -295,7 +296,7 @@ describe("Custom Endpoints", () => {
       servingProviders: null,
     };
     const body = { messages: [{ role: "user", content: "hi" }], web_search: true, detect_language: true, boost: "false" };
-    const caller = { identity: { appId: "app-1" }, credentialHeader: "authorization", credentialToken: "agw_test", appVersion: null, clientTraceId: null, facts: { operation: null, model: null } };
+    const caller = { identity: { appId: "app-1" }, credentialHeader: "authorization", credentialToken: "agw_test", appVersion: null, clientTraceId: null, facts: { providerEndpoint: null, model: null } };
     const prepared = targetAttempt({
       slug: "p1",
       caller: caller as unknown as Caller,
@@ -326,7 +327,7 @@ describe("Custom Endpoints", () => {
   it("sends the endpoint's model, params and output cap, and writes one charge", async () => {
     const slug = await connection("openai");
     const { appId, key } = await appWith({
-      custom_endpoints: { support: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini", params: { temperature: 0 }, max_output_tokens: 100 } },
+      custom_endpoints: { support: { provider: slug, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", params: { temperature: 0 }, max_output_tokens: 100 } },
     });
     fetchSpy.mockImplementation(async () => CHAT_OK());
     const { response } = await post(`/v2/apps/${appId}/endpoints/support`, key, { messages: [{ role: "user", content: "hi" }], temperature: 1, model: "other" });
@@ -337,7 +338,7 @@ describe("Custom Endpoints", () => {
     expect(request.headers.get("authorization")).toBe(`Bearer ${SECRET}`);
     const rows = await charges(appId);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ seq: 1, status: "ok", model: "gpt-4o-mini", operation: "openai.chat" });
+    expect(rows[0]).toMatchObject({ seq: 1, status: "ok", model: "gpt-4o-mini", provider_endpoint: "POST /v1/chat/completions" });
   });
 
   it("falls back on a 5xx: two charges, the failed one with no cost, the answer from the next", async () => {
@@ -345,7 +346,7 @@ describe("Custom Endpoints", () => {
     const second = await connection("anthropic");
     const { appId, key } = await appWith({
       custom_endpoints: {
-        chat: { provider: first, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: second, model: "claude-haiku-4-5" }] },
+        chat: { provider: first, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", fallback: [{ provider: second, model: "claude-haiku-4-5" }] },
       },
     });
     fetchSpy
@@ -361,15 +362,15 @@ describe("Custom Endpoints", () => {
     const rows = await charges(appId);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({ seq: 1, status: "provider_error", http_status: 503, error_code: "server_overloaded", cost_nano: null });
-    expect(rows[1]).toMatchObject({ seq: 2, status: "ok", model: "claude-haiku-4-5", operation: "anthropic.chat" });
+    expect(rows[1]).toMatchObject({ seq: 2, status: "ok", model: "claude-haiku-4-5", provider_endpoint: "POST /v1/chat/completions" });
     expect(rows[1]!.cost_nano).toBeGreaterThan(0);
     expect(rows[0]!.owner_id).toBe(rows[1]!.owner_id);
-    expect(rows.map((row) => row.endpoint)).toEqual(["chat", "chat"]);
+    expect(rows.map((row) => row.custom_endpoint)).toEqual(["chat", "chat"]);
   });
 
   it("refuses a Perplexity Agent endpoint call whose models list names another model than the endpoint's", async () => {
     const slug = await connection("perplexity");
-    const { appId, key } = await appWith({ custom_endpoints: { agent: { provider: slug, operation: "perplexity.agent", model: "openai/gpt-6-luna" } } });
+    const { appId, key } = await appWith({ custom_endpoints: { agent: { provider: slug, provider_endpoint: "POST /v1/agent", model: "openai/gpt-6-luna" } } });
     fetchSpy.mockImplementation(async () => Response.json({ model: "openai/gpt-6-luna", output: [], usage: { input_tokens: 10, output_tokens: 2, cost: { currency: "USD", total_cost: 0.00001 } } }));
     // Perplexity reads models before model, so it would serve the dearer one.
     const other = await post(`/v2/apps/${appId}/endpoints/agent`, key, { input: "hi", models: ["anthropic/claude-fable-5-2"] });
@@ -381,7 +382,7 @@ describe("Custom Endpoints", () => {
 
   it("sends a Perplexity Agent endpoint whose fixed parameters name an effort with its own model as the only one", async () => {
     const slug = await connection("perplexity");
-    const { appId, key } = await appWith({ custom_endpoints: { agent: { provider: slug, operation: "perplexity.agent", model: "openai/gpt-6-luna", params: { effort: "low" } } } });
+    const { appId, key } = await appWith({ custom_endpoints: { agent: { provider: slug, provider_endpoint: "POST /v1/agent", model: "openai/gpt-6-luna", params: { effort: "low" } } } });
     fetchSpy.mockImplementation(async () => Response.json({ model: "openai/gpt-6-luna", output: [], usage: { input_tokens: 10, output_tokens: 2, cost: { currency: "USD", total_cost: 0.00002 } } }));
     const answer = await post(`/v2/apps/${appId}/endpoints/agent`, key, { input: "hi" });
     expect(answer.response.status).toBe(200);
@@ -390,7 +391,7 @@ describe("Custom Endpoints", () => {
 
   it("refuses a Perplexity Orchestrator endpoint call whose routing block names another model than the endpoint's", async () => {
     const slug = await connection("perplexity");
-    const { appId, key } = await appWith({ custom_endpoints: { chat: { provider: slug, operation: "perplexity.orchestrator.chat", model: "perplexity/glm-5.3-flash" } } });
+    const { appId, key } = await appWith({ custom_endpoints: { chat: { provider: slug, provider_endpoint: "POST /orchestrator/v1/chat/completions", model: "perplexity/glm-5.3-flash" } } });
     const routing = { default_model: "anthropic/claude-fable-5-2", routes: [{ name: "a", description: "Anything.", model: "anthropic/claude-fable-5-2" }] };
     const answer = await post(`/v2/apps/${appId}/endpoints/chat`, key, { messages: [], routing });
     expect(answer.response.status).toBe(403);
@@ -405,7 +406,7 @@ describe("Custom Endpoints", () => {
       custom_endpoints: {
         chat: {
           provider: first,
-          operation: "openai.chat",
+          provider_endpoint: "POST /v1/chat/completions",
           model: "gpt-4o-mini",
           fallback: [{ provider: second, model: "gpt-4o-mini" }, { provider: third, model: "gpt-4.1-mini" }],
         },
@@ -431,7 +432,7 @@ describe("Custom Endpoints", () => {
     const first = await connection("openai");
     const second = await connection("openai");
     const { appId, key } = await appWith({
-      custom_endpoints: { chat: { provider: first, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: second, model: "gpt-4o-mini" }] } },
+      custom_endpoints: { chat: { provider: first, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", fallback: [{ provider: second, model: "gpt-4o-mini" }] } },
     });
     fetchSpy.mockImplementationOnce(async () => Response.json({ error: { code: "invalid_value" } }, { status: 400 }));
     const refused = await post(`/v2/apps/${appId}/endpoints/chat`, key, { messages: [] });
@@ -455,7 +456,7 @@ describe("Custom Endpoints", () => {
       custom_endpoints: {
         chat: {
           provider: paused,
-          operation: "openai.chat",
+          provider_endpoint: "POST /v1/chat/completions",
           model: "gpt-4o-mini",
           fallback: [
             { provider: unpriced, model: "no-such-model-zz" },
@@ -474,7 +475,7 @@ describe("Custom Endpoints", () => {
 
   it("refuses an unknown endpoint and a disabled one with no fallback, spending nothing", async () => {
     const paused = await connection("openai", "disabled");
-    const { appId, key } = await appWith({ custom_endpoints: { paused: { provider: paused, operation: "openai.chat", model: "gpt-4o-mini" } } });
+    const { appId, key } = await appWith({ custom_endpoints: { paused: { provider: paused, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini" } } });
     expect((await post(`/v2/apps/${appId}/endpoints/nope`, key, {})).response.status).toBe(404);
     const disabled = await post(`/v2/apps/${appId}/endpoints/paused`, key, { messages: [] });
     expect(disabled.response.status).toBe(502);
@@ -485,10 +486,10 @@ describe("Custom Endpoints", () => {
 
   it("serves a first target whose price has gone since the endpoint was saved, priced later", async () => {
     const live = await connection("openai");
-    const { appId, key } = await appWith({ custom_endpoints: { gone: { provider: live, operation: "openai.chat", model: "no-such-model-zz" } } });
+    const { appId, key } = await appWith({ custom_endpoints: { gone: { provider: live, provider_endpoint: "POST /v1/chat/completions", model: "no-such-model-zz" } } });
     fetchSpy.mockImplementation(async () => CHAT_OK());
     expect((await post(`/v2/apps/${appId}/endpoints/gone`, key, { messages: [] })).response.status).toBe(200);
-    expect((await charges(appId))[0]).toMatchObject({ status: "ok", price_source: "unresolved", cost_nano: null, endpoint: "gone" });
+    expect((await charges(appId))[0]).toMatchObject({ status: "ok", price_source: "unresolved", cost_nano: null, custom_endpoint: "gone" });
   });
 
   it("goes on past a first target whose key the vault cannot open, and leaves out a fallback's, so the last usable answer passes through", async () => {
@@ -497,8 +498,8 @@ describe("Custom Endpoints", () => {
     await env.DB.prepare("UPDATE provider_connection SET secret_blob = 'not-a-sealed-secret' WHERE slug = ?").bind(broken).run();
     const { appId, key } = await appWith({
       custom_endpoints: {
-        primary: { provider: broken, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: first, model: "gpt-4o-mini" }] },
-        fallback: { provider: first, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: broken, model: "gpt-4o-mini" }] },
+        primary: { provider: broken, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", fallback: [{ provider: first, model: "gpt-4o-mini" }] },
+        fallback: { provider: first, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", fallback: [{ provider: broken, model: "gpt-4o-mini" }] },
       },
     });
     // The key opens only in the vault, when the call is sent (plan step 8i): a first target whose key
@@ -515,14 +516,14 @@ describe("Custom Endpoints", () => {
     expect(passed.response.status).toBe(503);
     expect(JSON.parse(passed.text)).toEqual({ error: { code: "busy" } });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect((await charges(appId)).filter((row) => row.endpoint === "fallback").map((row) => [row.seq, row.http_status])).toEqual([[1, 503]]);
+    expect((await charges(appId)).filter((row) => row.custom_endpoint === "fallback").map((row) => [row.seq, row.http_status])).toEqual([[1, 503]]);
   });
 
   it("sends nothing more once the app went away", async () => {
     const first = await connection("openai");
     const second = await connection("openai");
     const { appId, key } = await appWith({
-      custom_endpoints: { chat: { provider: first, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: second, model: "gpt-4o-mini" }] } },
+      custom_endpoints: { chat: { provider: first, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", fallback: [{ provider: second, model: "gpt-4o-mini" }] } },
     });
     const app = new AbortController();
     let providerSignal: AbortSignal | null | undefined;
@@ -588,9 +589,9 @@ describe("Custom Endpoints", () => {
             });
           }),
       );
-      const chat = BUILT_IN_PROVIDERS.openai!.endpoints.find((operation) => operation.name === "openai.chat")!;
+      const chat = declared("openai", "POST /v1/chat/completions");
       const patient = fakeContext();
-      const waited = sendAttempts(patient.c, NO_CLIENT, [unitAttempt(1, { operation: { ...chat, responseDeadlineMs: 20 * 60 * 1000 } })]);
+      const waited = sendAttempts(patient.c, NO_CLIENT, [unitAttempt(1, { declaration: { ...chat, responseDeadlineMs: 20 * 60 * 1000 } })]);
       await vi.advanceTimersByTimeAsync(150_001);
       const got = await waited;
       expect(got.status).toBe(200);
@@ -747,7 +748,7 @@ describe("Custom Endpoints", () => {
     const first = await connection("openai");
     const second = await connection("openai");
     const { appId, key } = await appWith({
-      custom_endpoints: { chat: { provider: first, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: second, model: "gpt-4o-mini" }] } },
+      custom_endpoints: { chat: { provider: first, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", fallback: [{ provider: second, model: "gpt-4o-mini" }] } },
     });
     const stuck = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -762,7 +763,7 @@ describe("Custom Endpoints", () => {
 
   it("streams a Gemini endpoint called with alt=sse through its streaming method", async () => {
     const slug = await connection("gemini");
-    const { appId, key } = await appWith({ custom_endpoints: { gem: { provider: slug, operation: "gemini.generate.v1beta", model: "gemini-2.5-flash" } } });
+    const { appId, key } = await appWith({ custom_endpoints: { gem: { provider: slug, provider_endpoint: "POST /v1beta/models/{model}:generateContent", model: "gemini-2.5-flash" } } });
     fetchSpy.mockImplementation(
       async () =>
         new Response('data: {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2}}\n\n', {
@@ -773,12 +774,12 @@ describe("Custom Endpoints", () => {
     expect(response.status).toBe(200);
     expect(sent().url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse");
     expect(sent().body).not.toHaveProperty("model");
-    expect((await charges(appId))[0]).toMatchObject({ operation: "gemini.stream.v1beta", status: "ok" });
+    expect((await charges(appId))[0]).toMatchObject({ provider_endpoint: "POST /v1beta/models/{model}:streamGenerateContent", status: "ok" });
   });
 
   it("sends alt=sse to an endpoint that names Gemini's streaming method itself", async () => {
     const slug = await connection("gemini");
-    const { appId, key } = await appWith({ custom_endpoints: { gem: { provider: slug, operation: "gemini.stream.v1beta", model: "gemini-2.5-flash" } } });
+    const { appId, key } = await appWith({ custom_endpoints: { gem: { provider: slug, provider_endpoint: "POST /v1beta/models/{model}:streamGenerateContent", model: "gemini-2.5-flash" } } });
     fetchSpy.mockImplementation(async () => new Response("data: {}\n\n", { headers: { "content-type": "text/event-stream" } }));
     await post(`/v2/apps/${appId}/endpoints/gem?alt=sse`, key, { contents: [] });
     expect(sent().url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse");
@@ -786,7 +787,7 @@ describe("Custom Endpoints", () => {
 
   it("adds the API version Anthropic needs when the client sends none", async () => {
     const slug = await connection("anthropic");
-    const { appId, key } = await appWith({ custom_endpoints: { msg: { provider: slug, operation: "anthropic.messages", model: "claude-haiku-4-5" } } });
+    const { appId, key } = await appWith({ custom_endpoints: { msg: { provider: slug, provider_endpoint: "POST /v1/messages", model: "claude-haiku-4-5" } } });
     fetchSpy.mockImplementation(async () => Response.json({ content: [], usage: { input_tokens: 5, output_tokens: 1 } }));
     await post(`/v2/apps/${appId}/endpoints/msg`, key, { messages: [], max_tokens: 10 });
     expect(sent().headers.get("anthropic-version")).toBe("2023-06-01");
@@ -799,7 +800,7 @@ describe("Custom Endpoints", () => {
       custom_endpoints: {
         stt: {
           provider: xai,
-          operation: "xai.transcription",
+          provider_endpoint: "POST /v1/stt",
           model: "grok-transcribe",
           fallback: [{ provider: openai, model: "whisper-1" }, { provider: "gone-connection", model: "whisper-1" }],
         },
@@ -827,7 +828,7 @@ describe("Custom Endpoints", () => {
 
   it("sends an image-edit endpoint's upload as a form, with each attempt's model set", async () => {
     const slug = await connection("openai");
-    const { appId, key } = await appWith({ custom_endpoints: { edit: { provider: slug, operation: "openai.images.edits", model: "gpt-image-2" } } });
+    const { appId, key } = await appWith({ custom_endpoints: { edit: { provider: slug, provider_endpoint: "POST /v1/images/edits", model: "gpt-image-2" } } });
     fetchSpy.mockImplementation(async () => Response.json({ data: [], usage: { input_tokens: 10, output_tokens: 20 } }));
     const form = new FormData();
     form.append("image", new Blob([new Uint8Array(64)], { type: "image/png" }), "a.png");
@@ -850,7 +851,7 @@ describe("Custom Endpoints", () => {
 
   it("refuses a form for an endpoint whose API takes JSON, so its output cap always applies", async () => {
     const slug = await connection("openai");
-    const { appId, key } = await appWith({ custom_endpoints: { chat: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini", max_output_tokens: 64 } } });
+    const { appId, key } = await appWith({ custom_endpoints: { chat: { provider: slug, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", max_output_tokens: 64 } } });
     const form = new FormData();
     form.append("max_tokens", "1000");
     form.append("messages", "[]");
@@ -868,7 +869,7 @@ describe("Custom Endpoints", () => {
 
   it("sends a transcription endpoint's upload with its model set", async () => {
     const slug = await connection("openai");
-    const { appId, key } = await appWith({ custom_endpoints: { stt: { provider: slug, operation: "openai.transcription", model: "whisper-1" } } });
+    const { appId, key } = await appWith({ custom_endpoints: { stt: { provider: slug, provider_endpoint: "POST /v1/audio/transcriptions", model: "whisper-1" } } });
     fetchSpy.mockImplementation(async () => Response.json({ text: "hi", duration: 3 }));
     const form = new FormData();
     form.append("file", new Blob([new Uint8Array(64)], { type: "audio/mpeg" }), "a.mp3");
@@ -957,7 +958,7 @@ describe("saving rewrites and Custom Endpoints", () => {
 
   it("lets an app whose listed, rewritten model lost its price be saved unchanged, but checks a newly listed one", async () => {
     const slug = await connection("openai");
-    const routing = { providers: { [slug]: { operations: ["openai.chat"], models: ["house"] } }, model_rewrites: { house: "no-such-model-zz" } };
+    const routing = { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house"] } }, model_rewrites: { house: "no-such-model-zz" } };
     const { appId } = await appWith({ routing });
     const key = await seedManagementKey();
     const put = async (config: Record<string, unknown>) => {
@@ -974,7 +975,7 @@ describe("saving rewrites and Custom Endpoints", () => {
       await waitOnExecutionContext(ctx);
       return response.status;
     };
-    expect(await put({ routing: { ...routing, providers: { [slug]: { operations: ["openai.chat"], models: ["house", "other-zz"] } } } })).toBe(400);
+    expect(await put({ routing: { ...routing, providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house", "other-zz"] } } } })).toBe(400);
     expect(await put({ routing })).toBe(200);
   });
 
@@ -985,7 +986,7 @@ describe("saving rewrites and Custom Endpoints", () => {
 
   it("accepts a service mode in an endpoint's params on an operation that reports its own cost", async () => {
     const slug = await connection("xai");
-    expect((await save({ custom_endpoints: { a: { provider: slug, operation: "xai.chat", model: "grok-4.6", params: { service_tier: "priority" } } } })).status).toBe(200);
+    expect((await save({ custom_endpoints: { a: { provider: slug, provider_endpoint: "POST /v1/chat/completions", model: "grok-4.6", params: { service_tier: "priority" } } } })).status).toBe(200);
   });
 
   it("needs a price for each rewrite's target, and judges a listed model by its rewrite", async () => {
@@ -993,41 +994,41 @@ describe("saving rewrites and Custom Endpoints", () => {
     const slug = await connection("openai");
     expect((await save({ routing: { model_rewrites: { house: "no-such-model-zz" } } })).body.error.code).toBe("pricing_not_configured");
     expect(
-      (await save({ routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["house"] } }, model_rewrites: { house: "gpt-4o-mini" } } }))
+      (await save({ routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house"] } }, model_rewrites: { house: "gpt-4o-mini" } } }))
         .status,
     ).toBe(200);
-    expect((await save({ routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["house"] } } } })).status).toBe(400);
+    expect((await save({ routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house"] } } } })).status).toBe(400);
   });
 
   it("checks every target of an endpoint", async () => {
     const openai = await connection("openai");
     const anthropic = await connection("anthropic");
     const perplexity = await connection("perplexity");
-    const ok = { provider: openai, operation: "openai.chat", model: "gpt-4o-mini" };
+    const ok = { provider: openai, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini" };
     expect((await save({ custom_endpoints: { a: { ...ok, fallback: [{ provider: anthropic, model: "claude-haiku-4-5" }] } } })).status).toBe(200);
     expect((await save({ custom_endpoints: { a: { ...ok, fallback: [{ provider: perplexity, model: "openai/gpt-6.2-sol" }] } } })).status).toBe(200);
-    expect((await save({ custom_endpoints: { a: { provider: perplexity, operation: "perplexity.agent", model: "perplexity/sonar" } } })).status).toBe(200);
+    expect((await save({ custom_endpoints: { a: { provider: perplexity, provider_endpoint: "POST /v1/agent", model: "perplexity/sonar" } } })).status).toBe(200);
     const cases: [Record<string, unknown>, string][] = [
       [{ ...ok, provider: "missing-zz" }, "no provider connection"],
-      [{ ...ok, operation: "openai.realtime" }, "not an operation a Custom Endpoint can use"],
-      [{ ...ok, fallback: [{ provider: anthropic, operation: "anthropic.messages", model: "claude-haiku-4-5" }] }, "a fallback must speak"],
+      [{ ...ok, provider_endpoint: "WS /v1/realtime" }, "is not a provider endpoint a Custom Endpoint can use"],
+      [{ ...ok, fallback: [{ provider: anthropic, provider_endpoint: "POST /v1/messages", model: "claude-haiku-4-5" }] }, "a fallback must speak"],
       [{ ...ok, fallback: [{ provider: anthropic, model: "no-such-model-zz" }] }, "has no price"],
       [{ ...ok, params: { service_tier: "warp" } }, "has no service mode"],
-      [{ provider: openai, operation: "openai.transcription", model: "whisper-1", params: { language: "en" } }, "params apply only to JSON"],
-      [{ provider: openai, operation: "openai.embeddings", model: "text-embedding-3-small", max_output_tokens: 5 }, "has no output to cap"],
+      [{ provider: openai, provider_endpoint: "POST /v1/audio/transcriptions", model: "whisper-1", params: { language: "en" } }, "params apply only to JSON"],
+      [{ provider: openai, provider_endpoint: "POST /v1/embeddings", model: "text-embedding-3-small", max_output_tokens: 5 }, "has no output to cap"],
       [{ ...ok, max_output_tokens: 100, params: { max_completion_tokens: 200 } }, "exceeds the configured max_output_tokens"],
-      [{ provider: openai, operation: "openai.responses", model: "gpt-4o-mini", params: { background: true } }, "Background"],
+      [{ provider: openai, provider_endpoint: "POST /v1/responses", model: "gpt-4o-mini", params: { background: true } }, "Background"],
       // Sonar's chat/completions serves only Perplexity's own names; the Orchestrator API only maker/model ids.
-      [{ provider: perplexity, operation: "perplexity.chat", model: "openai/gpt-6.2-sol" }, "serves only the provider's own model names"],
-      [{ provider: perplexity, operation: "perplexity.orchestrator.chat", model: "sonar-pro" }, "serves only maker/model ids"],
-      // perplexity/sonar is on the Agent API only: no Chat Completions operation serves it.
-      [{ ...ok, fallback: [{ provider: perplexity, model: "perplexity/sonar" }] }, "has no openai-chat operation a Custom Endpoint can use that serves perplexity/sonar"],
-      [{ ...ok, fallback: [{ provider: perplexity, operation: "perplexity.orchestrator.chat", model: "perplexity/sonar" }] }, "does not serve perplexity/sonar"],
+      [{ provider: perplexity, provider_endpoint: "POST /chat/completions", model: "openai/gpt-6.2-sol" }, "serves only the provider's own model names"],
+      [{ provider: perplexity, provider_endpoint: "POST /orchestrator/v1/chat/completions", model: "sonar-pro" }, "serves only maker/model ids"],
+      // perplexity/sonar is on the Agent API only: no Chat Completions provider endpoint serves it.
+      [{ ...ok, fallback: [{ provider: perplexity, model: "perplexity/sonar" }] }, "has no openai-chat provider endpoint a Custom Endpoint can use that serves perplexity/sonar"],
+      [{ ...ok, fallback: [{ provider: perplexity, provider_endpoint: "POST /orchestrator/v1/chat/completions", model: "perplexity/sonar" }] }, "does not serve perplexity/sonar"],
       // An endpoint may fix perplexity/auto, the customer's choice to let Perplexity pick, but only with a price for it.
-      [{ provider: perplexity, operation: "perplexity.orchestrator.chat", model: "perplexity/auto" }, "has no price"],
+      [{ provider: perplexity, provider_endpoint: "POST /orchestrator/v1/chat/completions", model: "perplexity/auto" }, "has no price"],
       // Fixed parameters naming another model than the endpoint's would refuse every call: refused by the save-time rule.
-      [{ provider: perplexity, operation: "perplexity.agent", model: "openai/gpt-6-luna", params: { models: ["openai/gpt-6.2-sol"] } }, "a Custom Endpoint fixes its model to openai/gpt-6-luna"],
-      [{ provider: perplexity, operation: "perplexity.agent", model: "openai/gpt-6-luna", params: { Models: ["openai/gpt-6.2-sol"] } }, "Models must be spelled models"],
+      [{ provider: perplexity, provider_endpoint: "POST /v1/agent", model: "openai/gpt-6-luna", params: { models: ["openai/gpt-6.2-sol"] } }, "a Custom Endpoint fixes its model to openai/gpt-6-luna"],
+      [{ provider: perplexity, provider_endpoint: "POST /v1/agent", model: "openai/gpt-6-luna", params: { Models: ["openai/gpt-6.2-sol"] } }, "Models must be spelled models"],
     ];
     for (const [endpoint, message] of cases) {
       const answer = await save({ custom_endpoints: { a: endpoint } });

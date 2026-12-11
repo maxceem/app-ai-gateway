@@ -45,8 +45,12 @@ export interface ChargeRow {
   readonly seq: number | null;
   readonly providerType: string;
   readonly providerConnectionId: string | null;
-  readonly operation: string;
-  /** The Custom Endpoint the charge came through, if any. Stored in the `endpoint` column. */
+  /**
+   * The provider endpoint the charge reached, such as `POST /v1/chat/completions`, read with its
+   * provider type and connection. Null only for an imported v1 charge whose route named none.
+   */
+  readonly providerEndpoint: string | null;
+  /** The Custom Endpoint the charge came through, if any. */
   readonly customEndpoint: string | null;
   readonly model: string | null;
   readonly status: ChargeStatus;
@@ -111,8 +115,8 @@ const CHARGE_COLUMNS: readonly (readonly [column: string, read: (row: ChargeRow)
   ["seq", (r) => r.seq],
   ["provider_type", (r) => r.providerType],
   ["provider_connection_id", (r) => r.providerConnectionId],
-  ["operation", (r) => r.operation],
-  ["endpoint", (r) => r.customEndpoint],
+  ["provider_endpoint", (r) => r.providerEndpoint],
+  ["custom_endpoint", (r) => r.customEndpoint],
   ["model", (r) => r.model],
   ["status", (r) => r.status],
   ["http_status", (r) => r.httpStatus],
@@ -320,8 +324,8 @@ export function chargeFromRow(row: Record<string, unknown>): ChargeRow {
     seq: num("seq"),
     providerType: String(row.provider_type),
     providerConnectionId: text("provider_connection_id"),
-    operation: String(row.operation),
-    customEndpoint: text("endpoint"),
+    providerEndpoint: text("provider_endpoint"),
+    customEndpoint: text("custom_endpoint"),
     model: text("model"),
     status: row.status as ChargeStatus,
     httpStatus: num("http_status"),

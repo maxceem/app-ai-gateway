@@ -1024,12 +1024,13 @@
                     "additionalProperties": {
                       "type": "object",
                       "properties": {
-                        "operations": {
+                        "provider_endpoints": {
                           "type": "array",
                           "items": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 100
+                            "maxLength": 512,
+                            "description": "A provider endpoint: its method and path, such as POST /v1/chat/completions or WS /v1/realtime."
                           }
                         },
                         "models": {
@@ -1203,10 +1204,11 @@
                       "type": "string",
                       "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
                     },
-                    "operation": {
+                    "provider_endpoint": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 100
+                      "maxLength": 512,
+                      "description": "A provider endpoint: its method and path, such as POST /v1/chat/completions or WS /v1/realtime."
                     },
                     "model": {
                       "type": "string",
@@ -1230,10 +1232,11 @@
                             "type": "string",
                             "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
                           },
-                          "operation": {
+                          "provider_endpoint": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 100
+                            "maxLength": 512,
+                            "description": "A provider endpoint: its method and path, such as POST /v1/chat/completions or WS /v1/realtime."
                           },
                           "model": {
                             "type": "string",
@@ -1251,7 +1254,7 @@
                   },
                   "required": [
                     "provider",
-                    "operation",
+                    "provider_endpoint",
                     "model"
                   ],
                   "additionalProperties": false
@@ -2756,8 +2759,12 @@
               "null"
             ]
           },
-          "operation": {
-            "type": "string"
+          "provider_endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider endpoint the job was sent to, such as POST /queue/{model...}."
           },
           "model": {
             "type": [
@@ -2831,7 +2838,7 @@
         "required": [
           "id",
           "provider_slug",
-          "operation",
+          "provider_endpoint",
           "model",
           "end_user_id",
           "submitted_at",
@@ -3162,7 +3169,7 @@
               "unit",
               "user",
               "install",
-              "operation",
+              "provider_endpoint",
               "custom_endpoint",
               "price_source",
               "measured",
@@ -3193,6 +3200,17 @@
                     "null"
                   ],
                   "description": "A readable name for the key where it has one: a connection's slug."
+                },
+                "provider_type": {
+                  "type": "string",
+                  "description": "With by=provider_endpoint: the provider type the endpoint belongs to."
+                },
+                "connection": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "With by=provider_endpoint: the provider connection's id; null when the charges name none."
                 },
                 "charges": {
                   "type": "integer",
@@ -3354,8 +3372,12 @@
               "null"
             ]
           },
-          "operation": {
-            "type": "string"
+          "provider_endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider endpoint the charge was made on, such as POST /v1/chat/completions. Null for a v1 charge the import could not place."
           },
           "custom_endpoint": {
             "type": [
@@ -3512,7 +3534,7 @@
           "error_code",
           "provider_type",
           "provider_connection_id",
-          "operation",
+          "provider_endpoint",
           "custom_endpoint",
           "model",
           "end_user_id",
@@ -3969,11 +3991,12 @@
             ],
             "description": "The requested model, when it names one the gateway knows; unrecognized otherwise."
           },
-          "operation": {
+          "provider_endpoint": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The provider endpoint the request reached, such as POST /v1/chat/completions; null when it reached none."
           },
           "app_version": {
             "type": [
@@ -4007,7 +4030,7 @@
           "scope",
           "provider_slug",
           "model",
-          "operation",
+          "provider_endpoint",
           "app_version",
           "auth_method",
           "latency_ms",
@@ -4111,7 +4134,7 @@
           "custom_endpoint": {
             "type": "string"
           },
-          "operation": {
+          "provider_endpoint": {
             "type": "string"
           },
           "style": {
@@ -4177,7 +4200,7 @@
           }
         },
         "required": [
-          "operation",
+          "provider_endpoint",
           "style",
           "method",
           "url",
@@ -4233,7 +4256,7 @@
               "type": "string"
             }
           },
-          "operations": {
+          "provider_endpoints": {
             "type": "array",
             "items": {
               "type": "string"
@@ -4250,6 +4273,7 @@
           "type",
           "label",
           "styles",
+          "provider_endpoints",
           "cloudflareGateway",
           "custom"
         ]
@@ -9099,7 +9123,7 @@
         ],
         "operationId": "createApp",
         "summary": "Create an app",
-        "description": "Send `name`, `config` and an optional `status`. The gateway assigns the id: the name made URL-safe plus a random suffix. Every provider connection, operation and model the config names is checked, and a model with no price is refused with `pricing_not_configured`. An app-key app gets its first key, shown once as `api_key`. On an account with split keys on the server makes no key: such a create needs `without_first_key: true` (the app then has no key until the console adds one with `addSealedAppKey`), and is otherwise refused with `split_keys_unsupported`. While the account prepares for split keys, `without_first_key: true` makes no key either, and a create without it gets its first key as before.",
+        "description": "Send `name`, `config` and an optional `status`. The gateway assigns the id: the name made URL-safe plus a random suffix. Every provider connection, provider endpoint and model the config names is checked, and a model with no price is refused with `pricing_not_configured`. An app-key app gets its first key, shown once as `api_key`. On an account with split keys on the server makes no key: such a create needs `without_first_key: true` (the app then has no key until the console adds one with `addSealedAppKey`), and is otherwise refused with `split_keys_unsupported`. While the account prepares for split keys, `without_first_key: true` makes no key either, and a create without it gets its first key as before.",
         "security": [
           {
             "ManagementBearer": []
@@ -11977,7 +12001,7 @@
         ],
         "operationId": "getAppUsageBreakdown",
         "summary": "Get an app's usage by one dimension",
-        "description": "Totals grouped by one dimension, largest cost first. model, provider, connection, status and unit come from the day totals, over a range of at most 400 days. user, install, operation, custom_endpoint, price_source, measured and app_version come from the charges, kept 90 days, over a range of at most 31 days. A correction groups under its own price_source and measured, so a charge priced later shows its first price_source with no cost and the price's with the cost. v1's provider_slug is connection here (its label is the slug), cost_source is price_source, route is operation, and endpoint is custom_endpoint. v1's provider_gateway, credential_source, model_author and service_mode have no breakdown: v2 records none of them on a charge.",
+        "description": "Totals grouped by one dimension, largest cost first. model, provider, connection, status and unit come from the day totals, over a range of at most 400 days. user, install, provider_endpoint, custom_endpoint, price_source, measured and app_version come from the charges, kept 90 days, over a range of at most 31 days. A correction groups under its own price_source and measured, so a charge priced later shows its first price_source with no cost and the price's with the cost. v1's provider_slug is connection here (its label is the slug), cost_source is price_source, route is provider_endpoint, and endpoint is custom_endpoint. A provider_endpoint row also names its provider_type and connection, as the same endpoint text can belong to several providers. v1's provider_gateway, credential_source, model_author and service_mode have no breakdown: v2 records none of them on a charge.",
         "security": [
           {
             "ManagementBearer": []
@@ -12030,17 +12054,17 @@
                 "unit",
                 "user",
                 "install",
-                "operation",
+                "provider_endpoint",
                 "custom_endpoint",
                 "price_source",
                 "measured",
                 "app_version"
               ],
               "default": "model",
-              "description": "What to group by. model, provider (type), connection, status (ok or failed) and unit come from day totals, kept 400 days. user, install, operation, custom_endpoint, price_source, measured and app_version come from the charges, kept 90 days, over at most 31 days; a correction groups under its own price_source and measured."
+              "description": "What to group by. model, provider (type), connection, status (ok or failed) and unit come from day totals, kept 400 days. user, install, provider_endpoint, custom_endpoint, price_source, measured and app_version come from the charges, kept 90 days, over at most 31 days; a correction groups under its own price_source and measured. provider_endpoint rows are grouped by connection and endpoint, and name both."
             },
             "required": false,
-            "description": "What to group by. model, provider (type), connection, status (ok or failed) and unit come from day totals, kept 400 days. user, install, operation, custom_endpoint, price_source, measured and app_version come from the charges, kept 90 days, over at most 31 days; a correction groups under its own price_source and measured.",
+            "description": "What to group by. model, provider (type), connection, status (ok or failed) and unit come from day totals, kept 400 days. user, install, provider_endpoint, custom_endpoint, price_source, measured and app_version come from the charges, kept 90 days, over at most 31 days; a correction groups under its own price_source and measured. provider_endpoint rows are grouped by connection and endpoint, and name both.",
             "name": "by",
             "in": "query"
           },
@@ -12271,10 +12295,12 @@
           {
             "schema": {
               "type": "string",
-              "maxLength": 200
+              "maxLength": 512,
+              "description": "A provider endpoint, such as POST /v1/chat/completions. Narrow it to one connection with connection."
             },
             "required": false,
-            "name": "operation",
+            "description": "A provider endpoint, such as POST /v1/chat/completions. Narrow it to one connection with connection.",
+            "name": "provider_endpoint",
             "in": "query"
           },
           {

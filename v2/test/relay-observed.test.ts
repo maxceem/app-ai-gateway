@@ -67,7 +67,7 @@ function setup(
       },
     },
     main: {
-      open: async () => ({ deadline: now + 30 * 60_000, mode: "observed", operation: "openai.realtime.calls", checkpointIntervalMs: 60_000, version: 2, adapter: "mock" }),
+      open: async () => ({ deadline: now + 30 * 60_000, mode: "observed", checkpointIntervalMs: 60_000, version: 2, adapter: "mock" }),
       checkpoint: async (_ticket: string, input: Seen) => {
         const seen = structuredClone(input);
         calls.checkpoints.push(seen);
@@ -109,7 +109,7 @@ function setup(
       },
     },
   });
-  const { text, ticket } = ticketFor(now, { mode: "observed", operation: "openai.realtime.calls", url: "https://api.openai.com/v1/realtime/calls" });
+  const { text, ticket } = ticketFor(now, { mode: "observed", providerEndpoint: "POST /v1/realtime/calls", url: "https://api.openai.com/v1/realtime/calls" });
   return {
     store,
     calls,

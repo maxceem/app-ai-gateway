@@ -107,41 +107,41 @@ export const perplexity = defineProvider({
   // fee and the Agent's tools, which our token prices leave out. Both the
   // Agent and the Orchestrator can be served by models the request names
   // besides its own (`AGENT_RULES`, `ORCHESTRATOR_RULES`).
-  endpoints: withV1Paths("perplexity", [
-    plain(chat("perplexity.chat", "chat/completions", { providerCost: "perplexity" })),
-    plain(chat("perplexity.chat.v1", "v1/chat/completions", { providerCost: "perplexity" })),
-    plain(chat("perplexity.sonar", "v1/sonar", { providerCost: "perplexity" })),
-    agent(responses("perplexity.agent", "v1/agent", { providerCost: "perplexity" })),
-    agent(responses("perplexity.responses", "v1/responses", { providerCost: "perplexity" })),
-    orchestrator(chat("perplexity.orchestrator.chat", "orchestrator/v1/chat/completions", ONE_HOUR_CACHE)),
-    orchestrator(responses("perplexity.orchestrator.responses", "orchestrator/v1/responses", ONE_HOUR_CACHE)),
-    orchestrator(messages("perplexity.orchestrator.messages", "orchestrator/v1/messages")),
-    orchestrator(chat("perplexity.router.chat", "router/v1/chat/completions", ONE_HOUR_CACHE)),
-    orchestrator(responses("perplexity.router.responses", "router/v1/responses", ONE_HOUR_CACHE)),
-    orchestrator(messages("perplexity.router.messages", "router/v1/messages")),
-    embeddings("perplexity.embeddings", "v1/embeddings"),
-    embeddings("perplexity.embeddings.contextualized", "v1/contextualizedembeddings"),
+  endpoints: withV1Paths([
+    plain(chat("chat/completions", { providerCost: "perplexity" })),
+    plain(chat("v1/chat/completions", { providerCost: "perplexity" })),
+    plain(chat("v1/sonar", { providerCost: "perplexity" })),
+    agent(responses("v1/agent", { providerCost: "perplexity" })),
+    agent(responses("v1/responses", { providerCost: "perplexity" })),
+    orchestrator(chat("orchestrator/v1/chat/completions", ONE_HOUR_CACHE)),
+    orchestrator(responses("orchestrator/v1/responses", ONE_HOUR_CACHE)),
+    orchestrator(messages("orchestrator/v1/messages")),
+    orchestrator(chat("router/v1/chat/completions", ONE_HOUR_CACHE)),
+    orchestrator(responses("router/v1/responses", ONE_HOUR_CACHE)),
+    orchestrator(messages("router/v1/messages")),
+    embeddings("v1/embeddings"),
+    embeddings("v1/contextualizedembeddings"),
   ]),
 });
 
-/** An operation that serves only a provider's own plain model names (`modelIds`). */
-function plain(operation: ProviderEndpointDeclaration): ProviderEndpointDeclaration {
-  return { ...operation, modelIds: "plain" };
+/** A declaration that serves only a provider's own plain model names (`modelIds`). */
+function plain(declaration: ProviderEndpointDeclaration): ProviderEndpointDeclaration {
+  return { ...declaration, modelIds: "plain" };
 }
 
-/** An Orchestrator API operation: `maker/model` ids, except the Agent API's own, with its reading rules. */
-function orchestrator(operation: ProviderEndpointDeclaration): ProviderEndpointDeclaration {
-  return { ...namespaced(operation), unservedModels: AGENT_ONLY, rules: ORCHESTRATOR_RULES };
+/** An Orchestrator API declaration: `maker/model` ids, except the Agent API's own, with its reading rules. */
+function orchestrator(declaration: ProviderEndpointDeclaration): ProviderEndpointDeclaration {
+  return { ...namespaced(declaration), unservedModels: AGENT_ONLY, rules: ORCHESTRATOR_RULES };
 }
 
-/** An Agent API operation: `maker/model` ids, except the Orchestrator's own, with its reading rules. */
-function agent(operation: ProviderEndpointDeclaration): ProviderEndpointDeclaration {
-  return { ...namespaced(operation), unservedModels: ORCHESTRATOR_ONLY, rules: AGENT_RULES };
+/** An Agent API declaration: `maker/model` ids, except the Orchestrator's own, with its reading rules. */
+function agent(declaration: ProviderEndpointDeclaration): ProviderEndpointDeclaration {
+  return { ...namespaced(declaration), unservedModels: ORCHESTRATOR_ONLY, rules: AGENT_RULES };
 }
 
-/** An operation that serves only `maker/model` ids (`modelIds`). */
-function namespaced(operation: ProviderEndpointDeclaration): ProviderEndpointDeclaration {
-  return { ...operation, modelIds: "namespaced" };
+/** A declaration that serves only `maker/model` ids (`modelIds`). */
+function namespaced(declaration: ProviderEndpointDeclaration): ProviderEndpointDeclaration {
+  return { ...declaration, modelIds: "namespaced" };
 }
 
 export const deepseek = defineProvider({
@@ -156,12 +156,12 @@ export const deepseek = defineProvider({
   auth: { header: "authorization", format: "Bearer {key}" },
   probe: { path: "models" },
   serviceModes: NO_SERVICE_TIERS,
-  endpoints: withV1Paths("deepseek", [
-    chat("deepseek.chat", "chat/completions"),
-    chat("deepseek.chat.v1", "v1/chat/completions"),
-    responses("deepseek.responses", "responses"),
-    completions("deepseek.completions", "beta/completions"),
-    messages("deepseek.messages", "anthropic/v1/messages"),
+  endpoints: withV1Paths([
+    chat("chat/completions"),
+    chat("v1/chat/completions"),
+    responses("responses"),
+    completions("beta/completions"),
+    messages("anthropic/v1/messages"),
   ]),
 });
 
@@ -185,10 +185,10 @@ export const groq = defineProvider({
   ],
   // Its `json` answer has no duration; `verbose_json` does, and extends it.
   transcriptionFormats: { metered: ["verbose_json"], default: "json", upgrades: { json: "verbose_json" } },
-  endpoints: withV1Paths("groq", [
-    chat("groq.chat", "openai/v1/chat/completions"),
-    responses("groq.responses", "openai/v1/responses"),
-    speech("groq.speech", "openai/v1/audio/speech"),
+  endpoints: withV1Paths([
+    chat("openai/v1/chat/completions"),
+    responses("openai/v1/responses"),
+    speech("openai/v1/audio/speech"),
   ]),
 });
 
@@ -210,11 +210,11 @@ export const mistral = defineProvider({
   ],
   // Regional inference, 10% over the global host.
   regionalOrigins: { "https://api.eu.mistral.ai/": "eu", "https://api.us.mistral.ai/": "us" },
-  endpoints: withV1Paths("mistral", [
-    chat("mistral.chat", "v1/chat/completions"),
-    completions("mistral.fim", "v1/fim/completions"),
-    embeddings("mistral.embeddings", "v1/embeddings"),
-    speech("mistral.speech", "v1/audio/speech"),
+  endpoints: withV1Paths([
+    chat("v1/chat/completions"),
+    completions("v1/fim/completions"),
+    embeddings("v1/embeddings"),
+    speech("v1/audio/speech"),
   ]),
 });
 
@@ -232,12 +232,12 @@ export const together = defineProvider({
   // Its `json` answer has no duration; `verbose_json` does, and extends it.
   transcriptionFormats: { metered: ["verbose_json"], default: "json", upgrades: { json: "verbose_json" } },
   // Video is a job whose result is polled for, so it is not here.
-  endpoints: withV1Paths("together", [
-    chat("together.chat", "v1/chat/completions"),
-    completions("together.completions", "v1/completions"),
-    images("together.images", "v1/images/generations"),
-    speech("together.speech", "v1/audio/speech"),
-    embeddings("together.embeddings", "v1/embeddings"),
+  endpoints: withV1Paths([
+    chat("v1/chat/completions"),
+    completions("v1/completions"),
+    images("v1/images/generations"),
+    speech("v1/audio/speech"),
+    embeddings("v1/embeddings"),
   ]),
 });
 
@@ -249,12 +249,12 @@ export const fireworks = defineProvider({
   auth: { header: "authorization", format: "Bearer {key}" },
   // No probe: its list-models call needs the account id, which the key does not give.
   serviceModes: NO_SERVICE_TIERS,
-  endpoints: withV1Paths("fireworks", [
-    chat("fireworks.chat", "inference/v1/chat/completions"),
-    completions("fireworks.completions", "inference/v1/completions"),
-    messages("fireworks.messages", "inference/v1/messages"),
-    responses("fireworks.responses", "inference/v1/responses"),
-    embeddings("fireworks.embeddings", "inference/v1/embeddings"),
+  endpoints: withV1Paths([
+    chat("inference/v1/chat/completions"),
+    completions("inference/v1/completions"),
+    messages("inference/v1/messages"),
+    responses("inference/v1/responses"),
+    embeddings("inference/v1/embeddings"),
   ]),
 });
 
@@ -271,7 +271,7 @@ export const cerebras = defineProvider({
   serviceModes: [
     { names: ["service_tier"], axis: "tier", values: { default: "standard", priority: "standard", auto: "standard", flex: "standard" } },
   ],
-  endpoints: withV1Paths("cerebras", [chat("cerebras.chat", "v1/chat/completions"), completions("cerebras.completions", "v1/completions")]),
+  endpoints: withV1Paths([chat("v1/chat/completions"), completions("v1/completions")]),
 });
 
 /** Kimi's Chat Completions body has only the total cache write; its one-hour share is in a header of an answer that does not stream. */
@@ -288,7 +288,7 @@ export const moonshot = defineProvider({
   auth: { header: "authorization", format: "Bearer {key}" },
   probe: { path: "v1/models" },
   serviceModes: NO_SERVICE_TIERS,
-  endpoints: withV1Paths("moonshot", [chat("moonshot.chat", "v1/chat/completions", KIMI_CHAT), messages("moonshot.messages", "anthropic/v1/messages")], {
+  endpoints: withV1Paths([chat("v1/chat/completions", KIMI_CHAT), messages("anthropic/v1/messages")], {
     chat: KIMI_CHAT,
   }),
 });
@@ -303,7 +303,7 @@ export const huggingface = defineProvider({
   auth: { header: "authorization", format: "Bearer {key}" },
   // No probe: its model list is public and answers any token.
   serviceModes: NO_SERVICE_TIERS,
-  endpoints: withV1Paths("huggingface", [chat("huggingface.chat", "v1/chat/completions")]),
+  endpoints: withV1Paths([chat("v1/chat/completions")]),
 });
 
 export const baseten = defineProvider({
@@ -316,7 +316,7 @@ export const baseten = defineProvider({
   auth: { header: "authorization", format: "Bearer {key}" },
   probe: { path: "v1/models" },
   serviceModes: [{ names: ["service_tier"], axis: "tier", values: { default: "standard", flex: "flex", priority: "priority" } }],
-  endpoints: withV1Paths("baseten", [chat("baseten.chat", "v1/chat/completions")]),
+  endpoints: withV1Paths([chat("v1/chat/completions")]),
 });
 
 export const bytedance = defineProvider({
@@ -334,10 +334,10 @@ export const bytedance = defineProvider({
   // Seed models that hear price audio input apart, and report it as `audio_tokens`.
   countedInputModalities: ["audio"],
   // Seedream images bill per image; Seedance video is a polled job, so it is not here.
-  endpoints: withV1Paths("bytedance", [
-    chat("bytedance.chat", "chat/completions"),
-    responses("bytedance.responses", "responses"),
-    images("bytedance.images", "images/generations"),
-    embeddings("bytedance.embeddings", "embeddings/multimodal"),
+  endpoints: withV1Paths([
+    chat("chat/completions"),
+    responses("responses"),
+    images("images/generations"),
+    embeddings("embeddings/multimodal"),
   ]),
 });

@@ -364,7 +364,7 @@ describe("a transcription still to come when an OpenAI session closes (Sol, #270
       wait: async () => undefined,
       vault: { sessionKey: async () => ({ key: { value: "sk", header: "authorization", format: "Bearer {key}" }, target: "https://api.openai.com/v1/realtime" }) as never },
       main: {
-        open: async () => ({ deadline: now + 30 * 60_000, mode: "relayed", operation: "openai.realtime", checkpointIntervalMs: 60_000, version: 2, adapter: "openai", model: "gpt-realtime-2.1" }) as never,
+        open: async () => ({ deadline: now + 30 * 60_000, mode: "relayed", checkpointIntervalMs: 60_000, version: 2, adapter: "openai", model: "gpt-realtime-2.1" }) as never,
         checkpoint: async (_ticket: string, input: { slice: { gaps: number } | null }) => {
           if (input.slice !== null) slices.push(structuredClone(input.slice));
           return { decision: "continue", reasons: [], written: true } as never;
@@ -374,7 +374,7 @@ describe("a transcription still to come when an OpenAI session closes (Sol, #270
       provider: { connect: async () => ({ callId: null, close: () => undefined, estimate: () => call.estimate() }) },
       turnOpen: () => call.pending(),
     });
-    const { text, ticket } = ticketFor(now, { providerType: "openai", operation: "openai.realtime", model: "gpt-realtime-2.1" });
+    const { text, ticket } = ticketFor(now, { providerType: "openai", providerEndpoint: "WS /v1/realtime", model: "gpt-realtime-2.1" });
     await core.start(text, ticket, { close: () => undefined });
     call.see(JSON.stringify({ type: "input_audio_buffer.committed", event_id: "e", item_id: "item_1" }), true);
     now += 5_000;
@@ -395,7 +395,7 @@ describe("a journal write that fails before the close (Sol, #270 round 3)", () =
         log: () => undefined,
         vault: { sessionKey: async () => ({ key: { value: "sk", header: "authorization", format: "Bearer {key}" }, target: "https://api.openai.com/v1/realtime" }) as never },
         main: {
-          open: async () => ({ deadline: now + 30 * 60_000, mode: "relayed", operation: "openai.realtime", checkpointIntervalMs: 60_000, version: 2, adapter: "openai", model: "gpt-realtime-2.1" }) as never,
+          open: async () => ({ deadline: now + 30 * 60_000, mode: "relayed", checkpointIntervalMs: 60_000, version: 2, adapter: "openai", model: "gpt-realtime-2.1" }) as never,
           checkpoint: async (_ticket: string, input: { slice: { gaps: number; measures: Record<string, number> } | null }) => {
             if (input.slice !== null) slices.push(structuredClone(input.slice));
             return { decision: "continue", reasons: [], written: true } as never;
@@ -404,7 +404,7 @@ describe("a journal write that fails before the close (Sol, #270 round 3)", () =
         },
         provider: { connect: async () => ({ callId: null, close: () => undefined }) },
       });
-      const { text, ticket } = ticketFor(now, { providerType: "openai", operation: "openai.realtime", model: "gpt-realtime-2.1" });
+      const { text, ticket } = ticketFor(now, { providerType: "openai", providerEndpoint: "WS /v1/realtime", model: "gpt-realtime-2.1" });
       await core.start(text, ticket, { close: () => undefined });
       const write = store.putJournal.bind(store);
       store.putJournal = () => Promise.reject(new Error("storage failed"));
@@ -460,7 +460,7 @@ describe("an answer that finishes just before the session's cap (Gemini Neon, #2
       log: () => undefined,
       vault: { sessionKey: async () => ({ key: { value: "sk", header: "authorization", format: "Bearer {key}" }, target: "https://api.openai.com/v1/realtime" }) as never },
       main: {
-        open: async () => ({ deadline: now + 60_000, mode: "relayed", operation: "openai.realtime", checkpointIntervalMs: 60_000, version: 2, adapter: "openai", model: "gpt-realtime-2.1" }) as never,
+        open: async () => ({ deadline: now + 60_000, mode: "relayed", checkpointIntervalMs: 60_000, version: 2, adapter: "openai", model: "gpt-realtime-2.1" }) as never,
         checkpoint: async (_ticket: string, input: { slice: { gaps: number; measures: Record<string, number> } | null }) => {
           if (input.slice !== null) slices.push(structuredClone(input.slice));
           return { decision: "continue", reasons: [], written: true } as never;
@@ -470,7 +470,7 @@ describe("an answer that finishes just before the session's cap (Gemini Neon, #2
       provider: { connect: async () => ({ callId: null, close: () => undefined, estimate: () => call.estimate() }) },
       turnOpen: () => call.pending(),
     });
-    const { text, ticket } = ticketFor(now, { providerType: "openai", operation: "openai.realtime", model: "gpt-realtime-2.1" });
+    const { text, ticket } = ticketFor(now, { providerType: "openai", providerEndpoint: "WS /v1/realtime", model: "gpt-realtime-2.1" });
     await core.start(text, ticket, { close: () => undefined });
     call.see('{"type":"response.created","event_id":"e","response":{"id":"resp_1"}}', true);
     const key = call.see(done("resp_1", USAGE), true)!;
@@ -506,7 +506,7 @@ describe("the end path's usage writes (Sol, Gemini Neon, #270 round 5)", () => {
       wait,
       vault: { sessionKey: async () => ({ key: { value: "sk", header: "authorization", format: "Bearer {key}" }, target: "https://api.openai.com/v1/realtime" }) as never },
       main: {
-        open: async () => ({ deadline: now + 30 * 60_000, mode: "relayed", operation: "openai.realtime", checkpointIntervalMs: 60_000, version: 2, adapter: "openai", model: "gpt-realtime-2.1" }) as never,
+        open: async () => ({ deadline: now + 30 * 60_000, mode: "relayed", checkpointIntervalMs: 60_000, version: 2, adapter: "openai", model: "gpt-realtime-2.1" }) as never,
         checkpoint: async (_ticket: string, input: { slice: Slice | null }) => {
           if (input.slice !== null) slices.push(structuredClone(input.slice));
           return { decision: "continue", reasons: [], written: true } as never;
@@ -517,7 +517,7 @@ describe("the end path's usage writes (Sol, Gemini Neon, #270 round 5)", () => {
       turnOpen: () => call.pending(),
       unfinished: () => call.unfinished(),
     });
-    const { text, ticket } = ticketFor(now, { providerType: "openai", operation: "openai.realtime", model: "gpt-realtime-2.1" });
+    const { text, ticket } = ticketFor(now, { providerType: "openai", providerEndpoint: "WS /v1/realtime", model: "gpt-realtime-2.1" });
     const start = () => core.start(text, ticket, { close: () => undefined });
     if (started) await start();
     /** A provider frame the meter sees, and its usage written as the session object writes it. */
@@ -617,7 +617,7 @@ describe("an OpenAI session's end cuts an answer (step 9e)", () => {
       log: () => undefined,
       vault: { sessionKey: async () => ({ key: { value: "sk", header: "authorization", format: "Bearer {key}" }, target: "https://api.openai.com/v1/realtime" }) as never },
       main: {
-        open: async () => ({ deadline: now + 60_000, mode: "relayed", operation: "openai.realtime", checkpointIntervalMs: 60_000, version: 2, adapter: "openai", model: "gpt-realtime-2.1" }) as never,
+        open: async () => ({ deadline: now + 60_000, mode: "relayed", checkpointIntervalMs: 60_000, version: 2, adapter: "openai", model: "gpt-realtime-2.1" }) as never,
         checkpoint: async (_ticket: string, input: { slice: Slice | null }) => {
           if (input.slice !== null) slices.push(structuredClone(input.slice));
           return { decision: "continue", reasons: [], written: true } as never;
@@ -627,7 +627,7 @@ describe("an OpenAI session's end cuts an answer (step 9e)", () => {
       provider: { connect: async () => ({ callId: null, close: () => undefined, estimate: () => call.estimate() }) },
       turnOpen: () => true,
     });
-    const { text, ticket } = ticketFor(now, { providerType: "openai", operation: "openai.realtime", model: "gpt-realtime-2.1" });
+    const { text, ticket } = ticketFor(now, { providerType: "openai", providerEndpoint: "WS /v1/realtime", model: "gpt-realtime-2.1" });
     await core.start(text, ticket, { close: () => undefined });
     call.see('{"type":"response.created","event_id":"e","response":{"id":"resp_1"}}', true);
     call.see(delta(64_000), true);

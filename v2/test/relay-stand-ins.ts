@@ -64,7 +64,7 @@ export function ticketFor(now: number, overrides: Partial<Ticket> = {}): { text:
     appKey: null,
     providerType: "openai",
     connection: "conn",
-    operation: "openai.realtime",
+    providerEndpoint: "WS /v1/realtime",
     model: "gpt-realtime",
     mode: "relayed",
     slot: "conversational",

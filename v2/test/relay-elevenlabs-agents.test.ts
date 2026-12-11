@@ -174,7 +174,7 @@ function setup(openFails: string | null = null) {
     main: {
       open: async () => {
         if (openFails !== null) throw new Error(openFails);
-        return { deadline: now + 30 * 60_000, mode: "relayed", operation: "elevenlabs.agent", checkpointIntervalMs: 60_000, version: 2, adapter: "elevenlabs_agent", model: AGENT, signedUrl: SIGNED } as never;
+        return { deadline: now + 30 * 60_000, mode: "relayed", checkpointIntervalMs: 60_000, version: 2, adapter: "elevenlabs_agent", model: AGENT, signedUrl: SIGNED } as never;
       },
       checkpoint: async (_ticket: string, input: { slice: Slice | null; providerCallId: string | null }) => {
         checkpoints.push(structuredClone({ slice: input.slice, providerCallId: input.providerCallId }));
@@ -194,7 +194,7 @@ function setup(openFails: string | null = null) {
       },
     },
   });
-  const { text, ticket } = ticketFor(now, { providerType: "elevenlabs", operation: "elevenlabs.agent", model: AGENT, slot: "conversational" });
+  const { text, ticket } = ticketFor(now, { providerType: "elevenlabs", providerEndpoint: "WS /v1/convai/conversation", model: AGENT, slot: "conversational" });
   return {
     store,
     closes,

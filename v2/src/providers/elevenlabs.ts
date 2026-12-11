@@ -106,7 +106,6 @@ export const elevenlabs = defineProvider({
   probe: { path: "v1/models" },
   endpoints: [
     declareEndpoint({
-      name: "elevenlabs.tts_stream_timestamps",
       match: { method: "POST", path: "v1/text-to-speech/{voice_id}/stream/with-timestamps" },
       lifecycle: "call",
       transport: "stream",
@@ -119,7 +118,6 @@ export const elevenlabs = defineProvider({
       meter: ttsMeter,
     }),
     declareEndpoint({
-      name: "elevenlabs.tts_stream",
       match: { method: "POST", path: "v1/text-to-speech/{voice_id}/stream" },
       lifecycle: "call",
       transport: "stream",
@@ -130,7 +128,6 @@ export const elevenlabs = defineProvider({
       meter: ttsMeter,
     }),
     declareEndpoint({
-      name: "elevenlabs.tts_timestamps",
       match: { method: "POST", path: "v1/text-to-speech/{voice_id}/with-timestamps" },
       lifecycle: "call",
       transport: "http",
@@ -141,7 +138,6 @@ export const elevenlabs = defineProvider({
       meter: ttsMeter,
     }),
     declareEndpoint({
-      name: "elevenlabs.tts",
       match: { method: "POST", path: "v1/text-to-speech/{voice_id}" },
       lifecycle: "call",
       transport: "binary",
@@ -156,16 +152,15 @@ export const elevenlabs = defineProvider({
     // forwards (`relay/src/adapters.js`); the model (`model_id`) and the voice (the path) are in the address
     // the session is sealed for. Its connection time is never billed.
     declareEndpoint({
-      name: "elevenlabs.tts_websocket",
-      match: { method: "GET", path: "v1/text-to-speech/{voice_id}/stream-input" },
+      match: { method: "WS", path: "v1/text-to-speech/{voice_id}/stream-input" },
       lifecycle: "session",
       transport: "websocket",
       model: { in: "query", name: "model_id", default: DEFAULT_TTS_MODEL },
       modelKinds: ["speech"],
       // A credential in its query (`authorization`, `single_use_token`) is never sent: `credentialField` in `../relay/start-session.ts`.
-      meter: { kind: "provider_event", adapter: "elevenlabs-tts", units: ["characters"] },
+      meter: { kind: "provider_event", units: ["characters"] },
       // ElevenLabs refuses a model its stream doesn't serve (`eleven_v3`, `eleven_v4`), and the app gets its error as it is.
-      session: { slot: "streaming", mode: "relayed", queryOptions: true },
+      session: { slot: "streaming", mode: "relayed", adapter: "elevenlabs_tts", queryOptions: true },
     }),
     // An ElevenLabs agent over WebSocket (11a): a relayed conversational session. The agent's id is the
     // session's model, locked: the app lists the agents it may start, each checked when it is listed
@@ -174,21 +169,21 @@ export const elevenlabs = defineProvider({
     // the connection time at the base rate a minute, an estimate; after the call, ElevenLabs' own record of
     // the conversation settles it (`../relay/elevenlabs-agent.ts`).
     declareEndpoint({
-      name: "elevenlabs.agent",
-      match: { method: "GET", path: "v1/convai/conversation" },
+      match: { method: "WS", path: "v1/convai/conversation" },
       lifecycle: "session",
       transport: "websocket",
       model: { in: "query", name: "agent_id" },
       modelKinds: ["agent"],
       // Only agents, in ElevenLabs' own form for their ids: never a legacy id, which no setup check would read.
       modelPrefix: AGENT_PREFIX,
+      // A route must list which agents it reaches: "everything the connection offers" never lets one through.
+      modelListRequired: true,
       meter: { kind: "wall_clock" },
       // Of its query, only `branch_id` and `environment` go on to the signed URL's request.
       // Its clock is billed at the base rate, so every priced slice is an estimate until the record settles it.
-      session: { slot: "conversational", mode: "relayed", lookup: "elevenlabs", signedUrl: true, queryOptions: true, estimate: true, sendsUser: true },
+      session: { slot: "conversational", mode: "relayed", adapter: "elevenlabs_agent", lookup: "elevenlabs", signedUrl: true, queryOptions: true, estimate: true, sendsUser: true },
     }),
     declareEndpoint({
-      name: "elevenlabs.stt",
       match: { method: "POST", path: "v1/speech-to-text" },
       lifecycle: "call",
       transport: "upload",
@@ -202,7 +197,7 @@ export const elevenlabs = defineProvider({
           { in: "form", field: "webhook_id" },
           { in: "form", field: "webhook_metadata" },
         ],
-        // The audio to transcribe, when it is not uploaded: the operation needs it.
+        // The audio to transcribe, when it is not uploaded: the declaration needs it.
         fetchKept: [{ in: "form", field: "cloud_storage_url" }],
         // A single-use token a client could send: the gateway's key is the only credential.
         credentials: [{ in: "query", field: "token" }],

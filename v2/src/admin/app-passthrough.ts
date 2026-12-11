@@ -43,6 +43,7 @@ import {
 } from "../providers/matcher.ts";
 import type { FieldSetting, ProviderDescription } from "../providers/operation.ts";
 import { readCustomAuth, readPassthrough } from "../providers/passthrough.ts";
+import { listedEndpointOf, providerEndpointOf } from "../providers/provider-endpoint.ts";
 import { TemplateError } from "../providers/path.ts";
 
 /** The most seconds a `time_from_now` value may hold: 30 days. */
@@ -208,20 +209,16 @@ function judgeOf(target: PassthroughTarget): Judge {
  * after the endpoint's method and path.
  */
 function overlapProblem(judge: Judge, compiled: CompiledPassthrough): string | null {
-  const operation = judge.matcher.overlappingOperation(compiled, judge.route);
+  const declared = judge.matcher.overlappingDeclaration(compiled, judge.route);
   if (judge.target.kind === "builtIn") {
-    return operation === null ? null : `is the ${operation} endpoint, which the gateway supports; allow it under supported endpoints instead`;
+    return declared === null ? null : `is the ${providerEndpointOf(declared)} endpoint, which the gateway supports; allow it under supported endpoints instead`;
   }
-  const description = judge.target.description;
-  const declared = operation === null ? undefined : description.endpoints.find((one) => one.name === operation);
-  const theirs = declared !== undefined ? `${declared.match.method} ${declared.match.path}` : judge.plain.find((one) => listingsMeet(compiled, one))?.listed;
-  if (theirs !== undefined) {
-    const named = typeof theirs === "string" ? theirs : `${theirs.method} ${theirs.path}`;
-    return `can match the requests of this provider's endpoint ${named}; allow that under supported endpoints instead`;
-  }
+  const plain = declared === null ? judge.plain.find((one) => listingsMeet(compiled, one))?.listed : undefined;
+  const theirs = declared !== null ? providerEndpointOf(declared) : plain === undefined ? undefined : listedEndpointOf(plain);
+  if (theirs !== undefined) return `can match the requests of this provider's endpoint ${theirs}; allow that under supported endpoints instead`;
   const owner = judge.owner;
-  const owned = owner === null ? null : owner.matcher.overlappingOperation(compiled, owner.route);
-  if (owned !== null) return `is ${owner!.description.label}'s ${owned} endpoint, which the gateway supports; use a ${owner!.description.label} provider for it`;
+  const owned = owner === null ? null : owner.matcher.overlappingDeclaration(compiled, owner.route);
+  if (owned !== null) return `is ${owner!.description.label}'s ${providerEndpointOf(owned)} endpoint, which the gateway supports; use a ${owner!.description.label} provider for it`;
   return null;
 }
 
@@ -243,7 +240,7 @@ function storedShapes(stored: unknown): Map<string, unknown> {
     const { method, path, set_fields: setFields } = (entry ?? {}) as { method?: unknown; path?: unknown; set_fields?: unknown };
     if (typeof method !== "string" || typeof path !== "string") continue;
     const compiled = compiledOf({ method: method as PassthroughPath["method"], path });
-    if (compiled !== null) shapes.set(listingShape(method, compiled.template), setFields);
+    if (compiled !== null) shapes.set(listingShape(method as PassthroughPath["method"], compiled.template), setFields);
   }
   return shapes;
 }

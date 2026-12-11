@@ -14,10 +14,12 @@ import { meterCases } from "../src/pricing/units.ts";
 import { elevenlabs } from "../src/providers/elevenlabs.ts";
 import { declareEndpoint, type ProviderEndpointDeclaration } from "../src/providers/operation.ts";
 import { openai } from "../src/providers/openai.ts";
+import { providerEndpointOf } from "../src/providers/provider-endpoint.ts";
 import type { UsageObservation } from "../src/usage/observation.ts";
 import { STANDARD_MODE } from "../src/usage/service-modes.ts";
+import { declared } from "./declarations.ts";
 
-const tts = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.tts")!;
+const tts = declared("elevenlabs", "POST /v1/text-to-speech/{voice_id}");
 const NONE = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, noTokens: true as const };
 const headerPresent: UsageObservation = { ...NONE, units: { credits: 2_000, characters: 40 }, estimatedUnits: ["characters"] };
 const headerMissing: UsageObservation = { ...NONE, units: { characters: 40 }, estimatedUnits: ["characters"], reportMissing: true };
@@ -38,7 +40,7 @@ describe("Fable's cases: save, eligibility and the charge agree", () => {
   it("a header price in credits only: served for the header, refused on save since a missing header cannot be charged", () => {
     expect(threeWays(tts, { m: { per_credit: 50_000_000 } })).toEqual({ save: "wrong_unit", serve: null, present: true, missing: false });
     // Saving the rates on a connection that can only speak refuses it too, for the same reason.
-    const speaking = elevenlabs.endpoints.filter((op) => op.name.startsWith("elevenlabs.tts"));
+    const speaking = elevenlabs.endpoints.filter((op) => providerEndpointOf(op).startsWith("POST /v1/text-to-speech/{voice_id}"));
     expect(savedPriceProblem({ m: { per_credit: 50_000_000 } }, "m", "elevenlabs", speaking)).toMatchObject({ kind: "bills_nothing" });
     // A connection save does not know which operations apps enable, but credits alone charge no operation fully:
     // speech to text's answers can come with its audio's length and no header (4b S6, F8).
@@ -46,10 +48,10 @@ describe("Fable's cases: save, eligibility and the charge agree", () => {
     // Credits and an hourly rate charge speech to text fully: the connection saves it.
     expect(savedPriceProblem({ m: { per_credit: 50_000_000, per_hour: 200_000_000 } }, "m", "elevenlabs", elevenlabs.endpoints)).toBeNull();
     // An app enabling text to speech for it is refused: an answer without its header cannot be charged.
-    const enabled = elevenlabs.endpoints.filter((op) => op.name === "elevenlabs.tts" || op.name === "elevenlabs.stt");
-    expect(listedJudgement(enabled, priceSources({ type: "elevenlabs", rates: { m: { per_credit: 50_000_000 } } }), "m")).toEqual({ operation: "elevenlabs.tts" });
+    const enabled = elevenlabs.endpoints.filter((op) => providerEndpointOf(op) === "POST /v1/text-to-speech/{voice_id}" || providerEndpointOf(op) === "POST /v1/speech-to-text");
+    expect(listedJudgement(enabled, priceSources({ type: "elevenlabs", rates: { m: { per_credit: 50_000_000 } } }), "m")).toEqual({ provider_endpoint: "POST /v1/text-to-speech/{voice_id}" });
     // An app enabling only speech to text lists it.
-    const stt = elevenlabs.endpoints.filter((op) => op.name === "elevenlabs.stt");
+    const stt = elevenlabs.endpoints.filter((op) => providerEndpointOf(op) === "POST /v1/speech-to-text");
     expect(listedJudgement(stt, priceSources({ type: "elevenlabs", rates: { m: { per_credit: 50_000_000 } } }), "m")).toBeNull();
   });
 
@@ -66,12 +68,11 @@ describe("Fable's cases: save, eligibility and the charge agree", () => {
 
   it("gives a session's provider events a way to be charged, in tokens or by time", () => {
     const session = declareEndpoint({
-      name: "test.session",
-      match: { method: "GET", path: "v1/realtime" },
+      match: { method: "WS", path: "v1/realtime" },
       lifecycle: "session",
       transport: "websocket",
       model: { in: "query", name: "model" },
-      meter: { kind: "provider_event", adapter: "test" },
+      meter: { kind: "provider_event" },
     });
     const tokens = priceSources({ type: "openai", rates: { m: { input: 1_000_000_000, output: 2_000_000_000 } } });
     const minutes = priceSources({ type: "openai", rates: { m: { per_minute: 80_000_000 } } });
@@ -111,10 +112,9 @@ const FIELDS = ["input", "output", "per_image", "per_minute", "per_million_chara
 const MODES = ["flex", "priority", "eu", "priority+eu"];
 
 const OPERATIONS: readonly ProviderEndpointDeclaration[] = [
-  ...openai.endpoints.filter((op) => ["openai.chat", "openai.transcription", "openai.images", "openai.speech"].includes(op.name)),
+  ...openai.endpoints.filter((op) => ["POST /v1/chat/completions", "POST /v1/audio/transcriptions", "POST /v1/images/generations", "POST /v1/audio/speech"].includes(providerEndpointOf(op))),
   tts,
   declareEndpoint({
-    name: "test.count",
     match: { method: "POST", path: "v1/count" },
     lifecycle: "call",
     transport: "http",
@@ -161,7 +161,7 @@ describe("property: the checks are the charge function, run", () => {
       for (const operation of OPERATIONS) {
         const usages = CASES.get(operation)!.flat();
         const expected = modes.some((mode) => usages.some((usage) => charged(stored, usage, mode)));
-        expect(billing(operation, sources, "m").problem === null, `${operation.name} ${JSON.stringify(stored)}`).toBe(expected);
+        expect(billing(operation, sources, "m").problem === null, `${providerEndpointOf(operation)} ${JSON.stringify(stored)}`).toBe(expected);
       }
     }
   });
@@ -184,7 +184,7 @@ describe("property: the checks are the charge function, run", () => {
           const keys = keysFor(values);
           return modes.every((mode) => ways.some((way) => way.every((usage) => charged(stored, { ...usage, priceKeys: keys }, mode))));
         });
-        expect(billing(operation, sources, "m", undefined, "save").problem === null, `${operation.name} ${JSON.stringify(stored)}`).toBe(expected);
+        expect(billing(operation, sources, "m", undefined, "save").problem === null, `${providerEndpointOf(operation)} ${JSON.stringify(stored)}`).toBe(expected);
         // Whatever saving accepts, serving accepts too.
         if (expected) expect(billing(operation, sources, "m").problem).toBeNull();
       }
@@ -193,8 +193,8 @@ describe("property: the checks are the charge function, run", () => {
 });
 
 describe("Sol's review of the derived checks", () => {
-  const chat = openai.endpoints.find((op) => op.name === "openai.chat")!;
-  const images = openai.endpoints.find((op) => op.name === "openai.images")!;
+  const chat = declared("openai", "POST /v1/chat/completions");
+  const images = declared("openai", "POST /v1/images/generations");
   const MINUTE: UsageObservation = { ...NONE, units: { audio_seconds: 3_600_000 } };
 
   it("probes with one stored unit, so a rate valid for one real unit never overflows a probe", () => {
@@ -223,7 +223,7 @@ describe("Sol's review of the derived checks", () => {
   });
 
   it("covers tokens and a reported unit together, where the reported unit bills first", () => {
-    const transcription = openai.endpoints.find((op) => op.name === "openai.transcription")!;
+    const transcription = declared("openai", "POST /v1/audio/transcriptions");
     expect(meterCases(transcription).flat()).toContainEqual(expect.objectContaining({ inputTokens: 1, units: { audio_seconds: 1_000 } }));
     // A model priced both ways bills the duration it reported, not its tokens.
     const price = customerPrice({ m: { input: 1_000_000_000, output: 1_000_000_000, per_minute: 6_000_000 } }, "m")!;
@@ -254,7 +254,7 @@ describe("Sol's review of the derived checks", () => {
 });
 
 describe("Fable's review of the derived checks", () => {
-  const chat = openai.endpoints.find((op) => op.name === "openai.chat")!;
+  const chat = declared("openai", "POST /v1/chat/completions");
   const NO = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0 };
 
   it("checks each key combination an operation can tell apart once, however many there are", () => {
@@ -286,7 +286,7 @@ describe("Fable's review of the derived checks", () => {
   });
 
   it("probes a fractional unit with one whole unit", () => {
-    const transcription = openai.endpoints.find((op) => op.name === "openai.transcription")!;
+    const transcription = declared("openai", "POST /v1/audio/transcriptions");
     expect(meterCases(transcription).flat()).toContainEqual(expect.objectContaining({ noTokens: true, units: { audio_seconds: 1_000 } }));
   });
 

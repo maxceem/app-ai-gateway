@@ -6,12 +6,13 @@
  * - The service mode a request asks for is read, never judged: a mode is
  *   never refused, since an app may already rely on it (`AGENTS.md`). It is
  *   priced once, against the mode that served the request.
- * - The response's usage is read by the operation's API style reader, and the
- *   provider's own cost report, where the operation has one, from the same
+ * - The response's usage is read by the declaration's API style reader, and the
+ *   provider's own cost report, where the declaration has one, from the same
  *   values.
  */
 import { builtInProvider } from "../providers/index.ts";
 import { listedIn } from "../providers/listing.ts";
+import { providerEndpointOf } from "../providers/provider-endpoint.ts";
 import { readingRules, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription, type ReadingRules } from "../providers/operation.ts";
 import { errorFacts } from "../core/error-facts.ts";
 import { fromDollars, toMilli } from "../money.ts";
@@ -85,12 +86,12 @@ function fieldsFor(
  */
 export function requestedServiceMode(
   description: ProviderDescription,
-  operation: ProviderEndpointDeclaration | undefined,
+  declaration: ProviderEndpointDeclaration | undefined,
   baseUrl: string | null,
   body: Record<string, unknown>,
   model?: string,
 ): { mode: ServiceMode; unknown?: ServiceModeValue } {
-  const rules = readingRules(description, operation);
+  const rules = readingRules(description, declaration);
   const reading = readServiceMode(fieldsFor(description, rules, rules.serviceModes, model, true), (name) =>
     Object.hasOwn(body, name) ? body[name] : undefined,
   );
@@ -101,7 +102,7 @@ export function requestedServiceMode(
 }
 
 /**
- * Every service mode a call of `operation` on a connection at `baseUrl` can
+ * Every service mode a call of `declaration` on a connection at `baseUrl` can
  * be billed in: each tier and region its request and answer can name, read
  * with the same tables and the base URL's region as `requestedServiceMode`
  * and `servedServiceMode`. A request that names no region is in the base
@@ -109,11 +110,11 @@ export function requestedServiceMode(
  */
 export function selectableModes(
   description: ProviderDescription,
-  operation: ProviderEndpointDeclaration | undefined,
+  declaration: ProviderEndpointDeclaration | undefined,
   baseUrl: string | null,
   model?: string,
 ): ServiceMode[] {
-  const rules = readingRules(description, operation);
+  const rules = readingRules(description, declaration);
   const base = baseUrlRegion(description, baseUrl);
   const tiers = new Set<ServiceMode["tier"]>(["standard"]);
   const regions = new Set<ServiceRegion>([base]);
@@ -139,13 +140,13 @@ export function selectableModes(
  */
 export function servedServiceMode(
   description: ProviderDescription,
-  operation: ProviderEndpointDeclaration | undefined,
+  declaration: ProviderEndpointDeclaration | undefined,
   requested: ServiceMode,
   usage: UsageObservation | null,
   headers: Headers,
   model?: string,
 ): { mode: ServiceMode; unknown?: ServiceModeValue } {
-  const rules = readingRules(description, operation);
+  const rules = readingRules(description, declaration);
   const fields = fieldsFor(description, rules, rules.servedModes ?? rules.serviceModes, model, false);
   const header = (name: string) => (name.startsWith("header:") ? (headers.get(name.slice("header:".length)) ?? undefined) : undefined);
   const reported = usage?.reportedModes;
@@ -236,7 +237,7 @@ export interface ResponseReader {
 }
 
 /**
- * The reader of a response with the operation's meter, or null when there is
+ * The reader of a response with the declaration's meter, or null when there is
  * nothing to read: no usage meter, and no API style whose stream has a
  * closing event. Any failure while reading turns it off and is logged: the
  * call is then recorded unresolved, never as free, and the answer is never
@@ -245,18 +246,18 @@ export interface ResponseReader {
 export function responseReader(
   contentType: string,
   description: ProviderDescription,
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   facts: Readonly<Record<string, unknown>>,
   budget: { readonly bytes: number; readonly documents: number } = READ_BUDGET,
 ): ResponseReader | null {
-  const { meter } = operation;
+  const { meter } = declaration;
   // The style whose usage the meter reads from the body: a JSON meter's, or a header meter's body reader.
   const usageStyle: ApiStyle | undefined = meter.kind === "response_json" ? meter.style : meter.kind === "response_header" ? meter.body?.style : undefined;
   const metered = usageStyle !== undefined;
-  const style: ApiStyle | undefined = usageStyle ?? operation.style;
+  const style: ApiStyle | undefined = usageStyle ?? declaration.style;
   if (style === undefined) return null;
   const body: BodyReader = bodyReader(contentType, style, {
-    counted: readingRules(description, operation).countedInputModalities,
+    counted: readingRules(description, declaration).countedInputModalities,
     maxEvents: budget.documents,
     ...(meter.kind === "response_json" && meter.providerCost !== undefined ? { providerCost: meter.providerCost } : {}),
   });
@@ -283,7 +284,7 @@ export function responseReader(
       if (body.stopped) stop("budget");
     },
     finish(headers, clean) {
-      const unread = { usage: null, providerCostUsd: null, closed: null, ...(readingRules(description, operation).alternativeModels ? { servedModel: null } : {}) };
+      const unread = { usage: null, providerCostUsd: null, closed: null, ...(readingRules(description, declaration).alternativeModels ? { servedModel: null } : {}) };
       if (stopped !== null) return unread;
       let reading;
       try {
@@ -301,7 +302,7 @@ export function responseReader(
       if (reading.overflow) log("warn", "usage_value_too_large", facts);
       const usage = !metered || reading.usage === null ? null : withHeaderVariants(reading.usage, headers, contentType, meter.kind === "response_json" ? (meter.usageHeaders ?? []) : []);
       const base = { usage, providerCostUsd: metered ? reading.providerCostUsd : null, closed: reading.closed };
-      return readingRules(description, operation).alternativeModels === undefined ? base : { ...base, servedModel: reading.servedModel };
+      return readingRules(description, declaration).alternativeModels === undefined ? base : { ...base, servedModel: reading.servedModel };
     },
   };
 }
@@ -345,23 +346,23 @@ export function headerUsage(headers: Headers, header: string, unit: Unit): Usage
  * figure that is not a number 0 or more, or in another currency than the
  * report names, is no report: the call is priced at our rate instead.
  */
-export function attemptCostUsd(operation: ProviderEndpointDeclaration, reading: ResponseReading | null, headers: Headers): number | null {
-  const value = reportedCostUsd(operation, reading, headers);
+export function attemptCostUsd(declaration: ProviderEndpointDeclaration, reading: ResponseReading | null, headers: Headers): number | null {
+  const value = reportedCostUsd(declaration, reading, headers);
   if (value === null) return null;
   // A figure too large to store as a charge is no report, from the body or a
   // header alike: the meter's own measure prices the call instead.
   try {
     fromDollars(value);
   } catch {
-    log("warn", "provider_cost_unusable", { operation: operation.name });
+    log("warn", "provider_cost_unusable", { provider_endpoint: providerEndpointOf(declaration) });
     return null;
   }
   return value;
 }
 
 /** The provider's own figure as sent: a JSON report read with the body, or a header report. */
-function reportedCostUsd(operation: ProviderEndpointDeclaration, reading: ResponseReading | null, headers: Headers): number | null {
-  const { meter } = operation;
+function reportedCostUsd(declaration: ProviderEndpointDeclaration, reading: ResponseReading | null, headers: Headers): number | null {
+  const { meter } = declaration;
   if (meter.kind === "response_json") return reading?.providerCostUsd ?? null;
   if (meter.kind !== "response_header" || meter.providerCost === undefined) return null;
   const { header, currency } = meter.providerCost;
@@ -399,14 +400,14 @@ function milliseconds(seconds: number): number | null {
  * it is logged and kept as unusable (`unusableUnits`), so a price that would
  * bill it is refused and the charge is unresolved, and this never throws.
  */
-function countedReading(operation: ProviderEndpointDeclaration, reading: ReadUsage | null, perChannel: boolean): UsageObservation | null {
+function countedReading(declaration: ProviderEndpointDeclaration, reading: ReadUsage | null, perChannel: boolean): UsageObservation | null {
   if (reading === null) return null;
   const { audioSeconds, ...usage } = reading;
   if (audioSeconds === undefined) return usage;
   const channels = perChannel ? (usage.audioChannels ?? 1) : 1;
   const ms = milliseconds(channels > 1 ? audioSeconds * channels : audioSeconds);
   if (ms === null) {
-    log("error", "usage_measure_unusable", { operation: operation.name, unit: "audio_seconds" });
+    log("error", "usage_measure_unusable", { provider_endpoint: providerEndpointOf(declaration), unit: "audio_seconds" });
     return { ...usage, unusableUnits: [...(usage.unusableUnits ?? []), "audio_seconds"] };
   }
   return { ...usage, units: { ...usage.units, audio_seconds: ms } };
@@ -453,7 +454,7 @@ export type ListedRate = (unit: Unit) => number | null;
  * header, it bills as an estimate.
  */
 function crossChecked(
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   header: UsageObservation | null,
   fromRequest: UsageObservation | null,
   headerUnit: Unit,
@@ -462,7 +463,7 @@ function crossChecked(
   const measured = fromRequest === null ? null : (({ estimatedUnits: _estimated, ...exact }) => exact)(fromRequest);
   if (header === null) return measured;
   if (measured === null) return { ...header, estimatedUnits: [headerUnit] };
-  checkHeader(operation, header, measured, headerUnit, listedRate);
+  checkHeader(declaration, header, measured, headerUnit, listedRate);
   return { ...measured, units: { ...header.units, ...measured.units }, secondaryUnits: [headerUnit] };
 }
 
@@ -485,7 +486,7 @@ function inDoubt(usage: UsageObservation | null): UsageObservation | null {
  * Multilingual v2, T27). A small text may round up a little, so a gap of 2
  * whole units, or half the expected amount, is allowed.
  */
-function checkHeader(operation: ProviderEndpointDeclaration, header: UsageObservation, measured: UsageObservation, headerUnit: Unit, listedRate: ListedRate | null): void {
+function checkHeader(declaration: ProviderEndpointDeclaration, header: UsageObservation, measured: UsageObservation, headerUnit: Unit, listedRate: ListedRate | null): void {
   const headerAmount = (header.units?.[headerUnit] ?? 0) / unitScale(headerUnit);
   const headerRate = listedRate?.(headerUnit) ?? null;
   for (const [unit, count] of Object.entries(measured.units ?? {}) as [Unit, number][]) {
@@ -496,7 +497,7 @@ function checkHeader(operation: ProviderEndpointDeclaration, header: UsageObserv
     const far = expected !== null && Math.abs(headerAmount - expected) > Math.max(2, expected / 2);
     if ((headerAmount === 0 && amount > 0) || far) {
       log("info", "header_cross_check_differs", {
-        operation: operation.name,
+        provider_endpoint: providerEndpointOf(declaration),
         header_unit: headerUnit,
         header_amount: headerAmount,
         unit,
@@ -518,7 +519,7 @@ function checkHeader(operation: ProviderEndpointDeclaration, header: UsageObserv
  * - a request measure or count: what was measured from the request.
  */
 export function attemptUsage(
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   attempt: {
     readonly requestUsage?: UsageObservation | null;
     readonly priceKeys?: Readonly<Record<string, string>>;
@@ -532,10 +533,10 @@ export function attemptUsage(
   reading: ReadUsage | null,
   headers: Headers,
 ): UsageObservation | null {
-  const { meter } = operation;
+  const { meter } = declaration;
   const fromRequest = attempt.requestUsage ?? null;
   // Audio billed once per channel only when the request asks for it (`perChannelWhen`).
-  const read = () => countedReading(operation, reading, attempt.perChannel === true);
+  const read = () => countedReading(declaration, reading, attempt.perChannel === true);
   let usage: UsageObservation | null;
   switch (meter.kind) {
     case "response_json":
@@ -546,7 +547,7 @@ export function attemptUsage(
       break;
     case "response_header": {
       if (meter.headerRole === "cross_check") {
-        const checked = crossChecked(operation, headerUsage(headers, meter.header, meter.unit), fromRequest, meter.unit, attempt.listedRate ?? null);
+        const checked = crossChecked(declaration, headerUsage(headers, meter.header, meter.unit), fromRequest, meter.unit, attempt.listedRate ?? null);
         usage = attempt.measureInDoubt === true ? inDoubt(checked) : checked;
         break;
       }

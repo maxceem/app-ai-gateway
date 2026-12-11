@@ -83,7 +83,7 @@ async function openaiConnection(caller: Caller) {
 
 const apiKeyConfig = (slug?: string) => ({
   authentication: { type: "api_key", end_user: { source: "none" } },
-  routing: { providers: slug === undefined ? {} : { [slug]: { operations: ["openai.chat"] } } },
+  routing: { providers: slug === undefined ? {} : { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } },
 });
 
 const attestConfig = {
@@ -423,7 +423,7 @@ describe("split keys on", () => {
       expect((await send(caller, "POST", "/v2/admin/providers", { type: "elevenlabs", name: "ElevenLabs", slug, secret: EL_SECRET })).status).toBe(201);
       const config = {
         authentication: { type: "api_key", end_user: { source: "none" } },
-        routing: { providers: { [slug]: { operations: ["elevenlabs.agent"], models: [AGENT] } } },
+        routing: { providers: { [slug]: { provider_endpoints: ["WS /v1/convai/conversation"], models: [AGENT] } } },
       };
       const saved = await createApp(caller, config);
       expect(saved).toMatchObject({ status: 409, body: { error: { code: "split_keys_unsupported", message: expect.stringContaining("don't work with split keys on yet") } } });

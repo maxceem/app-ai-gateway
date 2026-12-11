@@ -21,7 +21,6 @@ import { PRICE_FILE } from "../src/pricing/price-file.ts";
 import type { Meter, ProviderDescription, Unit } from "../src/providers/operation.ts";
 import { meterCases, scaledCount } from "../src/pricing/units.ts";
 import { declareEndpoint } from "../src/providers/operation.ts";
-import { openai } from "../src/providers/openai.ts";
 import { attemptUsage, headerUsage } from "../src/proxy/meter.ts";
 import { priceKeyValues, removeOutbound, removeOutboundForm, requestUsage } from "../src/proxy/request-fields.ts";
 import { usageFromMeasures, usageMeasures } from "../src/usage/measures.ts";
@@ -29,6 +28,7 @@ import type { UsageObservation } from "../src/usage/observation.ts";
 import { STANDARD_MODE, parseServiceModeName } from "../src/usage/service-modes.ts";
 import { sealForTest } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, seedAccount, seedAppKey, seedRoutedApp, ledger } from "./helpers.ts";
+import { declared } from "./declarations.ts";
 
 /** Saves a price on an OpenAI connection, as the management API does. */
 const save = (pricing: Parameters<typeof ratesFromPricing>[0], type = "openai") => ratesFromPricing(pricing, type);
@@ -42,7 +42,7 @@ const priced = (rates: Record<string, number>, extra: Partial<ModelPrice> = {}):
 });
 
 const operation = (meter: Parameters<typeof declareEndpoint>[0]["meter"], extra: Record<string, unknown> = {}) =>
-  declareEndpoint({ name: "test.op", match: { method: "POST", path: "v1/op" }, lifecycle: "call", transport: "http", model: { in: "body", field: "model" }, meter, ...extra });
+  declareEndpoint({ match: { method: "POST", path: "v1/op" }, lifecycle: "call", transport: "http", model: { in: "body", field: "model" }, meter, ...extra });
 
 /** Each way a meter's usage can come out, as the units in it: `~` worked out from the request, `missing` a header that was not sent. */
 const ways = (op: Parameters<typeof meterCases>[0]) =>
@@ -80,14 +80,14 @@ describe("unit rates", () => {
 
   it("knows the ways each meter's usage can come out", () => {
     // Speech: tokens (with the request's characters beside them), or plain audio billed on the characters alone.
-    expect(ways(openai.endpoints.find((op) => op.name === "openai.speech")!)).toEqual([["tokens+characters~"], ["characters~"]]);
+    expect(ways(declared("openai", "POST /v1/audio/speech"))).toEqual([["tokens+characters~"], ["characters~"]]);
     expect(ways(operation({ kind: "request_count" }))).toEqual([["requests"]]);
     // A header: one way, the header present and the header missing, since one model's answers come both ways.
     expect(
       ways(operation({ kind: "response_header", header: "x-cost", unit: "credits", estimate: { measure: "characters", field: "text", unit: "characters" } })),
     ).toEqual([["credits+characters~", "characters~ missing"]]);
     // A session's provider events: tokens, or session seconds, never nothing.
-    expect(ways(operation({ kind: "provider_event", adapter: "x" }, { lifecycle: "session", transport: "websocket" }))).toEqual([["tokens"], ["session_seconds"]]);
+    expect(ways(operation({ kind: "provider_event" }, { lifecycle: "session", transport: "websocket" }))).toEqual([["tokens"], ["session_seconds"]]);
   });
 
   it("bills a text message on top of the minutes, never instead of them, and never as free (xAI, step 9b)", () => {
@@ -109,7 +109,6 @@ describe("unit rates", () => {
     expect(priceInServedMode(priced({ input: 1, output: 1 }), { ...none, units: { text_messages: 2 } })).toBeNull();
     // xAI's voice API: its clock and its text messages, in one way.
     const xaiVoice = declareEndpoint({
-      name: "xai.realtime",
       match: { method: "GET", path: "v1/realtime" },
       lifecycle: "session",
       transport: "websocket",
@@ -131,8 +130,8 @@ describe("unit rates", () => {
 
   it("lets an operation bill a model only in a unit it measures", () => {
     const sources = priceSources({ type: "openai", rates: { "tts-1": { per_million_characters: 15_000_000_000 } } });
-    const speech = openai.endpoints.find((op) => op.name === "openai.speech")!;
-    const chat = openai.endpoints.find((op) => op.name === "openai.chat")!;
+    const speech = declared("openai", "POST /v1/audio/speech");
+    const chat = declared("openai", "POST /v1/chat/completions");
     expect(billing(speech, sources, "tts-1").problem).toBeNull();
     expect(billing(chat, sources, "tts-1").problem).toBe("wrong_unit");
   });
@@ -189,7 +188,7 @@ describe("price keys", () => {
   it("falls back to the model's own standard price when no candidate can bill the measure", () => {
     const keyed = priced({ per_image: 40_000_000 }, { keyed: { size: { big: { per_megapixel: rate(1) } } } });
     // Eligibility judges the same candidate list, the fallback included: an image API may bill it.
-    const imagesOp = openai.endpoints.find((op) => op.name === "openai.images")!;
+    const imagesOp = declared("openai", "POST /v1/images/generations");
     expect(billing(imagesOp, priceSources({ type: "openai", rates: { m: { per_image: 40_000_000, by: { size: { big: { per_megapixel: 1 } } } } } }), "m").problem).toBeNull();
     expect(priceInServedMode(keyed, { ...counted({ images: 2 }), priceKeys: { size: "huge" } }, STANDARD_MODE)).toMatchObject({
       cost: 80_000_000,
@@ -205,7 +204,7 @@ describe("price keys", () => {
     const attempt = {
       requestId: "r", seq: 1, accountId: "acc", appId: "app",
       identity: { authMethod: "api_key", installId: null, appleAccountId: null, userId: "u", apiKeyId: "k" },
-      providerType: "openai", connectionId: "c", providerSlug: "s", operation: "openai.images", model: "m",
+      providerType: "openai", connectionId: "c", providerSlug: "s", provider_endpoint: "POST /v1/images/generations", model: "m",
       price: { price: byOnly, source: "customer_rate" }, reportsCost: false, requestedMode: STANDARD_MODE,
       startedAt: Date.now(), appVersion: null, clientTraceId: null,
     } as unknown as CallAttempt;
@@ -455,7 +454,7 @@ describe("outbound fields", () => {
     expect([...form.keys()]).toEqual(["prompt"]);
     // An operation with its model in the path still reads its form when it has outbound fields to remove.
     const pathModel = declareEndpoint({
-      name: "test.upload", match: { method: "POST", path: "v1/{model}/upload" }, lifecycle: "call", transport: "upload",
+      match: { method: "POST", path: "v1/{model}/upload" }, lifecycle: "call", transport: "upload",
       model: { in: "path", part: "model" }, meter: { kind: "request_count" }, outbound: { webhooks: [{ in: "form", field: "callback" }] },
     });
     const request = new Request("https://local.invalid", { method: "POST", body: form.has("callback") ? form : (form.append("callback", "x"), form) });
@@ -516,13 +515,13 @@ describe("through the proxy", () => {
 
   it("bills plain-audio speech from its characters at a customer's rate per character", async () => {
     // $10 per million characters, stored as nano-dollars, in place of our list's $15.
-    const { appId, slug, key } = await setup({ "tts-1": { per_million_characters: 10_000_000_000 } }, { operations: ["openai.speech"] });
+    const { appId, slug, key } = await setup({ "tts-1": { per_million_characters: 10_000_000_000 } }, { provider_endpoints: ["POST /v1/audio/speech"] });
     const [charge] = await speak(appId, slug, key, "a".repeat(1000));
     expect(charge).toMatchObject({ price_source: "customer_rate", measured: "estimated", unit: "characters", units: 1000, cost_nano: 10_000_000 });
   });
 
   it("bills plain-audio speech of a model our list prices per character, with no customer rate", async () => {
-    const { appId, slug, key } = await setup(null, { operations: ["openai.speech"] });
+    const { appId, slug, key } = await setup(null, { provider_endpoints: ["POST /v1/audio/speech"] });
     const [charge] = await speak(appId, slug, key, "c".repeat(1000));
     // tts-1 is $15 per million characters on OpenAI's price list.
     expect(charge).toMatchObject({ price_source: "list_rate", measured: "estimated", unit: "characters", units: 1000, cost_nano: 15_000_000 });
@@ -531,7 +530,7 @@ describe("through the proxy", () => {
   it("prices a character-measured charge later, once a rate exists", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     // A voice model our list does not price, listed by name: served, and priced later.
-    const { id, appId, slug, key } = await setup(null, { operations: ["openai.speech"], models: ["house-voice"] });
+    const { id, appId, slug, key } = await setup(null, { provider_endpoints: ["POST /v1/audio/speech"], models: ["house-voice"] });
     const [charge] = await speak(appId, slug, key, "b".repeat(2000), "house-voice");
     expect(charge).toMatchObject({ price_source: "unresolved", cost_nano: null, unit: "characters", units: 2000 });
     expect(errors.mock.calls.map(([line]) => String(line))).toContainEqual(expect.stringContaining("usage_unpriced_model"));
@@ -559,7 +558,7 @@ describe("review fixes", () => {
   });
 
   it("takes the units a meter's reader reports from the meter, never from its style's name", () => {
-    expect(ways(openai.endpoints.find((op) => op.name === "openai.transcription")!)).toContainEqual(["audio_seconds"]);
+    expect(ways(declared("openai", "POST /v1/audio/transcriptions"))).toContainEqual(["audio_seconds"]);
     expect(ways(operation({ kind: "response_json", style: "openai-chat", units: ["audio_seconds"] }))).toEqual([["tokens"], ["audio_seconds"], ["tokens+audio_seconds"]]);
   });
 
@@ -596,7 +595,7 @@ describe("review fixes", () => {
 
   it("reads a path-model form for its price keys and request measures too", async () => {
     const op = declareEndpoint({
-      name: "test.keyed", match: { method: "POST", path: "v1/{model}/run" }, lifecycle: "call", transport: "upload",
+      match: { method: "POST", path: "v1/{model}/run" }, lifecycle: "call", transport: "upload",
       model: { in: "path", part: "model" }, meter: { kind: "request_count" }, priceKeys: [{ name: "size", from: { in: "form", field: "size" } }],
     });
     const form = new FormData();
@@ -610,7 +609,7 @@ describe("review fixes", () => {
 
 describe("Astra's review", () => {
   const fields = (body: Record<string, unknown>) => ({ body, query: new URLSearchParams() });
-  const imagesOp = openai.endpoints.find((op) => op.name === "openai.images")!;
+  const imagesOp = declared("openai", "POST /v1/images/generations");
 
   it("reads an image's size and quality as price keys, so a sized price bills exactly", () => {
     const keys = priceKeyValues(imagesOp, fields({ model: "m", size: "1792x1024", quality: "hd" }));
@@ -623,7 +622,7 @@ describe("Astra's review", () => {
   });
 
   it("keeps the request's measure beside reported tokens, for a price in the request's unit", () => {
-    const speechOp = openai.endpoints.find((op) => op.name === "openai.speech")!;
+    const speechOp = declared("openai", "POST /v1/audio/speech");
     const tokens = { inputTokens: 10, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 200 };
     const usage = attemptUsage(speechOp, { requestUsage: requestUsage(speechOp, fields({ input: "hello" })) }, tokens, new Headers())!;
     expect(priceInServedMode(priced({ per_million_characters: 1_000_000_000 }), usage, STANDARD_MODE)).toMatchObject({ unit: "characters", units: 5, measured: "estimated" });
@@ -632,7 +631,7 @@ describe("Astra's review", () => {
   });
 
   it("counts rates a service mode supplies when judging whether an operation can bill a model", () => {
-    const chat = openai.endpoints.find((op) => op.name === "openai.chat")!;
+    const chat = declared("openai", "POST /v1/chat/completions");
     const sources = priceSources({ type: "openai", rates: { m: { per_image: 1, modes: { fast: { input: 1_000_000_000, output: 1_000_000_000 } } } } });
     expect(billing(chat, sources, "m").problem).toBeNull();
     expect(billing(chat, priceSources({ type: "openai", rates: { m: { per_image: 1 } } }), "m").problem).toBe("wrong_unit");

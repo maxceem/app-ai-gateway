@@ -29,10 +29,11 @@ import { setVaultForTests, VAULT_ERROR_HEADER, vaultAnswer, type VaultCall } fro
 import { callProvider } from "../vault/src/call.js";
 import { KMS_TIMEOUT_MS } from "../vault/src/kms.js";
 import { seal as sealVault } from "../vault/src/seal.js";
+import { declared } from "./declarations.ts";
 
 const ORIGIN = "https://gateway.test";
 const SECRET = "sk-test-fal-key-4321";
-const QUEUE = fal.endpoints.find((one) => one.name === "fal.queue")!;
+const QUEUE = declared("fal", "POST /queue/{model...}");
 const SPEC = QUEUE.job!;
 
 
@@ -53,7 +54,7 @@ async function setup(rates: Record<string, unknown> | null = null, baseUrl: stri
     .run();
   const appId = await seedRoutedApp(
     { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-    { providers: { [slug]: { operations: ["fal.queue"] } } },
+    { providers: { [slug]: { provider_endpoints: ["POST /queue/{model...}"] } } },
   );
   const { key } = await seedAppKey(appId);
   return { appId, slug, key, connectionId: id };
@@ -148,7 +149,7 @@ describe("job ids", () => {
     job: "job-1",
     connectionId: "c1",
     slug: "fal-1",
-    operation: "fal.queue",
+    providerEndpoint: "POST /queue/{model...}",
     model: "fal-ai/flux/dev",
     requestId: "req-1",
     route: "r0",
@@ -217,7 +218,7 @@ describe("submitting a job", () => {
     expect(estimate).toMatchObject({
       kind: "estimate",
       owner_type: "job",
-      operation: "fal.queue",
+      provider_endpoint: "POST /queue/{model...}",
       model: "fal-ai/flux/dev",
       cost_nano: 50_000_000,
       measured: "estimated",
@@ -462,7 +463,7 @@ describe("the sweep and the four failure cases", () => {
       providerType: "fal",
       connectionId: "c",
       providerSlug: "fal",
-      operation: "fal.queue",
+      providerEndpoint: "POST /queue/{model...}",
       model: "fal-ai/flux/dev",
       price: { price: { rates: { per_unit: 25_000_000 } } as never, source: "list_rate" },
       reportsCost: false,
@@ -663,7 +664,7 @@ describe("a figure is its own row, written once and never changed (review fixes,
       providerType: "fal",
       connectionId: "c",
       providerSlug: "fal",
-      operation: "fal.queue",
+      providerEndpoint: "POST /queue/{model...}",
       model: "fal-ai/flux/dev",
       price: { price: { rates: { per_unit: 25_000_000 } } as never, source: "list_rate" },
       reportsCost: false,
@@ -1055,7 +1056,7 @@ describe("deadlines, store retries, counting and caching (review fixes, round 4)
         providerType: "fal",
         connectionId: "c",
         providerSlug: "fal",
-        operation: "fal.queue",
+        providerEndpoint: "POST /queue/{model...}",
         model: "fal-ai/flux/dev",
         price: { price: { rates: { per_unit: 25_000_000 } } as never, source: "list_rate" },
         reportsCost: false,
@@ -1157,7 +1158,7 @@ describe("per-output counts, stalled writes, read errors, submit deadlines, the 
         providerType: "fal",
         connectionId: "c",
         providerSlug: "fal",
-        operation: "fal.queue",
+        providerEndpoint: "POST /queue/{model...}",
         model: "fal-ai/flux/dev",
         price: { price: { rates: { per_unit: 25_000_000 } } as never, source: "list_rate" },
         reportsCost: false,
@@ -1271,7 +1272,7 @@ describe("per-output counts, stalled writes, read errors, submit deadlines, the 
       job: "job-x",
       connectionId: "c-other",
       slug: "other-accounts-slug",
-      operation: "fal.queue",
+      providerEndpoint: "POST /queue/{model...}",
       model: "fal-ai/flux/dev",
       requestId: "req-x",
       route: "r0",
@@ -1383,7 +1384,7 @@ describe("what a broken body still settles, and rewrites (review fixes, round 6)
   });
 
   it("applies model rewrites to calls only, never to a queued job (plan D13)", () => {
-    const run = fal.endpoints.find((one) => one.name === "fal.run")!;
+    const run = declared("fal", "POST /run/{model...}");
     const rewrites = { "fal-ai/flux/dev": "fal-ai/flux/schnell" };
     expect(rewrittenModel(run, "fal-ai/flux/dev", rewrites)).toBe("fal-ai/flux/schnell");
     expect(rewrittenModel(QUEUE, "fal-ai/flux/dev", rewrites)).toBe("fal-ai/flux/dev");
@@ -2302,7 +2303,7 @@ describe("cancels, unlisted and video models (step 6b)", () => {
     const byState = Object.fromEntries(body.jobs.map((job) => [job.state, job]));
     expect(byState.settled).toMatchObject({
       provider_slug: slug,
-      operation: "fal.queue",
+      provider_endpoint: "POST /queue/{model...}",
       model: "fal-ai/flux/dev",
       estimate_nano: 50_000_000,
       correction_nano: 50_000_000,

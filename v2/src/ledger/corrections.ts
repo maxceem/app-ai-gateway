@@ -26,6 +26,7 @@
 import { rate, nano, type NanoDollars } from "../money.ts";
 import { billingForCharge, priceSources, type ResolvedPrice } from "../pricing/billability.ts";
 import { decodeSessionPrice, sessionBillsTime, sessionPricedAsEstimate, sliceUsage } from "../relay/session-price.ts";
+import { sessionDeclaration } from "../relay/session-declaration.ts";
 import { costOfRates, priceInServedMode } from "../pricing/tokens.ts";
 import { usageFromMeasures } from "../usage/measures.ts";
 import { STANDARD_MODE } from "../usage/service-modes.ts";
@@ -358,8 +359,17 @@ export async function priceUnresolvedCharge(
   // modalities and variants, in the service mode that served it.
   const stored = usageFromMeasures(original.measures) ?? tokenColumns(original);
   if (stored === null) return { status: "no_price" };
+  // A session's slice is priced on its session's declaration; a call needs none (its price has no section of its own).
+  // A session whose endpoint is gone stays `unresolved` (`sessionDeclaration` logs it).
+  const declaration =
+    original.ownerType !== "session"
+      ? null
+      : original.providerEndpoint === null
+        ? null
+        : sessionDeclaration({ providerType: original.providerType, providerEndpoint: original.providerEndpoint });
+  if (original.ownerType === "session" && declaration === null) return { status: "no_price" };
   /** The usage `price` bills: a session's slice bills its connection time only at a time rate. */
-  const timeBilled = sessionBillsTime(original.operation);
+  const timeBilled = declaration === null || sessionBillsTime(declaration);
   const usageAt = (price: ResolvedPrice) => (original.ownerType === "session" ? sliceUsage(stored.usage, price.price, timeBilled) : stored.usage);
   const priceWith = (price: ResolvedPrice) => {
     try {
@@ -379,8 +389,8 @@ export async function priceUnresolvedCharge(
             .prepare("SELECT rates_json FROM provider_connection WHERE id = ?")
             .bind(original.providerConnectionId)
             .first<{ rates_json: string | null }>();
-    // On the charge's own operation: its section of our list, if it has one (Deepgram's streaming rates).
-    resolved = billingForCharge(priceSources({ type: original.providerType, rates_json: connection?.rates_json ?? null }), original.model, original.operation);
+    // On the charge's own declaration: its section of our list, if it has one (Deepgram's streaming rates).
+    resolved = billingForCharge(priceSources({ type: original.providerType, rates_json: connection?.rates_json ?? null }), original.model, declaration ?? undefined);
     if (resolved === null) return { status: "no_price" };
     priced = priceInServedMode(resolved.price, usageAt(resolved), stored.mode, stored.doubt);
   }
@@ -404,7 +414,7 @@ export async function priceUnresolvedCharge(
     unit: billed.unit,
     now: input.now,
     // A session billed at a base rate (ElevenLabs agents) is an estimate, as its checkpoint books it.
-    estimate: priced.estimated || (original.ownerType === "session" && sessionPricedAsEstimate(original.operation)),
+    estimate: priced.estimated || (original.ownerType === "session" && declaration !== null && sessionPricedAsEstimate(declaration)),
     // A slice with usage missing (a gap, a cut-off answer) stays `partial` in its correction too.
     measured: original.measured === "partial" ? "partial" : priced.measured,
   });

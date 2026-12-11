@@ -38,13 +38,13 @@ const CLOUDFLARE_CLIENT_HEADERS: readonly string[] = [
 ];
 
 export interface UpstreamRequestInput {
-  /** The description's host key: `main` unless the operation names another. */
+  /** The description's host key: `main` unless the declaration names another. */
   readonly hostKey: string;
   /** The upstream path, without a leading `/`. */
   readonly path: string;
   /** The query string, with its `?`, or "". */
   readonly query: string;
-  /** The operation's API style, which may choose how the key is sent (`authByStyle`). None for a key test. */
+  /** The declaration's API style, which may choose how the key is sent (`authByStyle`). None for a key test. */
   readonly style?: ApiStyle;
   /**
    * The app's request headers, for the Cloudflare headers it may send, with
@@ -59,7 +59,7 @@ export interface UpstreamRequestInput {
 }
 
 /**
- * How a connection's provider key is sent for an operation of `style`: through
+ * How a connection's provider key is sent for a declaration of `style`: through
  * Cloudflare AI Gateway, the way Cloudflare's endpoint for that style takes it
  * (`authByStyle`), else the provider's own way. The one place this is decided.
  */
@@ -108,7 +108,7 @@ export function upstreamUrl(
   }
   // Cloudflare serves a provider's main API only.
   if (input.hostKey !== "main") {
-    throw new GatewayError(502, "provider_unavailable", "This operation cannot be sent through Cloudflare AI Gateway");
+    throw new GatewayError(502, "provider_unavailable", "This provider endpoint cannot be sent through Cloudflare AI Gateway");
   }
   const prefix = route.stripPathPrefix;
   const path = prefix !== undefined && input.path.startsWith(prefix) ? input.path.slice(prefix.length) : input.path;

@@ -37,9 +37,9 @@ describe("the ledger object", () => {
     const insert = (id: string) =>
       db
         .prepare(
-          `INSERT INTO charge (id, kind, account_id, app_id, owner_type, owner_id, provider_type, operation, status,
+          `INSERT INTO charge (id, kind, account_id, app_id, owner_type, owner_id, provider_type, provider_endpoint, status,
              cost_nano, measured, price_source, price_is_estimate, measures_json, used_at, usage_day, written_at)
-           VALUES (?, 'attempt', 'acc_trigger', 'app_t', 'call', ?, 'openai', 'openai.chat', 'ok', 500, 'complete', 'list_rate', 0, '{}', 1, '2026-11-25', 1)
+           VALUES (?, 'attempt', 'acc_trigger', 'app_t', 'call', ?, 'openai', 'POST /v1/chat/completions', 'ok', 500, 'complete', 'list_rate', 0, '{}', 1, '2026-11-25', 1)
            ON CONFLICT(id) DO NOTHING`,
         )
         .bind(id, id);

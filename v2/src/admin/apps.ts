@@ -1,7 +1,7 @@
 /**
  * Apps and their keys, through the management API.
  *
- * Saving is strict (`AGENTS.md`): every provider connection, operation and
+ * Saving is strict (`AGENTS.md`): every provider connection, provider endpoint and
  * model an app names is checked now, and a model with no price, ours or the
  * customer's, is refused. A mistake caught on save costs nothing.
  */
@@ -36,11 +36,10 @@ import {
 } from "../pricing/billability.ts";
 import { BUILT_IN_PROVIDERS, builtInProvider } from "../providers/index.ts";
 import { describeConnection } from "../providers/connections.ts";
-import { CUSTOM_OPERATIONS } from "../providers/custom.ts";
 import type { ProviderDescription } from "../providers/operation.ts";
+import { compiled, providerEndpointOf } from "../providers/provider-endpoint.ts";
 import { readCustomAuth, readPassthrough } from "../providers/passthrough.ts";
 import type { PassthroughPath } from "../providers/matcher.ts";
-import { connectionOperations } from "../contracts/connection-operations.ts";
 import { accountApps, checkAppPassthrough, checkAppsPassthrough, passthroughTarget, type AccountApps, type PassthroughTarget } from "./app-passthrough.ts";
 import type { CustomerRates } from "../pricing/prices.ts";
 import { attemptCopy, customEndpointShape } from "../providers/custom-endpoints.ts";
@@ -223,7 +222,7 @@ export function changesAgainst(stored: StoredEntries, config: AppConfig): Change
 
 /**
  * Checks a configuration against the account: the shape, then each provider
- * connection it names, each operation, and whether each listed model can be
+ * connection it names, each provider endpoint, and whether each listed model can be
  * billed (`../pricing/billability.ts` decides). Only what is new or changed
  * against `stored` is judged (`changesAgainst`), and only the calls new
  * against `priced` are priced (`judgeApp`): turning a disabled app on prices
@@ -259,7 +258,7 @@ export async function checkAppConfig(
   );
   for (const [slug, routing] of Object.entries(config.routing.providers)) {
     const empty = changed.routing(slug) ? emptyRouteProblem(routing) : null;
-    if (empty !== null) throw invalid(`config.routing.providers.${slug}.operations: ${empty}`, { slug });
+    if (empty !== null) throw invalid(`config.routing.providers.${slug}.provider_endpoints: ${empty}`, { slug });
     const connection = await connectionRow(slug);
     if (connection === null) {
       // Unchanged, an entry may keep a connection deleted since, as v1. Its
@@ -271,21 +270,26 @@ export async function checkAppConfig(
     if (description === null) {
       throw invalid(`config.routing.providers.${slug}: provider type ${connection.type} is not supported`, { slug });
     }
-    // A custom provider's plain and WebSocket endpoints are reached by `custom.paths`.
-    const offered = connectionOperations(
-      { type: connection.type, passthrough: readPassthrough(connection.passthrough_json) },
-      description.endpoints.map((declared) => declared.name),
-    );
-    for (const operation of routing.operations ?? []) {
-      // Unchanged, a route may keep an operation its connection no longer has (a
-      // custom provider's path removed since): its requests are refused, as for
-      // a deleted connection, and another edit of the app still saves.
-      if (!changed.routing(slug)) continue;
-      if (!offered.includes(operation)) {
-        throw invalid(`config.routing.providers.${slug}.operations: ${operation} is not an operation of ${connection.type}`, {
-          slug,
-          operation,
-        });
+    // Each provider endpoint the route names, stored as its connection writes it: the method, one space
+    // and the path. Unchanged, a route may keep an endpoint its connection no longer has (a custom
+    // provider's path removed since): its requests are refused, as for a deleted connection, and another
+    // edit of the app still saves.
+    if (changed.routing(slug) && routing.provider_endpoints !== undefined) {
+      const provider = compiled(description);
+      const named = new Set<string>();
+      routing.provider_endpoints = routing.provider_endpoints.map((input) => {
+        const resolved = provider.resolve(input);
+        if (!resolved.ok) throw invalid(`config.routing.providers.${slug}.provider_endpoints: ${resolved.message}`, { slug, provider_endpoint: input });
+        if (named.has(resolved.endpoint)) {
+          throw invalid(`config.routing.providers.${slug}.provider_endpoints: ${resolved.endpoint} is named twice`, { slug, provider_endpoint: resolved.endpoint });
+        }
+        named.add(resolved.endpoint);
+        return resolved.endpoint;
+      });
+      // An endpoint that serves only the models a route lists (ElevenLabs agents): never "any agent of the key".
+      const needsList = routing.models === undefined ? routing.provider_endpoints.find((endpoint) => provider.declaration(endpoint)?.modelListRequired === true) : undefined;
+      if (needsList !== undefined) {
+        throw invalid(`config.routing.providers.${slug}.models: list the agents ${needsList} may start, by their ids`, { slug });
       }
     }
     // The app's own passthrough endpoints, judged one by one: only what this save adds (`checkAppPassthrough`).
@@ -357,23 +361,23 @@ function storedCallConfig(stored: StoredEntries): AppCallConfig | null {
     const strings = (value: unknown): string[] | undefined => (Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : undefined);
     const providers = Object.fromEntries(
       Object.entries(stored.providers).map(([slug, entry]) => {
-        const route = entry as { operations?: unknown; models?: unknown };
-        // No operations named: everything the connection offers (`routeAllows`).
-        return [slug, { operations: strings(route.operations), models: strings(route.models) }];
+        const route = entry as { provider_endpoints?: unknown; models?: unknown };
+        // No endpoints named: everything the connection offers (`routeAllows`).
+        return [slug, { provider_endpoints: strings(route.provider_endpoints), models: strings(route.models) }];
       }),
     );
     const rewrites = Object.fromEntries(Object.entries(stored.rewrites).filter((pair): pair is [string, string] => typeof pair[1] === "string"));
     const customEndpoints = Object.fromEntries(
       Object.entries(stored.customEndpoints).flatMap(([slug, entry]) => {
-        const customEndpoint = entry as { provider?: unknown; operation?: unknown; model?: unknown; params?: unknown; fallback?: unknown };
-        if (typeof customEndpoint.provider !== "string" || typeof customEndpoint.operation !== "string" || typeof customEndpoint.model !== "string") return [];
-        const fallback = (Array.isArray(customEndpoint.fallback) ? customEndpoint.fallback : []).flatMap((one: { provider?: unknown; operation?: unknown; model?: unknown }) =>
+        const customEndpoint = entry as { provider?: unknown; provider_endpoint?: unknown; model?: unknown; params?: unknown; fallback?: unknown };
+        if (typeof customEndpoint.provider !== "string" || typeof customEndpoint.provider_endpoint !== "string" || typeof customEndpoint.model !== "string") return [];
+        const fallback = (Array.isArray(customEndpoint.fallback) ? customEndpoint.fallback : []).flatMap((one: { provider?: unknown; provider_endpoint?: unknown; model?: unknown }) =>
           typeof one?.provider === "string" && typeof one.model === "string"
-            ? [{ provider: one.provider, model: one.model, ...(typeof one.operation === "string" ? { operation: one.operation } : {}) }]
+            ? [{ provider: one.provider, model: one.model, ...(typeof one.provider_endpoint === "string" ? { provider_endpoint: one.provider_endpoint } : {}) }]
             : [],
         );
         const params = typeof customEndpoint.params === "object" && customEndpoint.params !== null && !Array.isArray(customEndpoint.params) ? (customEndpoint.params as Record<string, unknown>) : undefined;
-        return [[slug, { provider: customEndpoint.provider, operation: customEndpoint.operation, model: customEndpoint.model, fallback, ...(params === undefined ? {} : { params }) }]];
+        return [[slug, { provider: customEndpoint.provider, provider_endpoint: customEndpoint.provider_endpoint, model: customEndpoint.model, fallback, ...(params === undefined ? {} : { params }) }]];
       }),
     );
     return { routing: { all_providers: stored.allProviders === true, providers, model_rewrites: rewrites }, custom_endpoints: customEndpoints };
@@ -387,7 +391,7 @@ function storedCallConfig(stored: StoredEntries): AppCallConfig | null {
  * (`callGap`): only the calls the save makes reachable, those the stored app
  * did not let through. Calls on a connection whose rates cannot be read are
  * left out on both sides. Each model a proxy route lists must also be served
- * by some operation it enables, when the save could have changed that.
+ * by some provider endpoint it allows, when the save could have changed that.
  *
  * Calls are priced against `priced`; the model lists are compared with
  * `stored`, the app as it is stored. Turning a disabled app on prices every
@@ -421,19 +425,21 @@ function judgeApp(
     const connection = view(slug);
     if (skipped.has(slug) || connection === null) continue;
     const listedBefore = new Set(before.routing.providers[slug]?.models ?? []);
-    const operations = connection.description.endpoints.filter((operation) => routeAllows(route, operation.name));
-    // A session's backend operation (GPT-Live's Responses), which need not be enabled itself: GPT-Live
+    const provider = compiled(connection.description);
+    const declarations = connection.description.endpoints.filter((declaration) => routeAllows(route, provider.endpointOf(declaration), declaration));
+    // A session's backend endpoint (GPT-Live's Responses), which need not be allowed itself: GPT-Live
     // calls it, not the app (Sol, #272 round 2).
-    const backends = operations.flatMap((operation) => {
-      const backend = operation.session?.backend;
-      return backend === undefined ? [] : connection.description.endpoints.filter((one) => one.name === backend.operation);
+    const backends = declarations.flatMap((declaration) => {
+      const backend = declaration.session?.backend;
+      const found = backend === undefined ? null : provider.declaration(backend.providerEndpoint);
+      return found === null ? [] : [found];
     });
     for (const listed of route.models ?? []) {
       const name = `${slug}\u0000${listed}`;
       if (servedNow.has(name)) continue;
       // Listed before and not served then either: this save did not change it.
       if (listedBefore.has(listed) && !servedBefore.has(name)) continue;
-      const refusal = listedModelRefusal(route, config.routing.model_rewrites, connection.sources, operations, listed);
+      const refusal = listedModelRefusal(route, config.routing.model_rewrites, connection.sources, declarations, listed);
       if (refusal === null) continue;
       // A backend model is judged by its literal name, as the session's ticket judges it: a rewrite never
       // applies to it (Sol, #272 round 3).
@@ -442,8 +448,8 @@ function judgeApp(
       throw new GatewayError(
         400,
         "pricing_not_configured",
-        `config.routing.providers.${slug}.models: ${listed}${model === listed ? "" : ` (rewritten to ${model})`} has no price that any of ${operations
-          .map((operation) => operation.name)
+        `config.routing.providers.${slug}.models: ${listed}${model === listed ? "" : ` (rewritten to ${model})`} has no price that any of ${declarations
+          .map((declaration) => provider.endpointOf(declaration))
           .join(", ")} can bill; add one to the provider connection first`,
         undefined,
         { data: { slug, model } },
@@ -454,8 +460,8 @@ function judgeApp(
 
 /** The refusal for a call that cannot be charged every way its answers come out, said where the app lets it through. */
 function callRefused(config: AppConfig, call: AppCall, gap: Gap): GatewayError {
-  const operation = gap.operation ?? call.operation.name;
-  const data = { slug: call.slug, model: call.model, operation };
+  const endpoint = providerEndpointOf(gap.declaration ?? call.declaration);
+  const data = { slug: call.slug, model: call.model, provider_endpoint: endpoint };
   if (call.entry.startsWith("custom_endpoint:")) {
     const [, name, index] = call.entry.split(":");
     const where = `config.custom_endpoints.${name}${index === "0" ? "" : `.fallback.${Number(index) - 1}`}`;
@@ -471,7 +477,7 @@ function callRefused(config: AppConfig, call: AppCall, gap: Gap): GatewayError {
     return new GatewayError(
       400,
       "pricing_not_configured",
-      `${where}.model: ${call.model} has no price that ${operation} can bill every way it answers; add one to the provider connection first`,
+      `${where}.model: ${call.model} has no price that ${endpoint} can bill every way it answers; add one to the provider connection first`,
       undefined,
       { data: { ...data, custom_endpoint: name ?? "" } },
     );
@@ -481,16 +487,16 @@ function callRefused(config: AppConfig, call: AppCall, gap: Gap): GatewayError {
     return new GatewayError(
       400,
       "pricing_not_configured",
-      `config.routing.providers.${call.slug}: ${call.model} can be named as a fallback model, and ${operation} cannot bill it every way it answers; give it a rate for every way it answers`,
+      `config.routing.providers.${call.slug}: ${call.model} can be named as a fallback model, and ${endpoint} cannot bill it every way it answers; give it a rate for every way it answers`,
       undefined,
       { data },
     );
   }
-  if (!listed && gap.operation !== undefined) {
+  if (!listed && gap.declaration !== undefined) {
     return new GatewayError(
       400,
       "pricing_not_configured",
-      `config.routing.providers.${call.slug}: ${call.model} has a price that ${operation} can bill only partly; give it a rate for every way it answers, or list the route's models`,
+      `config.routing.providers.${call.slug}: ${call.model} has a price that ${endpoint} can bill only partly; give it a rate for every way it answers, or list the route's models`,
       undefined,
       { data },
     );
@@ -498,7 +504,7 @@ function callRefused(config: AppConfig, call: AppCall, gap: Gap): GatewayError {
   return new GatewayError(
     400,
     "pricing_not_configured",
-    `config.routing.providers.${call.slug}.models: ${call.requested}${call.model === call.requested ? "" : ` (rewritten to ${call.model})`} has no price that ${operation} can bill; add one to the provider connection first`,
+    `config.routing.providers.${call.slug}.models: ${call.requested}${call.model === call.requested ? "" : ` (rewritten to ${call.model})`} has no price that ${endpoint} can bill; add one to the provider connection first`,
     undefined,
     { data },
   );
@@ -539,8 +545,16 @@ export interface ConnectionState {
  * A Custom Endpoint fallback the new rates could no longer bill is judged too:
  * serving would leave it out of its chain without a word. A proxy call or a
  * fallback model the change no longer lets through is not: serving refuses
- * it openly, so deleting a rate or a path it needed still saves. A disabled
- * app is judged in full when it is turned on again.
+ * it openly, so deleting a rate it needed still saves. A disabled app is
+ * judged in full when it is turned on again.
+ *
+ * One more rule keeps what apps store valid: a provider endpoint an active
+ * app names for this connection (its route's `provider_endpoints`, a Custom
+ * Endpoint or a fallback) that the connection had before and would not have
+ * after is refused, naming the apps. Its exact text is compared
+ * (`compiled(…).has`), so renaming a path part, such as `{id}` to `{item}`,
+ * is caught too. An endpoint the connection did not have before is not
+ * judged again, so a change of rates alone never fails on one.
  */
 export async function checkConnectionChange(
   db: D1Database,
@@ -563,6 +577,10 @@ export async function checkConnectionChange(
   const only = (one: ConnectionView) => (slug: string) => (slug === connection.slug ? one : null);
   const next = view(after);
   const previous = before === null ? null : view(before);
+  const had = before === null ? null : compiled(before.description);
+  const has = compiled(after.description);
+  /** Each endpoint the change takes away, with the apps that name it. */
+  const removed = new Map<string, Set<string>>();
   for (const app of await apps()) {
     if (app.status !== "active") continue;
     let config: AppCallConfig | null;
@@ -572,6 +590,11 @@ export async function checkConnectionChange(
       continue;
     }
     if (config === null) continue;
+    if (had !== null) {
+      for (const endpoint of storedEndpoints(config, connection.slug)) {
+        if (had.has(endpoint) && !has.has(endpoint)) removed.set(endpoint, (removed.get(endpoint) ?? new Set()).add(app.name));
+      }
+    }
     if (config.routing.all_providers !== true && !Object.hasOwn(config.routing.providers, connection.slug) && !Object.values(config.custom_endpoints ?? {}).some((customEndpoint) =>
       [customEndpoint.provider, ...(customEndpoint.fallback ?? []).map((one) => one.provider)].includes(connection.slug))) continue;
     config = withEveryConnection(config, [connection.slug]);
@@ -582,6 +605,28 @@ export async function checkConnectionChange(
       if (gap !== null) throw ratesRefused(call, app.name, connection.slug, gap);
     }
   }
+  const [gone] = removed;
+  if (gone !== undefined) {
+    const [endpoint, names] = gone;
+    const apps = [...names];
+    throw new GatewayError(
+      400,
+      "invalid_request",
+      `${endpoint} is used by ${apps.length === 1 ? "the app" : "the apps"} ${apps.join(", ")} on ${connection.slug}; remove it from ${apps.length === 1 ? "that app" : "those apps"} first`,
+      undefined,
+      { data: { slug: connection.slug, provider_endpoint: endpoint } },
+    );
+  }
+}
+
+/** Every provider endpoint an app names for one connection: its route's list, and its Custom Endpoints' and fallbacks'. */
+function storedEndpoints(config: AppCallConfig, slug: string): string[] {
+  const named = [...(Object.hasOwn(config.routing.providers, slug) ? (config.routing.providers[slug]!.provider_endpoints ?? []) : [])];
+  for (const customEndpoint of Object.values(config.custom_endpoints ?? {})) {
+    if (customEndpoint.provider === slug) named.push(customEndpoint.provider_endpoint);
+    for (const fallback of customEndpoint.fallback ?? []) if (fallback.provider === slug && fallback.provider_endpoint !== undefined) named.push(fallback.provider_endpoint);
+  }
+  return named;
 }
 
 /**
@@ -610,7 +655,7 @@ export async function checkNewConnection(
 }
 
 function ratesRefused(call: AppCall, app: string, slug: string, gap: Gap): GatewayError {
-  const operation = gap.operation ?? call.operation.name;
+  const endpoint = providerEndpointOf(gap.declaration ?? call.declaration);
   const model = call.model;
   return new GatewayError(
     400,
@@ -618,10 +663,10 @@ function ratesRefused(call: AppCall, app: string, slug: string, gap: Gap): Gatew
     `pricing.${model}: the app ${app} routes ${model} to ${slug}, and ${
       gap.selectedMode
         ? `a Custom Endpoint selects the ${gap.mode} service mode, which this price lacks; give it a rate in that mode`
-        : `${operation} could bill ${call.bill.price === null ? "no price of it" : "this price only partly"}; give it a rate for every way it answers${gap.measure === undefined ? "" : `, including ${gap.measure}`}`
+        : `${endpoint} could bill ${call.bill.price === null ? "no price of it" : "this price only partly"}; give it a rate for every way it answers${gap.measure === undefined ? "" : `, including ${gap.measure}`}`
     }`,
     undefined,
-    { data: { model, slug, app, operation } },
+    { data: { model, slug, app, provider_endpoint: endpoint } },
   );
 }
 
@@ -629,16 +674,15 @@ function ratesRefused(call: AppCall, app: string, slug: string, gap: Gap): Gatew
 async function checkRewrites(db: D1Database, accountId: string, targets: readonly (readonly [string, string])[]): Promise<void> {
   if (targets.length === 0) return;
   const { results } = await db
-    .prepare("SELECT type, rates_json FROM provider_connection WHERE account_id = ?")
+    .prepare("SELECT type, rates_json, base_url, passthrough_json, cloudflare_gateway_json FROM provider_connection WHERE account_id = ?")
     .bind(accountId)
-    .all<{ type: string; rates_json: string | null }>();
+    .all<ConnectionRow>();
   // Each connection's rates are read only if the search reaches it, so one
   // with unreadable rates cannot block a target the catalog alone allows.
-  const connections = results.map(priceSources);
-  // A custom provider's operations by their names alone, wherever its connection lists them.
-  const operationsOf = (type: string) => (type === CUSTOM_PROVIDER_TYPE ? CUSTOM_OPERATIONS : (builtInProvider(type)?.endpoints ?? []));
+  // Each is judged on what it serves: a custom provider's own endpoints too.
+  const connections = results.map((row) => ({ sources: priceSources(row), declarations: rowDescription(row)?.endpoints ?? [] }));
   for (const [source, target] of targets) {
-    if (!rewriteTargetBillable(target, connections, Object.keys(BUILT_IN_PROVIDERS), operationsOf)) {
+    if (!rewriteTargetBillable(target, connections, Object.keys(BUILT_IN_PROVIDERS))) {
       throw new GatewayError(
         400,
         "pricing_not_configured",
@@ -652,7 +696,7 @@ async function checkRewrites(db: D1Database, accountId: string, targets: readonl
 
 /**
  * A Custom Endpoint and each fallback, for their shape: the connection exists, its
- * type has an operation of the Custom Endpoint's API style a Custom Endpoint can use, the
+ * type has a provider endpoint of the Custom Endpoint's API style a Custom Endpoint can use, the
  * output cap and parameters fit it, and any service mode the parameters name
  * exists. Their pricing, in the mode the parameters select, is judged with
  * every other call the app lets through (`judgeApp`), once, when the call is
@@ -679,18 +723,18 @@ async function checkCustomEndpoint(
     const label = target.where === "" ? where : `${where}.${target.where}`;
     const connection = rows.get(target.provider)!;
     const description = target.connection.description!;
-    const operation = target.operation;
+    const declaration = target.declaration;
     // The parameters are sent to every target, so each judges them as a
     // request would be judged: a background option, or an output field over
     // the Custom Endpoint's own cap, is refused now rather than on every call.
     if (customEndpoint.params !== undefined && declared.model.in !== "form") {
       const judged = attemptCopy(customEndpoint.params);
       try {
-        refuseBackground(operation, judged);
-        applyOutputCap(operation, judged, customEndpoint.max_output_tokens);
+        refuseBackground(declaration, judged);
+        applyOutputCap(declaration, judged, customEndpoint.max_output_tokens);
         // Models the parameters name besides the Custom Endpoint's own pass the save-time rule: only the Custom Endpoint's model,
         // with a price it can be billed at (`savedAlternativesProblem`).
-        const named = savedAlternativesProblem(description, operation, judged, target.model, priceSources(connection));
+        const named = savedAlternativesProblem(description, declaration, judged, target.model, priceSources(connection));
         if (named !== null) throw new GatewayError(400, "invalid_request", named);
       } catch (error) {
         if (!(error instanceof GatewayError)) throw error;
@@ -700,7 +744,7 @@ async function checkCustomEndpoint(
     // Naming a service mode in the parameters chooses it for every target, so
     // each must know it. Its price is judged with the target's call (`callGap`).
     if (customEndpoint.params !== undefined) {
-      const mode = requestedServiceMode(description, operation, connection.base_url, customEndpoint.params, target.model);
+      const mode = requestedServiceMode(description, declaration, connection.base_url, customEndpoint.params, target.model);
       if (mode.unknown !== undefined) {
         throw invalid(`${where}.params.${mode.unknown.field}: ${connection.type} has no service mode ${String(mode.unknown.value)}`, { slug });
       }

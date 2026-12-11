@@ -465,7 +465,7 @@ describe("rotating the root", () => {
     const slug = `openai-${crypto.randomUUID().slice(0, 6)}`;
     const connection = await send(caller, "POST", "/v2/admin/providers", { type: "openai", name: "OpenAI", slug, secret: SECRET });
     expect(connection.status).toBe(201);
-    const appId = (await send(caller, "POST", "/v2/admin/apps", { name: "Rotating app", config: { ...apiKeyConfig, routing: { providers: { [slug]: { operations: ["openai.chat"] } } } }, without_first_key: true })).body.app
+    const appId = (await send(caller, "POST", "/v2/admin/apps", { name: "Rotating app", config: { ...apiKeyConfig, routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } } }, without_first_key: true })).body.app
       .id as string;
     const tagged = await newAppKey(root, accountId, { appId });
     const untagged = await untaggedKey(caller, root, accountId, appId);

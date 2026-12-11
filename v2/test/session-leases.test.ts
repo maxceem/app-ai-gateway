@@ -12,7 +12,8 @@ import worker from "../src/index.ts";
 import { USER_STARTING_BOUND, USER_STREAMING_LIMIT, type SessionCheckpointAnswer, type UserSessionAdmission } from "../src/do/EndUserLimiter.ts";
 import type { AppSessionAdmission } from "../src/do/AppLimiter.ts";
 import type { SlotClaim } from "../src/do/session-slots.ts";
-import { adapterFor, closeForRelay, openForRelay } from "../src/relay/contract.ts";
+import { adapterOf } from "./declarations.ts";
+import { closeForRelay, openForRelay } from "../src/relay/contract.ts";
 import { checkpointForRelay } from "../src/relay/checkpoint.ts";
 import { loadRequestApp } from "../src/apps/app-records.ts";
 import { admitSession, releaseSessionLeases } from "../src/limits/session-admission.ts";
@@ -20,7 +21,7 @@ import { refusal } from "../src/proxy/serve.ts";
 import { parseAppConfig } from "../src/admin/apps.ts";
 import { parseTicket } from "../relay/src/ticket.js";
 import { BACKEND_BUDGET_BYTES, backendModelAllowed, backendModels, priceSources } from "../src/pricing/billability.ts";
-import { declaredOperation } from "../src/providers/custom-endpoints.ts";
+import { declared } from "./declarations.ts";
 import { sealForTest } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, ledger, seedAccount, seedAppKey, seedRoutedApp } from "./helpers.ts";
 
@@ -238,11 +239,11 @@ async function seedConnection(type = "openai"): Promise<{ id: string; slug: stri
   return { id, slug };
 }
 
-async function setup(limits: Record<string, unknown> = {}, operations: string[] = ["openai.realtime"], type = "openai") {
+async function setup(limits: Record<string, unknown> = {}, endpoints: string[] = ["WS /v1/realtime"], type = "openai") {
   const { slug } = await seedConnection(type);
   const appId = await seedRoutedApp(
     { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-    { providers: { [slug]: { operations } } },
+    { providers: { [slug]: { provider_endpoints: endpoints } } },
   );
   if (Object.keys(limits).length > 0) {
     const row = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(appId).first<{ config_json: string }>();
@@ -284,7 +285,7 @@ describe("starting a session", () => {
     const body = (await response.json()) as Record<string, string>;
     expect(body.relay_url).toBe("wss://relay.test/v2/relay/session");
     const { payload } = parseTicket(body.ticket!)!;
-    expect(payload).toMatchObject({ sid: body.session_id, app: appId, endUser: "user-7", operation: "openai.realtime", model: "gpt-realtime", slot: "conversational", mode: "relayed" });
+    expect(payload).toMatchObject({ sid: body.session_id, app: appId, endUser: "user-7", providerEndpoint: "WS /v1/realtime", model: "gpt-realtime", slot: "conversational", mode: "relayed" });
     expect(payload.url).toBe("https://api.openai.com/v1/realtime?model=gpt-realtime");
     expect(body.ticket).not.toContain(SECRET);
     expect(new Date(body.ends_at!).getTime()).toBe(payload.start + payload.cap);
@@ -294,16 +295,16 @@ describe("starting a session", () => {
   });
 
   it("starts an observed OpenAI session at v1/realtime/calls: its ticket is observed, and the app posts its offer to the relay's https address (step 12)", async () => {
-    const { appId, slug, key } = await setup({}, ["openai.realtime.calls"]);
+    const { appId, slug, key } = await setup({}, ["POST /v1/realtime/calls"]);
     const response = await start(appId, slug, key, { path: "v1/realtime/calls", model: "gpt-realtime" });
     expect(response.status).toBe(201);
     const body = (await response.json()) as Record<string, string>;
     expect(body.relay_url).toBe("https://relay.test/v2/relay/session");
     const { payload } = parseTicket(body.ticket!)!;
-    expect(payload).toMatchObject({ operation: "openai.realtime.calls", model: "gpt-realtime", mode: "observed", slot: "conversational" });
+    expect(payload).toMatchObject({ providerEndpoint: "POST /v1/realtime/calls", model: "gpt-realtime", mode: "observed", slot: "conversational" });
     // The address the key is sealed for: the call is made there, and the side channel and hang-up are on its base.
     expect(payload.url).toBe("https://api.openai.com/v1/realtime/calls");
-    expect(adapterFor(payload)).toBe("openai");
+    expect(adapterOf(payload)).toBe("openai");
     // A model with no price is refused, as for a relayed session.
     const unpriced = await start(appId, slug, key, { path: "v1/realtime/calls", model: "gpt-realtime-9" });
     expect(unpriced.status).toBe(400);
@@ -318,14 +319,14 @@ describe("starting a session", () => {
   });
 
   it("starts an xAI voice session with a priced model, and refuses one with no price unless the app lists it (step 9b)", async () => {
-    const { appId, slug, key } = await setup({}, ["xai.realtime"], "xai");
+    const { appId, slug, key } = await setup({}, ["WS /v1/realtime"], "xai");
     const response = await start(appId, slug, key, { path: "v1/realtime", model: "grok-voice-3.0" });
     expect(response.status).toBe(201);
     const { payload } = parseTicket(((await response.json()) as { ticket: string }).ticket)!;
-    expect(payload).toMatchObject({ operation: "xai.realtime", model: "grok-voice-3.0", providerType: "xai", mode: "relayed", slot: "conversational" });
+    expect(payload).toMatchObject({ providerEndpoint: "WS /v1/realtime", model: "grok-voice-3.0", providerType: "xai", mode: "relayed", slot: "conversational" });
     expect(payload.url).toBe("https://api.x.ai/v1/realtime?model=grok-voice-3.0");
     // The relay reads it with xAI's adapter.
-    expect(adapterFor(payload)).toBe("xai");
+    expect(adapterOf(payload)).toBe("xai");
     // A model with no price is refused, as a call to it is: before any slot is taken.
     const unpriced = await start(appId, slug, key, { path: "v1/realtime", model: "grok-voice-9" });
     expect(unpriced.status).toBe(400);
@@ -334,14 +335,14 @@ describe("starting a session", () => {
 
   it("starts a Gemini Live session with a priced model, its model kept for the relay to set, and refuses one with no price unless the app lists it (step 9d)", async () => {
     const path = "ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
-    const { appId, slug, key } = await setup({}, ["gemini.live.v1beta"], "gemini");
+    const { appId, slug, key } = await setup({}, ["WS /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"], "gemini");
     const response = await start(appId, slug, key, { path, model: "gemini-3.8-live" });
     expect(response.status).toBe(201);
     const { payload } = parseTicket(((await response.json()) as { ticket: string }).ticket)!;
-    expect(payload).toMatchObject({ operation: "gemini.live.v1beta", model: "gemini-3.8-live", providerType: "gemini", mode: "relayed", slot: "conversational" });
+    expect(payload).toMatchObject({ providerEndpoint: "WS /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent", model: "gemini-3.8-live", providerType: "gemini", mode: "relayed", slot: "conversational" });
     // The model is not in the address: the relay puts it in the client's setup.
     expect(payload.url).toBe(`https://generativelanguage.googleapis.com/${path}`);
-    expect(adapterFor(payload)).toBe("gemini");
+    expect(adapterOf(payload)).toBe("gemini");
     const unpriced = await start(appId, slug, key, { path, model: "gemini-9-live" });
     expect(unpriced.status).toBe(400);
     expect(await unpriced.json()).toMatchObject({ error: { code: "pricing_not_configured" } });
@@ -352,7 +353,7 @@ describe("starting a session", () => {
     const response = await start(appId, slug, key, { path: "v1/realtime", model: "gpt-realtime-2.1" });
     expect(response.status).toBe(201);
     const { payload } = parseTicket(((await response.json()) as { ticket: string }).ticket)!;
-    expect(adapterFor(payload)).toBe("openai");
+    expect(adapterOf(payload)).toBe("openai");
     // A dated snapshot OpenAI supports is priced at its alias's rates (Sol, #270 round 1).
     expect((await start(appId, slug, key, { path: "v1/realtime", model: "gpt-realtime-mini-2025-12-15" })).status).toBe(201);
     // A model with no price is refused before any slot is taken, as a call to it is: no session model starts unpriced.
@@ -367,13 +368,13 @@ describe("starting a session", () => {
   });
 
   it("starts a GPT-Live session with its backend's models in the ticket, judged as Responses calls, and open passes them with the tool kinds (step 9g)", async () => {
-    const { appId, slug, key } = await setup({}, ["openai.live"]);
+    const { appId, slug, key } = await setup({}, ["WS /v1/live/sessions"]);
     const response = await start(appId, slug, key, { path: "v1/live/sessions", model: "gpt-live-1" });
     expect(response.status).toBe(201);
     const { ticket } = (await response.json()) as { ticket: string };
     const { payload } = parseTicket(ticket)!;
-    expect(payload).toMatchObject({ operation: "openai.live", model: "gpt-live-1", url: "https://api.openai.com/v1/live/sessions", mode: "relayed" });
-    expect(adapterFor(payload)).toBe("gptlive");
+    expect(payload).toMatchObject({ providerEndpoint: "WS /v1/live/sessions", model: "gpt-live-1", url: "https://api.openai.com/v1/live/sessions", mode: "relayed" });
+    expect(adapterOf(payload)).toBe("gptlive");
     // With no model list, every model priced on the connection that a Responses call may name.
     expect(payload.backend).toContain("gpt-6-luna");
     expect(payload.backend).not.toContain("gpt-live-1");
@@ -384,7 +385,7 @@ describe("starting a session", () => {
   });
 
   it("keeps a GPT-Live ticket's backend list within its budget, our list's models first (Sol, #272 round 1)", () => {
-    const responses = declaredOperation("openai.responses")!;
+    const responses = declared("openai", "POST /v1/responses");
     // A connection with 300 long custom model names: far past the budget if all went in.
     const rates: Record<string, unknown> = {};
     for (let i = 0; i < 300; i += 1) rates[`house-${"x".repeat(80)}-${String(i)}`] = { input: 1_000_000_000, output: 1_000_000_000 };
@@ -395,7 +396,7 @@ describe("starting a session", () => {
   });
 
   it("lets a GPT-Live backend call a model only with token rates in the standard tier, which the relay pins (Sol, #272 round 3)", () => {
-    const responses = declaredOperation("openai.responses")!;
+    const responses = declared("openai", "POST /v1/responses");
     const rates = { "house-fast": { modes: { fast: { input: 1_000_000_000, output: 1_000_000_000 } } }, "house-standard": { input: 1_000_000_000, output: 1_000_000_000 } };
     const sources = priceSources({ type: "openai", rates: rates as never });
     expect(backendModelAllowed({}, sources, responses, "house-fast")).toBe(false);
@@ -407,7 +408,7 @@ describe("starting a session", () => {
     const { slug } = await seedConnection();
     const appId = await seedRoutedApp(
       { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      { providers: { [slug]: { operations: ["openai.live"], models: ["gpt-live-1", "gpt-6-luna", "house-model"] } } },
+      { providers: { [slug]: { provider_endpoints: ["WS /v1/live/sessions"], models: ["gpt-live-1", "gpt-6-luna", "house-model"] } } },
     );
     const key = await seedAppKey(appId);
     const response = await start(appId, slug, key.key, { path: "v1/live/sessions", model: "gpt-live-1" });
@@ -417,7 +418,7 @@ describe("starting a session", () => {
   });
 
   it("refuses a path that isn't a live session, an operation the app doesn't allow, and a model it doesn't list", async () => {
-    const chat = await setup({}, ["openai.chat"]);
+    const chat = await setup({}, ["POST /v1/chat/completions"]);
     const notSession = await start(chat.appId, chat.slug, chat.key, { path: "v1/chat/completions", model: "gpt-4o-mini" });
     expect(notSession.status).toBe(403);
     const notAllowed = await start(chat.appId, chat.slug, chat.key, { path: "v1/realtime", model: "gpt-realtime" });

@@ -35,7 +35,7 @@ function setup(attachAnswers: (101 | 404 | 503)[] = []) {
       log: (event) => logs.push(event),
       vault: { sessionKey: async () => KEY },
       main: {
-        open: async () => ({ deadline: now + 30 * 60_000, mode: "observed", operation: "openai.realtime.calls", checkpointIntervalMs: 60_000, version: 2, adapter: "openai", model: "gpt-realtime" }),
+        open: async () => ({ deadline: now + 30 * 60_000, mode: "observed", checkpointIntervalMs: 60_000, version: 2, adapter: "openai", model: "gpt-realtime" }),
         checkpoint: async (_ticket, input) => (checkpoints.push(structuredClone(input) as Seen), { decision: "continue", reasons: [], written: true }),
         close: async (_ticket, input) => (closes.push(input.endReason), { version: 2 }),
       },
@@ -60,7 +60,7 @@ function setup(attachAnswers: (101 | 404 | 503)[] = []) {
         hangup: async (_key, callId) => void hangups.push(callId),
       },
     }));
-  const { text, ticket } = ticketFor(now, { mode: "observed", operation: "openai.realtime.calls", url: KEY.target });
+  const { text, ticket } = ticketFor(now, { mode: "observed", providerEndpoint: "POST /v1/realtime/calls", url: KEY.target });
   return {
     store,
     sides,

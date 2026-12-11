@@ -39,7 +39,7 @@ async function ticket(): Promise<{ text: string; sid: string; start: number }> {
     appKeyId: null,
     providerType: "openai",
     connectionId: null,
-    operation: "openai.realtime",
+    providerEndpoint: "WS /v1/realtime",
     model: "gpt-4o-mini",
     mode: "relayed",
     slot: "streaming",
@@ -80,11 +80,11 @@ describe("relay contract versions", () => {
     clearCaches();
   });
 
-  it("answers a version 1 relay: open, then close with no slices", async () => {
+  it("answers open, then close with no slices", async () => {
     const t = await ticket();
     const opened = await contract.open(t.text);
-    // Fields a version 1 relay reads are all still there.
-    expect(opened).toMatchObject({ sessionId: t.sid, operation: "openai.realtime", mode: "relayed", slot: "streaming", checkpointIntervalMs: 60_000 });
+    // The adapter comes from the session's declaration, read by the ticket's provider endpoint.
+    expect(opened).toMatchObject({ sessionId: t.sid, adapter: "openai", mode: "relayed", slot: "streaming", checkpointIntervalMs: 60_000 });
     expect(typeof opened.deadline).toBe("number");
     expect(await contract.close(t.text, { finalSlice: 0, endReason: "client_closed", endedAt: t.start + 5_000, providerCallId: null })).toMatchObject({
       version: expect.any(Number),

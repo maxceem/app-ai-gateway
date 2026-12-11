@@ -54,7 +54,7 @@ async function setup(routing: Record<string, unknown> = {}, connection: Paramete
   const { id: connectionId, slug } = await seedConnection(connection);
   const appId = await seedRoutedApp(
     { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-    { providers: { [slug]: { operations: ["openai.chat"], ...routing } } },
+    { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], ...routing } } },
   );
   const key = await seedAppKey(appId);
   return { appId, slug, connectionId, key: key.key };
@@ -140,7 +140,7 @@ describe("OpenAI chat through the proxy", () => {
       http_status: 200,
       provider_type: "openai",
       provider_connection_id: connectionId,
-      operation: "openai.chat",
+      provider_endpoint: "POST /v1/chat/completions",
       model: "gpt-4o-mini",
       end_user_id: "user-7",
       measured: "complete",
@@ -243,14 +243,14 @@ describe("OpenAI chat through the proxy", () => {
     expect(await response.json()).toMatchObject({ error: { code: "model_not_allowed", data: { model: "gpt-4o" } } });
     await waitOnExecutionContext(ctx);
     expect(fetchSpy).not.toHaveBeenCalled();
-    const event = await ledger().prepare("SELECT reason, model, operation, user_id FROM app_rejection_event WHERE app_id = ?").bind(appId).first();
-    expect(event).toEqual({ reason: "model_not_allowed", model: "gpt-4o", operation: "openai.chat", user_id: "user-7" });
+    const event = await ledger().prepare("SELECT reason, model, provider_endpoint, user_id FROM app_rejection_event WHERE app_id = ?").bind(appId).first();
+    expect(event).toEqual({ reason: "model_not_allowed", model: "gpt-4o", provider_endpoint: "POST /v1/chat/completions", user_id: "user-7" });
   });
 
   it("records a path the app does not allow, samples once a minute per user and reason, and records nothing for an unproven caller (v1 config-refusals)", async () => {
     const { appId, slug, key } = await setup({ models: ["gpt-4o-mini"] });
     const rejections = async () =>
-      (await ledger().prepare("SELECT reason, user_id, operation FROM app_rejection_event WHERE app_id = ? ORDER BY id").bind(appId).all()).results;
+      (await ledger().prepare("SELECT reason, user_id, provider_endpoint FROM app_rejection_event WHERE app_id = ? ORDER BY id").bind(appId).all()).results;
     // The sampling is per wall-clock minute: the clock is held inside one, a second
     // apart per call so the rows keep their order (Gemini Neon 7b-4).
     let clock = Date.parse("2026-11-20T12:00:00Z");
@@ -272,9 +272,9 @@ describe("OpenAI chat through the proxy", () => {
       // A caller that never proved who it is records nothing.
       expect(await send("v1/chat/completions", "gpt-4o", {}, "agw_app_not-a-real-key")).toBe(401);
       expect(await rejections()).toEqual([
-        { reason: "path_not_allowed", user_id: "user-7", operation: null },
-        { reason: "model_not_allowed", user_id: "user-7", operation: "openai.chat" },
-        { reason: "model_not_allowed", user_id: "user-8", operation: "openai.chat" },
+        { reason: "path_not_allowed", user_id: "user-7", provider_endpoint: null },
+        { reason: "model_not_allowed", user_id: "user-7", provider_endpoint: "POST /v1/chat/completions" },
+        { reason: "model_not_allowed", user_id: "user-8", provider_endpoint: "POST /v1/chat/completions" },
       ]);
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
@@ -283,7 +283,7 @@ describe("OpenAI chat through the proxy", () => {
   });
 
   it("refuses an operation the app does not allow, a refused path and an undeclared path", async () => {
-    const { appId, slug, key } = await setup({ operations: ["openai.realtime"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["WS /v1/realtime"] });
     for (const path of ["v1/chat/completions", "v1/organization/users", "v1/files", "v1/../v1/chat/completions"]) {
       const { response } = await call(`/v2/apps/${appId}/proxy/${slug}/${path}`, chatRequest(key, { model: "gpt-4o-mini" }));
       expect(response.status).toBe(403);
@@ -403,7 +403,7 @@ describe("review fixes", () => {
     void _connection;
     const appId = await seedRoutedApp(
       { type: "api_key", end_user: { source: "header", header: "x-stainless-user" } },
-      { providers: { [slug]: { operations: ["openai.chat"] } } },
+      { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } },
     );
     const { key } = await seedAppKey(appId);
     fetchSpy.mockResolvedValue(Response.json({ choices: [], usage: USAGE }));
@@ -477,7 +477,7 @@ describe("review fixes", () => {
 
   it("records a replayed App Attest proof as a rejection event (S7)", async () => {
     const { slug } = await seedConnection();
-    const appId = await seedRoutedApp(attestAuthentication(), { providers: { [slug]: { operations: ["openai.chat"] } } });
+    const appId = await seedRoutedApp(attestAuthentication(), { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } });
     const install = await registerTestInstall(appId);
     const token = await tokenForInstall(install);
     fetchSpy.mockResolvedValue(Response.json({ choices: [], usage: USAGE }));
@@ -624,7 +624,7 @@ describe("second review fixes", () => {
     const appId = `app_future_${crypto.randomUUID().slice(0, 8)}`;
     const config = {
       authentication: { type: "api_key", end_user: { source: "none" } },
-      routing: { providers: { [slug]: { operations: ["openai.chat"], future_option: true } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], future_option: true } } },
       custom_endpoints: {},
     };
     await env.DB.prepare(
@@ -777,7 +777,7 @@ describe("an app that reaches every provider (all_providers)", () => {
   it("follows a connection's own entry, which limits that one only", async () => {
     const { slug } = await seedConnection();
     const other = await seedConnection();
-    const { appId, key } = await allApp({ [slug]: { operations: ["openai.responses"], models: ["gpt-4o"] } });
+    const { appId, key } = await allApp({ [slug]: { provider_endpoints: ["POST /v1/responses"], models: ["gpt-4o"] } });
     const refused = await call(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, chatRequest(key, { model: "gpt-4o-mini", messages: [] }));
     expect(refused.response.status).toBe(403);
     expect(await refused.response.json()).toMatchObject({ error: { code: "path_not_allowed" } });

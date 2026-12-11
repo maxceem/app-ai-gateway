@@ -2,9 +2,10 @@
  * The format of a provider description (plan section 4.1, D2).
  *
  * A provider is a list of provider endpoint declarations (`endpoints`). Each
- * declaration (still called an operation, and named by one) is a typed constant that
- * says how to recognise a request, where its model is, how it runs and how it
- * is measured. Routing and simple extraction are data. Measuring uses a short
+ * declaration is a typed constant that says how to recognise a request, where
+ * its model is, how it runs and how it is measured. It has no name: its method
+ * and path, written as one text (`./provider-endpoint.ts`), name it within its
+ * provider type. Routing and simple extraction are data. Measuring uses a short
  * list of meter kinds, each implemented once in ordinary code. There is no
  * rule or formula language.
  *
@@ -15,7 +16,7 @@
  * - `{name}` matches one segment, never a `/`. A segment can also have a
  *   literal prefix or suffix, as in `{model}:generateContent`.
  * - `{name...}` matches one or more whole segments, but only a value from a
- *   closed list, such as the models priced for the operation. It exists for
+ *   closed list, such as the models priced for the endpoint. It exists for
  *   model ids with slashes (fal's `fal-ai/flux/dev`). A template has at most
  *   one.
  *
@@ -28,9 +29,16 @@
  */
 
 import type { ServiceModeField, ServiceRegion } from "../usage/service-modes.ts";
+import type { PassthroughPath } from "./matcher.ts";
 import type { Modality } from "../usage/observation.ts";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+/** A declaration's method: an HTTP method, or `WS` for a WebSocket endpoint, exactly when its transport is `websocket`. */
+export type EndpointMethod = HttpMethod | "WS";
+
+/** The longest provider endpoint text the gateway takes or stores, wherever it travels (`./provider-endpoint.ts`). */
+export const PROVIDER_ENDPOINT_MAX_LENGTH = 512;
 
 /** How a request runs, with its own way of charging (plan section 4.3). */
 export type Lifecycle = "call" | "job" | "session";
@@ -49,7 +57,7 @@ export type Transport =
 
 /**
  * The API styles that have a usage reader. Fallback chains link only
- * operations of the same style.
+ * declarations of the same style.
  *
  * - `openai-chat`: Chat Completions, on OpenAI and every service that speaks it.
  * - `openai-completions`: legacy and fill-in-the-middle completions. Their
@@ -119,7 +127,7 @@ export const SDK_KEY_HEADERS: Readonly<Record<ApiStyle, string | null>> = {
 /**
  * A provider's own report of what a request cost, read from its response
  * (plan section 4.2, `price_source: provider_usd`). The readers are in
- * `../usage/cost-reports.ts`. An operation that has one can be served without
+ * `../usage/cost-reports.ts`. A declaration that has one can be served without
  * a price of ours.
  */
 export const PROVIDER_COST_REPORTS = ["openrouter", "xai", "perplexity"] as const;
@@ -195,7 +203,7 @@ export type RequestMeasure =
     };
 
 /**
- * How an operation is measured. One of a short list of kinds, each
+ * How a declaration is measured. One of a short list of kinds, each
  * implemented once in ordinary code.
  */
 export type Meter =
@@ -307,13 +315,13 @@ export type Meter =
    * `units` lists what it bills on top (xAI's text messages).
    */
   | { readonly kind: "wall_clock"; readonly units?: readonly Unit[] }
-  /** Usage events the provider sends during a session, read by a protocol adapter. */
   /**
+   * Usage events the provider sends during a session, read by the session's relay adapter (`SessionSpec.adapter`).
    * `tokensOnly`: the session bills tokens alone, so a model priced by the minute is not its (OpenAI Realtime).
    * `units`: the session bills these units alone, which its adapter counts (ElevenLabs' characters, 10a),
    * never tokens or its connection time.
    */
-  | { readonly kind: "provider_event"; readonly adapter: string; readonly tokensOnly?: true; readonly units?: readonly Unit[] };
+  | { readonly kind: "provider_event"; readonly tokensOnly?: true; readonly units?: readonly Unit[] };
 
 /** A request field naming how long its cache writes are kept, and the variant each value bills as (`cacheWriteKeptFor`). */
 export interface CacheWriteKeptFor {
@@ -356,7 +364,7 @@ export interface RequestPolicy {
   readonly add?: Readonly<Record<string, unknown>>;
   /** Fields the app's settings can lock to a value, such as `model`. */
   readonly lockable?: readonly string[];
-  /** Where the app's output cap goes. Without it, the operation has no output to cap. */
+  /** Where the app's output cap goes. Without it, the declaration has no output to cap. */
   readonly outputCap?: OutputCap;
   /**
    * Adds `stream_options.include_usage` to a request that streams, so a Chat
@@ -375,16 +383,16 @@ export interface FieldRef {
 /**
  * Fields that make the provider call or fetch a URL (plan section 4.1).
  * Webhook fields are always removed: a webhook could grow a bill the budget
- * never sees. A fetch field is removed too, unless the operation needs it,
+ * never sees. A fetch field is removed too, unless the declaration needs it,
  * such as `audio_url` for speech-to-text, which is then listed in
  * `fetchKept` instead. The gateway removes them before the request is sent
  * (`src/proxy/request-fields.ts`).
  */
 export interface OutboundFields {
   readonly webhooks?: readonly FieldRef[];
-  /** Fetch fields the operation does not need: removed. */
+  /** Fetch fields the declaration does not need: removed. */
   readonly fetches?: readonly FieldRef[];
-  /** Fetch fields the operation needs: kept. Listed so a reader sees they were judged. */
+  /** Fetch fields the declaration needs: kept. Listed so a reader sees they were judged. */
   readonly fetchKept?: readonly FieldRef[];
   /**
    * Fields a provider would take as a credential instead of the key, such as
@@ -463,7 +471,7 @@ export type ModelLocation<Part extends string = string> =
       readonly servedAs?: Readonly<Record<string, readonly string[]>>;
     }
   | { readonly in: "path"; readonly part: Part }
-  /** The operation has one model, or none the request names. */
+  /** The declaration has one model, or none the request names. */
   | { readonly in: "fixed"; readonly model: string };
 
 /**
@@ -472,8 +480,8 @@ export type ModelLocation<Part extends string = string> =
  * in the `body` is read from a form's field of that name too: the proxy
  * (`requestBody` in `../proxy/serve.ts`) and the app snippet read it here.
  */
-export function modelBodyField(operation: Pick<ProviderEndpointDeclaration, "model">): string | null {
-  const location = operation.model;
+export function modelBodyField(declaration: Pick<ProviderEndpointDeclaration, "model">): string | null {
+  const location = declaration.model;
   return location.in === "body" || location.in === "form" ? location.field : null;
 }
 
@@ -558,11 +566,19 @@ export interface SessionSpec {
   /** What the gateway does with the connection (D4). */
   readonly mode: "relayed" | "observed";
   /**
-   * A session that calls other models itself (GPT-Live's backend, 9g): the operation whose rule
-   * judges which models the app may name for it, and the tool kinds it may give them. The relay
-   * checks every message that can change them (plan, "GPT-Live backend rules").
+   * The relay's protocol adapter: how it reads usage from the provider's frames (plan 5.2). The
+   * main Worker sends it in the `open` answer (`../relay/contract.ts`); a relay that does not know
+   * it refuses the session. xAI's voice API has its own (9b), Gemini Live (9d), OpenAI Realtime
+   * (9e), GPT-Live (9g), ElevenLabs' and Deepgram's streaming voice (10a). A custom provider's
+   * listed WebSocket path uses `generic`, which reads nothing (10b).
    */
-  readonly backend?: { readonly operation: string; readonly tools: readonly string[] };
+  readonly adapter: string;
+  /**
+   * A session that calls other models itself (GPT-Live's backend, 9g): the provider endpoint of the
+   * same provider whose rule judges which models the app may name for it, and the tool kinds it may
+   * give them. The relay checks every message that can change them (plan, "GPT-Live backend rules").
+   */
+  readonly backend?: { readonly providerEndpoint: string; readonly tools: readonly string[] };
   /**
    * The provider's own dollar figure for the session, read after it ends, that settles it (plan 4.2):
    * ElevenLabs' conversation record (11a, `../relay/elevenlabs-agent.ts`). Its key is kept, sealed, for
@@ -597,21 +613,23 @@ export interface SessionSpec {
 /** The form of a model id: `plain` has no `/`, `namespaced` is `maker/model`. */
 export type ModelIdForm = "plain" | "namespaced";
 
-/** Whether `operation` serves `model`: by its id's form (`modelIds`), and not one it lists as unserved (`unservedModels`). */
-export function servesModel(operation: Pick<ProviderEndpointDeclaration, "modelIds" | "unservedModels">, model: string): boolean {
-  if (operation.unservedModels?.includes(model) === true) return false;
-  if (operation.modelIds === undefined) return true;
-  return model.includes("/") === (operation.modelIds === "namespaced");
+/** Whether `declaration` serves `model`: by its id's form (`modelIds`), and not one it lists as unserved (`unservedModels`). */
+export function servesModel(declaration: Pick<ProviderEndpointDeclaration, "modelIds" | "unservedModels">, model: string): boolean {
+  if (declaration.unservedModels?.includes(model) === true) return false;
+  if (declaration.modelIds === undefined) return true;
+  return model.includes("/") === (declaration.modelIds === "namespaced");
 }
 
-/** A closed list of values: the models priced for the operation, or a fixed list. */
+/** A closed list of values: the models priced for the declaration, or a fixed list. */
 export type ClosedList = "priced_models" | readonly string[];
 
-/** One provider endpoint declaration (an operation), as the gateway reads it at run time. Declare it with `declareEndpoint`. */
+/**
+ * One provider endpoint declaration, as the gateway reads it at run time. Declare it with
+ * `declareEndpoint`. Its method and path are its name within its provider type
+ * (`providerEndpointOf`), so no two declarations of one type share them.
+ */
 export interface ProviderEndpointDeclaration {
-  /** Unique across all providers, such as `elevenlabs.tts`. Stored on every charge. */
-  readonly name: string;
-  readonly match: { readonly method: HttpMethod; readonly path: string };
+  readonly match: { readonly method: EndpointMethod; readonly path: string };
   /** The closed list for each `{name...}` part. */
   readonly multiSegment?: Readonly<Record<string, ClosedList>>;
   readonly upstream?: Upstream;
@@ -621,8 +639,9 @@ export interface ProviderEndpointDeclaration {
   readonly style?: ApiStyle;
   /**
    * Added by `withV1Paths` (`./llm.ts`): a path v1 served by its shape alone,
-   * not one the provider documents. An endpoint with no operation named prefers
-   * the provider's own (`customEndpointDeclaration`).
+   * not one the provider documents. A Custom Endpoint fallback that names no
+   * provider endpoint prefers the provider's own (`customEndpointDeclaration`),
+   * and listings leave it out (`compiled(…).list`).
    */
   readonly v1Layout?: true;
   readonly policy?: RequestPolicy;
@@ -631,16 +650,22 @@ export interface ProviderEndpointDeclaration {
   readonly meter: Meter;
   readonly priceKeys?: readonly PriceKey[];
   /**
+   * A route that leaves `provider_endpoints` out allows this endpoint only once it lists its models
+   * (ElevenLabs agents: a route must name which agents of the key it may reach, so "everything the
+   * connection offers" never lets any agent through unchecked). `routeAllows` reads it.
+   */
+  readonly modelListRequired?: true;
+  /**
    * The price list's section it is priced from, when not its provider's own: a model the provider bills
-   * at other rates on this operation (Deepgram's streaming, `deepgram-streaming`, 10a). Every price looked
+   * at other rates on this declaration (Deepgram's streaming, `deepgram-streaming`, 10a). Every price looked
    * up for it reads that section (`resolve` in `../pricing/billability.ts`); a customer's own rate for the
-   * model is the same on every operation.
+   * model is the same on every declaration.
    */
   readonly priceList?: string;
   /**
    * The only model ids it serves: those that start with this, and have more after it (an ElevenLabs
    * agent's, `agent_…`, 11a). Any other is a model of another kind for it, at save and admission alike
-   * (`resolveCall` in `../pricing/billability.ts`); another operation of the provider may still serve it.
+   * (`resolveCall` in `../pricing/billability.ts`); another declaration of the provider may still serve it.
    */
   readonly modelPrefix?: string;
   /**
@@ -655,14 +680,14 @@ export interface ProviderEndpointDeclaration {
    * names and other makers' `maker/model` ids at different paths: Perplexity's
    * Sonar `chat/completions` serves only its `sonar` names, its Agent and
    * Orchestrator APIs only ids such as `openai/gpt-6.2-sol`. An endpoint target
-   * with no operation named takes one that serves its model's form
+   * with no declaration named takes one that serves its model's form
    * (`customEndpointDeclaration`), and saving refuses an endpoint target that names one
    * that does not. A direct call is sent where the app sent it. Any form when
    * left out.
    */
   readonly modelIds?: ModelIdForm;
   /**
-   * Models of that form it does not serve, though another operation of its
+   * Models of that form it does not serve, though another declaration of its
    * provider does: Perplexity's Orchestrator API lacks some models of its
    * Agent API, such as `perplexity/sonar`. Judged where `modelIds` is.
    */
@@ -683,7 +708,7 @@ export interface ProviderEndpointDeclaration {
   readonly unpricedOptions?: readonly SwitchRef[];
   /**
    * How long the provider may take to send its response headers, in
-   * milliseconds, for an operation whose provider works longer before it
+   * milliseconds, for a declaration whose provider works longer before it
    * answers (Deepgram's prerecorded transcription). The proxy's 120 s when
    * left out. A fallback chain shares its first target's.
    */
@@ -730,7 +755,7 @@ export interface ProviderEndpointDeclaration {
    */
   readonly responseJsonLines?: true;
   /**
-   * How this operation's requests and answers are read, over its provider's
+   * How this declaration's requests and answers are read, over its provider's
    * (`readingRules`): a custom provider's path of an API style carries the
    * rules of the built-in provider its definition comes from (`./custom.ts`),
    * so one connection may list styles of different providers.
@@ -738,7 +763,7 @@ export interface ProviderEndpointDeclaration {
   readonly rules?: ReadingRules;
   /**
    * Its request may also be a multipart upload, as an image edit is; it is
-   * JSON otherwise. An endpoint reads an upload only for such an operation.
+   * JSON otherwise. An endpoint reads an upload only for such a declaration.
    */
   readonly uploads?: true;
   /**
@@ -752,7 +777,7 @@ export interface ProviderEndpointDeclaration {
 }
 
 /**
- * The rules a provider states once for reading its operations' requests and
+ * The rules a provider states once for reading its declarations' requests and
  * answers: its service modes, the modes its answers name, the transcription
  * formats that carry a measure, the input modalities its usage counts, the
  * other models a request may name and which provider each model's tables
@@ -764,12 +789,12 @@ export type ReadingRules = Pick<
 >;
 
 /**
- * The reading rules for `operation` of `description`: its own when it carries
+ * The reading rules for `declaration` of `description`: its own when it carries
  * them, else its provider's. The one place they are chosen, so every reader
  * of modes, formats and counted modalities agrees.
  */
-export function readingRules(description: ProviderDescription, operation: ProviderEndpointDeclaration | undefined): ReadingRules {
-  return operation?.rules ?? description;
+export function readingRules(description: ProviderDescription, declaration: ProviderEndpointDeclaration | undefined): ReadingRules {
+  return declaration?.rules ?? description;
 }
 
 /**
@@ -780,8 +805,8 @@ export function readingRules(description: ProviderDescription, operation: Provid
  */
 export function clientKeyHeaders(description: ProviderDescription): readonly string[] {
   const found = new Set<string>([description.auth.header.toLowerCase()]);
-  for (const operation of description.endpoints) {
-    const header = operation.style === undefined ? null : SDK_KEY_HEADERS[operation.style];
+  for (const declaration of description.endpoints) {
+    const header = declaration.style === undefined ? null : SDK_KEY_HEADERS[declaration.style];
     if (header !== null) found.add(header);
   }
   return [...found];
@@ -873,7 +898,7 @@ export interface ProviderDescription {
    */
   readonly authorNamespacedModels?: true;
   /**
-   * Upstream hosts by key. `main` is used when an operation names none. A
+   * Upstream hosts by key. `main` is used when a declaration names none. A
    * host may end with a path prefix, such as `openrouter.ai/api`, which every
    * upstream path is sent under.
    */
@@ -982,7 +1007,7 @@ export interface ProviderDescription {
   /**
    * Model ids that start with `prefix` name something of the customer's own, all priced as one entry of our
    * list, `type`'s `model`: an ElevenLabs agent (`agent_…`, ElevenLabs' own form for its ids), billed at one
-   * base rate a minute whatever the agent (11a). Read with every operation, so a voice operation sees an
+   * base rate a minute whatever the agent (11a). Read with every declaration, so a voice declaration sees an
    * agent as a model of another kind. A customer's own rate is still keyed by the id (`../providers/listing.ts`).
    */
   readonly listedByPrefix?: { readonly prefix: string; readonly type: string; readonly model: string };
@@ -1035,6 +1060,12 @@ export interface ProviderDescription {
   /** Checked in this order. The first match wins, so declare the more specific first. */
   readonly endpoints: readonly ProviderEndpointDeclaration[];
   /**
+   * A custom connection's plain and WebSocket paths (`./custom.ts`): provider endpoints the gateway
+   * forwards without understanding them. Ranked with an app's own listed paths, before `endpoints`.
+   * A built-in provider has none.
+   */
+  readonly listed?: readonly PassthroughPath[];
+  /**
    * A cheap, free `GET` on the main host that needs a valid key, used to test
    * a key before it is saved. Without one, a test answers `no_probe`.
    */
@@ -1080,16 +1111,11 @@ export type ProviderEndpointDeclarationInput<P extends string, U extends string>
   ProviderEndpointDeclaration,
   "match" | "model" | "multiSegment" | "upstream"
 > & {
-  readonly match: { readonly method: HttpMethod; readonly path: P };
+  readonly match: { readonly method: EndpointMethod; readonly path: P };
   readonly model: ModelLocation<PartName<P>>;
 } & MultiSegmentField<P> &
   UpstreamField<P, U>;
 
-/**
- * Declares one provider endpoint (an operation), with the template checks applied. Use it for every
- * operation, so a mistake in a template is a compile error. The run-time
- * parser (`./path.ts`) checks the same rules again, for paths a customer lists.
- */
 /**
  * The model a request is sent and billed as: the app's rewrite of the model
  * it named, if any (v1). A fixed model is never rewritten, and rewrites apply
@@ -1097,18 +1123,23 @@ export type ProviderEndpointDeclarationInput<P extends string, U extends string>
  * one rule, for serving and for the app save's checks alike.
  */
 export function rewrittenModel(
-  operation: Pick<ProviderEndpointDeclaration, "model" | "lifecycle">,
+  declaration: Pick<ProviderEndpointDeclaration, "model" | "lifecycle">,
   model: string,
   rewrites: Readonly<Record<string, string>> | undefined,
 ): string {
-  if (operation.lifecycle !== "call" || operation.model.in === "fixed" || rewrites === undefined) return model;
+  if (declaration.lifecycle !== "call" || declaration.model.in === "fixed" || rewrites === undefined) return model;
   return Object.hasOwn(rewrites, model) ? rewrites[model]! : model;
 }
 
+/**
+ * Declares one provider endpoint, with the template checks applied. Use it for every
+ * declaration, so a mistake in a template is a compile error. The run-time
+ * parser (`./path.ts`) checks the same rules again, for paths a customer lists.
+ */
 export function declareEndpoint<const P extends string, const U extends string = P>(
-  operation: ProviderEndpointDeclarationInput<P, U>,
+  declaration: ProviderEndpointDeclarationInput<P, U>,
 ): ProviderEndpointDeclaration {
-  return operation as ProviderEndpointDeclaration;
+  return declaration as ProviderEndpointDeclaration;
 }
 
 /** Declares a provider. */

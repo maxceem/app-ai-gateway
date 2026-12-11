@@ -89,7 +89,7 @@ function withEstimate(usage: UsageObservation, estimate: Unit | readonly Unit[] 
 /**
  * The usages a meter can produce, as sample observations, grouped into the
  * ways one model's answers can come out. A model's price can bill an
- * operation in a way when every usage in it gets a price from the one charge
+ * declaration in a way when every usage in it gets a price from the one charge
  * function (`priceInServedMode`). Saving and eligibility are worked out by
  * running that function over these cases (`src/pricing/billability.ts`), so
  * they can never disagree with the charge.
@@ -110,8 +110,8 @@ function withEstimate(usage: UsageObservation, estimate: Unit | readonly Unit[] 
  *   top (`units`: xAI's text messages).
  * - A session's provider events: tokens, or session seconds.
  */
-export function meterCases(operation: ProviderEndpointDeclaration): readonly (readonly UsageObservation[])[] {
-  const { meter } = operation;
+export function meterCases(declaration: ProviderEndpointDeclaration): readonly (readonly UsageObservation[])[] {
+  const { meter } = declaration;
   const reported = (unit: Unit): UsageObservation => ({ ...NO_TOKENS, units: { [unit]: sample(unit) } });
   switch (meter.kind) {
     case "response_json": {
@@ -127,7 +127,7 @@ export function meterCases(operation: ProviderEndpointDeclaration): readonly (re
       if (unreported === null) return ways;
       // On a custom provider's path, any model's answer may come with no usage, beside the way it reports:
       // each way then holds that answer too (`pricedEveryWay`).
-      if (operation.pricedEveryWay === true) return ways.map((way) => [...way, ...unreported]);
+      if (declaration.pricedEveryWay === true) return ways.map((way) => [...way, ...unreported]);
       ways.push(unreported);
       return ways;
     }

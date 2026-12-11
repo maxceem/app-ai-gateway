@@ -21,13 +21,11 @@ function generate(version: "v1" | "v1beta" | "v1alpha") {
   return [
     declareEndpoint({
       ...common,
-      name: `gemini.generate.${version}`,
       match: { method: "POST", path: `${version}/models/{model}:generateContent` },
       model: { in: "path", part: "model" },
     }),
     declareEndpoint({
       ...common,
-      name: `gemini.stream.${version}`,
       match: { method: "POST", path: `${version}/models/{model}:streamGenerateContent` },
       model: { in: "path", part: "model" },
     }),
@@ -42,15 +40,14 @@ function generate(version: "v1" | "v1beta" | "v1alpha") {
  */
 function live(version: "v1beta" | "v1alpha") {
   return declareEndpoint({
-    name: `gemini.live.${version}`,
-    match: { method: "GET", path: `ws/google.ai.generativelanguage.${version}.GenerativeService.BidiGenerateContent` },
+    match: { method: "WS", path: `ws/google.ai.generativelanguage.${version}.GenerativeService.BidiGenerateContent` },
     lifecycle: "session",
     transport: "websocket",
     model: { in: "body", field: "model" },
     // Only the Live models: a generateContent model's price, an image model's say, is not judged here.
     modelKinds: ["realtime"],
-    meter: { kind: "provider_event", adapter: "gemini-live" },
-    session: { slot: "conversational", mode: "relayed" },
+    meter: { kind: "provider_event" },
+    session: { slot: "conversational", mode: "relayed", adapter: "gemini" },
   });
 }
 
@@ -60,7 +57,6 @@ function live(version: "v1beta" | "v1alpha") {
  */
 function embed(version: "v1" | "v1beta") {
   return declareEndpoint({
-    name: `gemini.embed.${version}`,
     match: { method: "POST", path: `${version}/models/{model}:embedContent` },
     lifecycle: "call",
     transport: "http",
@@ -120,13 +116,13 @@ export const gemini = defineProvider({
       values: { standard: "standard", flex: "flex", priority: "priority" },
     },
   ],
-  endpoints: withV1Paths("gemini", [
+  endpoints: withV1Paths([
     ...generate("v1beta"),
     ...generate("v1"),
     ...generate("v1alpha"),
     embed("v1beta"),
     embed("v1"),
-    chat("gemini.chat", "v1beta/openai/chat/completions"),
+    chat("v1beta/openai/chat/completions"),
     live("v1beta"),
     live("v1alpha"),
   ]),

@@ -16,9 +16,9 @@ import { requestedServiceMode, servedServiceMode } from "../src/proxy/meter.ts";
 import { usageFromMeasures, usageMeasures } from "../src/usage/measures.ts";
 import type { UsageObservation } from "../src/usage/observation.ts";
 import { readBody, withHeaderVariants, type BodyReaderOptions } from "../src/usage/readers.ts";
-import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
 import { STANDARD_MODE } from "../src/usage/service-modes.ts";
 import type { ApiStyle } from "../src/providers/operation.ts";
+import { declared } from "./declarations.ts";
 
 function read(text: string, contentType: string, style: ApiStyle, counted?: BodyReaderOptions["counted"]): UsageObservation {
   const usage = readBody(text, contentType, style, counted === undefined ? {} : { counted }).usage;
@@ -333,7 +333,7 @@ describe("token variants", () => {
       "openai-chat",
     );
     const headers = new Headers({ "msh-usage-cache-write-tokens-1h": "30" });
-    const kimi = BUILT_IN_PROVIDERS.moonshot!.endpoints.find((operation) => operation.name === "moonshot.chat")!.meter;
+    const kimi = declared("moonshot", "POST /v1/chat/completions").meter;
     const reported = kimi.kind === "response_json" ? (kimi.usageHeaders ?? []) : [];
     expect(withHeaderVariants(usage, headers, "application/json", reported).tokenVariants).toEqual({ cache_write: { "1h": 30 } });
     expect(withHeaderVariants(usage, headers, "text/event-stream", reported).tokenVariants).toBeUndefined();

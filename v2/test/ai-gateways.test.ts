@@ -26,6 +26,7 @@ import {
   ledger,
 } from "./helpers.ts";
 import { TEST_VAULT_ENV } from "./local-vault.ts";
+import { declared } from "./declarations.ts";
 
 beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
 
@@ -252,7 +253,7 @@ describe("Vercel's models, priced and read as their provider's", () => {
   });
 
   it("prices a model from our list under its namespace's provider, and a customer's rate by Vercel's id", () => {
-    const chat = BUILT_IN_PROVIDERS.vercel!.endpoints.find((operation) => operation.name === "vercel.chat")!;
+    const chat = declared("vercel", "POST /v1/chat/completions");
     const listed = billing(chat, priceSources({ type: "vercel", rates: null }), "openai/gpt-4o-mini");
     expect(listed.problem).toBeNull();
     expect(listed.price?.price).toBe(listPrice("openai", "gpt-4o-mini"));
@@ -523,7 +524,7 @@ describe("calls through the gateways, end to end", () => {
     expect(created.status).toBe(201);
     const appId = await seedRoutedApp(
       { type: "api_key", end_user: { source: "header", header: endUserHeader } },
-      { providers: { [slug]: { operations: [operation], ...(models === undefined ? {} : { models }) } } },
+      { providers: { [slug]: { provider_endpoints: [operation], ...(models === undefined ? {} : { models }) } } },
     );
     const { key: appKey } = await seedAppKey(appId);
     return { appId, slug, appKey };
@@ -562,7 +563,7 @@ describe("calls through the gateways, end to end", () => {
   it("bills a Cloudflare-routed call from the provider's own answer", async () => {
     const { appId, slug, appKey } = await routed(
       { type: "openai", cloudflareGateway: { accountId: "acct", gatewayId: "gw", token: CF_TOKEN } },
-      "openai.chat",
+      "POST /v1/chat/completions",
       ["gpt-4o-mini"],
     );
     fetchSpy.mockResolvedValue(Response.json({ id: "c1", model: "gpt-4o-mini", choices: [], usage }));
@@ -580,7 +581,7 @@ describe("calls through the gateways, end to end", () => {
   it("never passes back the header the key was sent in: Authorization for Anthropic's chat through Cloudflare", async () => {
     const { appId, slug, appKey } = await routed(
       { type: "anthropic", secret: PROVIDER_KEY, cloudflareGateway: { accountId: "acct", gatewayId: "gw", token: CF_TOKEN } },
-      "anthropic.chat",
+      "POST /v1/chat/completions",
       ["claude-sonnet-5"],
     );
     fetchSpy.mockResolvedValue(Response.json({ id: "c1", model: "claude-sonnet-5", choices: [], usage }, { headers: { authorization: `Bearer ${PROVIDER_KEY}` } }));
@@ -591,7 +592,7 @@ describe("calls through the gateways, end to end", () => {
   });
 
   it("bills a Vercel call from our price list, under its model's provider", async () => {
-    const { appId, slug, appKey } = await routed({ type: "vercel", secret: PROVIDER_KEY }, "vercel.chat", ["openai/gpt-4o-mini"]);
+    const { appId, slug, appKey } = await routed({ type: "vercel", secret: PROVIDER_KEY }, "POST /v1/chat/completions", ["openai/gpt-4o-mini"]);
     fetchSpy.mockResolvedValue(Response.json({ id: "c1", model: "openai/gpt-4o-mini", choices: [], usage }));
     const response = await call(slug, appKey, appId, "v1/chat/completions", { model: "openai/gpt-4o-mini", messages: [] });
     expect(response.status).toBe(200);
@@ -609,7 +610,7 @@ describe("calls through the gateways, end to end", () => {
   it("goes to Cloudflare whatever the Worker's variables say: only a test build can move it (S1)", async () => {
     const { appId, slug, appKey } = await routed(
       { type: "openai", cloudflareGateway: { accountId: "acct", gatewayId: "gw", token: CF_TOKEN } },
-      "openai.chat",
+      "POST /v1/chat/completions",
       ["gpt-4o-mini"],
     );
     fetchSpy.mockResolvedValue(Response.json({ id: "c1", model: "gpt-4o-mini", choices: [], usage }));
@@ -621,7 +622,7 @@ describe("calls through the gateways, end to end", () => {
   it("never forwards a header the app's sign-in uses, even under a Cloudflare name (S2)", async () => {
     const { appId, slug, appKey } = await routed(
       { type: "openai", cloudflareGateway: { accountId: "acct", gatewayId: "gw", token: CF_TOKEN } },
-      "openai.chat",
+      "POST /v1/chat/completions",
       ["gpt-4o-mini"],
       "cf-aig-skip-cache",
     );
@@ -633,7 +634,7 @@ describe("calls through the gateways, end to end", () => {
   });
 
   it("judges Vercel's fallback models as the request's own, and bills the one that served (S4)", async () => {
-    const listed = await routed({ type: "vercel", secret: PROVIDER_KEY }, "vercel.chat", ["openai/gpt-4o-mini"]);
+    const listed = await routed({ type: "vercel", secret: PROVIDER_KEY }, "POST /v1/chat/completions", ["openai/gpt-4o-mini"]);
     fetchSpy.mockResolvedValue(Response.json({ id: "c1", model: "openai/gpt-4o-mini", choices: [], usage }));
     const outside = await call(listed.slug, listed.appKey, listed.appId, "v1/chat/completions", {
       model: "openai/gpt-4o-mini",
@@ -643,7 +644,7 @@ describe("calls through the gateways, end to end", () => {
     expect(outside.status).toBe(403);
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    const open = await routed({ type: "vercel", secret: PROVIDER_KEY }, "vercel.chat", undefined);
+    const open = await routed({ type: "vercel", secret: PROVIDER_KEY }, "POST /v1/chat/completions", undefined);
     // With no list, a fallback with no price is sent: it may never answer, and one that does is left unresolved.
     const unpriced = await call(open.slug, open.appKey, open.appId, "v1/chat/completions", {
       model: "openai/gpt-4o-mini",
@@ -669,7 +670,7 @@ describe("calls through the gateways, end to end", () => {
   });
 
   it("finds the served model at the root of a large answer, kept or not, and marks a charge it cannot tell as an estimate (S4)", async () => {
-    const open = await routed({ type: "vercel", secret: PROVIDER_KEY }, "vercel.chat", undefined);
+    const open = await routed({ type: "vercel", secret: PROVIDER_KEY }, "POST /v1/chat/completions", undefined);
     const fallbacks = { providerOptions: { gateway: { models: ["anthropic/claude-sonnet-5"] } } };
     // The model is at the top, then 2 MiB of content, then the usage: only the head and the tail are kept.
     const large = `{"model":"anthropic/claude-sonnet-5","choices":[{"message":{"content":"${"x".repeat(2 * 1024 * 1024)}"}}],"usage":${JSON.stringify(usage)}}`;
@@ -687,7 +688,7 @@ describe("calls through the gateways, end to end", () => {
   });
 
   it("bills a charge it cannot tell the served model of at standard at least, though flex was asked (S4)", async () => {
-    const open = await routed({ type: "vercel", secret: PROVIDER_KEY }, "vercel.chat", undefined);
+    const open = await routed({ type: "vercel", secret: PROVIDER_KEY }, "POST /v1/chat/completions", undefined);
     fetchSpy.mockResolvedValue(Response.json({ id: "c5", choices: [], usage }));
     // A model with a flex price, at half the standard rate.
     await call(open.slug, open.appKey, open.appId, "v1/chat/completions", {
@@ -702,7 +703,7 @@ describe("calls through the gateways, end to end", () => {
   });
 
   it("prices a fallback that served in the mode the request asks of its own provider (S9)", async () => {
-    const open = await routed({ type: "vercel", secret: PROVIDER_KEY }, "vercel.chat", undefined);
+    const open = await routed({ type: "vercel", secret: PROVIDER_KEY }, "POST /v1/chat/completions", undefined);
     fetchSpy.mockResolvedValue(Response.json({ id: "c4", model: "google/gemini-4-neon", choices: [], usage }));
     await call(open.slug, open.appKey, open.appId, "v1/chat/completions", {
       model: "anthropic/claude-sonnet-5",
@@ -720,7 +721,7 @@ describe("calls through the gateways, end to end", () => {
   });
 
   it("pins a Vercel connection's serving providers over the app's own value (F5, v1's providerOnly)", async () => {
-    const pinned = await routed({ type: "vercel", secret: PROVIDER_KEY, servingProviders: ["bedrock", "vertex"] }, "vercel.chat", ["openai/gpt-4o-mini"]);
+    const pinned = await routed({ type: "vercel", secret: PROVIDER_KEY, servingProviders: ["bedrock", "vertex"] }, "POST /v1/chat/completions", ["openai/gpt-4o-mini"]);
     fetchSpy.mockResolvedValue(Response.json({ id: "c6", model: "openai/gpt-4o-mini", choices: [], usage }));
     await call(pinned.slug, pinned.appKey, pinned.appId, "v1/chat/completions", {
       model: "openai/gpt-4o-mini",
@@ -746,7 +747,7 @@ describe("calls through the gateways, end to end", () => {
     await admin(key, "POST", "/v2/admin/providers", { type: "vercel", name: "v", slug, secret: PROVIDER_KEY });
     const saved = await admin(key, "POST", "/v2/admin/apps", {
       name: "v",
-      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { operations: ["vercel.chat"], models: ["nobody/model"] } } } },
+      config: { authentication: { type: "api_key", end_user: { source: "none" } }, routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["nobody/model"] } } } },
     });
     expect(saved.status).toBe(400);
     expect(saved.body.error.code).toBe("pricing_not_configured");

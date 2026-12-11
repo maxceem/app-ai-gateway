@@ -9,6 +9,7 @@
 import { z } from "zod";
 import { CHARGE_KINDS, CHARGE_STATUSES, MEASURED, OWNER_TYPES, PRICE_SOURCES } from "../ledger/labels.ts";
 import { DaySchema, MonthSchema } from "./admin.ts";
+import { PROVIDER_ENDPOINT_MAX_LENGTH } from "../providers/operation.ts";
 
 /** Units stored at `MILLI_SCALE` (a thousandth each), for clients that show counts. */
 export { MILLI_SCALED_UNITS } from "../ledger/labels.ts";
@@ -94,14 +95,14 @@ export const UsageTimeseriesResponseSchema = z
  * 400 days; the rest are read from the charges themselves, kept 90 days.
  */
 export const USAGE_TOTALS_DIMENSIONS = ["model", "provider", "connection", "status", "unit"] as const;
-export const USAGE_CHARGE_DIMENSIONS = ["user", "install", "operation", "custom_endpoint", "price_source", "measured", "app_version"] as const;
+export const USAGE_CHARGE_DIMENSIONS = ["user", "install", "provider_endpoint", "custom_endpoint", "price_source", "measured", "app_version"] as const;
 export const USAGE_DIMENSIONS = [...USAGE_TOTALS_DIMENSIONS, ...USAGE_CHARGE_DIMENSIONS] as const;
 export type UsageDimension = (typeof USAGE_DIMENSIONS)[number];
 
 export const UsageBreakdownQuerySchema = UsageRangeQuerySchema.extend({
   by: z.enum(USAGE_DIMENSIONS).default("model").meta({
     description:
-      "What to group by. model, provider (type), connection, status (ok or failed) and unit come from day totals, kept 400 days. user, install, operation, custom_endpoint, price_source, measured and app_version come from the charges, kept 90 days, over at most 31 days; a correction groups under its own price_source and measured.",
+      "What to group by. model, provider (type), connection, status (ok or failed) and unit come from day totals, kept 400 days. user, install, provider_endpoint, custom_endpoint, price_source, measured and app_version come from the charges, kept 90 days, over at most 31 days; a correction groups under its own price_source and measured. provider_endpoint rows are grouped by connection and endpoint, and name both.",
   }),
   limit: LimitSchema,
 });
@@ -118,6 +119,8 @@ export const UsageBreakdownResponseSchema = z
           .object({
             key: z.string().nullable().meta({ description: "The value grouped by; null where the charges name none." }),
             label: z.string().nullable().optional().meta({ description: "A readable name for the key where it has one: a connection's slug." }),
+            provider_type: z.string().optional().meta({ description: "With by=provider_endpoint: the provider type the endpoint belongs to." }),
+            connection: z.string().nullable().optional().meta({ description: "With by=provider_endpoint: the provider connection's id; null when the charges name none." }),
           })
           .extend(UsageTotalsSchema.shape),
       )
@@ -138,7 +141,11 @@ export const ChargeListQuerySchema = UsageRangeQuerySchema.extend({
   model: z.string().max(200).optional().meta({ description: "A model." }),
   user: z.string().max(200).optional().meta({ description: "An end user's id." }),
   install: z.string().max(200).optional().meta({ description: "An install: an App Attest key id." }),
-  operation: z.string().max(200).optional(),
+  provider_endpoint: z
+    .string()
+    .max(PROVIDER_ENDPOINT_MAX_LENGTH)
+    .optional()
+    .meta({ description: "A provider endpoint, such as POST /v1/chat/completions. Narrow it to one connection with connection." }),
   owner: z.string().max(200).optional().meta({ description: "A call, session or job id: all its charges, corrections included." }),
   price_source: z.enum(PRICE_SOURCES).optional(),
   measured: z.enum(MEASURED).optional(),
@@ -162,7 +169,10 @@ export const ChargeSchema = z
     error_code: z.string().nullable(),
     provider_type: z.string(),
     provider_connection_id: z.string().nullable(),
-    operation: z.string(),
+    provider_endpoint: z
+      .string()
+      .nullable()
+      .meta({ description: "The provider endpoint the charge was made on, such as POST /v1/chat/completions. Null for a v1 charge the import could not place." }),
     custom_endpoint: z.string().nullable().meta({ description: "The slug of the Custom Endpoint the charge came through; null for any other request." }),
     model: z.string().nullable(),
     model_author: z.string().nullable().optional().meta({ description: "Who made the model, from the price list or the model id, as v1. An analytics field only: it never affects prices or limits. Null when unknown." }),

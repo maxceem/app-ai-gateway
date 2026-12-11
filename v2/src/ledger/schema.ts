@@ -5,8 +5,11 @@
  * when it wakes (`../do/AccountLedger.ts`): version N is `LEDGER_SCHEMA[N - 1]`.
  *
  * Never edit a version once it is merged. A change is a new version at the
- * end, as D1 migrations are. Version 1 is what D1 held before step 8f moved
- * these tables out of it (migrations 0000 to 0011).
+ * end, as D1 migrations are. Version 1 is the clean start before v2's release
+ * (provider endpoints, 2026-12): every ledger object made before it is reset.
+ * A charge, a session and a refusal name the provider endpoint they reached
+ * (`provider_endpoint`), beside the provider type and connection; a charge
+ * the Custom Endpoint it came through (`custom_endpoint`).
  */
 export const LEDGER_SCHEMA: readonly (readonly string[])[] = [
   [
@@ -35,7 +38,7 @@ export const LEDGER_SCHEMA: readonly (readonly string[])[] = [
   \`scope\` text,
   \`provider_slug\` text,
   \`model\` text,
-  \`operation\` text,
+  \`provider_endpoint\` text,
   \`app_version\` text,
   \`auth_method\` text,
   \`latency_ms\` integer,
@@ -66,8 +69,8 @@ export const LEDGER_SCHEMA: readonly (readonly string[])[] = [
   \`seq\` integer,
   \`provider_type\` text NOT NULL,
   \`provider_connection_id\` text,
-  \`operation\` text NOT NULL,
-  \`preset\` text,
+  \`provider_endpoint\` text,
+  \`custom_endpoint\` text,
   \`model\` text,
   \`status\` text NOT NULL,
   \`http_status\` integer,
@@ -131,7 +134,7 @@ export const LEDGER_SCHEMA: readonly (readonly string[])[] = [
   \`app_key_id\` text,
   \`provider_type\` text NOT NULL,
   \`provider_connection_id\` text,
-  \`operation\` text NOT NULL,
+  \`provider_endpoint\` text NOT NULL,
   \`model\` text,
   \`mode\` text NOT NULL,
   \`slot\` text NOT NULL,
@@ -150,6 +153,7 @@ export const LEDGER_SCHEMA: readonly (readonly string[])[] = [
   \`settled_at\` integer,
   \`created_at\` integer NOT NULL,
   \`updated_at\` integer NOT NULL,
+  \`rates_json\` text,
   CONSTRAINT "session_mode" CHECK("session"."mode" IN ('relayed', 'observed')),
   CONSTRAINT "session_slot" CHECK("session"."slot" IN ('conversational', 'streaming')),
   CONSTRAINT "session_state" CHECK("session"."state" IN ('starting', 'active', 'ended')),
@@ -218,6 +222,8 @@ export const LEDGER_SCHEMA: readonly (readonly string[])[] = [
     `CREATE INDEX \`charge_owner\` ON \`charge\` (\`owner_type\`,\`owner_id\`)`,
     `CREATE INDEX \`charge_usage_day\` ON \`charge\` (\`usage_day\`)`,
     `CREATE INDEX \`open_work_due\` ON \`open_work\` (\`due_at\`)`,
+    // The next work still being tried, without reading given-up rows (step 8f, Sol round 6).
+    "CREATE INDEX `open_work_due_pending` ON `open_work` (`due_at`) WHERE gave_up_at IS NULL",
     `CREATE INDEX \`open_work_gave_up\` ON \`open_work\` (\`gave_up_at\`) WHERE gave_up_at IS NOT NULL`,
     `CREATE INDEX \`open_work_owner\` ON \`open_work\` (\`owner_type\`,\`owner_id\`)`,
     `CREATE INDEX \`session_app_started\` ON \`session\` (\`app_id\`,\`started_at\`)`,
@@ -286,13 +292,4 @@ BEGIN
     session_ms = session_ms + excluded.session_ms;
 END`,
   ],
-  // Version 2 (step 8f, Sol round 6): the next work still being tried, without reading given-up rows.
-  ["CREATE INDEX `open_work_due_pending` ON `open_work` (`due_at`) WHERE gave_up_at IS NULL"],
-  // Version 3 (step 9a part 2, Sol rounds 1 to 3): a live session's price, saved by its first
-  // checkpoint, so a rate change mid-session never reprices it (`src/relay/session-price.ts`).
-  // NULL: not saved yet; '': the model had no price; else the resolved price as JSON.
-  ["ALTER TABLE `session` ADD COLUMN `rates_json` text"],
-  // Version 4: presets are Custom Endpoints again, as in v1, so a charge's
-  // `preset` column is now `endpoint`. No index or trigger names it.
-  ["ALTER TABLE `charge` RENAME COLUMN `preset` TO `endpoint`"],
 ];

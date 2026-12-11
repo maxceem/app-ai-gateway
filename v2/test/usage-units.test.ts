@@ -12,10 +12,6 @@ import { priceUnresolvedCharge } from "../src/ledger/corrections.ts";
 import { rate } from "../src/money.ts";
 import type { ModelPrice } from "../src/pricing/prices.ts";
 import { chargedMeasure, priceInServedMode } from "../src/pricing/tokens.ts";
-import { deepgram } from "../src/providers/deepgram.ts";
-import { elevenlabs } from "../src/providers/elevenlabs.ts";
-import { fal } from "../src/providers/fal.ts";
-import { openai } from "../src/providers/openai.ts";
 import { declareEndpoint, type ProviderEndpointDeclaration } from "../src/providers/operation.ts";
 import { attemptUsage } from "../src/proxy/meter.ts";
 import { requestUsage } from "../src/proxy/request-fields.ts";
@@ -25,6 +21,7 @@ import { audioUsage, deepgramListenUsage, elevenLabsTranscriptionUsage, imagesUs
 import { STANDARD_MODE } from "../src/usage/service-modes.ts";
 import { sealForTest } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, seedAccount, seedAppKey, seedRoutedApp, ledger } from "./helpers.ts";
+import { declared } from "./declarations.ts";
 
 const ORIGIN = "https://gateway.test";
 
@@ -106,7 +103,7 @@ function sttAnswer(headers: Record<string, string> = {}): Response {
 
 describe("ElevenLabs speech to text with no usable local rate", () => {
   it("keeps the credits as the charge's unit, with the audio's length beside them as a measure", async () => {
-    const { appId, slug, key } = await setup("elevenlabs", { operations: ["elevenlabs.stt"] });
+    const { appId, slug, key } = await setup("elevenlabs", { provider_endpoints: ["POST /v1/speech-to-text"] });
     fetchSpy.mockResolvedValue(sttAnswer());
     // A model with no price of ours: served, and priced later.
     await upload(`/v2/apps/${appId}/proxy/${slug}/v1/speech-to-text`, key, { model_id: "scribe_v9", file: new Blob([new Uint8Array(8)]) });
@@ -118,7 +115,7 @@ describe("ElevenLabs speech to text with no usable local rate", () => {
   });
 
   it("books the audio's cost once when an hourly rate is added, and keeps the credits rollup as it was", async () => {
-    const { id, appId, slug, key } = await setup("elevenlabs", { operations: ["elevenlabs.stt"] });
+    const { id, appId, slug, key } = await setup("elevenlabs", { provider_endpoints: ["POST /v1/speech-to-text"] });
     fetchSpy.mockResolvedValue(sttAnswer());
     await upload(`/v2/apps/${appId}/proxy/${slug}/v1/speech-to-text`, key, { model_id: "scribe_v9", file: new Blob([new Uint8Array(8)]) });
     const [charge] = await chargesOf(appId);
@@ -138,7 +135,7 @@ describe("ElevenLabs speech to text with no usable local rate", () => {
   });
 
   it("charges ElevenLabs' own dollar figure under the credits, and the sweep never prices it again", async () => {
-    const { appId, slug, key } = await setup("elevenlabs", { operations: ["elevenlabs.stt"] });
+    const { appId, slug, key } = await setup("elevenlabs", { provider_endpoints: ["POST /v1/speech-to-text"] });
     fetchSpy.mockResolvedValue(sttAnswer({ "fiat-cost-before-overages": "0.0005", "fiat-currency": "usd" }));
     await upload(`/v2/apps/${appId}/proxy/${slug}/v1/speech-to-text`, key, { model_id: "scribe_v9", file: new Blob([new Uint8Array(8)]) });
     const [charge] = await chargesOf(appId);
@@ -157,7 +154,7 @@ describe("Deepgram's audio length through the meter", () => {
     send(`/v2/apps/${appId}/proxy/${slug}/v1/listen?model=nova-3${query}`, key, new Uint8Array([1]), { "content-type": "audio/wav" });
 
   it("multiplies the unrounded seconds by the channels, then rounds to milliseconds once", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockImplementation(async () => transcript(4.7090625, 3));
     await listen(appId, slug, key);
     await listen(appId, slug, key, "&multichannel=true");
@@ -171,7 +168,7 @@ describe("Deepgram's audio length through the meter", () => {
   });
 
   it("keeps a charge whose duration is too large to price: unresolved, never $0, and logged", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(transcript(1e300));
     expect((await listen(appId, slug, key)).status).toBe(200);
     const [charge] = await chargesOf(appId);
@@ -186,7 +183,7 @@ describe("Deepgram's audio length through the meter", () => {
   });
 
   it("keeps the charge of a duration whose channels multiply it past any number, where it was once lost", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValue(transcript(1e308, 2));
     expect((await listen(appId, slug, key, "&multichannel=true")).status).toBe(200);
     expect(await chargesOf(appId)).toMatchObject([{ status: "ok", price_source: "unresolved", cost_nano: null, unit: "audio_seconds", units: null }]);
@@ -195,7 +192,7 @@ describe("Deepgram's audio length through the meter", () => {
   });
 
   it("reads a negative or non-finite duration as no report: the cost is unknown, never $0", async () => {
-    const { appId, slug, key } = await setup("deepgram", { operations: ["deepgram.listen"] });
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: ["POST /v1/listen"] });
     fetchSpy.mockResolvedValueOnce(transcript(-5));
     // `1e400` reads as Infinity.
     fetchSpy.mockResolvedValueOnce(new Response('{"metadata":{"duration":1e400,"channels":1},"results":{"channels":[]}}', { headers: { "content-type": "application/json" } }));
@@ -212,7 +209,7 @@ describe("Deepgram's audio length through the meter", () => {
 
 describe("image counts through the meter", () => {
   it("keeps a large valid image count exact, never rounded to 15 digits", async () => {
-    const { appId, slug, key } = await setup("bytedance", { operations: ["bytedance.images"] });
+    const { appId, slug, key } = await setup("bytedance", { provider_endpoints: ["POST /images/generations"] });
     fetchSpy.mockResolvedValue(Response.json({ data: [{}], usage: { generated_images: 1_000_000_000_000_001 } }));
     await send(`/v2/apps/${appId}/proxy/${slug}/images/generations`, key, JSON.stringify({ model: "seedream-4-0-250828", prompt: "a cat" }), {
       "content-type": "application/json",
@@ -283,11 +280,11 @@ describe("stored measures priced again", () => {
   });
 });
 
-const tts = elevenlabs.endpoints.find((one) => one.name === "elevenlabs.tts")!;
-const stt = elevenlabs.endpoints.find((one) => one.name === "elevenlabs.stt")!;
-const listen = deepgram.endpoints.find((one) => one.name === "deepgram.listen")!;
-const transcription = openai.endpoints.find((one) => one.name === "openai.transcription")!;
-const images = openai.endpoints.find((one) => one.name === "openai.images")!;
+const tts = declared("elevenlabs", "POST /v1/text-to-speech/{voice_id}");
+const stt = declared("elevenlabs", "POST /v1/speech-to-text");
+const listen = declared("deepgram", "POST /v1/listen");
+const transcription = declared("openai", "POST /v1/audio/transcriptions");
+const images = declared("openai", "POST /v1/images/generations");
 const fields = (body: Record<string, unknown>) => ({ body, query: new URLSearchParams() });
 
 /** The same usage with its units in the opposite order: what a charge keeps must not change. */
@@ -337,7 +334,7 @@ describe("the unit an unpriced charge is kept under", () => {
   });
 
   it("estimates alone: the first the meter declares, as before (fal with no units header)", () => {
-    const run = fal.endpoints.find((one) => one.name === "fal.run")!;
+    const run = declared("fal", "POST /run/{model...}");
     // The megapixels are too large to count, so the image count comes first and the frames' units after it.
     const body = { image_size: { width: 1e10, height: 1e10 }, num_frames: 1e12, frame_rate: 1 };
     const usage = attemptUsage(run, { requestUsage: requestUsage(run, fields(body), "video") }, null, new Headers());
@@ -394,7 +391,7 @@ describe("a raw audio length that cannot be counted", () => {
 
 /** A synthetic operation whose answer reports `style`'s usage, with the request's own estimate beside it. */
 const synthetic = (meter: Parameters<typeof declareEndpoint>[0]["meter"]): ProviderEndpointDeclaration =>
-  declareEndpoint({ name: "test.synthetic", match: { method: "POST", path: "v1/op" }, lifecycle: "call", transport: "http", model: { in: "body", field: "model" }, meter });
+  declareEndpoint({ match: { method: "POST", path: "v1/op" }, lifecycle: "call", transport: "http", model: { in: "body", field: "model" }, meter });
 
 describe("a provider's report and the request's estimate of the same unit", () => {
   // No declared operation meets this: each is a synthetic reproducer of a case that once let the estimate hide the report.

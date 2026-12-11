@@ -259,9 +259,9 @@ describe("the MCP endpoint", () => {
       .run();
     await ledger(human.accountId).batch([
       ledger(human.accountId).prepare(
-        `INSERT INTO charge (id, kind, account_id, app_id, owner_type, owner_id, provider_type, operation, model, status, cost_nano,
+        `INSERT INTO charge (id, kind, account_id, app_id, owner_type, owner_id, provider_type, provider_endpoint, model, status, cost_nano,
            measured, price_source, measures_json, used_at, usage_day, written_at)
-         VALUES (?, 'attempt', ?, ?, 'call', ?, 'openai', 'openai.chat', 'gpt-4o-mini', 'ok', 2500, 'complete', 'list_rate', '{}', ?, '2025-10-15', ?)`,
+         VALUES (?, 'attempt', ?, ?, 'call', ?, 'openai', 'POST /v1/chat/completions', 'gpt-4o-mini', 'ok', 2500, 'complete', 'list_rate', '{}', ?, '2025-10-15', ?)`,
       ).bind(`ch_${crypto.randomUUID().slice(0, 8)}`, human.accountId, appId, `call_${crypto.randomUUID().slice(0, 8)}`, usedAt, usedAt),
     ]);
 

@@ -87,7 +87,7 @@ async function seedCloudflareConnection(): Promise<string> {
 }
 
 /** A v1 server app: an app key, the end user in `X-End-User-ID`, chat on one connection. */
-async function serverApp(routing: Record<string, unknown> = { operations: ["openai.chat"], models: ["gpt-4o-mini"] }, type = "openai") {
+async function serverApp(routing: Record<string, unknown> = { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] }, type = "openai") {
   const slug = await seedConnection(type);
   const appId = await seedRoutedApp(SERVER_AUTH, { providers: { [slug]: routing } });
   const { key } = await seedAppKey(appId);
@@ -167,7 +167,7 @@ describe("the request handed on", () => {
 describe("Swift 1.x request proofs", () => {
   async function attestApp() {
     const slug = await seedConnection();
-    const appId = await seedRoutedApp(attestAuthentication({ verify_on: "every_request" }), { providers: { [slug]: { operations: ["openai.chat"] } } });
+    const appId = await seedRoutedApp(attestAuthentication({ verify_on: "every_request" }), { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } });
     const install = await registerTestInstall(appId);
     return { appId, slug, install, token: await tokenForInstall(install) };
   }
@@ -250,7 +250,7 @@ describe("sign-in", () => {
     ];
     for (const client of clients) {
       const slug = await seedConnection();
-      const appId = await seedRoutedApp(attestAuthentication({ verify_on: client.verifyOn }), { providers: { [slug]: { operations: ["openai.chat"] } } });
+      const appId = await seedRoutedApp(attestAuthentication({ verify_on: client.verifyOn }), { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } });
       const install = await registerTestInstall(appId);
       const issued = await postJson(`${BASE}/v1/apps/${appId}/auth/challenge`, {}, client.headers);
       expect(issued.status).toBe(200);
@@ -291,8 +291,8 @@ describe("sign-in", () => {
 describe("a route through Cloudflare AI Gateway", () => {
   it("serves a provider call and a Custom Endpoint call through the gateway's address and token", async () => {
     const slug = await seedCloudflareConnection();
-    const appId = await seedRoutedApp(SERVER_AUTH, { providers: { [slug]: { operations: ["openai.responses"], models: ["gpt-4o-mini"] } } });
-    const config = { authentication: SERVER_AUTH, routing: { providers: { [slug]: { operations: ["openai.responses"], models: ["gpt-4o-mini"] } } }, custom_endpoints: { reply: { provider: slug, operation: "openai.responses", model: "gpt-4o-mini" } } };
+    const appId = await seedRoutedApp(SERVER_AUTH, { providers: { [slug]: { provider_endpoints: ["POST /v1/responses"], models: ["gpt-4o-mini"] } } });
+    const config = { authentication: SERVER_AUTH, routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/responses"], models: ["gpt-4o-mini"] } } }, custom_endpoints: { reply: { provider: slug, provider_endpoint: "POST /v1/responses", model: "gpt-4o-mini" } } };
     await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), appId).run();
     const { key } = await seedAppKey(appId);
     fetchSpy.mockImplementation(async () => Response.json({ id: "resp_1", model: "gpt-4o-mini", output: [], usage: { input_tokens: 10, output_tokens: 2 } }));

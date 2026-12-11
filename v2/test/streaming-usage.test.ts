@@ -14,6 +14,7 @@ import { responseReader } from "../src/proxy/meter.ts";
 import { observeBody } from "../src/proxy/observe.ts";
 import { bodyReader, readBody, type BodyReaderOptions, type BodyReading } from "../src/usage/readers.ts";
 import { MAX_SKIP_DEPTH, SKIM_VALUE_CAP, Skimmer } from "../src/usage/skim.ts";
+import { declared } from "./declarations.ts";
 
 const SSE = "text/event-stream";
 const JSON_BODY = "application/json";
@@ -258,7 +259,7 @@ describe("how an answer ended is judged once, for the whole reading (Sol round 1
 
 describe("the response reader", () => {
   const openai = BUILT_IN_PROVIDERS.openai!;
-  const chat = openai.endpoints.find((operation) => operation.name === "openai.chat")!;
+  const chat = declared("openai", "POST /v1/chat/completions");
 
   it("decodes a body split inside its UTF-8 characters", () => {
     const bytes = new TextEncoder().encode(JSON.stringify({ text: "ünïcødé ✓ 🧪", model: "gpt-✓", usage: { prompt_tokens: 3, completion_tokens: 2 } }));
@@ -303,7 +304,7 @@ describe("the response reader", () => {
   });
 
   it("stops decoding a binary answer once it is plainly not JSON (Fable F3)", () => {
-    const speech = openai.endpoints.find((operation) => operation.name === "openai.speech")!;
+    const speech = declared("openai", "POST /v1/audio/speech");
     const decode = vi.spyOn(TextDecoder.prototype, "decode");
     const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const reader = responseReader("application/json", openai, speech, {})!;

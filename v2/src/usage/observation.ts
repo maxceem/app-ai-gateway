@@ -87,7 +87,7 @@ export interface UsageObservation extends TokenCounts {
    */
   readonly reportMissing?: true;
   /**
-   * The values of the operation's price keys this request was priced with,
+   * The values of the declaration's price keys this request was priced with,
    * such as an image size (`src/pricing/prices.ts`, `by`).
    */
   readonly priceKeys?: Readonly<Record<string, string>>;

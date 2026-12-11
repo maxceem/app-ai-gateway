@@ -3,7 +3,7 @@
  * `POST /v2/apps/{app}/sessions/{provider}`).
  *
  * The caller is checked like any app request (`serveCaller`). The app must
- * allow the session's operation and model, as for a call. Then the session's slots are taken (`admitSession`): the end
+ * allow the session's provider endpoint and model, as for a call. Then the session's slots are taken (`admitSession`): the end
  * user's, then the app's, each with its budget. Last, the session's copy of
  * the credentials is sealed and its ticket signed (`issueTicket`). The answer
  * carries the ticket and the relay's address; the app connects there.
@@ -22,16 +22,15 @@ import { ledgerDb } from "../ledger/database.ts";
 import { attachLookupKeyCopies, openSession, PROVIDER_LOOKUP_WINDOW_MS } from "../ledger/sessions.ts";
 import { admitSession, releaseSessionLeases } from "../limits/session-admission.ts";
 import { backendModels, knownModel, listOf, priceSources, resolveCall } from "../pricing/billability.ts";
-import { compiledWebsocket, WEBSOCKET_OPERATION } from "../providers/passthrough.ts";
-import { CUSTOM_PATHS_OPERATION } from "../contracts/connection-operations.ts";
-import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
+import { LISTED_WEBSOCKET } from "../providers/passthrough.ts";
+import { compiled } from "../providers/provider-endpoint.ts";
 import { connectionDescription, loadConnection, reachedRoute, sealedCredentials } from "../providers/connections.ts";
 import { priceKeyValues, removeOutbound } from "../proxy/request-fields.ts";
 import { storeKeyCopies } from "../vault/key-copies.ts";
 import { upstreamRoute } from "../providers/matcher.ts";
 import { upstreamUrl } from "../providers/route.ts";
 import { clientKeyHeaders } from "../providers/operation.ts";
-import { callRefusal, matcherFor, refusal, serveCaller, type ProxyContext } from "../proxy/serve.ts";
+import { callRefusal, refusal, serveCaller, type ProxyContext } from "../proxy/serve.ts";
 import { UNRECOGNIZED } from "../diagnostics/rejection-events.ts";
 import { issueTicket, newSessionId, TICKET_TTL_MS } from "./tickets.ts";
 
@@ -142,44 +141,43 @@ export async function startSessionHandler(c: ProxyContext): Promise<Response> {
       const request = StartSessionRequestSchema.safeParse(parsed);
       if (!request.success) throw new GatewayError(400, "invalid_request", "The request must name a live-session path, and may name a model and a session to take over");
 
-      // The provider's own live-session path, as for any operation it declares. Its query holds the
+      // The provider's own live-session path, matched as a WebSocket (`WS`). Its query holds the
       // session's options (Deepgram's audio format, ElevenLabs' output format), sent on as they are.
-      // A custom provider's WebSocket endpoint is reached as its plain endpoints are, by an app that
-      // allows `custom.paths`, and served by the generic adapter (plan D4, D10).
+      // A custom provider's listed WebSocket path is one of its provider endpoints, `WS /<path>`,
+      // served by the generic adapter (plan D4, D10).
       const [path = "", search] = splitQuery(request.data.path);
-      const websocket =
-        connection.type === CUSTOM_PROVIDER_TYPE && routeAllows(routing, CUSTOM_PATHS_OPERATION) ? compiledWebsocket(connection.passthrough ?? []) : [];
-      const matcher = matcherFor(description);
+      const provider = compiled(description);
       const route = upstreamRoute(description, connection);
-      let match = matcher.match("GET", path, { route, passthrough: websocket });
+      let match = provider.match("WS", path, { route });
       // An observed session (WebRTC) is created at the provider with a POST (OpenAI's `v1/realtime/calls`): its
-      // path is matched as a POST, and only to a declared observed operation, never to a listed path.
-      if (match.kind !== "operation" && match.kind !== "passthrough") {
-        const posted = matcher.match("POST", path, { route });
-        if (posted.kind === "operation" && posted.operation.session?.mode === "observed") match = posted;
+      // path is matched as a POST, and only to a declared observed endpoint, never to a listed path.
+      if (match === null) {
+        const posted = provider.match("POST", path, { route });
+        if (posted?.kind === "declared" && posted.declaration.session?.mode === "observed") match = posted;
       }
-      const operation = match.kind === "operation" ? match.operation : match.kind === "passthrough" ? WEBSOCKET_OPERATION : null;
-      if (operation === null || match.kind === "refused" || operation.lifecycle !== "session" || operation.session === undefined) {
+      const declaration = match === null ? null : match.kind === "declared" ? match.declaration : LISTED_WEBSOCKET;
+      if (match === null || declaration === null || declaration.lifecycle !== "session" || declaration.session === undefined) {
         throw new GatewayError(403, "path_not_allowed", "Provider path is not a live session");
       }
-      caller.facts.operation = operation.name;
+      caller.facts.providerEndpoint = match.endpoint;
       // Only a provider that takes the session's options in its query gets the app's; any other session
       // refuses a query, as the path with it never matched before (Sol, #273 round 1).
-      if (search !== undefined && operation.session.queryOptions !== true) throw new GatewayError(403, "path_not_allowed", "Provider path is not a live session");
-      if (match.kind === "operation" && !routeAllows(routing, operation.name)) {
-        throw new GatewayError(403, "path_not_allowed", `This app does not allow ${operation.name}`);
+      if (search !== undefined && declaration.session.queryOptions !== true) throw new GatewayError(403, "path_not_allowed", "Provider path is not a live session");
+      // A session's endpoint is always the connection's, declared or listed: the app's route allows it.
+      if (!routeAllows(routing, match.endpoint, match.kind === "declared" ? match.declaration : null)) {
+        throw new GatewayError(403, "path_not_allowed", `This app does not allow ${match.endpoint}`);
       }
       // The relay dials the provider's own address; a session through Cloudflare AI Gateway is not served yet.
       if (connection.cloudflareGateway !== null) {
         throw new GatewayError(502, "provider_unavailable", "Live sessions cannot go through Cloudflare AI Gateway yet");
       }
-      const location = operation.model;
+      const location = declaration.model;
       // As for a call: the model the app names, in the body or, for a provider that takes it there, in the
-      // query (Deepgram's `model`, ElevenLabs' `model_id`), else the operation's default.
+      // query (Deepgram's `model`, ElevenLabs' `model_id`), else the declaration's default.
       const options = new URLSearchParams(search ?? "");
       const inQuery = location.in === "query" ? (options.get(location.name) ?? undefined) : undefined;
       const requested = location.in === "fixed" ? location.model : (request.data.model ?? inQuery ?? ("default" in location ? location.default : undefined));
-      if (requested === undefined) throw new GatewayError(400, "invalid_request", `${operation.name} needs a model`);
+      if (requested === undefined) throw new GatewayError(400, "invalid_request", `${match.endpoint} needs a model`);
       caller.facts.model = requested;
       // A refusal records the model only when the gateway knows it, as for a call.
       caller.facts.modelKnown = () => knownModel(routing, app.routing.model_rewrites, priceSources(connection), requested);
@@ -189,24 +187,24 @@ export async function startSessionHandler(c: ProxyContext): Promise<Response> {
       // session's usage is read by the relay (xAI 9b, Gemini 9d, OpenAI 9e), so none starts
       // unpriced. A rewrite is never applied to a session (plan D13).
       // A listed WebSocket path has no model: its listing's rate prices it (`websocketPrice`).
-      if (match.kind === "operation") {
-        const resolved = resolveCall(routing, undefined, priceSources(connection), operation, requested, listOf(routing), { asIfServed: true });
-        if (resolved.kind === "refused") throw callRefusal(resolved, operation);
+      if (match.kind === "declared") {
+        const resolved = resolveCall(routing, undefined, priceSources(connection), declaration, requested, listOf(routing), { asIfServed: true });
+        if (resolved.kind === "refused") throw callRefusal(resolved, match.endpoint);
       }
       const call = { model: requested };
       // A session that calls other models itself (GPT-Live's backend): the ones the app may call that
-      // way, judged as a call to the backend's operation is, travel in the ticket for the relay to enforce.
-      const backendSpec = operation.session.backend;
-      const backendOperation = backendSpec === undefined ? undefined : description.endpoints.find((one) => one.name === backendSpec.operation);
-      const backend = backendOperation === undefined ? undefined : backendModels(routing, priceSources(connection), backendOperation);
-      const relayUrl = relaySessionUrl(c.env, operation.session.mode);
+      // way, judged as a call to the backend's declaration is, travel in the ticket for the relay to enforce.
+      const backendSpec = declaration.session.backend;
+      const backendDeclaration = backendSpec === undefined ? null : provider.declaration(backendSpec.providerEndpoint);
+      const backend = backendDeclaration === null ? undefined : backendModels(routing, priceSources(connection), backendDeclaration);
+      const relayUrl = relaySessionUrl(c.env, declaration.session.mode);
       if (relayUrl === null) {
         log("error", "relay_url_missing", {});
         throw new GatewayError(503, "service_unavailable", "Live sessions are not set up on this deployment");
       }
-      // The app's options go on as it sent them, except the fields the operation removes (webhooks), any
+      // The app's options go on as it sent them, except the fields the declaration removes (webhooks), any
       // field named as a credential (`credentialField`), and the model, which is always the session's own.
-      const sent = removeOutbound(operation, null, options).query ?? new URLSearchParams(options);
+      const sent = removeOutbound(declaration, null, options).query ?? new URLSearchParams(options);
       for (const name of [...new Set(sent.keys())]) if (credentialField(name)) sent.delete(name);
       if (location.in === "query") sent.set(location.name, call.model);
       const queryText = sent.toString();
@@ -214,21 +212,21 @@ export async function startSessionHandler(c: ProxyContext): Promise<Response> {
         hostKey: match.upstream.host,
         path: match.upstream.path.replace(/^\//u, ""),
         query: queryText === "" ? "" : `?${queryText}`,
-        passthrough: match.kind === "passthrough",
+        passthrough: match.kind === "listed",
       });
       const credentials = sealedCredentials(connection, identity.keyShare);
       // The values the session's price depends on, read from its options once: its slices are priced with them.
-      const priceKeys = priceKeyValues(operation, { body: {}, query: options });
+      const priceKeys = priceKeyValues(declaration, { body: {}, query: options });
       // A provider whose own dollar figure settles the session after it ends (an ElevenLabs agent's conversation record).
-      const lookup = operation.session.lookup;
+      const lookup = declaration.session.lookup;
 
       // The end user's id for a provider that takes one (an ElevenLabs agent's `user_id`), worked out before any slot is taken.
-      const providerUser = operation.session.sendsUser === true ? await providerUserId(app.id, identity) : undefined;
+      const providerUser = declaration.session.sendsUser === true ? await providerUserId(app.id, identity) : undefined;
       const now = Date.now();
       const sessionId = newSessionId();
       const claim = {
         sessionId,
-        kind: operation.session.slot,
+        kind: declaration.session.slot,
         ticketStart: now,
         expiresAt: now + TICKET_TTL_MS,
         deadline: now + SESSION_CAP_MS,
@@ -249,10 +247,10 @@ export async function startSessionHandler(c: ProxyContext): Promise<Response> {
             appKeyId: identity.apiKeyId ?? null,
             providerType: connection.type,
             connectionId: connection.id,
-            operation: operation.name,
+            providerEndpoint: match.endpoint,
             model: call.model,
-            mode: operation.session.mode,
-            slot: operation.session.slot,
+            mode: declaration.session.mode,
+            slot: declaration.session.slot,
             sessionTotal: lookup !== undefined,
             url,
             capMs: SESSION_CAP_MS,
@@ -261,7 +259,7 @@ export async function startSessionHandler(c: ProxyContext): Promise<Response> {
             ...(backend === undefined ? {} : { backend }),
             ...(priceKeys === undefined ? {} : { priceKeys }),
             // A listed WebSocket path's rate, as it is now: a later edit or removal never reprices the session.
-            ...(match.kind === "passthrough" ? { perMinuteNano: match.listed.perMinuteNano } : {}),
+            ...(match.kind === "listed" ? { perMinuteNano: match.listing.perMinuteNano } : {}),
             ...(providerUser === undefined ? {} : { providerUserId: providerUser }),
           },
           now,

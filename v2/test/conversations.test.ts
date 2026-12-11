@@ -17,6 +17,7 @@ import type { ConversationLog } from "../src/do/ConversationLog.ts";
 import { planIncludes } from "../src/billing/access.ts";
 import { sealForTest, asConsoleCreate } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, ledger, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedAccount, seedAppKey, seedManagementKey, tokenForAppKey } from "./helpers.ts";
+import { declared } from "./declarations.ts";
 
 beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
 
@@ -135,7 +136,7 @@ async function appWith(config: Record<string, unknown>): Promise<{ appId: string
 async function storingApp(conversations: Record<string, unknown> = { store: true }, extra: Record<string, unknown> = {}) {
   const slug = await connection();
   const { appId, key } = await appWith({
-    routing: { providers: { [slug]: { operations: ["openai.responses", "openai.chat"], models: ["gpt-4o-mini"] } } },
+    routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/responses", "POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } },
     conversations,
     ...extra,
   });
@@ -548,8 +549,7 @@ describe("conversation records", () => {
 
   it("stores ElevenLabs' timestamped audio with the type its output_format names (Sol round 6)", async () => {
     const { storedAudioType } = await import("../src/providers/operation.ts");
-    const { elevenlabs } = await import("../src/providers/elevenlabs.ts");
-    const operation = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.tts_timestamps")!;
+    const operation = declared("elevenlabs", "POST /v1/text-to-speech/{voice_id}/with-timestamps");
     const spec = operation.storedAudio!;
     expect(storedAudioType(spec, "output_format=pcm_16000")).toBe("audio/pcm");
     expect(storedAudioType(spec, "?output_format=mp3_44100_128")).toBe("audio/mpeg");
@@ -1034,8 +1034,8 @@ describe("conversation storage through the gateway", () => {
   it("stores a Custom Endpoint's call as the provider received it, naming the Custom Endpoint", async () => {
     const slug = await connection();
     const { appId, key } = await appWith({
-      routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
-      custom_endpoints: { meal: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini", params: { temperature: 0 } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } } },
+      custom_endpoints: { meal: { provider: slug, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", params: { temperature: 0 } } },
       conversations: { store: true },
     });
     fetchSpy.mockImplementation(async () =>
@@ -1146,7 +1146,7 @@ describe("conversation storage through the gateway", () => {
           },
         },
       },
-      routing: { providers: { [slug]: { operations: ["openai.responses"], models: ["gpt-4o-mini"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/responses"], models: ["gpt-4o-mini"] } } },
       conversations: { store: true },
     });
     const appKey = await seedAppKey(appId);
@@ -1182,7 +1182,7 @@ describe("conversation storage through the gateway", () => {
           },
         },
       },
-      routing: { providers: { [slug]: { operations: ["openai.responses"], models: ["gpt-4o-mini"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/responses"], models: ["gpt-4o-mini"] } } },
       conversations: { store: true },
     });
     const appKey = await seedAppKey(appId);
@@ -1206,7 +1206,7 @@ describe("conversation storage through the gateway", () => {
     await seedAccount();
     const slug = await connection("anthropic");
     const { appId, key } = await appWith({
-      routing: { providers: { [slug]: { operations: ["anthropic.messages"], models: ["claude-sonnet-5"] } } },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/messages"], models: ["claude-sonnet-5"] } } },
       conversations: { store: true },
     });
     const clientKey = "sk-ant-client-held-key-0042";
@@ -1345,7 +1345,7 @@ describe("conversation storage through the gateway", () => {
   it("stores model calls alone: never a passthrough path", async () => {
     const slug = await connection();
     const { appId, key } = await appWith({
-      routing: { providers: { [slug]: { operations: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] } } },
+      routing: { providers: { [slug]: { provider_endpoints: [], passthrough: [{ method: "GET", path: "v1/files/{file_id}" }] } } },
       conversations: { store: true },
     });
     fetchSpy.mockImplementation(async () => Response.json({ id: "file-1", filename: "menu.pdf" }));

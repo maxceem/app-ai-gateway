@@ -5,7 +5,7 @@
  * The steps, in order:
  * - `auth`: loading the app, checking who is calling, using up a signed
  *   request's counter, and the caller checks that follow it;
- * - `prepare`: reading the body, finding the operation and its price, and
+ * - `prepare`: reading the body, finding the declaration and its price, and
  *   opening the provider key;
  * - `limiter`: the app's limits and the plan allowance;
  * - `provider_ttfb`: the provider's time to its first byte.

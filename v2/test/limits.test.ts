@@ -522,7 +522,7 @@ async function routedApp(limits: Record<string, unknown>, accountId: string = AC
   ).bind(connectionId, accountId, slug, blob, now, now).run();
   const appId = await seedRoutedApp(
     { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-    { providers: { [slug]: { operations: ["openai.chat"] } } },
+    { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } },
   );
   await env.DB.prepare("UPDATE app SET account_id = ?, config_json = json_set(config_json, '$.limits', json(?)) WHERE id = ?")
     .bind(accountId, JSON.stringify(limits), appId)
@@ -669,7 +669,7 @@ describe("refusals that need no limiter", () => {
 describe("signed requests", () => {
   it("are single use whatever refuses them: one refused by the output cap cannot be sent again once the cap is raised", async () => {
     const { slug } = await routedApp({});
-    const appId = await seedRoutedApp(attestAuthentication(), { providers: { [slug]: { operations: ["openai.chat"], max_output_tokens: 100 } } });
+    const appId = await seedRoutedApp(attestAuthentication(), { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"], max_output_tokens: 100 } } });
     const install = await registerTestInstall(appId);
     const token = await tokenForInstall(install);
     fetchSpy.mockResolvedValue(Response.json({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 2 } }));
@@ -702,7 +702,7 @@ describe("signed requests", () => {
 
   it("are single use even when refused for a missing X-App-Version, which is not signed", async () => {
     const { slug } = await routedApp({});
-    const appId = await seedRoutedApp(attestAuthentication(), { providers: { [slug]: { operations: ["openai.chat"] } } });
+    const appId = await seedRoutedApp(attestAuthentication(), { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } });
     const install = await registerTestInstall(appId);
     const token = await tokenForInstall(install);
     fetchSpy.mockResolvedValue(Response.json({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 2 } }));

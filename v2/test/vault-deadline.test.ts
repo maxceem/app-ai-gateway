@@ -83,7 +83,7 @@ describe("the gateway's deadline, through the real binding to a kms vault", () =
     const { slug } = await connection("fal", () => STALLED);
     const appId = await seedRoutedApp(
       { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      { providers: { [slug]: { operations: ["fal.queue"] } } },
+      { providers: { [slug]: { provider_endpoints: ["POST /queue/{model...}"] } } },
     );
     const { key } = await seedAppKey(appId);
     const submitted = await send(`/v2/apps/${appId}/proxy/${slug}/queue/fal-ai/flux/dev`, key, { prompt: "a cat", num_images: 2 });
@@ -100,7 +100,7 @@ describe("the gateway's deadline, through the real binding to a kms vault", () =
     const now = Date.now();
     const config = {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      custom_endpoints: { chat: { provider: primary.slug, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: fallback.slug, model: "gpt-4o-mini" }] } },
+      custom_endpoints: { chat: { provider: primary.slug, provider_endpoint: "POST /v1/chat/completions", model: "gpt-4o-mini", fallback: [{ provider: fallback.slug, model: "gpt-4o-mini" }] } },
     };
     await env.DB.prepare("INSERT INTO app(id, account_id, name, config_json, revision, status, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 'active', ?, ?)")
       .bind(appId, ACCOUNT_ID, appId, JSON.stringify(config), now, now)

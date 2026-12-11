@@ -39,6 +39,7 @@ import { listedUnitRate } from "../pricing/billability.ts";
 import { scaledCount, UNIT_RATES } from "../pricing/units.ts";
 import { parseJson, readBounded } from "../core/bounded-body.ts";
 import { connectionDescription, loadConnection, readConnection, sealedCredentials, withStoredCopies, type ConnectionRecord, type SealedCredentials } from "../providers/connections.ts";
+import { compiled } from "../providers/provider-endpoint.ts";
 import { UNITS, type JobRequest, type JobSpec, type ProviderEndpointDeclaration, type ProviderDescription, type Unit } from "../providers/operation.ts";
 import { normalizePath } from "../providers/path.ts";
 import { BUILT_IN_PROVIDERS } from "../providers/index.ts";
@@ -53,9 +54,9 @@ import type { KeyShare } from "../vault/key-share.ts";
 /** When the sweep first checks a job. fal keeps results for an hour, large ones for 6 minutes (T15). */
 export const JOB_FIRST_CHECK_MS = 2 * 60 * 1000;
 
-/** How often the sweep checks a job again, when its operation does not say. */
+/** How often the sweep checks a job again, when its declaration does not say. */
 export const JOB_CHECK_EVERY_MS = 60 * 1000;
-/** How many checks before the sweep gives up on a job, when its operation does not say. */
+/** How many checks before the sweep gives up on a job, when its declaration does not say. */
 export const JOB_MAX_CHECKS = 60;
 
 /** How long a poll of the provider may take. */
@@ -89,7 +90,7 @@ export function providerRequestId(spec: JobSpec, body: unknown): string | null {
  */
 export function jobEstimate(
   attempt: CallAttempt,
-  operation: ProviderEndpointDeclaration,
+  declaration: ProviderEndpointDeclaration,
   input: {
     readonly status: ChargeStatus;
     readonly httpStatus: number | null;
@@ -99,7 +100,7 @@ export function jobEstimate(
   },
 ): LedgerEntry {
   const measured = attemptUsage(
-    operation,
+    declaration,
     { ...attempt, listedRate: (unit: Unit) => listedUnitRate(attempt.providerType, attempt.model, unit) },
     null,
     new Headers(),
@@ -131,7 +132,7 @@ export function jobEstimate(
       ownerType: "job",
       ownerId: job,
       chargeId: charge.id,
-      detail: { jobId: input.signedId, ...checkPace(operation.job) },
+      detail: { jobId: input.signedId, ...checkPace(declaration.job) },
       dueAt: input.now + JOB_FIRST_CHECK_MS,
       createdAt: input.now,
     });
@@ -167,7 +168,7 @@ export async function withJobKeyCopies(env: Env, entry: LedgerEntry, credentials
 
 
 /**
- * How often the sweep checks a job, and how many times: from the operation,
+ * How often the sweep checks a job, and how many times: from the declaration,
  * so a provider whose results expire soon is checked often. The sweep reads
  * these from the row (`retryEveryMs`, `maxTries`) for any kind of work.
  */
@@ -191,7 +192,7 @@ export function gatewayLinks(origin: string, appId: string, jobId: string): Gate
 /**
  * A provider's answer with its links pointing at the gateway, and its request
  * id replaced by the gateway's job id. A cancel link is the gateway's own when
- * the operation can cancel, and removed when it cannot. Only fields already in
+ * the declaration can cancel, and removed when it cannot. Only fields already in
  * the answer are touched.
  */
 export function withGatewayLinks(body: Record<string, unknown>, spec: JobSpec, links: GatewayLinks, jobId: string): Record<string, unknown> {
@@ -212,7 +213,7 @@ export type JobFollowUp = "status" | "result" | "cancel";
 
 /**
  * The follow-up request of one kind for a job. The one check that a
- * job can be cancelled: an operation with no cancel request answers 404.
+ * job can be cancelled: a declaration with no cancel request answers 404.
  */
 export function jobRequestFor(spec: JobSpec, which: JobFollowUp): JobRequest {
   const request = which === "cancel" ? spec.cancel : spec[which];
@@ -320,16 +321,16 @@ export function jobRequestPath(request: JobRequest, claims: Pick<JobClaims, "mod
   return request.path.replace(/\{(request_id|model_base|model)\}/gu, (_whole, name: string) => values[name]!);
 }
 
-/** What a job id stands for, loaded: its connection, provider and operation. */
+/** What a job id stands for, loaded: its connection, provider and declaration. */
 export interface JobContext {
   readonly connection: ConnectionRecord;
   readonly description: ProviderDescription;
-  readonly operation: ProviderEndpointDeclaration;
+  readonly declaration: ProviderEndpointDeclaration;
   readonly spec: JobSpec;
 }
 
 /**
- * The connection and operation behind a job, or null when they are gone or
+ * The connection and declaration behind a job, or null when they are gone or
  * changed. With `fresh`, the connection is read from D1 now, not from this
  * isolate's cache (the sweep, which must see a status just changed); that read
  * throws when D1 cannot answer.
@@ -341,9 +342,9 @@ export async function jobContext(env: Env, claims: JobClaims, options: { readonl
   // A connection that now points somewhere else may have another job under the same request id.
   if ((await routeDigest(connection)) !== claims.route) return null;
   const description = connectionDescription(connection);
-  const operation = description?.endpoints.find((one) => one.name === claims.operation);
-  if (description === null || operation === undefined || operation.lifecycle !== "job" || operation.job === undefined) return null;
-  return { connection, description, operation, spec: operation.job };
+  const declaration = description === null ? null : compiled(description).declaration(claims.providerEndpoint);
+  if (description === null || declaration === null || declaration.lifecycle !== "job" || declaration.job === undefined) return null;
+  return { connection, description, declaration, spec: declaration.job };
 }
 
 /**
@@ -422,7 +423,7 @@ export async function fetchJob(
 
 /**
  * The query a client's status poll may pass on to the provider: only the
- * fields the operation lists (`statusQuery`, such as fal's `logs`), as a
+ * fields the declaration lists (`statusQuery`, such as fal's `logs`), as a
  * query string with its `?`, or "". Nothing else from the client's URL is
  * ever sent upstream.
  */
@@ -441,14 +442,14 @@ export function jobDone(spec: JobSpec, body: unknown): boolean {
   return typeof value === "string" && spec.doneWhen.values.includes(value);
 }
 
-/** Whether the operation counts the outputs of a result (`JobSpec.outputs`). */
+/** Whether the declaration counts the outputs of a result (`JobSpec.outputs`). */
 export function countsOutputs(spec: JobSpec): boolean {
   return (spec.outputs ?? []).length > 0;
 }
 
-/** The units a result's outputs can count in: every unit a built-in job operation declares for its outputs (`JobSpec.outputs`). */
+/** The units a result's outputs can count in: every unit a built-in job declaration declares for its outputs (`JobSpec.outputs`). */
 const OUTPUT_UNITS: ReadonlySet<Unit> = new Set<Unit>(
-  Object.values(BUILT_IN_PROVIDERS).flatMap((provider) => provider.endpoints.flatMap((operation) => (operation.job?.outputs ?? []).map((output) => output.unit))),
+  Object.values(BUILT_IN_PROVIDERS).flatMap((provider) => provider.endpoints.flatMap((declaration) => (declaration.job?.outputs ?? []).map((output) => output.unit))),
 );
 
 /** A result's outputs, counted by unit: images, videos. */

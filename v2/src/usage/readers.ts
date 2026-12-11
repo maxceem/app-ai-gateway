@@ -4,7 +4,7 @@
  * style").
  *
  * The gateway knows which API it called before the first byte comes back, so
- * the operation's API style picks the reader. A body that does not say what
+ * the declaration's API style picks the reader. A body that does not say what
  * that API says is unreadable, never an invitation to guess: it is recorded
  * as unresolved, never as free.
  *
@@ -677,7 +677,7 @@ function closingReader(style: ApiStyle): { frame(frame: SseFrame): void; settle(
 /** What a response says about itself, read as it streamed past. */
 export interface BodyReading {
   readonly usage: ReadUsage | null;
-  /** The provider's own cost report, when the operation has one. */
+  /** The provider's own cost report, when the declaration has one. */
   readonly providerCostUsd: number | null;
   /** The model the answer says served it. */
   readonly servedModel: string | null;
@@ -782,7 +782,7 @@ function headerCount(value: string | null): number | null {
 }
 
 /**
- * Adds the bucket shares an operation's answers report in response headers
+ * Adds the bucket shares a declaration's answers report in response headers
  * rather than the body (its meter's `usageHeaders`), only where the body did
  * not report the share. A streamed response is never read this way: its
  * headers are sent before the body, and Kimi documents that a stream's split

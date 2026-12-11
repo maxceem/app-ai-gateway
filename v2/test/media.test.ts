@@ -17,6 +17,7 @@ import { requestBody } from "../src/proxy/serve.ts";
 import { priceUnresolvedCharge } from "../src/ledger/corrections.ts";
 import { sealForTest } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, seedAccount, seedAppKey, seedRoutedApp, ledger } from "./helpers.ts";
+import { declared } from "./declarations.ts";
 
 const ORIGIN = "https://gateway.test";
 const SECRET = "sk-test-provider-key-5678";
@@ -116,7 +117,7 @@ describe("paths v1 served", () => {
         const match = matcher.match("POST", path);
         // OpenRouter served Chat Completions only, and Vercel publishes no transcription API (v1).
         if (description.type === "openrouter" || description.type === "vercel") expect(match, path).toMatchObject({ kind: "refused" });
-        else expect(match, `${description.type} ${path}`).toMatchObject({ kind: "operation", operation: { style: "openai-transcription" } });
+        else expect(match, `${description.type} ${path}`).toMatchObject({ kind: "declared", declaration: { style: "openai-transcription" } });
       }
     }
   });
@@ -141,8 +142,8 @@ describe("paths v1 served", () => {
     ];
     for (const [type, path, style] of cases) {
       expect(new ProviderMatcher(BUILT_IN_PROVIDERS[type]!).match("POST", path), `${type} ${path}`).toMatchObject({
-        kind: "operation",
-        operation: { style },
+        kind: "declared",
+        declaration: { style },
       });
     }
   });
@@ -150,7 +151,7 @@ describe("paths v1 served", () => {
 
 describe("transcription", () => {
   it("bills a time-priced model on the seconds it reports, forwarding the upload's own bytes", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.transcription"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/audio/transcriptions"] });
     // The upload is read in place, never parsed whole: parsing it would copy every byte.
     const parsedWhole = vi.spyOn(Request.prototype, "formData");
     fetchSpy.mockResolvedValue(Response.json({ text: "hello", usage: { type: "duration", seconds: 12.34 } }));
@@ -168,13 +169,13 @@ describe("transcription", () => {
     const cost = priceUnitsPer(12_340, listPrice("openai", "whisper-1")!.rates.per_minute!, 60_000);
     expect(cost).toBe(1_234_000);
     expect(await chargesOf(appId)).toMatchObject([
-      { operation: "openai.transcription", model: "whisper-1", status: "ok", price_source: "list_rate", cost_nano: cost, unit: "audio_seconds", units: 12_340 },
+      { provider_endpoint: "POST /v1/audio/transcriptions", model: "whisper-1", status: "ok", price_source: "list_rate", cost_nano: cost, unit: "audio_seconds", units: 12_340 },
     ]);
     expect(parsedWhole).not.toHaveBeenCalled();
   });
 
   it("serves forms the fast scanner cannot read through the platform's parser, with the model read right", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.transcription"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/audio/transcriptions"] });
     fetchSpy.mockImplementation(async () => Response.json({ text: "hi", usage: { type: "duration", seconds: 6 } }));
     const parsedWhole = vi.spyOn(Request.prototype, "formData");
     const boundary = "fallbackB";
@@ -201,7 +202,7 @@ describe("transcription", () => {
   });
 
   it("refuses a form the platform's parser refuses too", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.transcription"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/audio/transcriptions"] });
     const { response, text } = await send(`/v2/apps/${appId}/proxy/${slug}/v1/audio/transcriptions`, key, "--b\r\nno disposition\r\n\r\nx\r\n--b--", {
       "content-type": "multipart/form-data; boundary=b",
     });
@@ -211,7 +212,7 @@ describe("transcription", () => {
   });
 
   it("serves an xAI form with only the audio, billed as grok-transcribe and sent unchanged, as v1", async () => {
-    const { appId, slug, key } = await setup("xai", { operations: ["xai.transcription"] });
+    const { appId, slug, key } = await setup("xai", { provider_endpoints: ["POST /v1/stt"] });
     fetchSpy.mockResolvedValue(Response.json({ text: "hello", duration: 1.25 }));
     const { response, bytes } = await upload(`/v2/apps/${appId}/proxy/${slug}/v1/stt`, key, { file: AUDIO });
     expect(response.status).toBe(200);
@@ -222,7 +223,7 @@ describe("transcription", () => {
   });
 
   it("refuses a call to an operation that cannot bill the listed model's unit, though the app lists it for another", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.chat", "openai.transcription"], models: ["gpt-4o-mini", "whisper-1"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/chat/completions", "POST /v1/audio/transcriptions"], models: ["gpt-4o-mini", "whisper-1"] });
     const { response, text } = await json(`/v2/apps/${appId}/proxy/${slug}/v1/chat/completions`, key, { model: "whisper-1", messages: [] });
     expect(response.status).toBe(400);
     expect(text).toContain("pricing_not_configured");
@@ -230,7 +231,7 @@ describe("transcription", () => {
   });
 
   it("bills a token-priced model on its tokens, even when the answer also states a duration", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.transcription"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/audio/transcriptions"] });
     fetchSpy.mockResolvedValue(Response.json({ text: "hi", duration: 3, usage: { input_tokens: 40, output_tokens: 6, total_tokens: 46 } }));
     await upload(`/v2/apps/${appId}/proxy/${slug}/v1/audio/transcriptions`, key, { model: "gpt-4o-transcribe", file: AUDIO });
     const usage = { inputTokens: 40, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 6 };
@@ -240,7 +241,7 @@ describe("transcription", () => {
   });
 
   it("leaves a time-priced answer that reports only tokens unpriced, with work for the sweep: tokens are a measure (4b A2)", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.transcription"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/audio/transcriptions"] });
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     fetchSpy.mockResolvedValue(Response.json({ text: "hi", usage: { input_tokens: 40, output_tokens: 6 } }));
     await upload(`/v2/apps/${appId}/proxy/${slug}/v1/audio/transcriptions`, key, { model: "whisper-1", file: AUDIO });
@@ -251,7 +252,7 @@ describe("transcription", () => {
   });
 
   it("refuses a format whose answer carries no usage, before the provider and before admission", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.transcription"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/audio/transcriptions"] });
     const { response, text } = await upload(`/v2/apps/${appId}/proxy/${slug}/v1/audio/transcriptions`, key, {
       model: "whisper-1",
       response_format: "text",
@@ -263,7 +264,7 @@ describe("transcription", () => {
   });
 
   it("sends Groq's json as the verbose_json that extends it, in a fresh form, and bills it by the hour", async () => {
-    const { appId, slug, key } = await setup("groq", { operations: ["groq.transcription.openai"] });
+    const { appId, slug, key } = await setup("groq", { provider_endpoints: ["POST /openai/v1/audio/transcriptions"] });
     fetchSpy.mockResolvedValue(Response.json({ text: "hi", duration: 90, segments: [] }));
     const { response } = await upload(`/v2/apps/${appId}/proxy/${slug}/openai/v1/audio/transcriptions`, key, {
       model: "whisper-large-v3",
@@ -283,7 +284,7 @@ describe("transcription", () => {
   });
 
   it("refuses a form it must rebuild but cannot parse before admission, so it spends no request limit", async () => {
-    const { appId, slug, key } = await setup("groq", { operations: ["groq.transcription.openai"] });
+    const { appId, slug, key } = await setup("groq", { provider_endpoints: ["POST /openai/v1/audio/transcriptions"] });
     await env.DB.prepare("UPDATE app SET config_json = json_set(config_json, '$.limits', json(?)) WHERE id = ?")
       .bind(JSON.stringify({ per_app: { requests: { per_minute: 1 } } }), appId)
       .run();
@@ -301,7 +302,7 @@ describe("transcription", () => {
   });
 
   it("refuses a form that names its model twice, and a transcription sent as JSON to a provider that judges its format", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.transcription"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/audio/transcriptions"] });
     const twice = await upload(`/v2/apps/${appId}/proxy/${slug}/v1/audio/transcriptions`, key, { model: ["whisper-1", "gpt-4o-transcribe"], file: AUDIO });
     expect(twice.response.status).toBe(400);
     expect(twice.text).toContain("more than once");
@@ -312,7 +313,7 @@ describe("transcription", () => {
   });
 
   it("forwards a JSON transcription to a provider that does not judge its format, as v1, priced by the hour", async () => {
-    const { appId, slug, key } = await setup("xai", { operations: ["xai.transcription"] });
+    const { appId, slug, key } = await setup("xai", { provider_endpoints: ["POST /v1/stt"] });
     fetchSpy.mockResolvedValue(Response.json({ text: "hi", duration: 36 }));
     const { response } = await json(`/v2/apps/${appId}/proxy/${slug}/v1/stt`, key, { model: "grok-transcribe", url: "https://example.com/a.mp3" });
     expect(response.status).toBe(200);
@@ -325,7 +326,7 @@ describe("transcription", () => {
 
 describe("images", () => {
   it("bills OpenAI's image tokens at the image rate", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.images"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/images/generations"] });
     const usage = { input_tokens: 50, output_tokens: 4160, input_tokens_details: { text_tokens: 20, image_tokens: 30 } };
     fetchSpy.mockResolvedValue(Response.json({ data: [{ b64_json: "AAAA" }], usage }));
     const { response } = await json(`/v2/apps/${appId}/proxy/${slug}/v1/images/generations`, key, { model: "gpt-image-1", prompt: "a cat", background: "transparent" });
@@ -337,11 +338,11 @@ describe("images", () => {
       outputTokens: 4160,
       modalityTokens: { input: { image: 30 } },
     })!.cost;
-    expect(await chargesOf(appId)).toMatchObject([{ operation: "openai.images", unit: "tokens", cost_nano: expected }]);
+    expect(await chargesOf(appId)).toMatchObject([{ provider_endpoint: "POST /v1/images/generations", unit: "tokens", cost_nano: expected }]);
   });
 
   it("prices a large image answer that reports its usage before 2 MiB of base64", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.images"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/images/generations"] });
     const usage = { input_tokens: 50, output_tokens: 4160, input_tokens_details: { text_tokens: 50, image_tokens: 0 } };
     // The client's own prompt, echoed in the answer, names a usage too: only the root's counts.
     const body = `{"created":1,"echo":{"usage":{"input_tokens":1,"output_tokens":1}},"usage":${JSON.stringify(usage)},"data":[{"b64_json":"${"A".repeat(2 * 1024 * 1024)}"}]}`;
@@ -353,7 +354,7 @@ describe("images", () => {
   });
 
   it("never takes a usage nested in a large answer's content over the root's own, in the head", async () => {
-    const { appId, slug, key } = await setup("gemini", { operations: ["gemini.generate.v1beta"] });
+    const { appId, slug, key } = await setup("gemini", { provider_endpoints: ["POST /v1beta/models/{model}:generateContent"] });
     const usageMetadata = { promptTokenCount: 120, candidatesTokenCount: 40, totalTokenCount: 160 };
     const call = { functionCall: { name: "report", args: { text: "x".repeat(2 * 1024 * 1024), usage: {} } } };
     const body = `{"usageMetadata":${JSON.stringify(usageMetadata)},"candidates":[{"content":{"role":"model","parts":[${JSON.stringify(call)}]}}]}`;
@@ -364,7 +365,7 @@ describe("images", () => {
   });
 
   it("reads the model of an image edit from its form", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.images.edits"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/images/edits"] });
     fetchSpy.mockResolvedValue(Response.json({ data: [], usage: { input_tokens: 10, output_tokens: 100 } }));
     const { response } = await upload(`/v2/apps/${appId}/proxy/${slug}/v1/images/edits`, key, { model: "gpt-image-1", prompt: "hat", image: AUDIO });
     expect(response.status).toBe(200);
@@ -372,14 +373,14 @@ describe("images", () => {
   });
 
   it("bills Seedream per image made", async () => {
-    const { appId, slug, key } = await setup("bytedance", { operations: ["bytedance.images"] });
+    const { appId, slug, key } = await setup("bytedance", { provider_endpoints: ["POST /images/generations"] });
     fetchSpy.mockResolvedValue(Response.json({ data: [{}, {}], usage: { generated_images: 2, output_tokens: 16384, total_tokens: 16384 } }));
     await json(`/v2/apps/${appId}/proxy/${slug}/images/generations`, key, { model: "seedream-4-0-250828", prompt: "a cat" });
     expect(await chargesOf(appId)).toMatchObject([{ unit: "images", units: 2, cost_nano: fromDollars(0.06) }]);
   });
 
   it("never bills an image answer with no token counts as $0 for a token-priced model", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.images"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/images/generations"] });
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     fetchSpy.mockResolvedValue(Response.json({ data: [{}], usage: { generated_images: 1 } }));
     await json(`/v2/apps/${appId}/proxy/${slug}/v1/images/generations`, key, { model: "gpt-image-1", prompt: "a cat" });
@@ -392,7 +393,7 @@ describe("images", () => {
   });
 
   it("bills xAI's images at the cost it reports", async () => {
-    const { appId, slug, key } = await setup("xai", { operations: ["xai.images"] });
+    const { appId, slug, key } = await setup("xai", { provider_endpoints: ["POST /v1/images/generations"] });
     fetchSpy.mockResolvedValue(Response.json({ data: [{}], usage: { cost_in_usd_ticks: 200_000_000 } }));
     await json(`/v2/apps/${appId}/proxy/${slug}/v1/images/generations`, key, { model: "grok-imagine-image", prompt: "a cat" });
     expect(await chargesOf(appId)).toMatchObject([{ price_source: "provider_usd", cost_nano: fromDollars(0.02) }]);
@@ -401,14 +402,14 @@ describe("images", () => {
 
 describe("embeddings and speech", () => {
   it("bills OpenAI embeddings on their input tokens", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.embeddings"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/embeddings"] });
     fetchSpy.mockResolvedValue(Response.json({ data: [], usage: { prompt_tokens: 1000, total_tokens: 1000 } }));
     await json(`/v2/apps/${appId}/proxy/${slug}/v1/embeddings`, key, { model: "text-embedding-3-small", input: "hi" });
-    expect(await chargesOf(appId)).toMatchObject([{ operation: "openai.embeddings", input_tokens: 1000, output_tokens: 0, cost_nano: 20_000 }]);
+    expect(await chargesOf(appId)).toMatchObject([{ provider_endpoint: "POST /v1/embeddings", input_tokens: 1000, output_tokens: 0, cost_nano: 20_000 }]);
   });
 
   it("reads Gemini's embedding model from the path", async () => {
-    const { appId, slug, key } = await setup("gemini", { operations: ["gemini.embed.v1beta"] });
+    const { appId, slug, key } = await setup("gemini", { provider_endpoints: ["POST /v1beta/models/{model}:embedContent"] });
     fetchSpy.mockResolvedValue(Response.json({ embedding: { values: [0.1] }, usageMetadata: { promptTokenCount: 2000 } }));
     const { response } = await json(`/v2/apps/${appId}/proxy/${slug}/v1beta/models/gemini-embedding-001:embedContent`, key, { content: { parts: [] } });
     expect(response.status).toBe(200);
@@ -417,7 +418,7 @@ describe("embeddings and speech", () => {
   });
 
   it("prices speech streamed as events from its usage, and leaves plain audio's cost unknown for a token-priced model, as v1", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.speech"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/audio/speech"] });
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const events = `data: ${JSON.stringify({ type: "speech.audio.delta", audio: "AAAA" })}\n\ndata: ${JSON.stringify({ type: "speech.audio.done", usage: { input_tokens: 10, output_tokens: 200, total_tokens: 210 } })}\n\n`;
     fetchSpy.mockResolvedValueOnce(new Response(events, { headers: { "content-type": "text/event-stream" } }));
@@ -479,13 +480,13 @@ describe("usage in other units", () => {
   });
 
   it("does not read a form whose model is in the path, as v1, so its shape is never refused", async () => {
-    const operation = BUILT_IN_PROVIDERS.gemini!.endpoints.find((declared) => declared.name === "gemini.embed.v1beta")!;
+    const operation = declared("gemini", "POST /v1beta/models/{model}:embedContent");
     const parsed = await requestBody(new TextEncoder().encode("not a form at all"), "multipart/form-data; boundary=x", operation, BUILT_IN_PROVIDERS.gemini!);
     expect(parsed).toEqual({ kind: "form", fields: new Map() });
   });
 
   it("lets the sweep price an unresolved time-priced charge on its stored seconds", async () => {
-    const { appId, slug, key } = await setup("openai", { operations: ["openai.transcription"], models: ["whisper-1"] });
+    const { appId, slug, key } = await setup("openai", { provider_endpoints: ["POST /v1/audio/transcriptions"], models: ["whisper-1"] });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     fetchSpy.mockResolvedValue(Response.json({ text: "hi", usage: { type: "duration", seconds: 60 } }));
     await upload(`/v2/apps/${appId}/proxy/${slug}/v1/audio/transcriptions`, key, { model: "whisper-1", file: AUDIO });

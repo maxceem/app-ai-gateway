@@ -1,5 +1,5 @@
 /**
- * The operations today's LLM providers share (plan step 3), one builder per
+ * The provider endpoint declarations today's LLM providers share (plan step 3), one builder per
  * API style. A provider description lists the ones it serves, at its own
  * paths.
  *
@@ -50,9 +50,8 @@ function meter(style: ProviderEndpointDeclaration["style"] & string, options: Te
 }
 
 /** Chat Completions. A stream is asked to end with its usage. */
-export function chat(name: string, path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
+export function chat(path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
   return declareEndpoint({
-    name,
     match: { method: "POST", path },
     lifecycle: "call",
     transport: "stream",
@@ -65,9 +64,8 @@ export function chat(name: string, path: string, options: TextOptions = {}): Pro
 }
 
 /** Legacy and fill-in-the-middle completions: usage in the Chat Completions shape, capped in `max_tokens`. */
-export function completions(name: string, path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
+export function completions(path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
   return declareEndpoint({
-    name,
     match: { method: "POST", path },
     lifecycle: "call",
     transport: "stream",
@@ -80,9 +78,8 @@ export function completions(name: string, path: string, options: TextOptions = {
 }
 
 /** The Responses API, and the APIs shaped like it. */
-export function responses(name: string, path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
+export function responses(path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
   return declareEndpoint({
-    name,
     match: { method: "POST", path },
     lifecycle: "call",
     transport: "stream",
@@ -95,9 +92,8 @@ export function responses(name: string, path: string, options: TextOptions = {})
 }
 
 /** The Messages API, on Anthropic and the services that offer it. */
-export function messages(name: string, path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
+export function messages(path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
   return declareEndpoint({
-    name,
     match: { method: "POST", path },
     lifecycle: "call",
     transport: "stream",
@@ -116,9 +112,8 @@ export function messages(name: string, path: string, options: TextOptions = {}):
  * where the provider runs one by default; its form is sent unchanged. Its `response_format` is judged where the provider declares
  * `transcriptionFormats`, so the answer carries what it is billed by.
  */
-export function transcription(name: string, path: string, options: { readonly defaultModel?: string } = {}): ProviderEndpointDeclaration {
+export function transcription(path: string, options: { readonly defaultModel?: string } = {}): ProviderEndpointDeclaration {
   return declareEndpoint({
-    name,
     match: { method: "POST", path },
     lifecycle: "call",
     transport: "upload",
@@ -133,9 +128,8 @@ export function transcription(name: string, path: string, options: { readonly de
  * Image generation or edits. No output cap: an image has no output tokens to
  * bound, and a provider would refuse the field. An edit is a multipart upload.
  */
-export function images(name: string, path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
+export function images(path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
   return declareEndpoint({
-    name,
     match: { method: "POST", path },
     lifecycle: "call",
     transport: "http",
@@ -153,9 +147,8 @@ export function images(name: string, path: string, options: TextOptions = {}): P
 }
 
 /** Embeddings, in the OpenAI shape. Billed on their input tokens. */
-export function embeddings(name: string, path: string): ProviderEndpointDeclaration {
+export function embeddings(path: string): ProviderEndpointDeclaration {
   return declareEndpoint({
-    name,
     match: { method: "POST", path },
     lifecycle: "call",
     transport: "http",
@@ -173,9 +166,8 @@ export function embeddings(name: string, path: string): ProviderEndpointDeclarat
  * customer's own rate say), and otherwise its cost stays unknown and is
  * logged, as in v1. Usage in the answer, where it has some, always wins.
  */
-export function speech(name: string, path: string): ProviderEndpointDeclaration {
+export function speech(path: string): ProviderEndpointDeclaration {
   return declareEndpoint({
-    name,
     match: { method: "POST", path },
     lifecycle: "call",
     transport: "binary",
@@ -199,40 +191,36 @@ type V1Style = "chat" | "responses" | "messages" | "transcription";
  * declared by Gemini only: no other provider has them, so they never worked
  * elsewhere.
  */
-const V1_DEFAULT_PATHS: readonly (readonly [suffix: string, path: string, style: V1Style])[] = [
-  ["chat", "v1/chat/completions", "chat"],
-  ["chat", "chat/completions", "chat"],
-  ["chat.openai", "openai/v1/chat/completions", "chat"],
-  ["chat.inference", "inference/v1/chat/completions", "chat"],
-  ["chat.gemini-openai", "v1beta/openai/chat/completions", "chat"],
-  ["responses", "v1/responses", "responses"],
-  ["responses.openai", "openai/v1/responses", "responses"],
-  ["messages", "v1/messages", "messages"],
-  ["transcription", "v1/audio/transcriptions", "transcription"],
-  ["transcription.openai", "openai/v1/audio/transcriptions", "transcription"],
-  ["transcription.stt", "v1/stt", "transcription"],
+const V1_DEFAULT_PATHS: readonly (readonly [path: string, style: V1Style])[] = [
+  ["v1/chat/completions", "chat"],
+  ["chat/completions", "chat"],
+  ["openai/v1/chat/completions", "chat"],
+  ["inference/v1/chat/completions", "chat"],
+  ["v1beta/openai/chat/completions", "chat"],
+  ["v1/responses", "responses"],
+  ["openai/v1/responses", "responses"],
+  ["v1/messages", "messages"],
+  ["v1/audio/transcriptions", "transcription"],
+  ["openai/v1/audio/transcriptions", "transcription"],
+  ["v1/stt", "transcription"],
 ];
 
-const BUILDERS: Readonly<Record<V1Style, (name: string, path: string, options?: TextOptions) => ProviderEndpointDeclaration>> = {
+const BUILDERS: Readonly<Record<V1Style, (path: string, options?: TextOptions) => ProviderEndpointDeclaration>> = {
   chat,
   responses,
   messages,
-  transcription: (name, path) => transcription(name, path),
+  transcription: (path) => transcription(path),
 };
 
 /**
- * A provider's operations, plus every path v1 served for it by its shape that
+ * A provider's declarations, plus every path v1 served for it by its shape that
  * it does not declare already, so nothing v1 served is refused. `styles`
  * narrows them (OpenRouter served Chat Completions only); `options` gives each
- * text style's output cap and cost report, as the provider's own operations
+ * text style's output cap and cost report, as the provider's own declarations
  * have them.
- *
- * An added operation is named `<type>.<suffix>`. When that name is taken, it
- * gets `.v1` for a path under `v1/`, else `.bare`.
  */
 export function withV1Paths(
-  type: string,
-  operations: readonly ProviderEndpointDeclaration[],
+  declarations: readonly ProviderEndpointDeclaration[],
   options: {
     readonly styles?: readonly V1Style[];
     readonly chat?: TextOptions;
@@ -240,16 +228,12 @@ export function withV1Paths(
     readonly messages?: TextOptions;
   } = {},
 ): ProviderEndpointDeclaration[] {
-  const all = [...operations];
-  const names = new Set(all.map((operation) => operation.name));
-  const paths = new Set(all.map((operation) => operation.match.path));
-  for (const [suffix, path, style] of V1_DEFAULT_PATHS) {
+  const all = [...declarations];
+  const paths = new Set(all.map((declaration) => declaration.match.path));
+  for (const [path, style] of V1_DEFAULT_PATHS) {
     if (paths.has(path) || (options.styles !== undefined && !options.styles.includes(style))) continue;
-    let name = `${type}.${suffix}`;
-    if (names.has(name)) name = `${name}.${path.startsWith("v1/") ? "v1" : "bare"}`;
-    names.add(name);
     paths.add(path);
-    all.push({ ...BUILDERS[style](name, path, style === "transcription" ? undefined : options[style]), v1Layout: true });
+    all.push({ ...BUILDERS[style](path, style === "transcription" ? undefined : options[style]), v1Layout: true });
   }
   return all;
 }

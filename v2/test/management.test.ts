@@ -10,6 +10,7 @@ import worker from "../src/index.ts";
 import { billingPlanLimits } from "../src/billing/access.ts";
 import { CUSTOM_PATH_STYLES } from "../src/contracts/admin.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
+import { providerEndpointOf } from "../src/providers/provider-endpoint.ts";
 import { ACCOUNT_ID, clearCaches, seedManagementKey, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, ledger } from "./helpers.ts";
 
 beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
@@ -120,7 +121,7 @@ describe("app PATCH", () => {
     expect(missing).toMatchObject({ status: 400, body: { error: { message: expect.stringContaining("operations[1]") } } });
     const refused = await request(key, "PATCH", path, {
       revision: 1,
-      operations: [rename, { op: "add", path: "/config/routing/providers/no-such-slug", value: { operations: ["openai.chat"] } }],
+      operations: [rename, { op: "add", path: "/config/routing/providers/no-such-slug", value: { provider_endpoints: ["POST /v1/chat/completions"] } }],
     });
     expect(refused.status).toBe(400);
     expect(await request(key, "PATCH", path, { revision: 1, operations: [{ op: "add", path: "/config/__proto__", value: 1 }] })).toMatchObject({
@@ -156,7 +157,7 @@ describe("validate and check", () => {
     const reader = await seedManagementKey({ grant: "read" });
     const { body: provider } = await createProvider(key);
     const slug = provider.provider.slug as string;
-    const routed = apiKeyConfig({ [slug]: { operations: ["openai.chat"] } });
+    const routed = apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } });
     const { body } = await createApp(key, routed);
     const appId = body.app.id as string;
 
@@ -165,7 +166,7 @@ describe("validate and check", () => {
       body: { valid: true },
     });
     expect(
-      await request(reader, "POST", "/v2/admin/app-drafts/validate", { name: "Draft", config: apiKeyConfig({ [slug]: { operations: ["openai.chat"], models: ["gpt-unpriced-zz"] } }) }),
+      await request(reader, "POST", "/v2/admin/app-drafts/validate", { name: "Draft", config: apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-unpriced-zz"] } }) }),
     ).toMatchObject({ status: 400, body: { error: { code: "pricing_not_configured" } } });
 
     // After the connection is deleted, an update may keep naming it; a new app may not.
@@ -180,11 +181,11 @@ describe("validate and check", () => {
       body: { app: { name: "Kept" } },
     });
     // Under the deleted connection's slug, only the unchanged entry is kept: a changed one cannot be checked.
-    const changed = apiKeyConfig({ [slug]: { operations: ["openai.chat", "openai.nothing"] } });
+    const changed = apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions", "POST /v1/nothing"] } });
     expect((await request(key, "PUT", `/v2/admin/apps/${appId}`, { name: "Kept", config: changed, revision: 2 })).status).toBe(400);
     expect((await request(reader, "POST", `/v2/admin/apps/${appId}/validate`, { name: "Kept", config: changed })).status).toBe(400);
     // A slug the stored config never named is still checked.
-    const other = apiKeyConfig({ [slug]: { operations: ["openai.chat"] }, "never-there": { operations: ["openai.chat"] } });
+    const other = apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"] }, "never-there": { provider_endpoints: ["POST /v1/chat/completions"] } });
     expect((await request(key, "PUT", `/v2/admin/apps/${appId}`, { name: "Kept", config: other, revision: 2 })).status).toBe(400);
   });
 
@@ -192,7 +193,7 @@ describe("validate and check", () => {
     const key = await seedManagementKey();
     const { body: provider } = await createProvider(key);
     const slug = provider.provider.slug as string;
-    const routed = apiKeyConfig({ [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } });
+    const routed = apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } });
     const { body } = await createApp(key, routed);
     await env.DB.prepare("UPDATE provider_connection SET rates_json = ? WHERE id = ?").bind("{not json", provider.provider.id).run();
     expect(await request(key, "PUT", `/v2/admin/apps/${body.app.id}`, { name: "Renamed", config: routed, revision: 1 })).toMatchObject({
@@ -206,7 +207,7 @@ describe("validate and check", () => {
     const slug = `el-${crypto.randomUUID().slice(0, 6)}`;
     const { body: provider } = await createProvider(key, { type: "elevenlabs", name: "ElevenLabs", slug });
     // An app with text to speech and no model list: any model with a price is served.
-    const { body: app } = await createApp(key, apiKeyConfig({ [slug]: { operations: ["elevenlabs.tts"] } }));
+    const { body: app } = await createApp(key, apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/text-to-speech/{voice_id}"] } }));
     expect(app.app.id).toBeDefined();
     // Credits alone cannot charge an answer that comes without its header.
     const partly = await request(key, "PUT", `/v2/admin/providers/${provider.provider.id}`, {
@@ -214,7 +215,7 @@ describe("validate and check", () => {
       pricing: { custom_x: { per_credit: 0.0001, per_hour: 0.2 } },
     });
     expect(partly).toMatchObject({ status: 400, body: { error: { code: "pricing_not_configured" } } });
-    expect(partly.body.error.message).toContain("elevenlabs.tts");
+    expect(partly.body.error.message).toContain("POST /v1/text-to-speech/{voice_id}");
     // A rate for every way text to speech answers saves.
     const full = await request(key, "PUT", `/v2/admin/providers/${provider.provider.id}`, {
       revision: 1,
@@ -227,7 +228,7 @@ describe("validate and check", () => {
     const key = await seedManagementKey();
     const { body: provider } = await createProvider(key, { pricing: { house: { input: 1, output: 2 } } });
     const slug = provider.provider.slug as string;
-    const config = { ...apiKeyConfig(), custom_endpoints: { support: { provider: slug, operation: "openai.chat", model: "house" } } };
+    const config = { ...apiKeyConfig(), custom_endpoints: { support: { provider: slug, provider_endpoint: "POST /v1/chat/completions", model: "house" } } };
     expect((await createApp(key, config)).status).toBe(201);
     // Priced per minute, chat could no longer bill the endpoint's model: the rate save is refused.
     const changed = await request(key, "PUT", `/v2/admin/providers/${provider.provider.id}`, { revision: 1, pricing: { house: { per_minute: 1 } } });
@@ -240,7 +241,7 @@ describe("validate and check", () => {
     await createProvider(key, { type: "vercel", name: "Vercel", slug });
     // `house` is rewritten for the request's own model, but a fallback model is judged, and billed, as named.
     const config = {
-      ...apiKeyConfig({ [slug]: { operations: ["vercel.chat"], models: ["house", "openai/gpt-4o-mini"] } }),
+      ...apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house", "openai/gpt-4o-mini"] } }),
     };
     config.routing = { ...config.routing, model_rewrites: { house: "openai/gpt-4o-mini" } } as typeof config.routing;
     const saved = await createApp(key, config);
@@ -252,7 +253,7 @@ describe("validate and check", () => {
     const key = await seedManagementKey();
     const { body: provider } = await createProvider(key, { pricing: { house: { input: 1, output: 2 } } });
     const slug = provider.provider.slug as string;
-    const config = apiKeyConfig({ [slug]: { operations: ["openai.chat"], models: ["house"] } });
+    const config = apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house"] } });
     const { body } = await createApp(key, config);
     const path = `/v2/admin/apps/${body.app.id}`;
     expect((await request(key, "PUT", path, { name: "Mgmt", config, status: "disabled", revision: 1 })).status).toBe(200);
@@ -271,9 +272,9 @@ describe("validate and check", () => {
     const key = await seedManagementKey();
     const { body: provider } = await createProvider(key);
     const slug = provider.provider.slug as string;
-    const { body } = await createApp(key, apiKeyConfig({ [slug]: { operations: ["openai.chat"] } }));
+    const { body } = await createApp(key, apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } }));
     await env.DB.prepare("UPDATE provider_connection SET rates_json = ? WHERE id = ?").bind("{not json", provider.provider.id).run();
-    const listed = apiKeyConfig({ [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } });
+    const listed = apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] } });
     expect((await request(key, "PUT", `/v2/admin/apps/${body.app.id}`, { name: "Mgmt", config: listed, revision: 1 })).status).toBe(200);
   });
 
@@ -286,7 +287,7 @@ describe("validate and check", () => {
       custom_endpoints: {
         support: {
           provider: first.provider.slug,
-          operation: "openai.chat",
+          provider_endpoint: "POST /v1/chat/completions",
           model: "gpt-4o-mini",
           fallback: [{ provider: second.provider.slug, model: "house" }],
         },
@@ -307,7 +308,7 @@ describe("validate and check", () => {
       custom_endpoints: {
         support: {
           provider: first.provider.slug,
-          operation: "openai.chat",
+          provider_endpoint: "POST /v1/chat/completions",
           model: "gpt-4o-mini",
           fallback: [{ provider: second.provider.slug, model: "house" }],
         },
@@ -334,7 +335,7 @@ describe("validate and check", () => {
       custom_endpoints: {
         support: {
           provider: first.provider.slug,
-          operation: "openai.chat",
+          provider_endpoint: "POST /v1/chat/completions",
           model: "gpt-4o-mini",
           fallback: [{ provider: needed.provider.slug, model: "house" }],
         },
@@ -353,7 +354,7 @@ describe("validate and check", () => {
     const key = await seedManagementKey();
     const slug = `openai-${crypto.randomUUID().slice(0, 6)}`;
     const { body: provider } = await createProvider(key, { slug, pricing: { house: { input: 1, output: 2 } } });
-    expect((await createApp(key, apiKeyConfig({ [slug]: { operations: ["openai.chat"], models: ["house"] } }))).status).toBe(201);
+    expect((await createApp(key, apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house"] } }))).status).toBe(201);
     await request(key, "DELETE", `/v2/admin/providers/${provider.provider.id}`);
     // Made again with no rates, the app's listed `house` would be served with no price at all: refused.
     expect(await createProvider(key, { slug })).toMatchObject({ status: 400, body: { error: { code: "pricing_not_configured" } } });
@@ -366,8 +367,8 @@ describe("validate and check", () => {
     const { body: provider } = await createProvider(key, { pricing: { house: rate, kept: rate } });
     const slug = provider.provider.slug as string;
     // No model list: `house` is served while it has a price, and refused with `pricing_not_configured` once it has none.
-    expect((await createApp(key, apiKeyConfig({ [slug]: { operations: ["openai.chat"] } }))).status).toBe(201);
-    expect((await createApp(key, apiKeyConfig({ [slug]: { operations: ["openai.chat"], models: ["kept"] } }))).status).toBe(201);
+    expect((await createApp(key, apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } }))).status).toBe(201);
+    expect((await createApp(key, apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["kept"] } }))).status).toBe(201);
     const path = `/v2/admin/providers/${provider.provider.id}`;
     // Renaming `house`'s rate, and deleting it, save.
     expect((await request(key, "PUT", path, { revision: 1, pricing: { home: rate, kept: rate } })).status).toBe(200);
@@ -381,9 +382,9 @@ describe("validate and check", () => {
     const { body: provider } = await createProvider(key);
     const slug = provider.provider.slug as string;
     // Chat cannot bill it, but realtime, served in a later release, can: the list saves.
-    const both = apiKeyConfig({ [slug]: { operations: ["openai.chat", "openai.realtime"], models: ["gpt-realtime-2.1"] } });
+    const both = apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions", "WS /v1/realtime"], models: ["gpt-realtime-2.1"] } });
     expect((await createApp(key, both)).status).toBe(201);
-    const unpriced = apiKeyConfig({ [slug]: { operations: ["openai.realtime"], models: ["no-such-model"] } });
+    const unpriced = apiKeyConfig({ [slug]: { provider_endpoints: ["WS /v1/realtime"], models: ["no-such-model"] } });
     expect(await createApp(key, unpriced)).toMatchObject({ status: 400, body: { error: { code: "pricing_not_configured" } } });
   });
 
@@ -391,7 +392,7 @@ describe("validate and check", () => {
     const key = await seedManagementKey();
     const { body: provider } = await createProvider(key, { pricing: { house: { input: 1, output: 2 } } });
     const slug = provider.provider.slug as string;
-    const config = apiKeyConfig({ [slug]: { operations: ["openai.chat"], models: ["house"] } });
+    const config = apiKeyConfig({ [slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["house"] } });
     const { body } = await createApp(key, config);
     const path = `/v2/admin/apps/${body.app.id}`;
     expect((await request(key, "PUT", path, { name: "Mgmt", config, status: "disabled", revision: 1 })).status).toBe(200);
@@ -405,14 +406,14 @@ describe("validate and check", () => {
     const flex = { input: 1, output: 2, modes: { flex: { input: 0.5, output: 1 } } };
     const { body: provider } = await createProvider(key, { pricing: { house: flex } });
     const slug = provider.provider.slug as string;
-    const config = { ...apiKeyConfig(), custom_endpoints: { support: { provider: slug, operation: "openai.chat", model: "house", params: { service_tier: "flex" } } } };
+    const config = { ...apiKeyConfig(), custom_endpoints: { support: { provider: slug, provider_endpoint: "POST /v1/chat/completions", model: "house", params: { service_tier: "flex" } } } };
     expect((await createApp(key, config)).status).toBe(201);
     const path = `/v2/admin/providers/${provider.provider.id}`;
     const removed = await request(key, "PUT", path, { revision: 1, pricing: { house: { input: 1, output: 2 } } });
     expect(removed).toMatchObject({ status: 400, body: { error: { code: "pricing_not_configured" } } });
     expect(removed.body.error.message).toContain("flex");
     // An endpoint with no params selects no mode: the same edit saves for it.
-    expect((await createApp(key, { ...apiKeyConfig(), custom_endpoints: { plain: { provider: slug, operation: "openai.chat", model: "house" } } })).status).toBe(201);
+    expect((await createApp(key, { ...apiKeyConfig(), custom_endpoints: { plain: { provider: slug, provider_endpoint: "POST /v1/chat/completions", model: "house" } } })).status).toBe(201);
     expect((await request(key, "PUT", path, { revision: 1, pricing: { house: { ...flex, input: 2 } } })).status).toBe(200);
   });
 
@@ -420,7 +421,7 @@ describe("validate and check", () => {
     const key = await seedManagementKey();
     const { body: provider } = await createProvider(key, { pricing: { house: { input: 1, output: 2 } } });
     const slug = provider.provider.slug as string;
-    const endpoint = { provider: slug, operation: "openai.chat", model: "house", max_output_tokens: 500 };
+    const endpoint = { provider: slug, provider_endpoint: "POST /v1/chat/completions", model: "house", max_output_tokens: 500 };
     const config = { ...apiKeyConfig(), custom_endpoints: { support: endpoint } };
     const { body } = await createApp(key, config);
     const path = `/v2/admin/apps/${body.app.id}`;
@@ -441,8 +442,8 @@ describe("validate and check", () => {
     const { body: gone } = await createProvider(key);
     const { body: kept } = await createProvider(key);
     const config = apiKeyConfig({
-      [gone.provider.slug]: { operations: ["openai.chat"] },
-      [kept.provider.slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] },
+      [gone.provider.slug]: { provider_endpoints: ["POST /v1/chat/completions"] },
+      [kept.provider.slug]: { provider_endpoints: ["POST /v1/chat/completions"], models: ["gpt-4o-mini"] },
     });
     const { body } = await createApp(key, config);
     const path = `/v2/admin/apps/${body.app.id}`;
@@ -457,8 +458,8 @@ describe("validate and check", () => {
     const { body: first } = await createProvider(key);
     const { body: second } = await createProvider(key);
     const config = apiKeyConfig({
-      [first.provider.slug]: { operations: ["openai.chat"] },
-      [second.provider.slug]: { operations: ["openai.chat"] },
+      [first.provider.slug]: { provider_endpoints: ["POST /v1/chat/completions"] },
+      [second.provider.slug]: { provider_endpoints: ["POST /v1/chat/completions"] },
     });
     const { body } = await createApp(key, config);
     const path = `/v2/admin/apps/${body.app.id}/check`;
@@ -484,7 +485,7 @@ describe("validate and check", () => {
       custom_endpoints: {
         chat: {
           provider: first.provider.slug,
-          operation: "openai.chat",
+          provider_endpoint: "POST /v1/chat/completions",
           model: "gpt-4o-mini",
           fallback: [{ provider: spare.provider.slug, model: "gpt-4o-mini" }],
         },
@@ -634,9 +635,9 @@ describe("end users", () => {
     chargeCount += 1;
     const kind = values.kind ?? "attempt";
     await ledger(values.accountId ?? ACCOUNT_ID).prepare(
-      `INSERT INTO charge (id, kind, account_id, app_id, end_user_id, owner_type, owner_id, provider_type, operation, model, status,
+      `INSERT INTO charge (id, kind, account_id, app_id, end_user_id, owner_type, owner_id, provider_type, provider_endpoint, model, status,
          cost_nano, measured, price_source, input_tokens, output_tokens, measures_json, correction_kind, used_at, usage_day, written_at)
-       VALUES (?, ?, ?, ?, ?, 'call', ?, 'openai', 'openai.chat', 'gpt-4o-mini', ?, ?, 'complete', 'list_rate', 10, 2, '{}', ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, 'call', ?, 'openai', 'POST /v1/chat/completions', 'gpt-4o-mini', ?, ?, 'complete', 'list_rate', 10, 2, '{}', ?, ?, ?, ?)`,
     )
       .bind(
         `ch_${chargeCount}_${crypto.randomUUID().slice(0, 6)}`,
@@ -771,24 +772,25 @@ describe("price list and key test", () => {
     expect(prices.body.prices.openai["gpt-4o-mini"]).toMatchObject({ input: expect.any(Number), output: expect.any(Number) });
   });
 
-  it("lists the provider types with the API styles of their operations, built-in ones by label, then custom", async () => {
+  it("lists the provider types with the API styles of their endpoints, built-in ones by label, then custom", async () => {
     const reader = await seedManagementKey({ grant: "read" });
     const listed = await request(reader, "GET", "/v2/admin/provider-types");
     expect(listed.status).toBe(200);
-    const types = listed.body.types as { type: string; label: string; styles: string[]; operations: string[]; cloudflareGateway: boolean; custom: boolean }[];
+    const types = listed.body.types as { type: string; label: string; styles: string[]; provider_endpoints: string[]; cloudflareGateway: boolean; custom: boolean }[];
     expect(types.map((entry) => entry.type)).toEqual([...Object.values(BUILT_IN_PROVIDERS).map((description) => description.type).sort((a, b) => BUILT_IN_PROVIDERS[a]!.label.localeCompare(BUILT_IN_PROVIDERS[b]!.label)), "custom"]);
     const openai = types.find((entry) => entry.type === "openai")!;
     expect(openai).toMatchObject({ label: "OpenAI", cloudflareGateway: true, custom: false });
-    // Each style once, in the order the description declares its operations.
+    // Each style once, in the order the description declares its endpoints.
     expect(openai.styles.slice(0, 3)).toEqual(["openai-chat", "openai-responses", "openai-transcription"]);
     expect(new Set(openai.styles).size).toBe(openai.styles.length);
-    // The operations an app's routing names, in the description's order.
-    expect(openai.operations).toEqual(BUILT_IN_PROVIDERS.openai!.endpoints.map((operation) => operation.name));
+    // The endpoints an app's routing names, in the description's order, without v1's old paths.
+    expect(openai.provider_endpoints).toEqual(BUILT_IN_PROVIDERS.openai!.endpoints.filter((one) => one.v1Layout !== true).map(providerEndpointOf));
+    expect(openai.provider_endpoints[0]).toBe("POST /v1/chat/completions");
     expect(types.at(-1)).toEqual({
       type: "custom",
       label: "Custom provider",
       styles: [...CUSTOM_PATH_STYLES],
-      operations: CUSTOM_PATH_STYLES.map((style) => `custom.${style}`),
+      provider_endpoints: [],
       cloudflareGateway: false,
       custom: true,
     });

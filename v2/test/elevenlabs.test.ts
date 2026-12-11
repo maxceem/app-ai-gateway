@@ -12,12 +12,13 @@ import { listPrice } from "../src/pricing/prices.ts";
 import { meterCases } from "../src/pricing/units.ts";
 import { elevenlabs } from "../src/providers/elevenlabs.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
-import { ProviderMatcher } from "../src/providers/matcher.ts";
+import { compiled, providerEndpointOf } from "../src/providers/provider-endpoint.ts";
 import { attemptCostUsd, headerNumber } from "../src/proxy/meter.ts";
 import { checkAppConfig } from "../src/admin/apps.ts";
 import { servedNow } from "../src/pricing/billability.ts";
 import { sealForTest } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, seedAccount, seedAppKey, seedRoutedApp, ledger } from "./helpers.ts";
+import { declared } from "./declarations.ts";
 
 const ORIGIN = "https://gateway.test";
 const SECRET = "sk-test-elevenlabs-key-5678";
@@ -98,22 +99,22 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("ElevenLabs operations", () => {
-  const matcher = new ProviderMatcher(elevenlabs);
-
   it("matches each text-to-speech path with the voice in it, and speech to text", () => {
     const cases: [string, string][] = [
-      [`v1/text-to-speech/${VOICE}`, "elevenlabs.tts"],
-      [`v1/text-to-speech/${VOICE}/stream`, "elevenlabs.tts_stream"],
-      [`v1/text-to-speech/${VOICE}/with-timestamps`, "elevenlabs.tts_timestamps"],
-      [`v1/text-to-speech/${VOICE}/stream/with-timestamps`, "elevenlabs.tts_stream_timestamps"],
-      ["v1/speech-to-text", "elevenlabs.stt"],
+      [`v1/text-to-speech/${VOICE}`, "POST /v1/text-to-speech/{voice_id}"],
+      [`v1/text-to-speech/${VOICE}/stream`, "POST /v1/text-to-speech/{voice_id}/stream"],
+      [`v1/text-to-speech/${VOICE}/with-timestamps`, "POST /v1/text-to-speech/{voice_id}/with-timestamps"],
+      [`v1/text-to-speech/${VOICE}/stream/with-timestamps`, "POST /v1/text-to-speech/{voice_id}/stream/with-timestamps"],
+      ["v1/speech-to-text", "POST /v1/speech-to-text"],
     ];
-    for (const [path, name] of cases) expect(matcher.match("POST", path), path).toMatchObject({ kind: "operation", operation: { name } });
+    for (const [path, endpoint] of cases) expect(compiled(elevenlabs).match("POST", path), path).toMatchObject({ kind: "declared", endpoint });
   });
 
   it("serves every ElevenLabs call now; its streaming text to speech is a live session, started at the session endpoint (10a)", () => {
-    for (const op of elevenlabs.endpoints.filter((one) => one.lifecycle !== "session")) expect(servedNow(op), op.name).toBe(true);
-    expect(elevenlabs.endpoints.find((op) => op.lifecycle === "session")).toMatchObject({ name: "elevenlabs.tts_websocket", session: { slot: "streaming", mode: "relayed" } });
+    for (const op of elevenlabs.endpoints.filter((one) => one.lifecycle !== "session")) expect(servedNow(op), providerEndpointOf(op)).toBe(true);
+    const session = elevenlabs.endpoints.find((op) => op.lifecycle === "session")!;
+    expect(providerEndpointOf(session)).toBe("WS /v1/text-to-speech/{voice_id}/stream-input");
+    expect(session).toMatchObject({ session: { slot: "streaming", mode: "relayed" } });
   });
 
   it("prices each listed model's credits at what its characters cost, as real calls measured them (T27)", () => {
@@ -126,8 +127,8 @@ describe("ElevenLabs operations", () => {
   });
 
   it("bills text to speech without a price of ours only through a customer rate, and speech to text through ElevenLabs' own dollars", () => {
-    const tts = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.tts")!;
-    const stt = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.stt")!;
+    const tts = declared("elevenlabs", "POST /v1/text-to-speech/{voice_id}");
+    const stt = declared("elevenlabs", "POST /v1/speech-to-text");
     expect(billing(tts, priceSources({ type: "elevenlabs", rates: null }), "eleven_multilingual_v2")).toMatchObject({ problem: null, reportsCost: false });
     expect(billing(tts, priceSources({ type: "elevenlabs", rates: null }), "no_such_model")).toMatchObject({ problem: "no_price" });
     expect(billing(stt, priceSources({ type: "elevenlabs", rates: null }), "scribe_v2")).toMatchObject({ problem: null, reportsCost: true });
@@ -149,18 +150,18 @@ describe("ElevenLabs operations", () => {
   it("refuses a credits-only price for a text-to-speech model, even beside speech to text, since an answer without its header cannot be charged (4b S3)", () => {
     const stored = { eleven_multilingual_v2: { per_credit: 80_000 } };
     // The streaming session's own rule names it first: it bills characters, and nothing else (10a).
-    expect(savedPriceProblem(stored, "eleven_multilingual_v2", "elevenlabs", elevenlabs.endpoints)).toMatchObject({ kind: "session_rates", operation: "elevenlabs.tts_websocket", rates: ["per_million_characters"] });
+    expect(savedPriceProblem(stored, "eleven_multilingual_v2", "elevenlabs", elevenlabs.endpoints)).toMatchObject({ kind: "session_rates", providerEndpoint: "WS /v1/text-to-speech/{voice_id}/stream-input", rates: ["per_million_characters"] });
     const calls = elevenlabs.endpoints.filter((op) => op.lifecycle !== "session");
-    expect(savedPriceProblem(stored, "eleven_multilingual_v2", "elevenlabs", calls)).toMatchObject({ kind: "bills_nothing", operation: expect.stringMatching(/^elevenlabs\.tts/u) });
-    const enabled = elevenlabs.endpoints.filter((op) => op.name === "elevenlabs.tts" || op.name === "elevenlabs.stt");
-    expect(listedJudgement(enabled, priceSources({ type: "elevenlabs", rates: stored }), "eleven_multilingual_v2")).toEqual({ operation: "elevenlabs.tts" });
+    expect(savedPriceProblem(stored, "eleven_multilingual_v2", "elevenlabs", calls)).toMatchObject({ kind: "bills_nothing", providerEndpoint: expect.stringMatching(/^POST \/v1\/text-to-speech\//u) });
+    const enabled = [declared("elevenlabs", "POST /v1/text-to-speech/{voice_id}"), declared("elevenlabs", "POST /v1/speech-to-text")];
+    expect(listedJudgement(enabled, priceSources({ type: "elevenlabs", rates: stored }), "eleven_multilingual_v2")).toEqual({ provider_endpoint: "POST /v1/text-to-speech/{voice_id}" });
     // Both rates: every way text to speech answers is charged, and the model lists beside speech to text.
     const both = { eleven_multilingual_v2: { per_credit: 80_000, per_million_characters: 80_000_000_000 } };
     expect(listedJudgement(enabled, priceSources({ type: "elevenlabs", rates: both }), "eleven_multilingual_v2")).toBeNull();
     // A transcription model is not judged against text to speech, so it lists beside it.
     expect(listedJudgement(elevenlabs.endpoints, priceSources({ type: "elevenlabs", rates: null }), "scribe_v2")).toBeNull();
     // A model priced for an operation it cannot reach at all is still fine there: whisper-1 beside chat (3a-2 S1).
-    const openai = BUILT_IN_PROVIDERS.openai!.endpoints.filter((op) => op.name === "openai.chat" || op.name === "openai.transcription");
+    const openai = [declared("openai", "POST /v1/chat/completions"), declared("openai", "POST /v1/audio/transcriptions")];
     expect(listedJudgement(openai, priceSources({ type: "openai", rates: null }), "whisper-1")).toBeNull();
   });
 
@@ -172,8 +173,8 @@ describe("ElevenLabs operations", () => {
   });
 
   it("treats a model of another listed kind as wrong for the operation, at save and serve alike (4b F2)", () => {
-    const tts = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.tts")!;
-    const stt = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.stt")!;
+    const tts = declared("elevenlabs", "POST /v1/text-to-speech/{voice_id}");
+    const stt = declared("elevenlabs", "POST /v1/speech-to-text");
     const sources = priceSources({ type: "elevenlabs", rates: null });
     expect(billing(tts, sources, "scribe_v2")).toMatchObject({ problem: "wrong_unit", price: null });
     expect(billing(stt, sources, "eleven_multilingual_v2")).toMatchObject({ problem: "wrong_unit", price: null, reportsCost: false });
@@ -192,15 +193,15 @@ describe("ElevenLabs operations", () => {
     )
       .bind(id, ACCOUNT_ID, slug, JSON.stringify({ m: { per_credit: 50_000 } }), now, now)
       .run();
-    const config = (operations: string[], models?: string[]) => ({
+    const config = (endpoints: string[], models?: string[]) => ({
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations, ...(models !== undefined ? { models } : {}) } } },
+      routing: { providers: { [slug]: { provider_endpoints: endpoints, ...(models !== undefined ? { models } : {}) } } },
     });
     // Text to speech could bill its credits but not an answer without the header: refused.
-    await expect(checkAppConfig(env.DB, ACCOUNT_ID, config(["elevenlabs.tts"]))).rejects.toMatchObject({ code: "pricing_not_configured" });
+    await expect(checkAppConfig(env.DB, ACCOUNT_ID, config(["POST /v1/text-to-speech/{voice_id}"]))).rejects.toMatchObject({ code: "pricing_not_configured" });
     // Speech to text charges it fully, and a model list that leaves it out is judged by its own models.
-    await expect(checkAppConfig(env.DB, ACCOUNT_ID, config(["elevenlabs.stt"]))).resolves.toBeDefined();
-    await expect(checkAppConfig(env.DB, ACCOUNT_ID, config(["elevenlabs.tts"], ["eleven_multilingual_v2"]))).resolves.toBeDefined();
+    await expect(checkAppConfig(env.DB, ACCOUNT_ID, config(["POST /v1/speech-to-text"]))).resolves.toBeDefined();
+    await expect(checkAppConfig(env.DB, ACCOUNT_ID, config(["POST /v1/text-to-speech/{voice_id}"], ["eleven_multilingual_v2"]))).resolves.toBeDefined();
   });
 
   it("judges a no-list route's models as serving sends them: one a rewrite always maps away is never charged (4b A3)", async () => {
@@ -219,7 +220,7 @@ describe("ElevenLabs operations", () => {
       .run();
     const config = (rewrites?: Record<string, string>) => ({
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      routing: { providers: { [slug]: { operations: ["elevenlabs.tts", "elevenlabs.stt"] } }, ...(rewrites !== undefined ? { model_rewrites: rewrites } : {}) },
+      routing: { providers: { [slug]: { provider_endpoints: ["POST /v1/text-to-speech/{voice_id}", "POST /v1/speech-to-text"] } }, ...(rewrites !== undefined ? { model_rewrites: rewrites } : {}) },
     });
     await expect(checkAppConfig(env.DB, ACCOUNT_ID, config())).rejects.toMatchObject({ code: "pricing_not_configured", data: { model: "scribe_v1" } });
     await expect(checkAppConfig(env.DB, ACCOUNT_ID, config({ scribe_v1: "scribe_v2" }))).resolves.toBeDefined();
@@ -237,18 +238,18 @@ describe("ElevenLabs operations", () => {
   });
 
   it("judges speech to text on every way its answers come: credits and duration, credits only, duration only (4b F8)", () => {
-    const stt = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.stt")!;
+    const stt = declared("elevenlabs", "POST /v1/speech-to-text");
     const [way, ...others] = meterCases(stt);
     expect(others).toEqual([]);
     expect(way!.map((usage) => Object.keys(usage.units ?? {}).sort())).toEqual([["audio_seconds", "credits"], ["credits"], ["audio_seconds"]]);
     // An hourly rate alone cannot bill an answer with credits and no duration, nor credits alone one with a duration and no header.
-    expect(savedPriceProblem({ scribe_v2: { per_hour: 200_000_000 } }, "scribe_v2", "elevenlabs", [stt])).toMatchObject({ kind: "bills_nothing", operation: "elevenlabs.stt" });
+    expect(savedPriceProblem({ scribe_v2: { per_hour: 200_000_000 } }, "scribe_v2", "elevenlabs", [stt])).toMatchObject({ kind: "bills_nothing", providerEndpoint: "POST /v1/speech-to-text" });
     expect(savedPriceProblem({ m: { per_credit: 100_000 } }, "m", "elevenlabs", [stt])).toMatchObject({ kind: "bills_nothing" });
     expect(savedPriceProblem({ m: { per_credit: 100_000, per_hour: 200_000_000 } }, "m", "elevenlabs", [stt])).toBeNull();
   });
 
   it("reads a dollar figure of $0 beside a positive body duration as no report, even with no credits header (4b F10)", () => {
-    const stt = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.stt")!;
+    const stt = declared("elevenlabs", "POST /v1/speech-to-text");
     const zero = new Headers({ "fiat-cost-before-overages": "0", "fiat-currency": "usd" });
     const reading = { usage: { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, noTokens: true as const, audioSeconds: 4.7 }, providerCostUsd: null, closed: null };
     expect(attemptCostUsd(stt, reading, zero)).toBeNull();
@@ -263,7 +264,7 @@ describe("ElevenLabs operations", () => {
   });
 
   it("reads ElevenLabs' dollar figure only in US dollars and as a number 0 or more", () => {
-    const stt = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.stt")!;
+    const stt = declared("elevenlabs", "POST /v1/speech-to-text");
     const cost = (headers: Record<string, string>) => attemptCostUsd(stt, null, new Headers(headers));
     expect(cost({ "fiat-cost-before-overages": "0.0005", "fiat-currency": "usd" })).toBe(0.0005);
     expect(cost({ "fiat-cost-before-overages": "0.0005", "fiat-currency": "USD" })).toBe(0.0005);
@@ -276,7 +277,7 @@ describe("ElevenLabs operations", () => {
 
 describe("text to speech through the proxy", () => {
   it("sends the voice in the path and the key in its header, passes the audio through, and bills the request's characters, keeping the credits beside them (T27)", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.tts"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/text-to-speech/{voice_id}"] });
     // Multilingual v2 really reported 13 credits for these 33 characters.
     fetchSpy.mockResolvedValue(audio("13"));
     const { response, bytes } = await json(`/v2/apps/${appId}/proxy/${slug}/v1/text-to-speech/${VOICE}?output_format=mp3_44100_128`, key, {
@@ -292,21 +293,21 @@ describe("text to speech through the proxy", () => {
     // 33 characters at $80 per million, exact; the 13 credits are recorded beside them.
     const charges = await chargesOf(appId);
     expect(charges).toMatchObject([
-      { operation: "elevenlabs.tts", model: "eleven_multilingual_v2", status: "ok", unit: "characters", units: 33, price_source: "list_rate", measured: "complete", price_is_estimate: 0, cost_nano: 2_640_000 },
+      { provider_endpoint: "POST /v1/text-to-speech/{voice_id}", model: "eleven_multilingual_v2", status: "ok", unit: "characters", units: 33, price_source: "list_rate", measured: "complete", price_is_estimate: 0, cost_nano: 2_640_000 },
     ]);
     expect(JSON.parse(String(charges[0]!.measures_json))).toMatchObject({ secondary_units: "credits" });
     expect(String(charges[0]!.measures_json)).toContain("13000");
   });
 
   it("uses ElevenLabs' default model when the request names none", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.tts"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/text-to-speech/{voice_id}"] });
     fetchSpy.mockResolvedValue(audio("2"));
     await json(`/v2/apps/${appId}/proxy/${slug}/v1/text-to-speech/${VOICE}`, key, { text: "Hello" });
     expect(await chargesOf(appId)).toMatchObject([{ model: "eleven_multilingual_v2", cost_nano: 400_000 }]);
   });
 
   it("bills a stream by the header it sends before the audio", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.tts_stream"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/text-to-speech/{voice_id}/stream"] });
     fetchSpy.mockResolvedValue(audio("7"));
     const { response } = await json(`/v2/apps/${appId}/proxy/${slug}/v1/text-to-speech/${VOICE}/stream`, key, {
       text: "Hello from the gateway cost test.",
@@ -314,11 +315,11 @@ describe("text to speech through the proxy", () => {
     });
     expect(response.status).toBe(200);
     // 33 characters at $40 per million, whatever the credits header says.
-    expect(await chargesOf(appId)).toMatchObject([{ operation: "elevenlabs.tts_stream", model: "eleven_flash_v2_5", unit: "characters", cost_nano: 1_320_000 }]);
+    expect(await chargesOf(appId)).toMatchObject([{ provider_endpoint: "POST /v1/text-to-speech/{voice_id}/stream", model: "eleven_flash_v2_5", unit: "characters", cost_nano: 1_320_000 }]);
   });
 
   it("bills the dearer of the characters and the credits, as an estimate, when a pronunciation dictionary may expand the text (Astra A1)", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.tts"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/text-to-speech/{voice_id}"] });
     const dictionary = [{ pronunciation_dictionary_id: "dict_1", version_id: "v_1" }];
     const send = async (credits: string, locators: unknown[]) => {
       fetchSpy.mockResolvedValueOnce(audio(credits));
@@ -344,7 +345,7 @@ describe("text to speech through the proxy", () => {
   });
 
   it("bills the request's characters exactly when the header is missing", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.tts"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/text-to-speech/{voice_id}"] });
     const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     fetchSpy.mockResolvedValue(audio(null));
     await json(`/v2/apps/${appId}/proxy/${slug}/v1/text-to-speech/${VOICE}`, key, { text: "Hello", model_id: "eleven_flash_v2_5" });
@@ -354,21 +355,21 @@ describe("text to speech through the proxy", () => {
   });
 
   it("bills JSON with timestamps by its header too, without reading the body", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.tts_timestamps"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/text-to-speech/{voice_id}/with-timestamps"] });
     fetchSpy.mockResolvedValue(Response.json({ audio_base64: "AAAA", alignment: {} }, { headers: { "character-cost": "33" } }));
     await json(`/v2/apps/${appId}/proxy/${slug}/v1/text-to-speech/${VOICE}/with-timestamps`, key, { text: "x".repeat(33) });
-    expect(await chargesOf(appId)).toMatchObject([{ operation: "elevenlabs.tts_timestamps", cost_nano: 2_640_000 }]);
+    expect(await chargesOf(appId)).toMatchObject([{ provider_endpoint: "POST /v1/text-to-speech/{voice_id}/with-timestamps", cost_nano: 2_640_000 }]);
   });
 
   it("bills the request's characters when the header is not a plain decimal (4b S1)", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.tts"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/text-to-speech/{voice_id}"] });
     fetchSpy.mockResolvedValue(audio("0x21"));
     await json(`/v2/apps/${appId}/proxy/${slug}/v1/text-to-speech/${VOICE}`, key, { text: "Hello", model_id: "eleven_flash_v2_5" });
     expect(await chargesOf(appId)).toMatchObject([{ unit: "characters", measured: "complete", cost_nano: 200_000 }]);
   });
 
   it("bills the request's characters when the credits reported are too large to charge, never leaving the call unpriced (4b S2)", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.tts"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/text-to-speech/{voice_id}"] });
     fetchSpy.mockResolvedValue(audio("1e12"));
     await json(`/v2/apps/${appId}/proxy/${slug}/v1/text-to-speech/${VOICE}`, key, { text: "Hello", model_id: "eleven_multilingual_v2" });
     // 5 characters at $80 per million.
@@ -378,7 +379,7 @@ describe("text to speech through the proxy", () => {
   it("bills characters at the customer's own rate, with credits only a cross-check beside them", async () => {
     // $0.00005 a credit, stored as nano-dollars; characters at $50 per million.
     const { appId, slug, key } = await setup(
-      { operations: ["elevenlabs.tts"], models: ["eleven_multilingual_v2"] },
+      { provider_endpoints: ["POST /v1/text-to-speech/{voice_id}"], models: ["eleven_multilingual_v2"] },
       { eleven_multilingual_v2: { per_credit: 50_000, per_million_characters: 50_000_000_000 } },
     );
     fetchSpy.mockResolvedValue(audio("13"));
@@ -390,7 +391,7 @@ describe("text to speech through the proxy", () => {
 
 describe("speech to text through the proxy", () => {
   it("bills ElevenLabs' own dollar figure, and removes webhook fields so the answer comes back now", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.stt"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/speech-to-text"] });
     fetchSpy.mockResolvedValue(
       Response.json(
         { text: "Hello.", audio_duration_secs: 4.7090625 },
@@ -415,12 +416,12 @@ describe("speech to text through the proxy", () => {
     expect(sent.has("webhook")).toBe(false);
     expect(sent.has("webhook_id")).toBe(false);
     expect(await chargesOf(appId)).toMatchObject([
-      { operation: "elevenlabs.stt", model: "scribe_v2", status: "ok", price_source: "provider_usd", cost_nano: 500_000 },
+      { provider_endpoint: "POST /v1/speech-to-text", model: "scribe_v2", status: "ok", price_source: "provider_usd", cost_nano: 500_000 },
     ]);
   });
 
   it("bills the audio's length at ElevenLabs' $0.20 an hour when the dollar figure is in another currency (4b F4)", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.stt"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/speech-to-text"] });
     fetchSpy.mockResolvedValue(
       Response.json(
         { text: "Hello.", audio_duration_secs: 4.7090625 },
@@ -433,7 +434,7 @@ describe("speech to text through the proxy", () => {
   });
 
   it("bills the audio's length when ElevenLabs' dollar figure is too large to store, and never retries that figure (4b S2, F7)", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.stt"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/speech-to-text"] });
     const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     fetchSpy.mockResolvedValue(
       Response.json(
@@ -447,7 +448,7 @@ describe("speech to text through the proxy", () => {
   });
 
   it("never sends a client's single-use token, and keeps the other query options (4b S5)", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.stt"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/speech-to-text"] });
     fetchSpy.mockResolvedValue(Response.json({ text: "Hello." }, { headers: { "character-cost": "5", "fiat-cost-before-overages": "0.0005", "fiat-currency": "usd" } }));
     await upload(`/v2/apps/${appId}/proxy/${slug}/v1/speech-to-text?token=sutkn_client&enable_logging=false`, key, {
       model_id: "scribe_v2",
@@ -459,7 +460,7 @@ describe("speech to text through the proxy", () => {
   });
 
   it("leaves a model with no price of ours and no dollar figure unresolved, and asks the sweep to price it later (4b F3)", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.stt"] });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/speech-to-text"] });
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     fetchSpy.mockResolvedValue(Response.json({ text: "Hello." }, { headers: { "character-cost": "5" } }));
     await upload(`/v2/apps/${appId}/proxy/${slug}/v1/speech-to-text`, key, { model_id: "scribe_v9", file: new Blob([new Uint8Array(8)]) });
@@ -470,7 +471,7 @@ describe("speech to text through the proxy", () => {
   });
 
   it("asks the sweep to price a charge whose reported unit the price cannot bill yet (4b F3)", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.stt"] }, { m: { per_credit: 100_000 } });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/speech-to-text"] }, { m: { per_credit: 100_000 } });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     // No credits header: only the audio's length, which a price in credits cannot bill.
     fetchSpy.mockResolvedValue(Response.json({ text: "Hello.", audio_duration_secs: 4.7 }));
@@ -482,7 +483,7 @@ describe("speech to text through the proxy", () => {
 
   it("bills the provider's own credits before the audio's length it reports beside them, even when the length is dearer (4b A1)", async () => {
     const { appId, slug, key } = await setup(
-      { operations: ["elevenlabs.stt"], models: ["scribe_v2"] },
+      { provider_endpoints: ["POST /v1/speech-to-text"], models: ["scribe_v2"] },
       { scribe_v2: { per_credit: 50_000, per_hour: 200_000_000 } },
     );
     fetchSpy.mockResolvedValue(
@@ -497,7 +498,7 @@ describe("speech to text through the proxy", () => {
   });
 
   it("bills credits at the customer's rate when ElevenLabs sends no dollar figure", async () => {
-    const { appId, slug, key } = await setup({ operations: ["elevenlabs.stt"], models: ["scribe_v2"] }, { scribe_v2: { per_credit: 100_000 } });
+    const { appId, slug, key } = await setup({ provider_endpoints: ["POST /v1/speech-to-text"], models: ["scribe_v2"] }, { scribe_v2: { per_credit: 100_000 } });
     fetchSpy.mockResolvedValue(Response.json({ text: "Hello." }, { headers: { "character-cost": "5" } }));
     await upload(`/v2/apps/${appId}/proxy/${slug}/v1/speech-to-text`, key, { model_id: "scribe_v2", file: new Blob([new Uint8Array(8)]) });
     expect(await chargesOf(appId)).toMatchObject([{ price_source: "customer_rate", unit: "credits", cost_nano: 500_000 }]);

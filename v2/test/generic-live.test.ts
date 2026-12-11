@@ -29,8 +29,11 @@ import { passthroughJson } from "../src/admin/providers.ts";
 import { GatewayError } from "../src/core/errors.ts";
 import { websocketPrice } from "../src/pricing/billability.ts";
 import type { PassthroughPath } from "../src/providers/matcher.ts";
-import { compiledPassthrough, compiledWebsocket, readPassthrough, storedPassthrough } from "../src/providers/passthrough.ts";
-import { adapterFor, closeForRelay } from "../src/relay/contract.ts";
+import { customDescription } from "../src/providers/custom.ts";
+import { readPassthrough, storedPassthrough } from "../src/providers/passthrough.ts";
+import { compiled, listedEndpointOf } from "../src/providers/provider-endpoint.ts";
+import { adapterOf } from "./declarations.ts";
+import { closeForRelay } from "../src/relay/contract.ts";
 import { checkpointForRelay, priceSlice } from "../src/relay/checkpoint.ts";
 import { issueTicket } from "../src/relay/tickets.ts";
 import { MemoryStore, ticketFor } from "./relay-stand-ins.ts";
@@ -83,9 +86,12 @@ describe(`saving a WebSocket path (step 10b, split keys ${splitKeysOn ? "on" : "
     ]);
     const paths = readPassthrough(stored);
     expect(paths[0]).toEqual(LIVE);
-    // An HTTP request reaches only the plain path; a live session only the WebSocket one.
-    expect(compiledPassthrough(paths).map((one) => one.listed.path)).toEqual(["v1/echo/{id}"]);
-    expect(compiledWebsocket(paths).map((one) => one.listed.path)).toEqual(["v1/live"]);
+    // An HTTP request reaches only the plain path; a live session only the WebSocket one, as WS.
+    const provider = compiled(customDescription({ ...custom, paths }));
+    expect(provider.list()).toEqual(["WS /v1/live", "GET /v1/echo/{id}"]);
+    expect(provider.match("GET", "v1/echo/1")).toMatchObject({ kind: "listed", endpoint: "GET /v1/echo/{id}", owner: "connection" });
+    expect(provider.match("GET", "v1/live")).toBeNull();
+    expect(provider.match("WS", "v1/live")).toMatchObject({ kind: "listed", endpoint: "WS /v1/live" });
     // A price of $0 a minute is the customer's own price, as $0 a request is.
     expect(saved([{ method: "GET", path: "v1/live", websocket: true, per_minute: 0 }])).not.toMatch(/^refused/u);
   });
@@ -112,7 +118,7 @@ describe(`saving a WebSocket path (step 10b, split keys ${splitKeysOn ? "on" : "
 
   it("refuses a WebSocket path that is a known provider's built-in session: that one is metered by its own adapter", () => {
     const xai = saved([{ method: "GET", path: "v1/realtime", websocket: true, per_minute: 0.06 }], [], { baseUrl: "https://api.x.ai/", auth: AUTH });
-    expect(xai).toMatch(/^refused: .*built-in xai\.realtime endpoint/u);
+    expect(xai).toMatch(/^refused: .*built-in WS \/v1\/realtime endpoint/u);
   });
 
   it("keeps saving what was saved before: plain paths stay as they were, and a plain path made a WebSocket path is judged as new", () => {
@@ -170,8 +176,9 @@ describe(`saving a WebSocket path (step 10b, split keys ${splitKeysOn ? "on" : "
     expect(((await response.json()) as { provider: { passthrough: unknown } }).provider.passthrough).toEqual([http, live]);
     // An HTTP request reaches only the plain one, a live session only the WebSocket one.
     const paths = readPassthrough(storedPassthrough([{ method: "GET", path: "v1/live" }, LIVE], AUTH));
-    expect(compiledPassthrough(paths).map((one) => one.listed.websocket)).toEqual([undefined]);
-    expect(compiledWebsocket(paths).map((one) => one.listed.websocket)).toEqual([true]);
+    const provider = compiled(customDescription({ ...custom, paths }));
+    expect(provider.match("GET", "v1/live")).toMatchObject({ endpoint: "GET /v1/live", listing: { method: "GET", path: "v1/live" } });
+    expect(provider.match("WS", "v1/live")).toMatchObject({ endpoint: "WS /v1/live", listing: { websocket: true } });
     expect(saved([{ method: "GET", path: "v1/live" }, { method: "GET", path: "v1/live" }])).toContain("matches the same requests as another endpoint");
   });
 
@@ -197,7 +204,7 @@ describe(`a WebSocket session's price (step 10b, split keys ${splitKeysOn ? "on"
 // ---------------------------------------------------------------------------
 // Starting a session on the path.
 
-async function seedLive(paths: readonly PassthroughPath[], operations: readonly string[], models?: readonly string[]) {
+async function seedLive(paths: readonly PassthroughPath[], endpoints: readonly string[], models?: readonly string[]) {
   await seedAccount();
   const id = crypto.randomUUID().replaceAll("-", "");
   const slug = `live-${id.slice(0, 6)}`;
@@ -212,7 +219,7 @@ async function seedLive(paths: readonly PassthroughPath[], operations: readonly 
     .run();
   const appId = await seedRoutedApp(
     { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-    { providers: { [slug]: { operations, ...(models === undefined ? {} : { models }) } } },
+    { providers: { [slug]: { provider_endpoints: endpoints, ...(models === undefined ? {} : { models }) } } },
   );
   const { key } = await seedAppKey(appId);
   return { id, appId, slug, key };
@@ -230,13 +237,13 @@ const start = (appId: string, slug: string, key: string, body: Record<string, un
 
 describe(`starting a session on a WebSocket path (step 10b, split keys ${splitKeysOn ? "on" : "off"})`, () => {
   it("starts it on a conversational slot with the generic adapter: the app's options go on without its own credentials, and the key goes in the connection's header", async () => {
-    const { appId, slug, key } = await seedLive([PLAIN, LIVE], ["custom.paths"]);
+    const { appId, slug, key } = await seedLive([PLAIN, LIVE], ["GET /v1/echo/{id}", "WS /v1/live"]);
     const response = await start(appId, slug, key, { path: "v1/live?voice=alloy&api_key=theirs&access_token=t&x-api-key=k&Authorization=b&apiKey=c&accessToken=d&lang=en", model: "ignored" });
     expect(response.status).toBe(201);
     const { payload } = parseTicket(((await response.json()) as { ticket: string }).ticket)!;
-    expect(payload).toMatchObject({ providerType: "custom", operation: "websocket", model: "", slot: "conversational", mode: "relayed", sessionTotal: false });
+    expect(payload).toMatchObject({ providerType: "custom", providerEndpoint: "WS /v1/live", model: "", slot: "conversational", mode: "relayed", sessionTotal: false });
     expect(payload.url).toBe("https://live.example.com/v1/live?voice=alloy&lang=en");
-    expect(adapterFor(payload)).toBe("generic");
+    expect(adapterOf(payload)).toBe("generic");
     // The listing's rate as the session started, signed, for the gateway to price its slices at.
     expect(payload.perMinuteNano).toBe(PER_MINUTE_NANO);
     // The relay sends the key only in the header and format the connection names, never in the address.
@@ -254,12 +261,13 @@ describe(`starting a session on a WebSocket path (step 10b, split keys ${splitKe
     expect(generic).not.toHaveProperty("clock");
   });
 
-  it("is reached only by an app that allows custom.paths, only at the listed path, and never by an HTTP request", async () => {
-    const without = await seedLive([LIVE], ["custom.openai-chat"]);
+  it("is reached only by an app that allows its WS endpoint, only at the listed path, and never by an HTTP request", async () => {
+    // The plain path's GET at the same text is another endpoint: it never allows the session.
+    const without = await seedLive([PLAIN, LIVE, { method: "GET", path: "v1/live" }], ["GET /v1/live"]);
     const refused = await start(without.appId, without.slug, without.key, { path: "v1/live" });
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ error: { code: "path_not_allowed" } });
-    const { appId, slug, key } = await seedLive([PLAIN, LIVE], ["custom.paths"], ["some-model"]);
+    const { appId, slug, key } = await seedLive([PLAIN, LIVE], ["GET /v1/echo/{id}", "WS /v1/live"], ["some-model"]);
     // A plain listed path is HTTP passthrough, not a live session.
     expect((await start(appId, slug, key, { path: "v1/echo/1" })).status).toBe(403);
     expect((await start(appId, slug, key, { path: "v1/other" })).status).toBe(403);
@@ -277,7 +285,7 @@ describe(`starting a session on a WebSocket path (step 10b, split keys ${splitKe
 // The session's slices at the checkpoint, and in the pricing sweep.
 
 async function startedSession(paths: readonly PassthroughPath[] = [LIVE]) {
-  const seeded = await seedLive(paths, ["custom.paths"]);
+  const seeded = await seedLive(paths, paths.map(listedEndpointOf));
   const response = await start(seeded.appId, seeded.slug, seeded.key, { path: "v1/live" });
   expect(response.status).toBe(201);
   const { ticket, session_id: sessionId } = (await response.json()) as { ticket: string; session_id: string };
@@ -298,7 +306,7 @@ async function checkpoint(ticket: string, seq: number, sessionMs: number, from: 
 }
 
 const slicesOf = async (sessionId: string) =>
-  (await ledger().prepare("SELECT id, operation, model, cost_nano, price_source, unit, units, session_ms FROM charge WHERE owner_id = ? ORDER BY seq, id").bind(sessionId).all())
+  (await ledger().prepare("SELECT id, provider_endpoint, model, cost_nano, price_source, unit, units, session_ms FROM charge WHERE owner_id = ? ORDER BY seq, id").bind(sessionId).all())
     .results as Record<string, unknown>[];
 
 describe(`a WebSocket session's slices (step 10b, split keys ${splitKeysOn ? "on" : "off"})`, () => {
@@ -316,8 +324,8 @@ describe(`a WebSocket session's slices (step 10b, split keys ${splitKeysOn ? "on
     await closeForRelay(env, ticket, { finalSlice: 2, endReason: "client_closed", endedAt: payload.start + 90_000 }, payload.start + 90_000, (promise) => ctx.waitUntil(promise));
     await waitOnExecutionContext(ctx);
     expect(await slicesOf(sessionId)).toEqual([
-      { id: `${sessionId}:slice:1`, operation: "websocket", model: "", cost_nano: 60_000_000, price_source: "customer_rate", unit: "session_seconds", units: 60_000, session_ms: 60_000 },
-      { id: `${sessionId}:slice:2`, operation: "websocket", model: "", cost_nano: 30_000_000, price_source: "customer_rate", unit: "session_seconds", units: 30_000, session_ms: 30_000 },
+      { id: `${sessionId}:slice:1`, provider_endpoint: "WS /v1/live", model: "", cost_nano: 60_000_000, price_source: "customer_rate", unit: "session_seconds", units: 60_000, session_ms: 60_000 },
+      { id: `${sessionId}:slice:2`, provider_endpoint: "WS /v1/live", model: "", cost_nano: 30_000_000, price_source: "customer_rate", unit: "session_seconds", units: 30_000, session_ms: 30_000 },
     ]);
     // Saved as the session's price, which the pricing sweep prices any of its slices at.
     const saved = await ledger().prepare("SELECT rates_json FROM session WHERE id = ?").bind(sessionId).first<{ rates_json: string }>();
@@ -354,7 +362,7 @@ function core() {
     log: () => undefined,
     vault: { sessionKey: async () => ({ key: { value: SECRET, header: AUTH.header, format: AUTH.format }, target: "https://live.example.com/v1/live" }) as never },
     main: {
-      open: async () => ({ deadline: startedAt + 30 * 60_000, mode: "relayed", operation: "websocket", model: "", checkpointIntervalMs: 60_000, version: 2, adapter: "generic" }) as never,
+      open: async () => ({ deadline: startedAt + 30 * 60_000, mode: "relayed", model: "", checkpointIntervalMs: 60_000, version: 2, adapter: "generic" }) as never,
       checkpoint: async (_ticket: string, input: { slice: Slice | null; accounting: boolean }) => {
         checkpoints.push(structuredClone(input));
         return { decision: "continue", reasons: [], written: true } as never;
@@ -366,7 +374,7 @@ function core() {
     },
     provider: { connect: async () => ({ callId: null, close: () => undefined }) },
   });
-  const { text, ticket } = ticketFor(startedAt, { providerType: "custom", operation: "websocket", model: "", url: "https://live.example.com/v1/live" });
+  const { text, ticket } = ticketFor(startedAt, { providerType: "custom", providerEndpoint: "WS /v1/live", model: "", url: "https://live.example.com/v1/live" });
   const slices = () => checkpoints.map((one) => one.slice).filter((slice): slice is Slice => slice !== null);
   return {
     store,
@@ -426,7 +434,7 @@ describe(`a WebSocket session through the real relay (step 10b, split keys ${spl
       appKeyId: null,
       providerType: "custom",
       connectionId: connection,
-      operation: "websocket",
+      providerEndpoint: "WS /v1/live",
       model: "",
       mode: "relayed",
       slot: "conversational",

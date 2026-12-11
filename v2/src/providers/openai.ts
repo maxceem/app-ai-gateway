@@ -72,54 +72,52 @@ export const openai = defineProvider({
   // No regional hosts: OpenAI's data residency hosts cost more only for some
   // models, and its pages give no release date for most, so requests through
   // them bill as through the global host (v1).
-  endpoints: withV1Paths("openai", [
+  endpoints: withV1Paths([
     // OpenAI's Chat Completions deprecated `max_tokens` for `max_completion_tokens`.
-    chat("openai.chat", "v1/chat/completions", { cap: "chat-completion-tokens" }),
-    responses("openai.responses", "v1/responses"),
-    transcription("openai.transcription", "v1/audio/transcriptions"),
+    chat("v1/chat/completions", { cap: "chat-completion-tokens" }),
+    responses("v1/responses"),
+    transcription("v1/audio/transcriptions"),
     // Images report token usage, with image tokens apart.
-    images("openai.images", "v1/images/generations"),
-    images("openai.images.edits", "v1/images/edits", { uploads: true }),
-    embeddings("openai.embeddings", "v1/embeddings"),
-    speech("openai.speech", "v1/audio/speech"),
+    images("v1/images/generations"),
+    images("v1/images/edits", { uploads: true }),
+    embeddings("v1/embeddings"),
+    speech("v1/audio/speech"),
     declareEndpoint({
-      name: "openai.realtime",
-      match: { method: "GET", path: "v1/realtime" },
+      match: { method: "WS", path: "v1/realtime" },
       lifecycle: "session",
       transport: "websocket",
       model: { in: "query", name: "model" },
       // Only the Realtime models billed by tokens: an image or chat model's own price is not judged here
       // (Sol, #269), and the per-minute transcription and translation models are not this session's.
       modelKinds: ["realtime"],
-      meter: { kind: "provider_event", adapter: "openai-realtime", tokensOnly: true },
-      session: { slot: "conversational", mode: "relayed" },
+      meter: { kind: "provider_event", tokensOnly: true },
+      session: { slot: "conversational", mode: "relayed", adapter: "openai" },
     }),
     // The same Realtime session over WebRTC, observed (step 12): the relay creates the call from the app's
     // offer, with the session's model, and reads usage from the call's side channel. Media goes between the
     // device and OpenAI. Never served as a plain call: an app asks for a session, as for any live session.
     declareEndpoint({
-      name: "openai.realtime.calls",
       match: { method: "POST", path: "v1/realtime/calls" },
       lifecycle: "session",
       transport: "webrtc",
       model: { in: "body", field: "model" },
       modelKinds: ["realtime"],
-      meter: { kind: "provider_event", adapter: "openai-realtime", tokensOnly: true },
-      session: { slot: "conversational", mode: "observed" },
+      meter: { kind: "provider_event", tokensOnly: true },
+      // Observed (step 12): the same events, read from the call's side channel.
+      session: { slot: "conversational", mode: "observed", adapter: "openai" },
     }),
     // GPT-Live (9g): billed by the minute, by OpenAI's own voice seconds and the relay's clock
     // (`relay/src/adapters.js`), plus each backend model call at its own model's price. The model is in
     // the client's first message, `session.start`; the relay sets it to the session's, and lets the
     // backend name only a model the app may call through Responses, with function tools only.
     declareEndpoint({
-      name: "openai.live",
-      match: { method: "GET", path: "v1/live/sessions" },
+      match: { method: "WS", path: "v1/live/sessions" },
       lifecycle: "session",
       transport: "websocket",
       model: { in: "body", field: "model" },
       modelKinds: ["live"],
       meter: { kind: "wall_clock" },
-      session: { slot: "conversational", mode: "relayed", backend: { operation: "openai.responses", tools: ["function"] } },
+      session: { slot: "conversational", mode: "relayed", adapter: "gptlive", backend: { providerEndpoint: "POST /v1/responses", tools: ["function"] } },
     }),
   ], { chat: { cap: "chat-completion-tokens" } }),
 });

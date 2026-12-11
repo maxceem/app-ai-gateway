@@ -207,7 +207,7 @@ describe("a GPT-Live session's billing (step 9g)", () => {
       log: () => undefined,
       vault: { sessionKey: async () => ({ key: { value: "sk", header: "authorization", format: "Bearer {key}" }, target: "https://api.openai.com/v1/live/sessions" }) as never },
       main: {
-        open: async () => ({ deadline: now + 30 * 60_000, mode: "relayed", operation: "openai.live", checkpointIntervalMs: 60_000, version: 2, adapter: "gptlive", model: "gpt-live-1", backend: BACKEND }) as never,
+        open: async () => ({ deadline: now + 30 * 60_000, mode: "relayed", checkpointIntervalMs: 60_000, version: 2, adapter: "gptlive", model: "gpt-live-1", backend: BACKEND }) as never,
         checkpoint: async (_ticket: string, input: { slice: Slice | null }) => {
           checkpoints.push(structuredClone(input.slice));
           return { decision: "continue", reasons: [], written: true } as never;
@@ -219,7 +219,7 @@ describe("a GPT-Live session's billing (step 9g)", () => {
       },
       provider: { connect: async () => ({ callId: null, close: () => undefined }) },
     });
-    const { text, ticket } = ticketFor(now, { providerType: "openai", operation: "openai.live", model: "gpt-live-1", url: "https://api.openai.com/v1/live/sessions" });
+    const { text, ticket } = ticketFor(now, { providerType: "openai", providerEndpoint: "WS /v1/live/sessions", model: "gpt-live-1", url: "https://api.openai.com/v1/live/sessions" });
     const slices = () => checkpoints.filter((slice): slice is Slice => slice !== null);
     return { closes, slices, text, ticket, parts, client: { close: () => undefined }, instance: () => new SessionCore(parts()), tick: (ms: number) => void (now += ms) };
   }

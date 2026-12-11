@@ -279,9 +279,9 @@ describe("summary", () => {
     await authEvent({ appId, at: daysAgo(10), outcome: "attest_failed", asn: 13335, network: "Cloudflare" });
     await rejection({ appId, at: yesterday, reason: "blocked_user", scope: "user" });
     await ledger().prepare(
-      `INSERT INTO charge (id, kind, account_id, app_id, owner_type, owner_id, provider_type, operation, model, status, cost_nano,
+      `INSERT INTO charge (id, kind, account_id, app_id, owner_type, owner_id, provider_type, provider_endpoint, model, status, cost_nano,
          measured, price_source, measures_json, used_at, usage_day, written_at)
-       VALUES (?, 'attempt', ?, ?, 'call', ?, 'openai', 'openai.chat', 'gpt-4o-mini', 'provider_error', NULL, 'complete', 'list_rate', '{}', ?, ?, ?)`,
+       VALUES (?, 'attempt', ?, ?, 'call', ?, 'openai', 'POST /v1/chat/completions', 'gpt-4o-mini', 'provider_error', NULL, 'complete', 'list_rate', '{}', ?, ?, ?)`,
     )
       .bind(`ch_${crypto.randomUUID().slice(0, 8)}`, ACCOUNT_ID, appId, `call_${crypto.randomUUID().slice(0, 8)}`, yesterday, dayOf(yesterday), yesterday)
       .run();

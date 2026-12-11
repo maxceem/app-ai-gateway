@@ -246,8 +246,8 @@ describe("requests for an account with split keys on", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  async function app(slug: string, operations = ["openai.chat"]) {
-    const appId = await seedRoutedApp({ type: "api_key", end_user: { source: "none" } }, { providers: { [slug]: { operations } } });
+  async function app(slug: string, endpoints = ["POST /v1/chat/completions"]) {
+    const appId = await seedRoutedApp({ type: "api_key", end_user: { source: "none" } }, { providers: { [slug]: { provider_endpoints: endpoints } } });
     return { appId, key: await seedAppKey(appId) };
   }
 
@@ -265,7 +265,7 @@ describe("requests for an account with split keys on", () => {
   describe("the app's share at /auth/token (phase 3)", () => {
     async function attestApp() {
       const { slug } = await seedSplitConnection();
-      const appId = await seedRoutedApp(attestAuthentication({ verify_on: "token_exchange" }), { providers: { [slug]: { operations: ["openai.chat"] } } });
+      const appId = await seedRoutedApp(attestAuthentication({ verify_on: "token_exchange" }), { providers: { [slug]: { provider_endpoints: ["POST /v1/chat/completions"] } } });
       return { slug, appId, install: await registerTestInstall(appId) };
     }
 
@@ -410,7 +410,7 @@ describe("requests for an account with split keys on", () => {
 
   it("keeps a copy of a fal job's key on its check row, which opens with no credential", async () => {
     const { slug, id } = await seedSplitConnection("fal");
-    const { appId, key } = await app(slug, ["fal.queue"]);
+    const { appId, key } = await app(slug, ["POST /queue/{model...}"]);
     fetchSpy.mockResolvedValue(
       Response.json({
         request_id: "req-1",
@@ -451,7 +451,7 @@ describe("requests for an account with split keys on", () => {
 
   it("ends a job's check, keeping the estimate, when its key copy could not be made", async () => {
     const { slug } = await seedSplitConnection("fal");
-    const { appId, key } = await app(slug, ["fal.queue"]);
+    const { appId, key } = await app(slug, ["POST /queue/{model...}"]);
     fetchSpy.mockResolvedValue(Response.json({ request_id: "req-2", status: "IN_QUEUE" }));
     const response = await call(`/v2/apps/${appId}/proxy/${slug}/queue/fal-ai/flux/dev`, {
       method: "POST",

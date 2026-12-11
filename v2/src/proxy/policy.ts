@@ -1,5 +1,5 @@
 /**
- * An operation's request policy (plan section 4.1), ported from v1's
+ * A declaration's request policy (plan section 4.1), ported from v1's
  * output caps and body rules.
  *
  * - Background work: a request that asks the provider to run it in the
@@ -23,8 +23,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /** Refuses a request whose background option is set to a literal `true`. */
-export function refuseBackground(operation: ProviderEndpointDeclaration, body: Record<string, unknown>): void {
-  for (const option of operation.background ?? []) {
+export function refuseBackground(declaration: ProviderEndpointDeclaration, body: Record<string, unknown>): void {
+  for (const option of declaration.background ?? []) {
     if (option.field.in !== "body" || fieldAt(body, option.field.field) !== true) continue;
     throw new GatewayError(
       400,
@@ -85,16 +85,16 @@ export function pinServingProviders(
   return true;
 }
 
-/** Applies the app's output cap where the operation's API reads it. */
-export function applyOutputCap(operation: ProviderEndpointDeclaration, body: Record<string, unknown>, cap: number | undefined): boolean {
-  const where = operation.policy?.outputCap;
+/** Applies the app's output cap where the declaration's API reads it. */
+export function applyOutputCap(declaration: ProviderEndpointDeclaration, body: Record<string, unknown>, cap: number | undefined): boolean {
+  const where = declaration.policy?.outputCap;
   if (cap === undefined || where === undefined) return false;
   return OUTPUT_CAPS[where](body, cap);
 }
 
 /** Asks a streamed Chat Completions request to end with its usage. */
-export function requestStreamUsage(operation: ProviderEndpointDeclaration, body: Record<string, unknown>): boolean {
-  if (operation.policy?.streamUsage !== true || body.stream !== true) return false;
+export function requestStreamUsage(declaration: ProviderEndpointDeclaration, body: Record<string, unknown>): boolean {
+  if (declaration.policy?.streamUsage !== true || body.stream !== true) return false;
   const options = asRecord(body.stream_options) ?? {};
   if (options.include_usage === true) return false;
   body.stream_options = { ...options, include_usage: true };

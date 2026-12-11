@@ -97,7 +97,7 @@ export function jobPollHandler(which: "status" | "result" | "cancel") {
       },
       async (caller) => {
         if (claims === null || !(await ownedBy(claims, app, caller.identity.userId))) throw unknownJob();
-        caller.facts.operation = claims.operation;
+        caller.facts.providerEndpoint = claims.providerEndpoint;
         caller.facts.model = claims.model;
         const context = await jobContext(c.env, claims);
         if (context === null) throw unknownJob();
@@ -105,7 +105,7 @@ export function jobPollHandler(which: "status" | "result" | "cancel") {
           throw new GatewayError(502, "provider_disabled", `Provider connection ${claims.slug} is disabled`);
         }
         jobRequestFor(context.spec, which);
-        // Only the query fields the operation lists go upstream, and only on a status poll.
+        // Only the query fields the declaration lists go upstream, and only on a status poll.
         const query = which === "status" ? jobStatusQuery(context.spec, new URL(c.req.url)) : "";
         const links = gatewayLinks(new URL(c.req.url).origin, app.id, jobId);
         // A cancel is only forwarded: the job settles on its status or result as any other.
@@ -126,7 +126,7 @@ export function jobPollHandler(which: "status" | "result" | "cancel") {
         const bodiless = NULL_BODY_STATUSES.has(response.status);
         if (which === "result") {
           if (isFinalResult(context.spec, response)) {
-            // When the operation counts outputs, a copy of the body is read to count
+            // When the declaration counts outputs, a copy of the body is read to count
             // them, at most BODY_READ_LIMIT bytes, in the background: the app gets
             // the body itself, untouched, and never waits on the count.
             const copy = !bodiless && countsOutputs(context.spec) ? response.clone() : null;
