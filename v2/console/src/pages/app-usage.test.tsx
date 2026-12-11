@@ -212,7 +212,11 @@ describe("Usage tab", () => {
       // Imported passthrough charges have no endpoint, but keep their connection.
       { key: null, label: null, provider_type: "openai", connection: "p2", ...totals, charges: 3 },
       { key: null, label: null, provider_type: "openai", connection: "p3", ...totals, charges: 4 },
+      // No endpoint and no connection, from two provider types: still two rows, each led by its mark.
+      { key: null, label: null, provider_type: "openai", connection: null, ...totals, charges: 5 },
+      { key: null, label: null, provider_type: "anthropic", connection: null, ...totals, charges: 6 },
     ];
+    const errors = vi.spyOn(console, "error");
     // The second connection is gone from the list: it keeps its shortened id.
     const providers = [{ id: "p1", slug: "openai-main" }, { id: "p2", slug: "openai-second" }, { id: "p3", slug: "openai-third" }];
     renderUsage({ rows, routes: { "/v2/admin/providers": { body: { providers } } } });
@@ -222,6 +226,11 @@ describe("Usage tab", () => {
     expect(screen.getByText("on deadbe…0123")).toBeTruthy();
     expect(screen.getByText("on openai-second")).toBeTruthy();
     expect(screen.getByText("on openai-third")).toBeTruthy();
+    const bare = screen.getAllByRole("row").filter((row) => row.querySelector("td")?.textContent === "none");
+    expect(bare).toHaveLength(2);
+    const marks = bare.map((row) => row.querySelector("td")!.querySelector("svg")?.outerHTML);
+    expect(marks.every((mark) => mark !== undefined) && marks[0] !== marks[1]).toBe(true);
+    expect(errors.mock.calls.some((call) => String(call[0]).includes("same key"))).toBe(false);
   });
 
   it("says how many charges in a breakdown row are still without a price", async () => {

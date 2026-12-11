@@ -267,11 +267,12 @@ export function UsageTab({ app }: { app: App }) {
                 </TableRow>
               ) : (
                 breakdown.data?.rows.map((row) => (
-                  // One endpoint text may come from several connections: each is a row of its own.
-                  <TableRow key={`${row.connection ?? ""}\u0000${row.key === null ? "none:" : `key:${row.key}`}`}>
+                  // One endpoint text may come from several connections, or provider types: each is a row of its own.
+                  <TableRow key={`${row.provider_type ?? ""}\u0000${row.connection ?? ""}\u0000${row.key === null ? "none:" : `key:${row.key}`}`}>
                     <TableCell className="font-mono text-xs">
                       {row.key === null ? (
                         <span className="inline-flex items-center gap-1.5 font-sans text-muted-foreground">
+                          {dimension === "provider_endpoint" && row.provider_type !== undefined ? <ProviderIcon type={row.provider_type} /> : null}
                           none
                           {/* An imported passthrough or unmatched charge has no endpoint but keeps its connection. */}
                           {dimension === "provider_endpoint" && row.connection != null ? <ConnectionName id={row.connection} /> : null}
