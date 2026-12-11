@@ -9,7 +9,7 @@
  * same events from its side channel (step 12).
  */
 import { chat, embeddings, images, responses, speech, transcription, withV1Paths } from "./llm.ts";
-import { defineOperation, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./operation.ts";
+import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./operation.ts";
 
 /** A client secret's expiry, counted from when it is created. */
 const EXPIRES_AFTER = { anchor: "created_at", seconds: LIVE_TOKEN_WINDOW_SECONDS };
@@ -72,7 +72,7 @@ export const openai = defineProvider({
   // No regional hosts: OpenAI's data residency hosts cost more only for some
   // models, and its pages give no release date for most, so requests through
   // them bill as through the global host (v1).
-  operations: withV1Paths("openai", [
+  endpoints: withV1Paths("openai", [
     // OpenAI's Chat Completions deprecated `max_tokens` for `max_completion_tokens`.
     chat("openai.chat", "v1/chat/completions", { cap: "chat-completion-tokens" }),
     responses("openai.responses", "v1/responses"),
@@ -82,7 +82,7 @@ export const openai = defineProvider({
     images("openai.images.edits", "v1/images/edits", { uploads: true }),
     embeddings("openai.embeddings", "v1/embeddings"),
     speech("openai.speech", "v1/audio/speech"),
-    defineOperation({
+    declareEndpoint({
       name: "openai.realtime",
       match: { method: "GET", path: "v1/realtime" },
       lifecycle: "session",
@@ -97,7 +97,7 @@ export const openai = defineProvider({
     // The same Realtime session over WebRTC, observed (step 12): the relay creates the call from the app's
     // offer, with the session's model, and reads usage from the call's side channel. Media goes between the
     // device and OpenAI. Never served as a plain call: an app asks for a session, as for any live session.
-    defineOperation({
+    declareEndpoint({
       name: "openai.realtime.calls",
       match: { method: "POST", path: "v1/realtime/calls" },
       lifecycle: "session",
@@ -111,7 +111,7 @@ export const openai = defineProvider({
     // (`relay/src/adapters.js`), plus each backend model call at its own model's price. The model is in
     // the client's first message, `session.start`; the relay sets it to the session's, and lets the
     // backend name only a model the app may call through Responses, with function tools only.
-    defineOperation({
+    declareEndpoint({
       name: "openai.live",
       match: { method: "GET", path: "v1/live/sessions" },
       lifecycle: "session",

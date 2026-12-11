@@ -546,12 +546,12 @@ export const MCP_TOOLS: readonly McpTool[] = [
       command: "app snippet",
       summary: "Show first requests for an app: curl for an app called with a key, Swift for an iOS app",
       args: ["app"],
-      view: { rows: "examples", columns: ["provider", "endpoint=Custom Endpoint", "operation", "model"], notes: ["notes"], blocks: ["examples.*.curl", "examples.*.swift"], blockTitle: ["provider", "endpoint", "operation", "model"] },
+      view: { rows: "examples", columns: ["provider", "custom_endpoint=Custom Endpoint", "operation", "model"], notes: ["notes"], blocks: ["examples.*.curl", "examples.*.swift"], blockTitle: ["provider", "custom_endpoint", "operation", "model"] },
     },
     summary: ({ app_id, examples }) =>
       examples.length === 0
         ? `No example requests for app ${app_id} yet; the notes say why.`
-        : `${plural(examples.length, "example request")} for app ${app_id}: ${listed(examples.map((example) => `${example.provider ?? `Custom Endpoint ${example.endpoint}`} ${example.style ?? example.operation}`))}.`,
+        : `${plural(examples.length, "example request")} for app ${app_id}: ${listed(examples.map((example) => `${example.provider ?? `Custom Endpoint ${example.custom_endpoint}`} ${example.style ?? example.operation}`))}.`,
   }),
   {
     name: "validate_app",
@@ -692,7 +692,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: "get_usage_breakdown",
     title: "Get an app's usage by one dimension",
     description:
-      "Returns an app's usage grouped by one dimension over a day range (from, to), largest cost first. From day totals, over at most 400 days: model, provider, connection, status, unit. From the charges (kept 90 days), over at most 31 days: user, install, operation, endpoint, price_source, measured, app_version. Use it to find what drives an app's cost or failures.",
+      "Returns an app's usage grouped by one dimension over a day range (from, to), largest cost first. From day totals, over at most 400 days: model, provider, connection, status, unit. From the charges (kept 90 days), over at most 31 days: user, install, operation, custom_endpoint, price_source, measured, app_version. Use it to find what drives an app's cost or failures.",
     operation: "getAppUsageBreakdown",
     cli: {
       command: "usage breakdown",

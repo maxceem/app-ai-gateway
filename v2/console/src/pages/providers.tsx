@@ -97,8 +97,8 @@ export function appsNaming(apps: readonly App[], slug: string): string[] {
     .filter((app) => {
       const config = app.config;
       if (Object.hasOwn(config.routing.providers, slug)) return true;
-      return Object.values(config.endpoints ?? {}).some(
-        (endpoint) => endpoint.provider === slug || (endpoint.fallback ?? []).some((fallback) => fallback.provider === slug),
+      return Object.values(config.custom_endpoints ?? {}).some(
+        (customEndpoint) => customEndpoint.provider === slug || (customEndpoint.fallback ?? []).some((fallback) => fallback.provider === slug),
       );
     })
     .map((app) => app.name);

@@ -36,7 +36,7 @@ import { errorFacts } from "../core/error-facts.ts";
 import { log } from "../core/log.ts";
 import { compilePassthrough, type CompiledPassthrough, type PassthroughPath } from "./matcher.ts";
 import { deleteAt, writeAt } from "../proxy/request-fields.ts";
-import type { FieldSetting, HttpMethod, OperationDescription, ProviderAuth } from "./operation.ts";
+import type { FieldSetting, HttpMethod, ProviderEndpointDeclaration, ProviderAuth } from "./operation.ts";
 
 /** The operation name every passthrough request's charge carries. */
 export const PASSTHROUGH = "passthrough";
@@ -46,7 +46,7 @@ export const PASSTHROUGH = "passthrough";
  * no model. Its price comes from the listed path (`resolvePassthrough`,
  * `../pricing/billability.ts`), never from a price list.
  */
-export const PASSTHROUGH_OPERATION: OperationDescription = {
+export const PASSTHROUGH_OPERATION: ProviderEndpointDeclaration = {
   name: PASSTHROUGH,
   // Never matched by this: each listed path is matched on its own.
   match: { method: "POST", path: PASSTHROUGH },
@@ -60,7 +60,7 @@ export const PASSTHROUGH_OPERATION: OperationDescription = {
 export const LIVE_TOKEN = "live_token";
 
 /** The operation a mint through a live-session token path is charged as: a passthrough call by another name. */
-export const LIVE_TOKEN_OPERATION: OperationDescription = { ...PASSTHROUGH_OPERATION, name: LIVE_TOKEN };
+export const LIVE_TOKEN_OPERATION: ProviderEndpointDeclaration = { ...PASSTHROUGH_OPERATION, name: LIVE_TOKEN };
 
 /** The operation name a custom provider's listed WebSocket path is charged as (plan D4, D10). */
 export const WEBSOCKET = "websocket";
@@ -72,7 +72,7 @@ export const WEBSOCKET = "websocket";
  * Like any listed path it has no model, and an app reaches it by allowing `custom.paths`. Its query is the
  * session's options, sent on without credential fields.
  */
-export const WEBSOCKET_OPERATION: OperationDescription = {
+export const WEBSOCKET_OPERATION: ProviderEndpointDeclaration = {
   name: WEBSOCKET,
   // Never matched by this: the listed path is matched on its own.
   match: { method: "GET", path: WEBSOCKET },
@@ -83,7 +83,7 @@ export const WEBSOCKET_OPERATION: OperationDescription = {
   session: { slot: "conversational", mode: "relayed", queryOptions: true },
 };
 
-export function isPassthrough(operation: OperationDescription): boolean {
+export function isPassthrough(operation: ProviderEndpointDeclaration): boolean {
   return operation === PASSTHROUGH_OPERATION || operation === LIVE_TOKEN_OPERATION;
 }
 

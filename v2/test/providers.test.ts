@@ -97,7 +97,7 @@ describe("provider descriptions", () => {
     const names = new Set<string>();
     for (const description of Object.values(BUILT_IN_PROVIDERS)) {
       expect(() => new ProviderMatcher(description)).not.toThrow();
-      for (const operation of description.operations) {
+      for (const operation of description.endpoints) {
         expect(names.has(operation.name), operation.name).toBe(false);
         names.add(operation.name);
       }
@@ -826,7 +826,7 @@ describe("OpenRouter's other models", () => {
 
   it("judges an OpenRouter preset's fixed fallback list by the same rule when it is saved", () => {
     const description = BUILT_IN_PROVIDERS.openrouter!;
-    const operation = description.operations.find((op) => op.name === "openrouter.chat")!;
+    const operation = description.endpoints.find((op) => op.name === "openrouter.chat")!;
     const sources = priceSources({ type: "openrouter", rates: null });
     expect(savedAlternativesProblem(description, operation, { models: [SOL] }, LUNA, sources)).toMatch(/fixes its model/);
     expect(savedAlternativesProblem(description, operation, { models: [LUNA] }, LUNA, sources)).toBeNull();

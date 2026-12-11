@@ -100,7 +100,7 @@ describe("the gateway's deadline, through the real binding to a kms vault", () =
     const now = Date.now();
     const config = {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
-      endpoints: { chat: { provider: primary.slug, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: fallback.slug, model: "gpt-4o-mini" }] } },
+      custom_endpoints: { chat: { provider: primary.slug, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: fallback.slug, model: "gpt-4o-mini" }] } },
     };
     await env.DB.prepare("INSERT INTO app(id, account_id, name, config_json, revision, status, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 'active', ?, ?)")
       .bind(appId, ACCOUNT_ID, appId, JSON.stringify(config), now, now)

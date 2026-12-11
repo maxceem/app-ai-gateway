@@ -19,7 +19,7 @@
 import { GatewayError } from "../core/errors.ts";
 import { log } from "../core/log.ts";
 import { callGap, modelSet, resolveAlternative, type Billing, type PriceSources } from "../pricing/billability.ts";
-import { modelBodyField, readingRules, type OperationDescription, type ProviderDescription } from "../providers/operation.ts";
+import { modelBodyField, readingRules, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/operation.ts";
 import type { ServiceMode, ServiceModeValue } from "../usage/service-modes.ts";
 import type { CallAttempt } from "./call-charge.ts";
 import { requestedServiceMode } from "./meter.ts";
@@ -65,7 +65,7 @@ function invalidModels(path: string): GatewayError {
 }
 
 /** Every model `body` names besides its own (`alternativeModels`), in order, each once, with the path it was named at. */
-export function namedAlternatives(description: ProviderDescription, operation: OperationDescription, body: Record<string, unknown>): Map<string, string> {
+export function namedAlternatives(description: ProviderDescription, operation: ProviderEndpointDeclaration, body: Record<string, unknown>): Map<string, string> {
   const named = new Map<string, string>();
   for (const path of readingRules(description, operation).alternativeModels?.paths ?? []) {
     for (const model of modelsAt(body, path)) if (!named.has(model)) named.set(model, path.replaceAll("[]", ""));
@@ -96,7 +96,7 @@ export function namedAlternatives(description: ProviderDescription, operation: O
  */
 export function standingModel(
   description: ProviderDescription,
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   body: Record<string, unknown>,
   own: string | undefined,
   allowed: readonly string[] | undefined,
@@ -120,7 +120,7 @@ export function standingModel(
  * (`alternativeModels.pinWhen`): then the provider can serve it only with a
  * model the gateway judged. True when it changed the body.
  */
-export function pinnedModels(description: ProviderDescription, operation: OperationDescription, body: Record<string, unknown>, model: string): boolean {
+export function pinnedModels(description: ProviderDescription, operation: ProviderEndpointDeclaration, body: Record<string, unknown>, model: string): boolean {
   const pin = readingRules(description, operation).alternativeModels?.pinWhen;
   if (pin === undefined) return false;
   const sent = (name: string) => Object.hasOwn(body, name) && body[name] !== undefined && body[name] !== null;
@@ -137,7 +137,7 @@ export function pinnedModels(description: ProviderDescription, operation: Operat
  */
 export function savedAlternativesProblem(
   description: ProviderDescription,
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   body: Record<string, unknown>,
   model: string,
   sources: PriceSources,
@@ -178,7 +178,7 @@ function folded(key: string): string {
  * `alternativeModels` path and each object on it, and the fields that bring
  * models of their own (`pinWhen`). A well-formed request never has one.
  */
-function refuseMiscasedModelKeys(description: ProviderDescription, operation: OperationDescription, body: Record<string, unknown>): void {
+function refuseMiscasedModelKeys(description: ProviderDescription, operation: ProviderEndpointDeclaration, body: Record<string, unknown>): void {
   const field = modelBodyField(operation);
   const alternatives = readingRules(description, operation).alternativeModels;
   const paths = [...(field === null ? [] : [field]), ...(alternatives?.paths ?? []), ...(alternatives?.pinWhen?.fields ?? [])];
@@ -208,7 +208,7 @@ function refuseMiscasedModelKeys(description: ProviderDescription, operation: Op
  */
 export function judgedAlternatives(
   description: ProviderDescription,
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   body: Record<string, unknown>,
   policy: { readonly allowed: readonly string[] | undefined; readonly sources: PriceSources; readonly baseUrl: string | null },
 ): Alternatives {

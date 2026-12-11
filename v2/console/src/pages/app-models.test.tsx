@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import { toast } from "sonner";
 import { AppDetailPage } from "./app-detail";
-import { endpointOperations, rewriteProblems } from "./app-models";
+import { customEndpointOperations, rewriteProblems } from "./app-models";
 import { appServer } from "@/test/app-server";
 import { testApp } from "@/test/fixtures";
 import { renderAuthenticated } from "@/test/render";
@@ -73,9 +73,9 @@ async function saveAndSettle(done: string) {
   await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull());
 }
 
-/** Opens the endpoints tab with every stored endpoint's row open, as a person would to edit them. */
-async function renderEndpoints() {
-  const view = renderTab("endpoints");
+/** Opens the Custom Endpoints tab with every stored Custom Endpoint's row open, as a person would to edit them. */
+async function renderCustomEndpoints() {
+  const view = renderTab("custom-endpoints");
   await screen.findByRole("button", { name: "Add endpoint" });
   for (const edit of screen.queryAllByRole("button", { name: /^Edit / })) await userEvent.click(edit);
   return view;
@@ -86,7 +86,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("rewriteProblems and endpointOperations", () => {
+describe("rewriteProblems and customEndpointOperations", () => {
   it("asks for both sides of every rewrite, once per model, within the contract's limits, each under its own row", () => {
     expect(rewriteProblems([{ from: "a", to: "b" }])).toEqual([undefined]);
     expect(rewriteProblems([{ from: "a", to: "b" }, { from: "a2", to: "" }])).toEqual([undefined, "Fill in both models, or remove the row."]);
@@ -95,7 +95,7 @@ describe("rewriteProblems and endpointOperations", () => {
   });
 
   it("offers only the operations a Custom Endpoint can use", () => {
-    const operations = endpointOperations({ type: "openai" });
+    const operations = customEndpointOperations({ type: "openai" });
     expect(operations).toContain("openai.chat");
     expect(operations.every((name) => name.startsWith("openai."))).toBe(true);
     expect(operations).not.toContain("passthrough");
@@ -105,8 +105,8 @@ describe("rewriteProblems and endpointOperations", () => {
 
   it("offers a custom provider's operation only at a path a Custom Endpoint can use, as the gateway judges it", () => {
     const custom = (path: string) => ({ type: "custom", baseUrl: "https://llm.example.test", passthrough: [{ method: "POST" as const, path, style: "openai-chat" as const }] });
-    expect(endpointOperations(custom("v1/chat/{deployment}/completions"))).toEqual([]);
-    expect(endpointOperations(custom("v1/chat/completions"))).toEqual(["custom.openai-chat"]);
+    expect(customEndpointOperations(custom("v1/chat/{deployment}/completions"))).toEqual([]);
+    expect(customEndpointOperations(custom("v1/chat/completions"))).toEqual(["custom.openai-chat"]);
   });
 });
 
@@ -182,8 +182,8 @@ describe("Custom Endpoints tab", () => {
   const QUICK = { provider: "openai", operation: "openai.responses", model: "gpt-5.5-mini", fallback: [] };
 
   it("names each endpoint by its slug alone, its address on hover, and opens it from anywhere on its header", async () => {
-    appServer(appWith({ endpoints: { quick: QUICK } }), PROVIDERS);
-    renderTab("endpoints");
+    appServer(appWith({ custom_endpoints: { quick: QUICK } }), PROVIDERS);
+    renderTab("custom-endpoints");
 
     const slug = await screen.findByText("/quick");
     expect(slug.getAttribute("aria-description")).toBe(`POST ${window.location.origin}/v2/apps/my-app/endpoints/quick`);
@@ -205,8 +205,8 @@ describe("Custom Endpoints tab", () => {
       },
       anthropic: { "claude-a": { kind: "text", input: 1, output: 2 } },
     };
-    appServer(appWith({ endpoints: { quick: { ...QUICK, model: "" } } }), { ...PROVIDERS, "/v2/admin/prices": { prices } });
-    renderTab("endpoints");
+    appServer(appWith({ custom_endpoints: { quick: { ...QUICK, model: "" } } }), { ...PROVIDERS, "/v2/admin/prices": { prices } });
+    renderTab("custom-endpoints");
 
     await userEvent.click(await screen.findByText("/quick"));
     const model = screen.getByLabelText("Model") as HTMLInputElement;
@@ -223,8 +223,8 @@ describe("Custom Endpoints tab", () => {
       openai: { "gpt-a": { kind: "text", input: 1, output: 2 } },
       anthropic: { "claude-a": { kind: "text", input: 1, output: 2 }, "claude-b": { kind: "text", input: 1, output: 2 } },
     };
-    appServer(appWith({ endpoints: { quick: QUICK } }), { ...PROVIDERS, "/v2/admin/prices": { prices } });
-    renderTab("endpoints");
+    appServer(appWith({ custom_endpoints: { quick: QUICK } }), { ...PROVIDERS, "/v2/admin/prices": { prices } });
+    renderTab("custom-endpoints");
 
     await userEvent.click(await screen.findByText("/quick"));
     await userEvent.click(screen.getByRole("button", { name: "Add fallback" }));
@@ -239,8 +239,8 @@ describe("Custom Endpoints tab", () => {
   });
 
   it("opens an endpoint with a problem when a save is tried", async () => {
-    appServer(appWith({ endpoints: { quick: QUICK } }), PROVIDERS);
-    renderTab("endpoints");
+    appServer(appWith({ custom_endpoints: { quick: QUICK } }), PROVIDERS);
+    renderTab("custom-endpoints");
 
     await userEvent.click(await screen.findByText("/quick"));
     await userEvent.clear(screen.getByLabelText("Model"));
@@ -252,7 +252,7 @@ describe("Custom Endpoints tab", () => {
 
   it("adds a Custom Endpoint with parameters, a cap and a fallback, as one operation", async () => {
     const server = appServer(testApp(), PROVIDERS);
-    await renderEndpoints();
+    await renderCustomEndpoints();
 
     await userEvent.click(await screen.findByRole("button", { name: "Add endpoint" }));
     await fill(screen.getByLabelText("Slug"), "summarize");
@@ -275,7 +275,7 @@ describe("Custom Endpoints tab", () => {
         operations: [
           {
             op: "add",
-            path: "/config/endpoints",
+            path: "/config/custom_endpoints",
             value: {
               summarize: {
                 provider: "openai",
@@ -293,37 +293,37 @@ describe("Custom Endpoints tab", () => {
   });
 
   it("saves only the field changed, leaving other Custom Endpoints and a stored empty fallback list alone", async () => {
-    const server = appServer(appWith({ endpoints: { quick: QUICK, other: { provider: "openai", operation: "openai.chat", model: "gpt-a" } } }), PROVIDERS);
-    await renderEndpoints();
+    const server = appServer(appWith({ custom_endpoints: { quick: QUICK, other: { provider: "openai", operation: "openai.chat", model: "gpt-a" } } }), PROVIDERS);
+    await renderCustomEndpoints();
 
     const model = (await screen.findAllByLabelText("Model"))[0]!;
     await userEvent.clear(model);
     await fill(model, "gpt-5.5");
     await saveAndSettle("Custom endpoints saved");
 
-    expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/endpoints/quick/model", value: "gpt-5.5" }]);
-    expect((server.state.app.config as { endpoints: unknown }).endpoints).toEqual({
+    expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/custom_endpoints/quick/model", value: "gpt-5.5" }]);
+    expect((server.state.app.config as { custom_endpoints: unknown }).custom_endpoints).toEqual({
       quick: { ...QUICK, model: "gpt-5.5" },
       other: { provider: "openai", operation: "openai.chat", model: "gpt-a" },
     });
   });
 
   it("keeps the operation when the new provider has it too", async () => {
-    const server = appServer(appWith({ endpoints: { quick: QUICK } }), PROVIDERS);
-    await renderEndpoints();
+    const server = appServer(appWith({ custom_endpoints: { quick: QUICK } }), PROVIDERS);
+    await renderCustomEndpoints();
 
     await screen.findByLabelText("Model");
     await chooseOption("Provider", "openai-eu");
     expect(screen.getByRole("combobox", { name: "Provider endpoint" }).textContent).toContain("/v1/responses");
     await saveAndSettle("Custom endpoints saved");
 
-    expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/endpoints/quick/provider", value: "openai-eu" }]);
+    expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/custom_endpoints/quick/provider", value: "openai-eu" }]);
   });
 
   it("keeps a fallback's named operation when its new provider offers it too", async () => {
     const endpoint = { provider: "gemini", operation: "gemini.generate.v1", model: "gemini-a", fallback: [{ provider: "gemini", operation: "gemini.generate.v1", model: "gemini-b" }] };
-    const server = appServer(appWith({ endpoints: { quick: endpoint } }), PROVIDERS);
-    await renderEndpoints();
+    const server = appServer(appWith({ custom_endpoints: { quick: endpoint } }), PROVIDERS);
+    await renderCustomEndpoints();
 
     await screen.findAllByLabelText("Model");
     await chooseOption(screen.getAllByRole("combobox", { name: "Provider" })[1]!, "gemini-eu");
@@ -331,13 +331,13 @@ describe("Custom Endpoints tab", () => {
     await saveAndSettle("Custom endpoints saved");
 
     expect(server.patches[0]!.operations).toEqual([
-      { op: "replace", path: "/config/endpoints/quick/fallback", value: [{ provider: "gemini-eu", operation: "gemini.generate.v1", model: "gemini-b" }] },
+      { op: "replace", path: "/config/custom_endpoints/quick/fallback", value: [{ provider: "gemini-eu", operation: "gemini.generate.v1", model: "gemini-b" }] },
     ]);
   });
 
   it("leaves the operation to choose when the new provider does not have it, never another API", async () => {
-    const server = appServer(appWith({ endpoints: { quick: { provider: "openai", operation: "openai.chat", model: "gpt-a" } } }), PROVIDERS);
-    await renderEndpoints();
+    const server = appServer(appWith({ custom_endpoints: { quick: { provider: "openai", operation: "openai.chat", model: "gpt-a" } } }), PROVIDERS);
+    await renderCustomEndpoints();
 
     await screen.findByLabelText("Model");
     await chooseOption("Provider", "anthropic");
@@ -347,15 +347,15 @@ describe("Custom Endpoints tab", () => {
     await chooseOption("Provider endpoint", "/v1/messages");
     await saveAndSettle("Custom endpoints saved");
     expect(server.patches[0]!.operations).toEqual([
-      { op: "replace", path: "/config/endpoints/quick/provider", value: "anthropic" },
-      { op: "replace", path: "/config/endpoints/quick/operation", value: "anthropic.messages" },
+      { op: "replace", path: "/config/custom_endpoints/quick/provider", value: "anthropic" },
+      { op: "replace", path: "/config/custom_endpoints/quick/operation", value: "anthropic.messages" },
     ]);
   });
 
   it("keeps a fallback's named operation through a provider that lacks it, asking for a choice, and finds it again on the way back", async () => {
     const endpoint = { provider: "openai", operation: "openai.images", model: "gpt-image", fallback: [{ provider: "openai", operation: "openai.images.edits", model: "gpt-image-2" }] };
-    appServer(appWith({ endpoints: { quick: endpoint } }), PROVIDERS);
-    await renderEndpoints();
+    appServer(appWith({ custom_endpoints: { quick: endpoint } }), PROVIDERS);
+    await renderCustomEndpoints();
 
     await screen.findAllByLabelText("Model");
     const fallbackProvider = () => screen.getAllByRole("combobox", { name: "Provider" })[1]!;
@@ -371,8 +371,8 @@ describe("Custom Endpoints tab", () => {
   });
 
   it("applies the chosen operation's rules before saving", async () => {
-    appServer(appWith({ endpoints: { quick: QUICK } }), PROVIDERS);
-    await renderEndpoints();
+    appServer(appWith({ custom_endpoints: { quick: QUICK } }), PROVIDERS);
+    await renderCustomEndpoints();
 
     await screen.findByLabelText("Model");
     await chooseOption("Provider endpoint", "/v1/audio/transcriptions");
@@ -397,8 +397,8 @@ describe("Custom Endpoints tab", () => {
 
   it("judges only new or changed Custom Endpoints by their operation's rules", async () => {
     const legacy = { provider: "openai", operation: "openai.embeddings", model: "text-embed", max_output_tokens: 100 };
-    const server = appServer(appWith({ endpoints: { legacy, quick: QUICK } }), PROVIDERS);
-    await renderEndpoints();
+    const server = appServer(appWith({ custom_endpoints: { legacy, quick: QUICK } }), PROVIDERS);
+    await renderCustomEndpoints();
 
     const model = (await screen.findAllByLabelText("Model"))[1]!;
     await userEvent.clear(model);
@@ -406,13 +406,13 @@ describe("Custom Endpoints tab", () => {
     expect(screen.queryByText(/has no output to cap/)).toBeNull();
     await saveAndSettle("Custom endpoints saved");
 
-    expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/endpoints/quick/model", value: "gpt-5.5" }]);
+    expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/custom_endpoints/quick/model", value: "gpt-5.5" }]);
   });
 
   it("does not count parameters whose keys only moved as a change, so an older Custom Endpoint's cap does not block another's save", async () => {
     const legacy = { provider: "openai", operation: "openai.embeddings", model: "text-embed", max_output_tokens: 100, params: { b: 1, a: 2 } };
-    const server = appServer(appWith({ endpoints: { legacy, quick: QUICK } }), PROVIDERS);
-    await renderEndpoints();
+    const server = appServer(appWith({ custom_endpoints: { legacy, quick: QUICK } }), PROVIDERS);
+    await renderCustomEndpoints();
 
     const params = (await screen.findAllByLabelText("Parameters"))[0]!;
     await userEvent.clear(params);
@@ -424,12 +424,12 @@ describe("Custom Endpoints tab", () => {
     expect(screen.queryByText(/has no output to cap/)).toBeNull();
     await saveAndSettle("Custom endpoints saved");
 
-    expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/endpoints/quick/model", value: "gpt-5.5" }]);
+    expect(server.patches[0]!.operations).toEqual([{ op: "replace", path: "/config/custom_endpoints/quick/model", value: "gpt-5.5" }]);
   });
 
   it("says a rule of the contract under the field it is about, such as a model name too long", async () => {
-    appServer(appWith({ endpoints: { quick: QUICK } }), PROVIDERS);
-    await renderEndpoints();
+    appServer(appWith({ custom_endpoints: { quick: QUICK } }), PROVIDERS);
+    await renderCustomEndpoints();
 
     const model = await screen.findByLabelText("Model");
     await userEvent.clear(model);
@@ -442,7 +442,7 @@ describe("Custom Endpoints tab", () => {
 
   it("refuses a number in the parameters too large to send", async () => {
     appServer(testApp(), PROVIDERS);
-    await renderEndpoints();
+    await renderCustomEndpoints();
 
     await userEvent.click(await screen.findByRole("button", { name: "Add endpoint" }));
     await userEvent.click(screen.getByLabelText("Parameters"));
@@ -454,8 +454,8 @@ describe("Custom Endpoints tab", () => {
 
   it("checks a fallback's own operation when it names one", async () => {
     const withFallback = { provider: "openai", operation: "openai.chat", model: "gpt-a", fallback: [{ provider: "anthropic", operation: "anthropic.messages", model: "claude-haiku-5-5" }] };
-    appServer(appWith({ endpoints: { quick: withFallback } }), PROVIDERS);
-    await renderEndpoints();
+    appServer(appWith({ custom_endpoints: { quick: withFallback } }), PROVIDERS);
+    await renderCustomEndpoints();
 
     const model = (await screen.findAllByLabelText("Model"))[0]!;
     await userEvent.type(model, "-2");
@@ -466,7 +466,7 @@ describe("Custom Endpoints tab", () => {
 
   it("checks the name and the parameters before saving", async () => {
     appServer(testApp(), PROVIDERS);
-    await renderEndpoints();
+    await renderCustomEndpoints();
 
     await userEvent.click(await screen.findByRole("button", { name: "Add endpoint" }));
     await fill(screen.getByLabelText("Slug"), "Bad Name");
@@ -481,9 +481,9 @@ describe("Custom Endpoints tab", () => {
   });
 
   it("shows a refusal about one Custom Endpoint's field inside that field", async () => {
-    const server = appServer(appWith({ endpoints: { quick: QUICK } }), PROVIDERS);
-    server.state.refuse = { status: 400, code: "invalid_request", message: "config.endpoints.quick.model: gpt-unknown has no price" };
-    await renderEndpoints();
+    const server = appServer(appWith({ custom_endpoints: { quick: QUICK } }), PROVIDERS);
+    server.state.refuse = { status: 400, code: "invalid_request", message: "config.custom_endpoints.quick.model: gpt-unknown has no price" };
+    await renderCustomEndpoints();
 
     const model = await screen.findByLabelText("Model");
     await userEvent.clear(model);
@@ -495,12 +495,12 @@ describe("Custom Endpoints tab", () => {
   });
 
   it("removes the field when the last Custom Endpoint is removed", async () => {
-    const server = appServer(appWith({ endpoints: { quick: QUICK } }), PROVIDERS);
-    await renderEndpoints();
+    const server = appServer(appWith({ custom_endpoints: { quick: QUICK } }), PROVIDERS);
+    await renderCustomEndpoints();
 
     await userEvent.click(await screen.findByRole("button", { name: "Remove endpoint" }));
     await saveAndSettle("Custom endpoints saved");
 
-    expect(server.patches[0]!.operations).toEqual([{ op: "remove", path: "/config/endpoints" }]);
+    expect(server.patches[0]!.operations).toEqual([{ op: "remove", path: "/config/custom_endpoints" }]);
   });
 });

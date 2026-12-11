@@ -20,7 +20,7 @@ import { APP_SESSION_CAPS, AppConfigSchema, conversationsAreDefault, emptyRouteP
 import { requirePlanFeature } from "../billing/access.ts";
 import { conversationsBucket } from "../conversations/storage.ts";
 import { GatewayError } from "../core/errors.ts";
-import type { Endpoint } from "../contracts/app-config.ts";
+import type { CustomEndpoint } from "../contracts/app-config.ts";
 import {
   callGap,
   callKey,
@@ -43,7 +43,7 @@ import type { PassthroughPath } from "../providers/matcher.ts";
 import { connectionOperations } from "../contracts/connection-operations.ts";
 import { accountApps, checkAppPassthrough, checkAppsPassthrough, passthroughTarget, type AccountApps, type PassthroughTarget } from "./app-passthrough.ts";
 import type { CustomerRates } from "../pricing/prices.ts";
-import { attemptCopy, endpointShape } from "../providers/endpoints.ts";
+import { attemptCopy, customEndpointShape } from "../providers/custom-endpoints.ts";
 import { requestedServiceMode } from "../proxy/meter.ts";
 import { savedAlternativesProblem } from "../proxy/alternatives.ts";
 import { applyOutputCap, refuseBackground } from "../proxy/policy.ts";
@@ -125,7 +125,7 @@ export function parseAppConfig(raw: unknown): AppConfig {
   if (config.routing.model_rewrites !== undefined && Object.keys(config.routing.model_rewrites).length === 0) {
     delete config.routing.model_rewrites;
   }
-  if (config.endpoints !== undefined && Object.keys(config.endpoints).length === 0) delete config.endpoints;
+  if (config.custom_endpoints !== undefined && Object.keys(config.custom_endpoints).length === 0) delete config.custom_endpoints;
   for (const route of Object.values(config.routing.providers)) {
     if (route.passthrough !== undefined && route.passthrough.length === 0) delete route.passthrough;
   }
@@ -155,16 +155,16 @@ export async function checkConversations(env: Env, accountId: string, next: AppC
   await requirePlanFeature(env, accountId, "conversationStorage");
 }
 
-/** An app's stored routing entries and endpoints, by slug, read loosely: they were valid when saved. */
+/** An app's stored routing entries and Custom Endpoints, by slug, read loosely: they were valid when saved. */
 export interface StoredEntries {
   /** `routing.all_providers`: every connection of the account is reached, those `providers` leaves out for everything. */
   readonly allProviders?: boolean;
   readonly providers: Readonly<Record<string, unknown>>;
-  readonly endpoints: Readonly<Record<string, unknown>>;
+  readonly customEndpoints: Readonly<Record<string, unknown>>;
   readonly rewrites: Readonly<Record<string, unknown>>;
 }
 
-const NOTHING_STORED: StoredEntries = { providers: {}, endpoints: {}, rewrites: {} };
+const NOTHING_STORED: StoredEntries = { providers: {}, customEndpoints: {}, rewrites: {} };
 
 interface ConnectionRow {
   type: string;
@@ -194,7 +194,7 @@ function rowDescription(row: ConnectionRow): ProviderDescription | null {
 export interface Changes {
   readonly routing: (slug: string) => boolean;
   readonly rewrite: (source: string) => boolean;
-  readonly endpoint: (slug: string) => boolean;
+  readonly customEndpoint: (slug: string) => boolean;
 }
 
 export function changesAgainst(stored: StoredEntries, config: AppConfig): Changes {
@@ -217,7 +217,7 @@ export function changesAgainst(stored: StoredEntries, config: AppConfig): Change
   return {
     routing: once((slug) => differs(stored.providers, config.routing.providers, slug)),
     rewrite: once((source) => differs(stored.rewrites, rewrites, source)),
-    endpoint: once((slug) => differs(stored.endpoints, config.endpoints ?? {}, slug)),
+    customEndpoint: once((slug) => differs(stored.customEndpoints, config.custom_endpoints ?? {}, slug)),
   };
 }
 
@@ -274,7 +274,7 @@ export async function checkAppConfig(
     // A custom provider's plain and WebSocket endpoints are reached by `custom.paths`.
     const offered = connectionOperations(
       { type: connection.type, passthrough: readPassthrough(connection.passthrough_json) },
-      description.operations.map((declared) => declared.name),
+      description.endpoints.map((declared) => declared.name),
     );
     for (const operation of routing.operations ?? []) {
       // Unchanged, a route may keep an operation its connection no longer has (a
@@ -303,10 +303,10 @@ export async function checkAppConfig(
       else routing.passthrough = checked;
     }
   }
-  for (const [slug, endpoint] of Object.entries(config.endpoints ?? {})) {
+  for (const [slug, customEndpoint] of Object.entries(config.custom_endpoints ?? {})) {
     // Unchanged, it may keep a connection deleted since, as routing does.
-    if (!changed.endpoint(slug)) continue;
-    await checkEndpoint(slug, endpoint, connectionRow);
+    if (!changed.customEndpoint(slug)) continue;
+    await checkCustomEndpoint(slug, customEndpoint, connectionRow);
   }
   // Every call the app lets through, at every entry point serving has, judged by one rule.
   // With `all_providers`, every connection of the account, before the save or after it.
@@ -314,7 +314,7 @@ export async function checkAppConfig(
   const slugs = new Set([
     ...every,
     ...Object.keys(config.routing.providers),
-    ...Object.values(config.endpoints ?? {}).flatMap((endpoint) => [endpoint.provider, ...(endpoint.fallback ?? []).map((one) => one.provider)]),
+    ...Object.values(config.custom_endpoints ?? {}).flatMap((customEndpoint) => [customEndpoint.provider, ...(customEndpoint.fallback ?? []).map((one) => one.provider)]),
   ]);
   const views = new Map<string, ConnectionView | null>();
   for (const slug of slugs) {
@@ -363,20 +363,20 @@ function storedCallConfig(stored: StoredEntries): AppCallConfig | null {
       }),
     );
     const rewrites = Object.fromEntries(Object.entries(stored.rewrites).filter((pair): pair is [string, string] => typeof pair[1] === "string"));
-    const endpoints = Object.fromEntries(
-      Object.entries(stored.endpoints).flatMap(([slug, entry]) => {
-        const endpoint = entry as { provider?: unknown; operation?: unknown; model?: unknown; params?: unknown; fallback?: unknown };
-        if (typeof endpoint.provider !== "string" || typeof endpoint.operation !== "string" || typeof endpoint.model !== "string") return [];
-        const fallback = (Array.isArray(endpoint.fallback) ? endpoint.fallback : []).flatMap((one: { provider?: unknown; operation?: unknown; model?: unknown }) =>
+    const customEndpoints = Object.fromEntries(
+      Object.entries(stored.customEndpoints).flatMap(([slug, entry]) => {
+        const customEndpoint = entry as { provider?: unknown; operation?: unknown; model?: unknown; params?: unknown; fallback?: unknown };
+        if (typeof customEndpoint.provider !== "string" || typeof customEndpoint.operation !== "string" || typeof customEndpoint.model !== "string") return [];
+        const fallback = (Array.isArray(customEndpoint.fallback) ? customEndpoint.fallback : []).flatMap((one: { provider?: unknown; operation?: unknown; model?: unknown }) =>
           typeof one?.provider === "string" && typeof one.model === "string"
             ? [{ provider: one.provider, model: one.model, ...(typeof one.operation === "string" ? { operation: one.operation } : {}) }]
             : [],
         );
-        const params = typeof endpoint.params === "object" && endpoint.params !== null && !Array.isArray(endpoint.params) ? (endpoint.params as Record<string, unknown>) : undefined;
-        return [[slug, { provider: endpoint.provider, operation: endpoint.operation, model: endpoint.model, fallback, ...(params === undefined ? {} : { params }) }]];
+        const params = typeof customEndpoint.params === "object" && customEndpoint.params !== null && !Array.isArray(customEndpoint.params) ? (customEndpoint.params as Record<string, unknown>) : undefined;
+        return [[slug, { provider: customEndpoint.provider, operation: customEndpoint.operation, model: customEndpoint.model, fallback, ...(params === undefined ? {} : { params }) }]];
       }),
     );
-    return { routing: { all_providers: stored.allProviders === true, providers, model_rewrites: rewrites }, endpoints };
+    return { routing: { all_providers: stored.allProviders === true, providers, model_rewrites: rewrites }, custom_endpoints: customEndpoints };
   } catch {
     return null;
   }
@@ -421,12 +421,12 @@ function judgeApp(
     const connection = view(slug);
     if (skipped.has(slug) || connection === null) continue;
     const listedBefore = new Set(before.routing.providers[slug]?.models ?? []);
-    const operations = connection.description.operations.filter((operation) => routeAllows(route, operation.name));
+    const operations = connection.description.endpoints.filter((operation) => routeAllows(route, operation.name));
     // A session's backend operation (GPT-Live's Responses), which need not be enabled itself: GPT-Live
     // calls it, not the app (Sol, #272 round 2).
     const backends = operations.flatMap((operation) => {
       const backend = operation.session?.backend;
-      return backend === undefined ? [] : connection.description.operations.filter((one) => one.name === backend.operation);
+      return backend === undefined ? [] : connection.description.endpoints.filter((one) => one.name === backend.operation);
     });
     for (const listed of route.models ?? []) {
       const name = `${slug}\u0000${listed}`;
@@ -456,16 +456,16 @@ function judgeApp(
 function callRefused(config: AppConfig, call: AppCall, gap: Gap): GatewayError {
   const operation = gap.operation ?? call.operation.name;
   const data = { slug: call.slug, model: call.model, operation };
-  if (call.entry.startsWith("endpoint:")) {
+  if (call.entry.startsWith("custom_endpoint:")) {
     const [, name, index] = call.entry.split(":");
-    const where = `config.endpoints.${name}${index === "0" ? "" : `.fallback.${Number(index) - 1}`}`;
+    const where = `config.custom_endpoints.${name}${index === "0" ? "" : `.fallback.${Number(index) - 1}`}`;
     if (gap.selectedMode) {
       return new GatewayError(
         400,
         "pricing_not_configured",
         `${where}.model: ${call.model} has no price in the ${gap.mode} service mode the Custom Endpoint's params name`,
         undefined,
-        { data: { ...data, endpoint: name ?? "" } },
+        { data: { ...data, custom_endpoint: name ?? "" } },
       );
     }
     return new GatewayError(
@@ -473,7 +473,7 @@ function callRefused(config: AppConfig, call: AppCall, gap: Gap): GatewayError {
       "pricing_not_configured",
       `${where}.model: ${call.model} has no price that ${operation} can bill every way it answers; add one to the provider connection first`,
       undefined,
-      { data: { ...data, endpoint: name ?? "" } },
+      { data: { ...data, custom_endpoint: name ?? "" } },
     );
   }
   const listed = config.routing.providers[call.slug]?.models !== undefined;
@@ -526,7 +526,7 @@ export interface ConnectionState {
 /**
  * A connection is about to change, or to be created: each active app that
  * routes to it is judged by the same rule as an app save (`callGap`), at every
- * entry point (`reachableCalls`), endpoints and their fallbacks included. One
+ * entry point (`reachableCalls`), Custom Endpoints and their fallbacks included. One
  * rule for every change that affects which calls it serves or their price:
  * its rates, its paths, a custom provider's API styles, its base URL.
  *
@@ -536,7 +536,7 @@ export interface ConnectionState {
  * unchanged rate is not judged again, so a save never starts failing on what
  * already worked.
  *
- * An endpoint fallback the new rates could no longer bill is judged too:
+ * A Custom Endpoint fallback the new rates could no longer bill is judged too:
  * serving would leave it out of its chain without a word. A proxy call or a
  * fallback model the change no longer lets through is not: serving refuses
  * it openly, so deleting a rate or a path it needed still saves. A disabled
@@ -572,8 +572,8 @@ export async function checkConnectionChange(
       continue;
     }
     if (config === null) continue;
-    if (config.routing.all_providers !== true && !Object.hasOwn(config.routing.providers, connection.slug) && !Object.values(config.endpoints ?? {}).some((endpoint) =>
-      [endpoint.provider, ...(endpoint.fallback ?? []).map((one) => one.provider)].includes(connection.slug))) continue;
+    if (config.routing.all_providers !== true && !Object.hasOwn(config.routing.providers, connection.slug) && !Object.values(config.custom_endpoints ?? {}).some((customEndpoint) =>
+      [customEndpoint.provider, ...(customEndpoint.fallback ?? []).map((one) => one.provider)].includes(connection.slug))) continue;
     config = withEveryConnection(config, [connection.slug]);
     const served = previous === null ? new Set<string>() : new Set(reachableCalls(config, only(previous)).calls.map(callKey));
     for (const call of reachableCalls(config, only(next)).calls) {
@@ -636,7 +636,7 @@ async function checkRewrites(db: D1Database, accountId: string, targets: readonl
   // with unreadable rates cannot block a target the catalog alone allows.
   const connections = results.map(priceSources);
   // A custom provider's operations by their names alone, wherever its connection lists them.
-  const operationsOf = (type: string) => (type === CUSTOM_PROVIDER_TYPE ? CUSTOM_OPERATIONS : (builtInProvider(type)?.operations ?? []));
+  const operationsOf = (type: string) => (type === CUSTOM_PROVIDER_TYPE ? CUSTOM_OPERATIONS : (builtInProvider(type)?.endpoints ?? []));
   for (const [source, target] of targets) {
     if (!rewriteTargetBillable(target, connections, Object.keys(BUILT_IN_PROVIDERS), operationsOf)) {
       throw new GatewayError(
@@ -651,25 +651,25 @@ async function checkRewrites(db: D1Database, accountId: string, targets: readonl
 }
 
 /**
- * An endpoint and each fallback, for their shape: the connection exists, its
- * type has an operation of the endpoint's API style an endpoint can use, the
+ * A Custom Endpoint and each fallback, for their shape: the connection exists, its
+ * type has an operation of the Custom Endpoint's API style a Custom Endpoint can use, the
  * output cap and parameters fit it, and any service mode the parameters name
  * exists. Their pricing, in the mode the parameters select, is judged with
  * every other call the app lets through (`judgeApp`), once, when the call is
  * new or changed.
  */
-async function checkEndpoint(
+async function checkCustomEndpoint(
   slug: string,
-  endpoint: Endpoint,
+  customEndpoint: CustomEndpoint,
   connectionRow: (slug: string) => Promise<ConnectionRow | null>,
 ): Promise<void> {
-  const where = `config.endpoints.${slug}`;
-  // Each target's connection, loaded once, for the shape rules the console shares (`endpointShape`).
+  const where = `config.custom_endpoints.${slug}`;
+  // Each target's connection, loaded once, for the shape rules the console shares (`customEndpointShape`).
   const rows = new Map<string, ConnectionRow | null>();
-  for (const provider of [endpoint.provider, ...(endpoint.fallback ?? []).map((fallback) => fallback.provider)]) {
+  for (const provider of [customEndpoint.provider, ...(customEndpoint.fallback ?? []).map((fallback) => fallback.provider)]) {
     if (!rows.has(provider)) rows.set(provider, await connectionRow(provider));
   }
-  const shape = endpointShape(endpoint, (provider) => {
+  const shape = customEndpointShape(customEndpoint, (provider) => {
     const row = rows.get(provider) ?? null;
     return row === null ? null : { type: row.type, description: rowDescription(row) };
   });
@@ -682,13 +682,13 @@ async function checkEndpoint(
     const operation = target.operation;
     // The parameters are sent to every target, so each judges them as a
     // request would be judged: a background option, or an output field over
-    // the endpoint's own cap, is refused now rather than on every call.
-    if (endpoint.params !== undefined && declared.model.in !== "form") {
-      const judged = attemptCopy(endpoint.params);
+    // the Custom Endpoint's own cap, is refused now rather than on every call.
+    if (customEndpoint.params !== undefined && declared.model.in !== "form") {
+      const judged = attemptCopy(customEndpoint.params);
       try {
         refuseBackground(operation, judged);
-        applyOutputCap(operation, judged, endpoint.max_output_tokens);
-        // Models the parameters name besides the endpoint's own pass the save-time rule: only the endpoint's model,
+        applyOutputCap(operation, judged, customEndpoint.max_output_tokens);
+        // Models the parameters name besides the Custom Endpoint's own pass the save-time rule: only the Custom Endpoint's model,
         // with a price it can be billed at (`savedAlternativesProblem`).
         const named = savedAlternativesProblem(description, operation, judged, target.model, priceSources(connection));
         if (named !== null) throw new GatewayError(400, "invalid_request", named);
@@ -699,8 +699,8 @@ async function checkEndpoint(
     }
     // Naming a service mode in the parameters chooses it for every target, so
     // each must know it. Its price is judged with the target's call (`callGap`).
-    if (endpoint.params !== undefined) {
-      const mode = requestedServiceMode(description, operation, connection.base_url, endpoint.params, target.model);
+    if (customEndpoint.params !== undefined) {
+      const mode = requestedServiceMode(description, operation, connection.base_url, customEndpoint.params, target.model);
       if (mode.unknown !== undefined) {
         throw invalid(`${where}.params.${mode.unknown.field}: ${connection.type} has no service mode ${String(mode.unknown.value)}`, { slug });
       }
@@ -865,12 +865,12 @@ function storedConfig(row: AppRow): AppConfig | null {
 function storedRouting(row: AppRow): StoredEntries {
   const config = JSON.parse(row.config_json) as {
     routing?: { all_providers?: unknown; providers?: Record<string, unknown>; model_rewrites?: Record<string, unknown> };
-    endpoints?: Record<string, unknown>;
+    custom_endpoints?: Record<string, unknown>;
   };
   return {
     allProviders: config.routing?.all_providers === true,
     providers: config.routing?.providers ?? {},
-    endpoints: config.endpoints ?? {},
+    customEndpoints: config.custom_endpoints ?? {},
     rewrites: config.routing?.model_rewrites ?? {},
   };
 }
@@ -1001,13 +1001,13 @@ export async function checkApp(c: AdminContext): Promise<Response> {
     throw invalid("The stored config is not JSON");
   }
   const config = await checkAppConfig(c.env.DB, actor.accountId, stored, storedRouting(row));
-  // Every connection a request can reach: the routing's, then each endpoint's and
+  // Every connection a request can reach: the routing's, then each Custom Endpoint's and
   // its fallbacks', which serve without a routing entry. Each once, in that order.
   const slugs = [
     ...new Set([
       ...(config.routing.all_providers === true ? await accountSlugs(c.env.DB, actor.accountId) : []),
       ...Object.keys(config.routing.providers),
-      ...Object.values(config.endpoints ?? {}).flatMap((endpoint) => [endpoint.provider, ...(endpoint.fallback ?? []).map((one) => one.provider)]),
+      ...Object.values(config.custom_endpoints ?? {}).flatMap((customEndpoint) => [customEndpoint.provider, ...(customEndpoint.fallback ?? []).map((one) => one.provider)]),
     ]),
   ];
   const providers: { id: string | null; slug: string; status: "active" | "disabled" | "missing" }[] = [];
@@ -1018,16 +1018,16 @@ export async function checkApp(c: AdminContext): Promise<Response> {
     providers.push(connection === null ? { id: null, slug, status: "missing" } : { id: connection.id, slug, status: connection.status });
   }
   const statusOf = (slug: string) => providers.find((provider) => provider.slug === slug)?.status ?? "missing";
-  // A route serves through its own connection. An endpoint serves through its
+  // A route serves through its own connection. A Custom Endpoint serves through its
   // first connection, or through its fallbacks while that one is turned off;
-  // a first connection that is gone refuses the endpoint outright.
+  // a first connection that is gone refuses the Custom Endpoint outright.
   const servable =
     (config.routing.all_providers === true && providers.some((provider) => provider.status === "active")) ||
     Object.keys(config.routing.providers).some((slug) => statusOf(slug) === "active") ||
-    Object.values(config.endpoints ?? {}).some((endpoint) => {
-      const first = statusOf(endpoint.provider);
+    Object.values(config.custom_endpoints ?? {}).some((customEndpoint) => {
+      const first = statusOf(customEndpoint.provider);
       if (first === "active") return true;
-      return first === "disabled" && (endpoint.fallback ?? []).some((one) => statusOf(one.provider) === "active");
+      return first === "disabled" && (customEndpoint.fallback ?? []).some((one) => statusOf(one.provider) === "active");
     });
   return c.json({
     app_id: row.id,

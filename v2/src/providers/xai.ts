@@ -9,7 +9,7 @@
  * T20; step 9b).
  */
 import { chat, completions, embeddings, images, messages, responses, transcription, withV1Paths } from "./llm.ts";
-import { defineOperation, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./operation.ts";
+import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./operation.ts";
 
 export const xai = defineProvider({
   type: "xai",
@@ -29,7 +29,7 @@ export const xai = defineProvider({
   serviceModes: [{ names: ["service_tier"], axis: "tier", values: { default: "standard", priority: "priority" } }],
   // `us.api.x.ai` bills 10% over the global host, in the cost xAI reports.
   regionalOrigins: { "https://us.api.x.ai/": "us" },
-  operations: withV1Paths(
+  endpoints: withV1Paths(
     "xai",
     [
       chat("xai.chat", "v1/chat/completions", { providerCost: "xai" }),
@@ -42,7 +42,7 @@ export const xai = defineProvider({
       images("xai.images", "v1/images/generations", { providerCost: "xai", costOnly: true }),
       images("xai.images.edits", "v1/images/edits", { providerCost: "xai", costOnly: true, uploads: true }),
       embeddings("xai.embeddings", "v1/embeddings"),
-      defineOperation({
+      declareEndpoint({
         name: "xai.realtime",
         match: { method: "GET", path: "v1/realtime" },
         lifecycle: "session",

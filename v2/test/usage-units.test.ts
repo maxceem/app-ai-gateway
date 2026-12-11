@@ -16,7 +16,7 @@ import { deepgram } from "../src/providers/deepgram.ts";
 import { elevenlabs } from "../src/providers/elevenlabs.ts";
 import { fal } from "../src/providers/fal.ts";
 import { openai } from "../src/providers/openai.ts";
-import { defineOperation, type OperationDescription } from "../src/providers/operation.ts";
+import { declareEndpoint, type ProviderEndpointDeclaration } from "../src/providers/operation.ts";
 import { attemptUsage } from "../src/proxy/meter.ts";
 import { requestUsage } from "../src/proxy/request-fields.ts";
 import { usageFromMeasures, usageMeasures } from "../src/usage/measures.ts";
@@ -283,11 +283,11 @@ describe("stored measures priced again", () => {
   });
 });
 
-const tts = elevenlabs.operations.find((one) => one.name === "elevenlabs.tts")!;
-const stt = elevenlabs.operations.find((one) => one.name === "elevenlabs.stt")!;
-const listen = deepgram.operations.find((one) => one.name === "deepgram.listen")!;
-const transcription = openai.operations.find((one) => one.name === "openai.transcription")!;
-const images = openai.operations.find((one) => one.name === "openai.images")!;
+const tts = elevenlabs.endpoints.find((one) => one.name === "elevenlabs.tts")!;
+const stt = elevenlabs.endpoints.find((one) => one.name === "elevenlabs.stt")!;
+const listen = deepgram.endpoints.find((one) => one.name === "deepgram.listen")!;
+const transcription = openai.endpoints.find((one) => one.name === "openai.transcription")!;
+const images = openai.endpoints.find((one) => one.name === "openai.images")!;
 const fields = (body: Record<string, unknown>) => ({ body, query: new URLSearchParams() });
 
 /** The same usage with its units in the opposite order: what a charge keeps must not change. */
@@ -337,7 +337,7 @@ describe("the unit an unpriced charge is kept under", () => {
   });
 
   it("estimates alone: the first the meter declares, as before (fal with no units header)", () => {
-    const run = fal.operations.find((one) => one.name === "fal.run")!;
+    const run = fal.endpoints.find((one) => one.name === "fal.run")!;
     // The megapixels are too large to count, so the image count comes first and the frames' units after it.
     const body = { image_size: { width: 1e10, height: 1e10 }, num_frames: 1e12, frame_rate: 1 };
     const usage = attemptUsage(run, { requestUsage: requestUsage(run, fields(body), "video") }, null, new Headers());
@@ -393,8 +393,8 @@ describe("a raw audio length that cannot be counted", () => {
 });
 
 /** A synthetic operation whose answer reports `style`'s usage, with the request's own estimate beside it. */
-const synthetic = (meter: Parameters<typeof defineOperation>[0]["meter"]): OperationDescription =>
-  defineOperation({ name: "test.synthetic", match: { method: "POST", path: "v1/op" }, lifecycle: "call", transport: "http", model: { in: "body", field: "model" }, meter });
+const synthetic = (meter: Parameters<typeof declareEndpoint>[0]["meter"]): ProviderEndpointDeclaration =>
+  declareEndpoint({ name: "test.synthetic", match: { method: "POST", path: "v1/op" }, lifecycle: "call", transport: "http", model: { in: "body", field: "model" }, meter });
 
 describe("a provider's report and the request's estimate of the same unit", () => {
   // No declared operation meets this: each is a synthetic reproducer of a case that once let the estimate hide the report.

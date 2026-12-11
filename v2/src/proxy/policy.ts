@@ -15,7 +15,7 @@
  * The last two change the body in place and say whether they changed it.
  */
 import { GatewayError } from "../core/errors.ts";
-import type { OperationDescription, OutputCap, ProviderDescription } from "../providers/operation.ts";
+import type { ProviderEndpointDeclaration, OutputCap, ProviderDescription } from "../providers/operation.ts";
 import { fieldAt, writeAt } from "./request-fields.ts";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -23,7 +23,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /** Refuses a request whose background option is set to a literal `true`. */
-export function refuseBackground(operation: OperationDescription, body: Record<string, unknown>): void {
+export function refuseBackground(operation: ProviderEndpointDeclaration, body: Record<string, unknown>): void {
   for (const option of operation.background ?? []) {
     if (option.field.in !== "body" || fieldAt(body, option.field.field) !== true) continue;
     throw new GatewayError(
@@ -86,14 +86,14 @@ export function pinServingProviders(
 }
 
 /** Applies the app's output cap where the operation's API reads it. */
-export function applyOutputCap(operation: OperationDescription, body: Record<string, unknown>, cap: number | undefined): boolean {
+export function applyOutputCap(operation: ProviderEndpointDeclaration, body: Record<string, unknown>, cap: number | undefined): boolean {
   const where = operation.policy?.outputCap;
   if (cap === undefined || where === undefined) return false;
   return OUTPUT_CAPS[where](body, cap);
 }
 
 /** Asks a streamed Chat Completions request to end with its usage. */
-export function requestStreamUsage(operation: OperationDescription, body: Record<string, unknown>): boolean {
+export function requestStreamUsage(operation: ProviderEndpointDeclaration, body: Record<string, unknown>): boolean {
   if (operation.policy?.streamUsage !== true || body.stream !== true) return false;
   const options = asRecord(body.stream_options) ?? {};
   if (options.include_usage === true) return false;

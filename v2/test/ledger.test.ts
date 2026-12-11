@@ -38,7 +38,7 @@ function entry(fields: Partial<ChargeRow> = {}, appId = "app_ledger"): LedgerEnt
     providerType: "openai",
     providerConnectionId: "conn_1",
     operation: "openai.chat",
-    endpoint: null,
+    customEndpoint: null,
     model: "gpt-test",
     status: "ok",
     httpStatus: 200,

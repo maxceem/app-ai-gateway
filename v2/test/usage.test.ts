@@ -333,7 +333,7 @@ describe("token variants", () => {
       "openai-chat",
     );
     const headers = new Headers({ "msh-usage-cache-write-tokens-1h": "30" });
-    const kimi = BUILT_IN_PROVIDERS.moonshot!.operations.find((operation) => operation.name === "moonshot.chat")!.meter;
+    const kimi = BUILT_IN_PROVIDERS.moonshot!.endpoints.find((operation) => operation.name === "moonshot.chat")!.meter;
     const reported = kimi.kind === "response_json" ? (kimi.usageHeaders ?? []) : [];
     expect(withHeaderVariants(usage, headers, "application/json", reported).tokenVariants).toEqual({ cache_write: { "1h": 30 } });
     expect(withHeaderVariants(usage, headers, "text/event-stream", reported).tokenVariants).toBeUndefined();

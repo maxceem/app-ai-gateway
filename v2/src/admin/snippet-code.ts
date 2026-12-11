@@ -124,7 +124,7 @@ export function pythonCode(request: SnippetRequest, credential: SnippetCredentia
 }
 
 /** Where a Swift example sends its request: a provider route, or a Custom Endpoint. */
-export type SwiftTarget = { readonly provider: string; readonly providerPath: string } | { readonly endpoint: string };
+export type SwiftTarget = { readonly provider: string; readonly providerPath: string } | { readonly customEndpoint: string };
 
 export interface SwiftClient {
   readonly appId: string;
@@ -188,7 +188,7 @@ export function swiftCode(request: SnippetRequest, target: SwiftTarget, client: 
     body = "body";
     contentType = `"multipart/form-data; boundary=\\(boundary)"`;
   }
-  const where = "endpoint" in target ? [`        endpointSlug: ${swift(target.endpoint)},`] : [`        provider: ${swift(target.provider)},`, `        providerPath: ${swift(target.providerPath)},`];
+  const where = "customEndpoint" in target ? [`        endpointSlug: ${swift(target.customEndpoint)},`] : [`        provider: ${swift(target.provider)},`, `        providerPath: ${swift(target.providerPath)},`];
   const options = [
     ...where,
     ...(request.method === "POST" ? [] : [`        method: ${swift(request.method)},`]),

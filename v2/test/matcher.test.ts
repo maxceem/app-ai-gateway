@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
 import { compilePassthrough, ProviderDescriptionError, ProviderMatcher, upstreamRoute } from "../src/providers/matcher.ts";
-import { defineOperation, defineProvider } from "../src/providers/operation.ts";
+import { declareEndpoint, defineProvider } from "../src/providers/operation.ts";
 import { elevenlabs } from "../src/providers/elevenlabs.ts";
 import { fal } from "../src/providers/fal.ts";
 import { openai } from "../src/providers/openai.ts";
@@ -12,7 +12,7 @@ describe("built-in provider descriptions", () => {
   });
 
   it("use each operation name once across all providers", () => {
-    const names = Object.values(BUILT_IN_PROVIDERS).flatMap((provider) => provider.operations.map((op) => op.name));
+    const names = Object.values(BUILT_IN_PROVIDERS).flatMap((provider) => provider.endpoints.map((op) => op.name));
     expect(new Set(names).size).toBe(names.length);
   });
 });
@@ -143,8 +143,8 @@ describe("upstream templates", () => {
     serviceModes: [],
     hosts: { main: "example.com" },
     auth: { header: "x", format: "{key}" },
-    operations: [
-      defineOperation({
+    endpoints: [
+      declareEndpoint({
         name: "t.prefixed",
         match: { method: "GET", path: "v1/x{id}" },
         upstream: { path: "v1/{id}/data" },
@@ -166,12 +166,12 @@ describe("upstream templates", () => {
 });
 
 describe("broken descriptions are caught when compiled", () => {
-  const provider = (operation: ReturnType<typeof defineOperation>, hosts = { main: "example.com" }) =>
-    defineProvider({ type: "test", label: "Test", serviceModes: [], hosts, auth: { header: "x", format: "{key}" }, refused: [], operations: [operation] });
+  const provider = (operation: ReturnType<typeof declareEndpoint>, hosts = { main: "example.com" }) =>
+    defineProvider({ type: "test", label: "Test", serviceModes: [], hosts, auth: { header: "x", format: "{key}" }, refused: [], endpoints: [operation] });
   const base = { lifecycle: "call", transport: "http", meter: { kind: "request_count" } } as const;
 
   it("an unknown upstream host", () => {
-    const op = defineOperation({
+    const op = declareEndpoint({
       ...base,
       name: "t.host",
       match: { method: "GET", path: "v1/x" },
@@ -182,8 +182,8 @@ describe("broken descriptions are caught when compiled", () => {
   });
 
   it("an operation declared twice", () => {
-    const op = defineOperation({ ...base, name: "t.dup", match: { method: "GET", path: "v1/x" }, model: { in: "fixed", model: "m" } });
-    const twice = defineProvider({ type: "test", label: "Test", serviceModes: [], hosts: { main: "example.com" }, auth: { header: "x", format: "{key}" }, refused: [], operations: [op, op] });
+    const op = declareEndpoint({ ...base, name: "t.dup", match: { method: "GET", path: "v1/x" }, model: { in: "fixed", model: "m" } });
+    const twice = defineProvider({ type: "test", label: "Test", serviceModes: [], hosts: { main: "example.com" }, auth: { header: "x", format: "{key}" }, refused: [], endpoints: [op, op] });
     expect(() => new ProviderMatcher(twice)).toThrow(/declared twice/);
   });
 });

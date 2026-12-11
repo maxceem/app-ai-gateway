@@ -359,7 +359,7 @@ choices; this is the shape.
   "authentication": { … },
   "routing": { … },
   "limits": { … },
-  "endpoints": { … },
+  "custom_endpoints": { … },
   "conversations": { … }
 }
 ```
@@ -438,7 +438,7 @@ means no limit, and is the default.
 app, per-user request limits count per install. See
 [Limits and blocking](/how-it-works/limits) and [Limits](/applications/limits).
 
-### `endpoints`
+### `custom_endpoints`
 
 Keyed by name. A Custom Endpoint serves without an entry for its connections in
 `routing.providers`.
@@ -525,7 +525,7 @@ An iOS app with Firebase sign-in, a RevenueCat check and a Custom Endpoint:
     "limits": {
       "per_user": { "requests": { "per_minute": 20, "per_day": 500 }, "spending": { "monthly_nano": 5000000000 } }
     },
-    "endpoints": {
+    "custom_endpoints": {
       "chat": {
         "provider": "openai",
         "operation": "openai.responses",

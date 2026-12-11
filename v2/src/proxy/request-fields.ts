@@ -14,7 +14,7 @@
  * A JSON body is read by dot path. A form is read from the fields the scanner
  * took from it (`requestFormFields` names them). A query from the URL.
  */
-import { requestMeasuresOf, type FieldRef, type OperationDescription, type RequestMeasure, type SwitchKind, type Unit } from "../providers/operation.ts";
+import { requestMeasuresOf, type FieldRef, type ProviderEndpointDeclaration, type RequestMeasure, type SwitchKind, type Unit } from "../providers/operation.ts";
 import { log } from "../core/log.ts";
 import type { ModelPrice } from "../pricing/prices.ts";
 import { scaledCount } from "../pricing/units.ts";
@@ -49,7 +49,7 @@ export function fieldValue(fields: RequestFields, ref: FieldRef): unknown {
 }
 
 /** The form fields an operation reads, besides its model and service mode: measures, price keys and outbound fields. */
-export function requestFormFields(operation: OperationDescription): string[] {
+export function requestFormFields(operation: ProviderEndpointDeclaration): string[] {
   const refs: FieldRef[] = (operation.priceKeys ?? []).flatMap((key) => [key.from, ...(key.answeredWhen === undefined ? [] : [key.answeredWhen]), ...(key.alsoOn ?? [])]);
   for (const ref of operation.unpricedOptions ?? []) refs.push(ref);
   for (const measure of requestMeasuresOf(operation.meter)) {
@@ -145,7 +145,7 @@ function requestUsageOf(counts: Readonly<Partial<Record<Unit, number>>>, estimat
  * meter takes nothing from it, or the request does not give the measure.
  * A request count is always one request.
  */
-export function requestUsage(operation: OperationDescription, fields: RequestFields, priceKind?: string): UsageObservation | null {
+export function requestUsage(operation: ProviderEndpointDeclaration, fields: RequestFields, priceKind?: string): UsageObservation | null {
   if (operation.meter.kind === "request_count") return requestUsageOf({ requests: 1 }, false);
   // Every measure the request gives, each in its own unit; one it does not give is left out.
   const counts: Partial<Record<Unit, number>> = {};
@@ -182,7 +182,7 @@ export function switchedOn(fields: RequestFields, ref: FieldRef, kind: SwitchKin
  * key the provider chooses for this request (`answeredWhen`): the answer's
  * value fills it (`answeredPriceKeys`).
  */
-export function priceKeyValues(operation: OperationDescription, fields: RequestFields): Record<string, string> | undefined {
+export function priceKeyValues(operation: ProviderEndpointDeclaration, fields: RequestFields): Record<string, string> | undefined {
   const keys = operation.priceKeys;
   if (keys === undefined || keys.length === 0) return undefined;
   const values: Record<string, string> = {};
@@ -205,7 +205,7 @@ export function priceKeyValues(operation: OperationDescription, fields: RequestF
 }
 
 /** The price keys the provider chooses for this request (`answeredWhen` on): the answer reports their values. */
-export function answeredPriceKeys(operation: OperationDescription, fields: RequestFields): string[] {
+export function answeredPriceKeys(operation: ProviderEndpointDeclaration, fields: RequestFields): string[] {
   return (operation.priceKeys ?? []).filter((key) => key.answeredWhen !== undefined && switchedOn(fields, key.answeredWhen, "flag")).map((key) => key.name);
 }
 
@@ -214,7 +214,7 @@ export function answeredPriceKeys(operation: OperationDescription, fields: Reque
  * asked for (`answeredWhen` on the model): the priced models each name its
  * answer may report stands for (`servedAs`). Null otherwise.
  */
-function servedModels(operation: OperationDescription, fields: RequestFields): Readonly<Record<string, readonly string[]>> | null {
+function servedModels(operation: ProviderEndpointDeclaration, fields: RequestFields): Readonly<Record<string, readonly string[]>> | null {
   const location = operation.model;
   if (location.in !== "query" || location.answeredWhen === undefined || !switchedOn(fields, location.answeredWhen, "flag")) return null;
   return location.servedAs ?? {};
@@ -246,7 +246,7 @@ export interface RequestFacts {
  * An option billed on top at a price the gateway lacks is logged here.
  */
 export function requestFacts(
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   fields: RequestFields,
   price: ModelPrice | null,
   logFacts: Readonly<Record<string, unknown>>,
@@ -283,7 +283,7 @@ export function requestFacts(
  * rates for that key (`by`), as our list has for Deepgram's redaction; a
  * customer's own rate without them leaves it unpriced.
  */
-export function unpricedOptionsNamed(operation: OperationDescription, fields: RequestFields, price: ModelPrice | null): string[] {
+export function unpricedOptionsNamed(operation: ProviderEndpointDeclaration, fields: RequestFields, price: ModelPrice | null): string[] {
   const named: string[] = [];
   for (const ref of operation.unpricedOptions ?? []) {
     if (!switchedOn(fields, ref, ref.kind)) continue;
@@ -333,12 +333,12 @@ function setOwn(target: Record<string, unknown>, key: string, value: unknown): v
  * whatever path built it (the proxy rebuilding an upload, an endpoint copying
  * one). A no-op on a form without them.
  */
-export function removeOutboundForm(operation: OperationDescription, form: FormData): void {
+export function removeOutboundForm(operation: ProviderEndpointDeclaration, form: FormData): void {
   for (const ref of outboundRemoved(operation)) if (ref.in === "form" || ref.in === "body") form.delete(ref.field);
 }
 
 /** Fields an operation removes before sending: every webhook field, fetch fields it does not need, and client credentials. */
-function outboundRemoved(operation: OperationDescription): FieldRef[] {
+function outboundRemoved(operation: ProviderEndpointDeclaration): FieldRef[] {
   const outbound = operation.outbound;
   return [...(outbound?.webhooks ?? []), ...(outbound?.fetches ?? []), ...(outbound?.credentials ?? [])];
 }
@@ -350,7 +350,7 @@ function outboundRemoved(operation: OperationDescription): FieldRef[] {
  * returned by name, for the caller to drop when it rebuilds the form.
  */
 export function removeOutbound(
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   body: Record<string, unknown> | null,
   query: URLSearchParams,
 ): { bodyChanged: boolean; query: URLSearchParams | null; formFields: string[] } {

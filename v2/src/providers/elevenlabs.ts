@@ -19,7 +19,7 @@
  *
  * v1 never served ElevenLabs, so nothing here replaces anything v1 did.
  */
-import { defineOperation, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry, type StoredAudio, type SuggestedField } from "./operation.ts";
+import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry, type StoredAudio, type SuggestedField } from "./operation.ts";
 
 /** ElevenLabs' own form for an agent's id (its API reference: "Agent id (agent_…)"). */
 const AGENT_PREFIX = "agent_";
@@ -104,8 +104,8 @@ export const elevenlabs = defineProvider({
   ],
   // Lists the models; needs a valid key.
   probe: { path: "v1/models" },
-  operations: [
-    defineOperation({
+  endpoints: [
+    declareEndpoint({
       name: "elevenlabs.tts_stream_timestamps",
       match: { method: "POST", path: "v1/text-to-speech/{voice_id}/stream/with-timestamps" },
       lifecycle: "call",
@@ -118,7 +118,7 @@ export const elevenlabs = defineProvider({
       responseJsonLines: true,
       meter: ttsMeter,
     }),
-    defineOperation({
+    declareEndpoint({
       name: "elevenlabs.tts_stream",
       match: { method: "POST", path: "v1/text-to-speech/{voice_id}/stream" },
       lifecycle: "call",
@@ -129,7 +129,7 @@ export const elevenlabs = defineProvider({
       rawAudioResponse: true,
       meter: ttsMeter,
     }),
-    defineOperation({
+    declareEndpoint({
       name: "elevenlabs.tts_timestamps",
       match: { method: "POST", path: "v1/text-to-speech/{voice_id}/with-timestamps" },
       lifecycle: "call",
@@ -140,7 +140,7 @@ export const elevenlabs = defineProvider({
       storedAudio: TIMESTAMP_AUDIO,
       meter: ttsMeter,
     }),
-    defineOperation({
+    declareEndpoint({
       name: "elevenlabs.tts",
       match: { method: "POST", path: "v1/text-to-speech/{voice_id}" },
       lifecycle: "call",
@@ -155,7 +155,7 @@ export const elevenlabs = defineProvider({
     // client's text, per character, at the model's rate, as a call is. The relay counts the text frames it
     // forwards (`relay/src/adapters.js`); the model (`model_id`) and the voice (the path) are in the address
     // the session is sealed for. Its connection time is never billed.
-    defineOperation({
+    declareEndpoint({
       name: "elevenlabs.tts_websocket",
       match: { method: "GET", path: "v1/text-to-speech/{voice_id}/stream-input" },
       lifecycle: "session",
@@ -173,7 +173,7 @@ export const elevenlabs = defineProvider({
     // single-use signed URL with the conversation id in it, and the relay connects there. Checkpoints bill
     // the connection time at the base rate a minute, an estimate; after the call, ElevenLabs' own record of
     // the conversation settles it (`../relay/elevenlabs-agent.ts`).
-    defineOperation({
+    declareEndpoint({
       name: "elevenlabs.agent",
       match: { method: "GET", path: "v1/convai/conversation" },
       lifecycle: "session",
@@ -187,7 +187,7 @@ export const elevenlabs = defineProvider({
       // Its clock is billed at the base rate, so every priced slice is an estimate until the record settles it.
       session: { slot: "conversational", mode: "relayed", lookup: "elevenlabs", signedUrl: true, queryOptions: true, estimate: true, sendsUser: true },
     }),
-    defineOperation({
+    declareEndpoint({
       name: "elevenlabs.stt",
       match: { method: "POST", path: "v1/speech-to-text" },
       lifecycle: "call",

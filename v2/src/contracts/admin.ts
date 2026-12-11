@@ -710,7 +710,7 @@ export const ConversationFileQuerySchema = z.object({
 
 /**
  * One first request an app can send: to a provider route, one per API style
- * of a small set of well-known requests the route serves, or to an endpoint.
+ * of a small set of well-known requests the route serves, or to a Custom Endpoint.
  * Anything else gets a note in the answer instead. Built by the gateway from
  * the operation descriptions, so the console and the CLI show the same
  * request. No credential is ever part of it.
@@ -719,15 +719,15 @@ export const AppSnippetExampleSchema = z
   .object({
     /** The provider connection's slug, for a request to a provider route. */
     provider: z.string().optional(),
-    /** The endpoint's slug, for a request to an endpoint. */
-    endpoint: z.string().optional(),
+    /** The Custom Endpoint's slug, for a request to a Custom Endpoint. */
+    custom_endpoint: z.string().optional(),
     /** The operation it is served as, such as `openai.chat`. */
     operation: z.string(),
     /** The operation's API style, such as `openai-chat`. */
     style: z.string(),
     method: z.string(),
     url: z.string(),
-    /** The model it names; null for an endpoint, which names its own. */
+    /** The model it names; null for a Custom Endpoint, which names its own. */
     model: z.string().nullable(),
     /**
      * Set when the model is the app's own rather than a sample known to work

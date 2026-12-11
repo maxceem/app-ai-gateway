@@ -29,12 +29,12 @@ const textOrNull = (value: unknown): string | null => (typeof value === "string"
 function rewriteApplies(type: string, route: ProviderRouting, from: string, to: string): boolean {
   const description = Object.hasOwn(BUILT_IN_PROVIDERS, type) ? BUILT_IN_PROVIDERS[type]! : null;
   if (description === null) return false;
-  return description.operations.some((operation) => routeAllows(route, operation.name) && rewrittenModel(operation, from, { [from]: to }) === to && from !== to);
+  return description.endpoints.some((operation) => routeAllows(route, operation.name) && rewrittenModel(operation, from, { [from]: to }) === to && from !== to);
 }
 
 /**
  * The models an app names with the connection types they are called through:
- * its allowed models, its endpoints and their fallbacks, and its rewrite
+ * its allowed models, its Custom Endpoints and their fallbacks, and its rewrite
  * targets, counted on each connection whose allowed models admit the source
  * and where an enabled operation applies them.
  * Each is looked up as our price list names it (`listedAs`), so a gateway's
@@ -63,8 +63,8 @@ function namedModels(app: App, providers: readonly ProviderConnection[]): { type
       if (rewriteApplies(type, entry, from, to)) add(type, to, `the model rewrite from ${from}`);
     }
   }
-  for (const [slug, endpoint] of Object.entries(app.config.endpoints ?? {})) {
-    for (const target of [endpoint, ...(endpoint.fallback ?? [])]) {
+  for (const [slug, customEndpoint] of Object.entries(app.config.custom_endpoints ?? {})) {
+    for (const target of [customEndpoint, ...(customEndpoint.fallback ?? [])]) {
       const type = typeOf.get(target.provider);
       if (type !== undefined) add(type, target.model, `the custom endpoint ${slug}`);
     }

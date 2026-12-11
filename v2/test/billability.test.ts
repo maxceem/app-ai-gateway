@@ -10,10 +10,10 @@ import type { AppConfig } from "../src/contracts/app-config.ts";
 import { billing, priceSources, rewriteTargetBillable, type PriceSources } from "../src/pricing/billability.ts";
 import type { CustomerRates } from "../src/pricing/prices.ts";
 import { BUILT_IN_PROVIDERS, builtInProvider } from "../src/providers/index.ts";
-import type { OperationDescription } from "../src/providers/operation.ts";
+import type { ProviderEndpointDeclaration } from "../src/providers/operation.ts";
 
-function operation(type: string, name: string): OperationDescription {
-  const found = builtInProvider(type)?.operations.find((candidate) => candidate.name === name);
+function operation(type: string, name: string): ProviderEndpointDeclaration {
+  const found = builtInProvider(type)?.endpoints.find((candidate) => candidate.name === name);
   if (found === undefined) throw new Error(`no operation ${name}`);
   return found;
 }
@@ -80,7 +80,7 @@ function sources(type: string, rates: () => CustomerRates | null): PriceSources 
 
 describe("rewriteTargetBillable", () => {
   const types = Object.keys(BUILT_IN_PROVIDERS);
-  const operationsOf = (type: string) => builtInProvider(type)?.operations ?? [];
+  const operationsOf = (type: string) => builtInProvider(type)?.endpoints ?? [];
 
   it("accepts a target with any price source on the account", () => {
     expect(rewriteTargetBillable("gpt-4o-mini", [], types, operationsOf)).toBe(true);
@@ -106,12 +106,12 @@ describe("rewriteTargetBillable", () => {
 });
 
 describe("changesAgainst", () => {
-  const config = (routing: Record<string, unknown>, rewrites?: Record<string, string>, endpoints?: Record<string, unknown>) =>
-    ({ routing: { providers: routing, ...(rewrites ? { model_rewrites: rewrites } : {}) }, ...(endpoints ? { endpoints } : {}) }) as unknown as AppConfig;
+  const config = (routing: Record<string, unknown>, rewrites?: Record<string, string>, customEndpoints?: Record<string, unknown>) =>
+    ({ routing: { providers: routing, ...(rewrites ? { model_rewrites: rewrites } : {}) }, ...(customEndpoints ? { custom_endpoints: customEndpoints } : {}) }) as unknown as AppConfig;
   const stored: StoredEntries = {
     providers: { main: { operations: ["openai.chat"], models: ["house"] } },
     rewrites: { house: "gpt-4o-mini" },
-    endpoints: { quick: { provider: "main", operation: "openai.chat", model: "gpt-4o-mini" } },
+    customEndpoints: { quick: { provider: "main", operation: "openai.chat", model: "gpt-4o-mini" } },
   };
 
   it("judges nothing that is stored unchanged, so a price gone since never blocks a rename (3b F2, A1)", () => {
@@ -122,7 +122,7 @@ describe("changesAgainst", () => {
     ));
     expect(changes.routing("main")).toBe(false);
     expect(changes.rewrite("house")).toBe(false);
-    expect(changes.endpoint("quick")).toBe(false);
+    expect(changes.customEndpoint("quick")).toBe(false);
   });
 
   it("judges what is new or changed", () => {
@@ -139,7 +139,7 @@ describe("changesAgainst", () => {
   it("compares a route once, however many models it lists", () => {
     let reads = 0;
     const route = { operations: ["openai.chat"], get models() { reads += 1; return ["house"]; } };
-    const changes = changesAgainst({ providers: { main: route }, rewrites: {}, endpoints: {} }, config({ main: { operations: ["openai.chat"], models: ["house"] } }));
+    const changes = changesAgainst({ providers: { main: route }, rewrites: {}, customEndpoints: {} }, config({ main: { operations: ["openai.chat"], models: ["house"] } }));
     for (let index = 0; index < 5; index += 1) expect(changes.routing("main")).toBe(false);
     expect(reads).toBe(1);
   });
@@ -147,15 +147,15 @@ describe("changesAgainst", () => {
   it("calls a new entry changed without comparing it, however deep it is", () => {
     let deep: unknown = [];
     for (let level = 0; level < 4_000; level += 1) deep = [deep];
-    const changes = changesAgainst({ providers: {}, rewrites: {}, endpoints: {} }, config({}, undefined, { fresh: { params: { nested: deep } } }));
-    expect(changes.endpoint("fresh")).toBe(true);
+    const changes = changesAgainst({ providers: {}, rewrites: {}, customEndpoints: {} }, config({}, undefined, { fresh: { params: { nested: deep } } }));
+    expect(changes.customEndpoint("fresh")).toBe(true);
   });
 
   it("judges everything on create", () => {
-    const changes = changesAgainst({ providers: {}, rewrites: {}, endpoints: {} }, config({ main: { operations: [] } }, { a: "b" }, { p: {} }));
+    const changes = changesAgainst({ providers: {}, rewrites: {}, customEndpoints: {} }, config({ main: { operations: [] } }, { a: "b" }, { p: {} }));
     expect(changes.routing("main")).toBe(true);
     expect(changes.rewrite("a")).toBe(true);
-    expect(changes.endpoint("p")).toBe(true);
+    expect(changes.customEndpoint("p")).toBe(true);
   });
 });
 

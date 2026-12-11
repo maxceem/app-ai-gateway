@@ -25,7 +25,7 @@
  * their transcription, image, embedding and speech APIs (step 3). A body is
  * JSON, or a multipart form (an upload), read by its content type. The app's
  * model rewrites apply here. Endpoints, with their fallback chains, are in
- * `./endpoints.ts`, and share the caller checks and the attempt loop.
+ * `./custom-endpoints.ts`, and share the caller checks and the attempt loop.
  * Each call's conversation is stored after its answer, where the app turned
  * conversation storage on (`storeConversation`, `../conversations/capture.ts`).
  */
@@ -66,7 +66,7 @@ import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
 import { STANDARD_MODE } from "../usage/service-modes.ts";
 import { keyAuth, sealedUpstreamRequest } from "../providers/route.ts";
 import { vault, type SealedCallCredentials } from "../vault/client.ts";
-import { clientKeyHeaders, modelBodyField, readingRules, rewrittenModel, type OperationDescription, type ProviderDescription } from "../providers/operation.ts";
+import { clientKeyHeaders, modelBodyField, readingRules, rewrittenModel, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/operation.ts";
 import type { Parts } from "../providers/path.ts";
 import { chargeId, safeCharge, type AttemptOutcome, type CallAttempt } from "./call-charge.ts";
 import { chargedAs, judgedAlternatives, pinnedModels, standingModel } from "./alternatives.ts";
@@ -99,12 +99,12 @@ export function providerTtfbTimeoutMs(env: Env): number {
 }
 
 /** How long opening the first key may take, before anything is sent: the operation's own time or 120 s, never the first-byte setting. */
-function keyOpenBudgetMs(operation: OperationDescription): number {
+function keyOpenBudgetMs(operation: ProviderEndpointDeclaration): number {
   return operation.responseDeadlineMs ?? PROVIDER_TTFB_TIMEOUT_MS;
 }
 
 /** How long the provider may take to its first byte: the operation's own time (Deepgram's 20 minutes), or the deployment's. */
-function responseDeadlineMs(env: Env, operation: OperationDescription): number {
+function responseDeadlineMs(env: Env, operation: ProviderEndpointDeclaration): number {
   return operation.responseDeadlineMs ?? providerTtfbTimeoutMs(env);
 }
 
@@ -123,7 +123,7 @@ export function matcherFor(description: ProviderDescription): ProviderMatcher {
 }
 
 /** The answer to a call serving refuses (`resolveCall`). */
-export function callRefusal(call: CallRefusal, operation: OperationDescription): GatewayError {
+export function callRefusal(call: CallRefusal, operation: ProviderEndpointDeclaration): GatewayError {
   const { model } = call;
   if (call.reason === "not_served") return new GatewayError(403, "path_not_allowed", `${operation.name} is not served yet`);
   // A path naming a model outside its closed list was never declared.
@@ -657,7 +657,7 @@ function isMultipart(contentType: string): boolean {
 export async function requestBody(
   bytes: Uint8Array,
   contentType: string,
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   description: ProviderDescription,
 ): Promise<ParsedBody> {
   if (isMultipart(contentType)) {
@@ -753,7 +753,7 @@ export async function withFields(
  * with no measure and no extension is refused, and so is a form naming two.
  */
 export function meteredTranscriptionFormat(
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   description: ProviderDescription,
   fields: ReadonlyMap<string, readonly FieldValue[]>,
 ): string | null {
@@ -791,7 +791,7 @@ export function jsonBody(bytes: Uint8Array): Record<string, unknown> {
 }
 
 export function requestModel(
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   body: Record<string, unknown>,
   parts: Parts,
   query: URLSearchParams = new URLSearchParams(),
@@ -889,7 +889,7 @@ export function clientSide(app: AppRecord, caller: Caller): ClientSide {
 export interface PreparedAttempt {
   readonly connection: ConnectionRecord;
   readonly description: ProviderDescription;
-  readonly operation: OperationDescription;
+  readonly operation: ProviderEndpointDeclaration;
   readonly hostKey: string;
   readonly path: string;
   readonly query: string;
@@ -1430,7 +1430,7 @@ function storeConversation(
       identity: attempt.identity,
       appVersion: attempt.appVersion,
       clientTraceId: attempt.clientTraceId,
-      endpoint: attempt.endpoint ?? null,
+      customEndpoint: attempt.customEndpoint ?? null,
       route: `${attempt.providerSlug}/${prepared.path.replace(/^\//u, "")}`,
       provider: attempt.providerType,
       model: attempt.model,

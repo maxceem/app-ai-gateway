@@ -45,7 +45,7 @@ const STYLE_ORDER = ["openai-chat", "openai-responses", "anthropic-messages", "g
 function simplest(examples: readonly AppSnippetExample[]): AppSnippetExample | undefined {
   const rank = (example: AppSnippetExample) => {
     const style = STYLE_ORDER.indexOf(example.style);
-    return [example.caveat === undefined ? 0 : 1, example.endpoint === undefined ? 0 : 1, style === -1 ? STYLE_ORDER.length : style];
+    return [example.caveat === undefined ? 0 : 1, example.custom_endpoint === undefined ? 0 : 1, style === -1 ? STYLE_ORDER.length : style];
   };
   const before = (a: AppSnippetExample, b: AppSnippetExample) => {
     const [x, y] = [rank(a), rank(b)];

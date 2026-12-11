@@ -51,8 +51,8 @@ const RELAY_ENV = { ...env, RELAY_URL: "https://relay.test" } as unknown as Env;
 const SECRET = "el-secret-for-tests-0123456789";
 const AGENT = "agent_7201m7pdev6jevj929vxq7afhp6c";
 const CONVERSATION = "conv_0201m7pdgwcmen0bwje84b2yh3my";
-const agentOperation = elevenlabs.operations.find((op) => op.name === "elevenlabs.agent")!;
-const tts = elevenlabs.operations.find((op) => op.name === "elevenlabs.tts")!;
+const agentOperation = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.agent")!;
+const tts = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.tts")!;
 
 beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
 beforeEach(() => {
@@ -233,15 +233,15 @@ describe(`ElevenLabs agents' price and the save rule (step 11a, split keys ${spl
     const own = priceSources({ type: "elevenlabs", rates: { [AGENT]: { per_minute: 70_000_000 } } });
     expect(billing(agentOperation, own, AGENT).price).toMatchObject({ source: "customer_rate", price: { rates: { per_minute: 70_000_000 } } });
     expect(billing(agentOperation, own, "agent_other").price).toMatchObject({ source: "list_rate" });
-    expect(savedPriceProblem({ [AGENT]: { per_minute: 70_000_000 } }, AGENT, "elevenlabs", elevenlabs.operations)).toBeNull();
-    expect(savedPriceProblem({ [AGENT]: { per_million_characters: 40_000_000_000 } }, AGENT, "elevenlabs", elevenlabs.operations)).toMatchObject({
+    expect(savedPriceProblem({ [AGENT]: { per_minute: 70_000_000 } }, AGENT, "elevenlabs", elevenlabs.endpoints)).toBeNull();
+    expect(savedPriceProblem({ [AGENT]: { per_million_characters: 40_000_000_000 } }, AGENT, "elevenlabs", elevenlabs.endpoints)).toMatchObject({
       kind: "session_rates",
       operation: "elevenlabs.agent",
       rates: ["per_minute"],
       byClock: true,
     });
     // A voice model's own rate is judged as before, never against agents.
-    expect(savedPriceProblem({ eleven_flash_v2_5: { per_million_characters: 30_000_000_000 } }, "eleven_flash_v2_5", "elevenlabs", elevenlabs.operations)).toBeNull();
+    expect(savedPriceProblem({ eleven_flash_v2_5: { per_million_characters: 30_000_000_000 } }, "eleven_flash_v2_5", "elevenlabs", elevenlabs.endpoints)).toBeNull();
   });
 
   it("reads an agent's setup: its own auth on, and the duration override off", () => {

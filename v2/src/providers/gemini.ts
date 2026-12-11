@@ -6,7 +6,7 @@
  * tokens of each turn (T4, T19; step 9d).
  */
 import { chat, DETACHED, withV1Paths } from "./llm.ts";
-import { defineOperation, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./operation.ts";
+import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./operation.ts";
 
 /** `generateContent` and its streaming twin, under one API version. */
 function generate(version: "v1" | "v1beta" | "v1alpha") {
@@ -19,13 +19,13 @@ function generate(version: "v1" | "v1beta" | "v1alpha") {
     meter: { kind: "response_json", style: "gemini-generate" },
   } as const;
   return [
-    defineOperation({
+    declareEndpoint({
       ...common,
       name: `gemini.generate.${version}`,
       match: { method: "POST", path: `${version}/models/{model}:generateContent` },
       model: { in: "path", part: "model" },
     }),
-    defineOperation({
+    declareEndpoint({
       ...common,
       name: `gemini.stream.${version}`,
       match: { method: "POST", path: `${version}/models/{model}:streamGenerateContent` },
@@ -41,7 +41,7 @@ function generate(version: "v1" | "v1beta" | "v1alpha") {
  * asks for the session.
  */
 function live(version: "v1beta" | "v1alpha") {
-  return defineOperation({
+  return declareEndpoint({
     name: `gemini.live.${version}`,
     match: { method: "GET", path: `ws/google.ai.generativelanguage.${version}.GenerativeService.BidiGenerateContent` },
     lifecycle: "session",
@@ -59,7 +59,7 @@ function live(version: "v1beta" | "v1alpha") {
  * in v1: each item may name a model the one in the path does not.
  */
 function embed(version: "v1" | "v1beta") {
-  return defineOperation({
+  return declareEndpoint({
     name: `gemini.embed.${version}`,
     match: { method: "POST", path: `${version}/models/{model}:embedContent` },
     lifecycle: "call",
@@ -120,7 +120,7 @@ export const gemini = defineProvider({
       values: { standard: "standard", flex: "flex", priority: "priority" },
     },
   ],
-  operations: withV1Paths("gemini", [
+  endpoints: withV1Paths("gemini", [
     ...generate("v1beta"),
     ...generate("v1"),
     ...generate("v1alpha"),

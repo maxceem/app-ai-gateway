@@ -1,7 +1,8 @@
 /**
  * The format of a provider description (plan section 4.1, D2).
  *
- * A provider is a list of operations. Each operation is a typed constant that
+ * A provider is a list of provider endpoint declarations (`endpoints`). Each
+ * declaration (still called an operation, and named by one) is a typed constant that
  * says how to recognise a request, where its model is, how it runs and how it
  * is measured. Routing and simple extraction are data. Measuring uses a short
  * list of meter kinds, each implemented once in ordinary code. There is no
@@ -18,7 +19,7 @@
  *   model ids with slashes (fal's `fal-ai/flux/dev`). A template has at most
  *   one.
  *
- * `defineOperation` checks some of these rules at compile time: a model in
+ * `declareEndpoint` checks some of these rules at compile time: a model in
  * the path must name a part of the template, every `{name...}` part needs its
  * closed list, a template has at most one, and an upstream template may use
  * only the parts the match template has. The rest (empty segments, two parts
@@ -471,7 +472,7 @@ export type ModelLocation<Part extends string = string> =
  * in the `body` is read from a form's field of that name too: the proxy
  * (`requestBody` in `../proxy/serve.ts`) and the app snippet read it here.
  */
-export function modelBodyField(operation: Pick<OperationDescription, "model">): string | null {
+export function modelBodyField(operation: Pick<ProviderEndpointDeclaration, "model">): string | null {
   const location = operation.model;
   return location.in === "body" || location.in === "form" ? location.field : null;
 }
@@ -597,7 +598,7 @@ export interface SessionSpec {
 export type ModelIdForm = "plain" | "namespaced";
 
 /** Whether `operation` serves `model`: by its id's form (`modelIds`), and not one it lists as unserved (`unservedModels`). */
-export function servesModel(operation: Pick<OperationDescription, "modelIds" | "unservedModels">, model: string): boolean {
+export function servesModel(operation: Pick<ProviderEndpointDeclaration, "modelIds" | "unservedModels">, model: string): boolean {
   if (operation.unservedModels?.includes(model) === true) return false;
   if (operation.modelIds === undefined) return true;
   return model.includes("/") === (operation.modelIds === "namespaced");
@@ -606,8 +607,8 @@ export function servesModel(operation: Pick<OperationDescription, "modelIds" | "
 /** A closed list of values: the models priced for the operation, or a fixed list. */
 export type ClosedList = "priced_models" | readonly string[];
 
-/** One operation, as the gateway reads it at run time. Declare it with `defineOperation`. */
-export interface OperationDescription {
+/** One provider endpoint declaration (an operation), as the gateway reads it at run time. Declare it with `declareEndpoint`. */
+export interface ProviderEndpointDeclaration {
   /** Unique across all providers, such as `elevenlabs.tts`. Stored on every charge. */
   readonly name: string;
   readonly match: { readonly method: HttpMethod; readonly path: string };
@@ -621,7 +622,7 @@ export interface OperationDescription {
   /**
    * Added by `withV1Paths` (`./llm.ts`): a path v1 served by its shape alone,
    * not one the provider documents. An endpoint with no operation named prefers
-   * the provider's own (`endpointOperation`).
+   * the provider's own (`customEndpointDeclaration`).
    */
   readonly v1Layout?: true;
   readonly policy?: RequestPolicy;
@@ -655,7 +656,7 @@ export interface OperationDescription {
    * Sonar `chat/completions` serves only its `sonar` names, its Agent and
    * Orchestrator APIs only ids such as `openai/gpt-6.2-sol`. An endpoint target
    * with no operation named takes one that serves its model's form
-   * (`endpointOperation`), and saving refuses an endpoint target that names one
+   * (`customEndpointDeclaration`), and saving refuses an endpoint target that names one
    * that does not. A direct call is sent where the app sent it. Any form when
    * left out.
    */
@@ -767,7 +768,7 @@ export type ReadingRules = Pick<
  * them, else its provider's. The one place they are chosen, so every reader
  * of modes, formats and counted modalities agrees.
  */
-export function readingRules(description: ProviderDescription, operation: OperationDescription | undefined): ReadingRules {
+export function readingRules(description: ProviderDescription, operation: ProviderEndpointDeclaration | undefined): ReadingRules {
   return operation?.rules ?? description;
 }
 
@@ -779,7 +780,7 @@ export function readingRules(description: ProviderDescription, operation: Operat
  */
 export function clientKeyHeaders(description: ProviderDescription): readonly string[] {
   const found = new Set<string>([description.auth.header.toLowerCase()]);
-  for (const operation of description.operations) {
+  for (const operation of description.endpoints) {
     const header = operation.style === undefined ? null : SDK_KEY_HEADERS[operation.style];
     if (header !== null) found.add(header);
   }
@@ -1032,7 +1033,7 @@ export interface ProviderDescription {
    */
   readonly attributionHeaders?: (context: { readonly appId: string; readonly userId: string | null }) => Readonly<Record<string, string>>;
   /** Checked in this order. The first match wins, so declare the more specific first. */
-  readonly operations: readonly OperationDescription[];
+  readonly endpoints: readonly ProviderEndpointDeclaration[];
   /**
    * A cheap, free `GET` on the main host that needs a valid key, used to test
    * a key before it is saved. Without one, a test answers `no_probe`.
@@ -1074,9 +1075,9 @@ type UpstreamField<P extends string, U extends string> = [Exclude<PartName<U>, P
   ? { readonly upstream?: Upstream<U> }
   : { readonly upstream: { readonly path: `unknown part: ${Exclude<PartName<U>, PartName<P>> & string}` } };
 
-/** What `defineOperation` accepts: the run-time shape, with the template checks. */
-export type OperationInput<P extends string, U extends string> = Omit<
-  OperationDescription,
+/** What `declareEndpoint` accepts: the run-time shape, with the template checks. */
+export type ProviderEndpointDeclarationInput<P extends string, U extends string> = Omit<
+  ProviderEndpointDeclaration,
   "match" | "model" | "multiSegment" | "upstream"
 > & {
   readonly match: { readonly method: HttpMethod; readonly path: P };
@@ -1085,7 +1086,7 @@ export type OperationInput<P extends string, U extends string> = Omit<
   UpstreamField<P, U>;
 
 /**
- * Declares one operation, with the template checks applied. Use it for every
+ * Declares one provider endpoint (an operation), with the template checks applied. Use it for every
  * operation, so a mistake in a template is a compile error. The run-time
  * parser (`./path.ts`) checks the same rules again, for paths a customer lists.
  */
@@ -1096,7 +1097,7 @@ export type OperationInput<P extends string, U extends string> = Omit<
  * one rule, for serving and for the app save's checks alike.
  */
 export function rewrittenModel(
-  operation: Pick<OperationDescription, "model" | "lifecycle">,
+  operation: Pick<ProviderEndpointDeclaration, "model" | "lifecycle">,
   model: string,
   rewrites: Readonly<Record<string, string>> | undefined,
 ): string {
@@ -1104,10 +1105,10 @@ export function rewrittenModel(
   return Object.hasOwn(rewrites, model) ? rewrites[model]! : model;
 }
 
-export function defineOperation<const P extends string, const U extends string = P>(
-  operation: OperationInput<P, U>,
-): OperationDescription {
-  return operation as OperationDescription;
+export function declareEndpoint<const P extends string, const U extends string = P>(
+  operation: ProviderEndpointDeclarationInput<P, U>,
+): ProviderEndpointDeclaration {
+  return operation as ProviderEndpointDeclaration;
 }
 
 /** Declares a provider. */

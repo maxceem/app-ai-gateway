@@ -20,7 +20,7 @@
  *   none, a note asks the person to pick one.
  * - It asks for a small output of its own, in the field the proxy writes a
  *   cap to (`applyOutputCap`).
- * - An endpoint is resolved to the operation its connection actually runs, and
+ * - A Custom Endpoint is resolved to the operation its connection actually runs, and
  *   judged the same way.
  * - An app called with a key gets curl, Node.js and Python that read the
  *   credential from an environment variable (`./snippet-request.ts`,
@@ -33,9 +33,9 @@ import type { OperationResponse } from "../contracts/catalog.ts";
 import { UNSAFE_COMMAND_TEXT } from "../contracts/cli.ts";
 import { describeConnection } from "../providers/connections.ts";
 import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
-import { modelBodyField, type ApiStyle, type OperationDescription, type ProviderDescription } from "../providers/operation.ts";
+import { modelBodyField, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/operation.ts";
 import { readCustomAuth, readPassthrough } from "../providers/passthrough.ts";
-import { declaredOperation, endpointOperation } from "../providers/endpoints.ts";
+import { declaredOperation, customEndpointDeclaration } from "../providers/custom-endpoints.ts";
 import { applyOutputCap } from "../proxy/policy.ts";
 import { matcherFor } from "../proxy/serve.ts";
 import { priceSources, resolveCall, servedNow } from "../pricing/billability.ts";
@@ -71,7 +71,7 @@ const APP_VERSION = "1.0";
  * The well-known requests an example is written for, by API style: the body
  * without its model (`form` for an upload with the recording), the kind of
  * model our price list says serves it, and headers the API needs that a client
- * may not know to send, as the endpoint path adds them.
+ * may not know to send, as the Custom Endpoint path adds them.
  */
 interface StyleExample {
   readonly body: Readonly<Record<string, unknown>> | "form";
@@ -89,7 +89,7 @@ const STYLES: Partial<Readonly<Record<ApiStyle, StyleExample>>> = {
   "openai-transcription": { body: "form", kind: "transcription" },
 };
 
-/** The output an example asks for: small, and never above the route's or the endpoint's cap. */
+/** The output an example asks for: small, and never above the route's or the Custom Endpoint's cap. */
 const SAMPLE_OUTPUT_LIMIT = 256;
 
 /** Whether any text in `value` holds a control character, such as a line break: such a value never goes into a command. */
@@ -119,7 +119,7 @@ export const SAMPLE_MODELS: Readonly<Record<string, string>> = {
 };
 
 /** Whether an example is written for this operation: a built-in, served, well-known request that needs nothing an example cannot include. */
-function covered(description: ProviderDescription, operation: OperationDescription): boolean {
+function covered(description: ProviderDescription, operation: ProviderEndpointDeclaration): boolean {
   const style = operation.style;
   return (
     description.type !== CUSTOM_PROVIDER_TYPE &&
@@ -149,7 +149,7 @@ function listedKind(type: string, model: string): string | undefined {
  *   connection reaches the provider's own hosts (a Cloudflare AI Gateway in
  *   front counts) and the app sends it as itself;
  * - else a model from the route's own list, marked `configured`: it works
- *   only if that model serves this endpoint.
+ *   only if that model serves this Custom Endpoint.
  *
  * Null when none is.
  */
@@ -158,7 +158,7 @@ function exampleModel(
   connection: ConnectionRow,
   route: ProviderRouting,
   rewrites: AppConfig["routing"]["model_rewrites"],
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
 ): { readonly model: string; readonly sent: string; readonly configured: boolean } | null {
   const kind = STYLES[operation.style!]!.kind;
   const sources = priceSources(connection);
@@ -185,14 +185,14 @@ function exampleModel(
  * filled in, as that operation and that model: a model whose path the gateway
  * would refuse (a `/` in a path part, say) never makes an example.
  */
-function pathAccepts(description: ProviderDescription, operation: OperationDescription, model: string): boolean {
+function pathAccepts(description: ProviderDescription, operation: ProviderEndpointDeclaration, model: string): boolean {
   const match = matcherFor(description).match(operation.match.method, filledPath(operation, model));
   if (match.kind !== "operation" || match.operation.name !== operation.name) return false;
   return operation.model.in !== "path" || match.parts[operation.model.part] === model;
 }
 
 /** The operation's path with its model filled in. */
-function filledPath(operation: OperationDescription, model: string): string {
+function filledPath(operation: ProviderEndpointDeclaration, model: string): string {
   const location = operation.model;
   const path = operation.match.path.replace(/^\/+/u, "");
   return location.in === "path" ? path.replace(`{${location.part}}`, encodeURIComponent(model)) : path;
@@ -201,11 +201,11 @@ function filledPath(operation: OperationDescription, model: string): string {
 /**
  * The request to a covered operation at `url`: a form or JSON, as its style
  * says, with the model where the proxy reads it (`modelBodyField`); `model` is
- * null for an endpoint, which sends none. A JSON body asks for a small output of
- * its own, never above the route's or the endpoint's cap, in the field the
+ * null for a Custom Endpoint, which sends none. A JSON body asks for a small output of
+ * its own, never above the route's or the Custom Endpoint's cap, in the field the
  * proxy writes a cap to (`applyOutputCap`).
  */
-function requestFor(url: string, operation: OperationDescription, model: string | null, outputCap: number | undefined): SnippetRequest {
+function requestFor(url: string, operation: ProviderEndpointDeclaration, model: string | null, outputCap: number | undefined): SnippetRequest {
   const style = STYLES[operation.style!]!;
   const field = model === null ? null : modelBodyField(operation);
   const base = { method: operation.match.method, url };
@@ -326,8 +326,8 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
    * character gets no command at all, only a note. A caveat is plain text
    * beside the command, never part of it.
    */
-  const add = (example: Pick<Example, "provider" | "endpoint" | "operation" | "style" | "model" | "caveat">, built: SnippetRequest, target: SwiftTarget) => {
-    const who = example.endpoint === undefined ? `${example.provider}: ${example.operation}` : `The Custom Endpoint ${example.endpoint}`;
+  const add = (example: Pick<Example, "provider" | "custom_endpoint" | "operation" | "style" | "model" | "caveat">, built: SnippetRequest, target: SwiftTarget) => {
+    const who = example.custom_endpoint === undefined ? `${example.provider}: ${example.operation}` : `The Custom Endpoint ${example.custom_endpoint}`;
     // The end user's header must not be one the example itself sends. The gateway refuses the credential's and the content type as an end-user header.
     const own = new Set(Object.keys(built.headers).map((name) => name.toLowerCase()));
     const clash = Object.keys(caller.endUser).find((name) => own.has(name.toLowerCase()));
@@ -359,7 +359,7 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
           }),
     });
   };
-  /** The connection a route or endpoint names, when it can serve; otherwise a note says why. */
+  /** The connection a route or Custom Endpoint names, when it can serve; otherwise a note says why. */
   const usable = (slug: string, what: string): ConnectionRow | null => {
     const connection = connections.get(slug);
     if (connection === undefined) notes.push(`${what} names ${slug}, which is none of your provider connections, so it has no example.`);
@@ -383,9 +383,9 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
     const elsewhere: string[] = [];
     const unpicked: string[] = [];
     // Naming none, every operation it allows, but not v1's other paths to the same ones.
-    const allowed = route.operations ?? description.operations.filter((one) => one.v1Layout !== true && routeAllows(route, one.name)).map((one) => one.name);
+    const allowed = route.operations ?? description.endpoints.filter((one) => one.v1Layout !== true && routeAllows(route, one.name)).map((one) => one.name);
     for (const name of allowed) {
-      const operation = description.operations.find((candidate) => candidate.name === name);
+      const operation = description.endpoints.find((candidate) => candidate.name === name);
       if (operation === undefined || !covered(description, operation)) {
         elsewhere.push(name);
         continue;
@@ -434,32 +434,32 @@ export async function getAppSnippet(c: AdminContext): Promise<Response> {
     }
   }
 
-  for (const [slug, endpoint] of Object.entries(config.endpoints ?? {})) {
-    const connection = usable(endpoint.provider, `The Custom Endpoint ${slug}`);
+  for (const [slug, customEndpoint] of Object.entries(config.custom_endpoints ?? {})) {
+    const connection = usable(customEndpoint.provider, `The Custom Endpoint ${slug}`);
     const description = connection === null ? null : describe(connection);
     if (connection === null || description === null) continue;
     // Fixed parameters are merged into the body: what it becomes cannot be known safe.
-    if (endpoint.params !== undefined && Object.keys(endpoint.params).length > 0) {
+    if (customEndpoint.params !== undefined && Object.keys(customEndpoint.params).length > 0) {
       notes.push(
         `The Custom Endpoint ${slug} sets fixed parameters, so it has no example here. Send its request as its provider's own API reference describes, without a model, to ${origin}/v2/apps/${row.id}/endpoints/${slug}.`,
       );
       continue;
     }
-    // The operation the endpoint's connection actually runs.
-    const style = declaredOperation(endpoint.operation)?.style;
-    const operation = style === undefined ? null : endpointOperation(description, style, endpoint.operation, endpoint.model);
+    // The operation the Custom Endpoint's connection actually runs.
+    const style = declaredOperation(customEndpoint.operation)?.style;
+    const operation = style === undefined ? null : customEndpointDeclaration(description, style, customEndpoint.operation, customEndpoint.model);
     if (operation === null || !covered(description, operation)) {
       notes.push(`The Custom Endpoint ${slug} has no example here. Send its request as its provider's own API reference describes, without a model, to ${origin}/v2/apps/${row.id}/endpoints/${slug}.`);
       continue;
     }
     add(
-      { endpoint: slug, operation: operation.name, style: operation.style!, model: null },
-      requestFor(`${origin}/v2/apps/${row.id}/endpoints/${slug}`, { ...operation, match: { ...operation.match, method: "POST" } }, null, endpoint.max_output_tokens),
-      { endpoint: slug },
+      { custom_endpoint: slug, operation: operation.name, style: operation.style!, model: null },
+      requestFor(`${origin}/v2/apps/${row.id}/endpoints/${slug}`, { ...operation, match: { ...operation.match, method: "POST" } }, null, customEndpoint.max_output_tokens),
+      { customEndpoint: slug },
     );
   }
 
-  if (routes.length === 0 && Object.keys(config.endpoints ?? {}).length === 0) {
+  if (routes.length === 0 && Object.keys(config.custom_endpoints ?? {}).length === 0) {
     notes.push("This app has no provider routes yet. Add one in the console, or with agw app update, to get an example.");
   }
   return answer(examples, notes, caller.notes);

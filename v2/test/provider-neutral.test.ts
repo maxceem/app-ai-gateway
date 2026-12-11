@@ -16,7 +16,7 @@ const sources = (import.meta as ImportMeta & {
 }).glob<string>("../src/**/*.ts", { query: "?raw", import: "default", eager: true });
 
 /** The code that serves a request: reading, parsing, metering, pricing and charging it. */
-const SERVING = [/^\.\.\/src\/proxy\//u, /^\.\.\/src\/usage\//u, /^\.\.\/src\/pricing\//u, /^\.\.\/src\/ledger\//u, /^\.\.\/src\/providers\/endpoints\.ts$/u];
+const SERVING = [/^\.\.\/src\/proxy\//u, /^\.\.\/src\/usage\//u, /^\.\.\/src\/pricing\//u, /^\.\.\/src\/ledger\//u, /^\.\.\/src\/providers\/custom-endpoints\.ts$/u];
 
 /**
  * Files allowed to name a provider id, each with why. Empty: none needs to.

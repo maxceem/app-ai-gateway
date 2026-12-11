@@ -1194,7 +1194,7 @@
                 "default": {},
                 "additionalProperties": false
               },
-              "endpoints": {
+              "custom_endpoints": {
                 "type": "object",
                 "additionalProperties": {
                   "type": "object",
@@ -3163,7 +3163,7 @@
               "user",
               "install",
               "operation",
-              "endpoint",
+              "custom_endpoint",
               "price_source",
               "measured",
               "app_version"
@@ -3357,11 +3357,12 @@
           "operation": {
             "type": "string"
           },
-          "endpoint": {
+          "custom_endpoint": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The slug of the Custom Endpoint the charge came through; null for any other request."
           },
           "model": {
             "type": [
@@ -3512,7 +3513,7 @@
           "provider_type",
           "provider_connection_id",
           "operation",
-          "endpoint",
+          "custom_endpoint",
           "model",
           "end_user_id",
           "install_id",
@@ -4107,7 +4108,7 @@
           "provider": {
             "type": "string"
           },
-          "endpoint": {
+          "custom_endpoint": {
             "type": "string"
           },
           "operation": {
@@ -11976,7 +11977,7 @@
         ],
         "operationId": "getAppUsageBreakdown",
         "summary": "Get an app's usage by one dimension",
-        "description": "Totals grouped by one dimension, largest cost first. model, provider, connection, status and unit come from the day totals, over a range of at most 400 days. user, install, operation, endpoint, price_source, measured and app_version come from the charges, kept 90 days, over a range of at most 31 days. A correction groups under its own price_source and measured, so a charge priced later shows its first price_source with no cost and the price's with the cost. v1's provider_slug is connection here (its label is the slug), cost_source is price_source, route is operation, and endpoint keeps its name. v1's provider_gateway, credential_source, model_author and service_mode have no breakdown: v2 records none of them on a charge.",
+        "description": "Totals grouped by one dimension, largest cost first. model, provider, connection, status and unit come from the day totals, over a range of at most 400 days. user, install, operation, custom_endpoint, price_source, measured and app_version come from the charges, kept 90 days, over a range of at most 31 days. A correction groups under its own price_source and measured, so a charge priced later shows its first price_source with no cost and the price's with the cost. v1's provider_slug is connection here (its label is the slug), cost_source is price_source, route is operation, and endpoint is custom_endpoint. v1's provider_gateway, credential_source, model_author and service_mode have no breakdown: v2 records none of them on a charge.",
         "security": [
           {
             "ManagementBearer": []
@@ -12030,16 +12031,16 @@
                 "user",
                 "install",
                 "operation",
-                "endpoint",
+                "custom_endpoint",
                 "price_source",
                 "measured",
                 "app_version"
               ],
               "default": "model",
-              "description": "What to group by. model, provider (type), connection, status (ok or failed) and unit come from day totals, kept 400 days. user, install, operation, endpoint, price_source, measured and app_version come from the charges, kept 90 days, over at most 31 days; a correction groups under its own price_source and measured."
+              "description": "What to group by. model, provider (type), connection, status (ok or failed) and unit come from day totals, kept 400 days. user, install, operation, custom_endpoint, price_source, measured and app_version come from the charges, kept 90 days, over at most 31 days; a correction groups under its own price_source and measured."
             },
             "required": false,
-            "description": "What to group by. model, provider (type), connection, status (ok or failed) and unit come from day totals, kept 400 days. user, install, operation, endpoint, price_source, measured and app_version come from the charges, kept 90 days, over at most 31 days; a correction groups under its own price_source and measured.",
+            "description": "What to group by. model, provider (type), connection, status (ok or failed) and unit come from day totals, kept 400 days. user, install, operation, custom_endpoint, price_source, measured and app_version come from the charges, kept 90 days, over at most 31 days; a correction groups under its own price_source and measured.",
             "name": "by",
             "in": "query"
           },

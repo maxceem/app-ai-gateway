@@ -31,5 +31,5 @@ export const anthropic = defineProvider({
     { names: ["service_tier"], axis: "tier", values: { standard: "standard", priority: "standard", batch: "standard" } },
     { names: ["inference_geo"], axis: "region", values: { global: "global", us: "us" }, unstated: ["not_available"] },
   ],
-  operations: withV1Paths("anthropic", [messages("anthropic.messages", "v1/messages")]),
+  endpoints: withV1Paths("anthropic", [messages("anthropic.messages", "v1/messages")]),
 });

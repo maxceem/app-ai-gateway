@@ -12,7 +12,7 @@
  */
 import { builtInProvider } from "../providers/index.ts";
 import { listedIn } from "../providers/listing.ts";
-import { readingRules, type ApiStyle, type OperationDescription, type ProviderDescription, type ReadingRules } from "../providers/operation.ts";
+import { readingRules, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription, type ReadingRules } from "../providers/operation.ts";
 import { errorFacts } from "../core/error-facts.ts";
 import { fromDollars, toMilli } from "../money.ts";
 import { log } from "../core/log.ts";
@@ -85,7 +85,7 @@ function fieldsFor(
  */
 export function requestedServiceMode(
   description: ProviderDescription,
-  operation: OperationDescription | undefined,
+  operation: ProviderEndpointDeclaration | undefined,
   baseUrl: string | null,
   body: Record<string, unknown>,
   model?: string,
@@ -109,7 +109,7 @@ export function requestedServiceMode(
  */
 export function selectableModes(
   description: ProviderDescription,
-  operation: OperationDescription | undefined,
+  operation: ProviderEndpointDeclaration | undefined,
   baseUrl: string | null,
   model?: string,
 ): ServiceMode[] {
@@ -139,7 +139,7 @@ export function selectableModes(
  */
 export function servedServiceMode(
   description: ProviderDescription,
-  operation: OperationDescription | undefined,
+  operation: ProviderEndpointDeclaration | undefined,
   requested: ServiceMode,
   usage: UsageObservation | null,
   headers: Headers,
@@ -245,7 +245,7 @@ export interface ResponseReader {
 export function responseReader(
   contentType: string,
   description: ProviderDescription,
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   facts: Readonly<Record<string, unknown>>,
   budget: { readonly bytes: number; readonly documents: number } = READ_BUDGET,
 ): ResponseReader | null {
@@ -345,7 +345,7 @@ export function headerUsage(headers: Headers, header: string, unit: Unit): Usage
  * figure that is not a number 0 or more, or in another currency than the
  * report names, is no report: the call is priced at our rate instead.
  */
-export function attemptCostUsd(operation: OperationDescription, reading: ResponseReading | null, headers: Headers): number | null {
+export function attemptCostUsd(operation: ProviderEndpointDeclaration, reading: ResponseReading | null, headers: Headers): number | null {
   const value = reportedCostUsd(operation, reading, headers);
   if (value === null) return null;
   // A figure too large to store as a charge is no report, from the body or a
@@ -360,7 +360,7 @@ export function attemptCostUsd(operation: OperationDescription, reading: Respons
 }
 
 /** The provider's own figure as sent: a JSON report read with the body, or a header report. */
-function reportedCostUsd(operation: OperationDescription, reading: ResponseReading | null, headers: Headers): number | null {
+function reportedCostUsd(operation: ProviderEndpointDeclaration, reading: ResponseReading | null, headers: Headers): number | null {
   const { meter } = operation;
   if (meter.kind === "response_json") return reading?.providerCostUsd ?? null;
   if (meter.kind !== "response_header" || meter.providerCost === undefined) return null;
@@ -399,7 +399,7 @@ function milliseconds(seconds: number): number | null {
  * it is logged and kept as unusable (`unusableUnits`), so a price that would
  * bill it is refused and the charge is unresolved, and this never throws.
  */
-function countedReading(operation: OperationDescription, reading: ReadUsage | null, perChannel: boolean): UsageObservation | null {
+function countedReading(operation: ProviderEndpointDeclaration, reading: ReadUsage | null, perChannel: boolean): UsageObservation | null {
   if (reading === null) return null;
   const { audioSeconds, ...usage } = reading;
   if (audioSeconds === undefined) return usage;
@@ -453,7 +453,7 @@ export type ListedRate = (unit: Unit) => number | null;
  * header, it bills as an estimate.
  */
 function crossChecked(
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   header: UsageObservation | null,
   fromRequest: UsageObservation | null,
   headerUnit: Unit,
@@ -485,7 +485,7 @@ function inDoubt(usage: UsageObservation | null): UsageObservation | null {
  * Multilingual v2, T27). A small text may round up a little, so a gap of 2
  * whole units, or half the expected amount, is allowed.
  */
-function checkHeader(operation: OperationDescription, header: UsageObservation, measured: UsageObservation, headerUnit: Unit, listedRate: ListedRate | null): void {
+function checkHeader(operation: ProviderEndpointDeclaration, header: UsageObservation, measured: UsageObservation, headerUnit: Unit, listedRate: ListedRate | null): void {
   const headerAmount = (header.units?.[headerUnit] ?? 0) / unitScale(headerUnit);
   const headerRate = listedRate?.(headerUnit) ?? null;
   for (const [unit, count] of Object.entries(measured.units ?? {}) as [Unit, number][]) {
@@ -518,7 +518,7 @@ function checkHeader(operation: OperationDescription, header: UsageObservation, 
  * - a request measure or count: what was measured from the request.
  */
 export function attemptUsage(
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   attempt: {
     readonly requestUsage?: UsageObservation | null;
     readonly priceKeys?: Readonly<Record<string, string>>;

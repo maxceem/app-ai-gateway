@@ -33,7 +33,7 @@ export function modelHasPrice(connection: Connection, model: string, prices: Pri
   if (Object.hasOwn(prices, listed.type) && Object.hasOwn(prices[listed.type]!, listed.model)) return true;
   const description = Object.hasOwn(BUILT_IN_PROVIDERS, connection.type) ? BUILT_IN_PROVIDERS[connection.type]! : null;
   return (
-    description?.operations.some(({ meter }) => (meter.kind === "response_json" || meter.kind === "response_header") && meter.providerCost !== undefined) ??
+    description?.endpoints.some(({ meter }) => (meter.kind === "response_json" || meter.kind === "response_header") && meter.providerCost !== undefined) ??
     false
   );
 }

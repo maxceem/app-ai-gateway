@@ -2,7 +2,7 @@
  * The settings half of the v1-to-v2 migration (plan section 9.1): the rows v2
  * needs before an app can call it. Accounts, logins, memberships and open
  * invitations; management keys; provider connections, with their keys sealed
- * again under v2's vault; apps, with their routing, endpoints, limits,
+ * again under v2's vault; apps, with their routing, Custom Endpoints, limits,
  * rewrites and conversation storage; app keys, App Attest keys, and the ids
  * of deleted apps.
  *
@@ -59,15 +59,15 @@ import { keyOrigin, type ConnectionRecord } from "../../src/providers/connection
 import { declaredHostNames, hostMatches, knownHostOwner } from "../../src/providers/custom.ts";
 import { BUILT_IN_PROVIDERS, builtInProvider } from "../../src/providers/index.ts";
 import { ProviderMatcher } from "../../src/providers/matcher.ts";
-import type { ApiStyle, HttpMethod, OperationDescription, ProviderDescription } from "../../src/providers/operation.ts";
-import { endpointOperationProblem, endpointUpstream, streamingSibling } from "../../src/providers/endpoints.ts";
+import type { ApiStyle, HttpMethod, ProviderEndpointDeclaration, ProviderDescription } from "../../src/providers/operation.ts";
+import { customEndpointDeclarationProblem, customEndpointUpstream, streamingSibling } from "../../src/providers/custom-endpoints.ts";
 import { upstreamUrl } from "../../src/providers/route.ts";
 import {
   V1_CLOUDFLARE_BASE,
   V1_CLOUDFLARE_ROUTES,
   V1_DEFAULT_STYLES,
   V1_DIRECT_BASE_URL,
-  V1_ENDPOINT_PATHS,
+  V1_CUSTOM_ENDPOINT_PATHS,
   V1_STYLE_PATHS,
   V1_TYPE_DEFAULTS,
   V1_VERCEL_BASE,
@@ -187,7 +187,7 @@ function list(values: Iterable<string>): string {
 }
 
 /** v1's endpoint API styles, as v2 names them. */
-const STYLE_OF_ENDPOINT: Readonly<Record<string, ApiStyle>> = {
+const STYLE_OF_CUSTOM_ENDPOINT: Readonly<Record<string, ApiStyle>> = {
   chat_completions: "openai-chat",
   responses: "openai-responses",
   anthropic_messages: "anthropic-messages",
@@ -250,7 +250,7 @@ function v1Url(destination: V1Destination, path: string): string {
 }
 
 /** A `{name}` or `{name...}` part filled with a value a request could send: a fixed list's first entry, the model where given, else `sample`. */
-function filledPath(operation: OperationDescription, model = "sample"): string {
+function filledPath(operation: ProviderEndpointDeclaration, model = "sample"): string {
   return operation.match.path.replace(/\{([^}.]+)(\.\.\.)?\}/gu, (_whole, name: string, multi: string | undefined) => {
     const list = operation.multiSegment?.[name];
     if (multi !== undefined && Array.isArray(list) && list.length > 0) return list[0]!;
@@ -292,7 +292,7 @@ function v2Url(connection: MovedConnection, hostKey: string, path: string, passt
 }
 
 /** Where a request for `path` goes in v1 and in v2, and the operation v2 serves it with, if any. */
-function addresses(connection: MovedConnection, path: string, method: HttpMethod = "POST"): { readonly v1: string; readonly v2: string | null; readonly operation: OperationDescription | null; readonly parts: Readonly<Record<string, string>> } {
+function addresses(connection: MovedConnection, path: string, method: HttpMethod = "POST"): { readonly v1: string; readonly v2: string | null; readonly operation: ProviderEndpointDeclaration | null; readonly parts: Readonly<Record<string, string>> } {
   const matched = connection.matcher.match(method, path);
   if (matched.kind !== "operation") return { v1: v1Url(connection.v1, path), v2: null, operation: null, parts: {} };
   return { v1: v1Url(connection.v1, path), v2: v2Url(connection, matched.upstream.host, matched.upstream.path, false), operation: matched.operation, parts: matched.parts };
@@ -625,7 +625,7 @@ async function moveConnection(
   };
   // A base URL v2 holds in another form, or a Cloudflare base URL: if no request would reach the same URL, nothing of it moved.
   if (baseUrl !== provider.base_url && provider.base_url !== null && provider.provider_gateway_id === null) {
-    const compared = [...defaultReach(connection).operations].map((name) => addresses(connection, filledPath(description.operations.find((one) => one.name === name)!)));
+    const compared = [...defaultReach(connection).operations].map((name) => addresses(connection, filledPath(description.endpoints.find((one) => one.name === name)!)));
     if (!compared.some((where) => where.v2 !== null && where.v2 === where.v1)) {
       const example = compared[0];
       const remedy = ids !== null ? "To use it in v2, add the connection with its Cloudflare AI Gateway setting and allow it for its apps" : `To use this host in v2, add the connection with base URL ${new URL(baseUrl!).origin}/ and allow it for its apps`;
@@ -696,7 +696,7 @@ function defaultReach(connection: MovedConnection): { operations: Set<string>; l
   const lostStyles: string[] = [];
   const lostPaths: string[] = [];
   for (const style of vercel ? V1_VERCEL_STYLES : (V1_TYPE_DEFAULTS[v1Type]?.styles ?? V1_DEFAULT_STYLES)) {
-    const found = target.operations.filter((operation) => operation.lifecycle === "call" && operation.style === V2_STYLE_OF[style]);
+    const found = target.endpoints.filter((operation) => operation.lifecycle === "call" && operation.style === V2_STYLE_OF[style]);
     if (found.length === 0) lostStyles.push(style);
     for (const operation of found) operations.add(operation.name);
   }
@@ -707,7 +707,7 @@ function defaultReach(connection: MovedConnection): { operations: Set<string>; l
       else lostPaths.push(path);
     }
   }
-  const sessions = target.operations.filter((operation) => operation.lifecycle !== "call" && !operations.has(operation.name)).map((operation) => operation.name);
+  const sessions = target.endpoints.filter((operation) => operation.lifecycle !== "call" && !operations.has(operation.name)).map((operation) => operation.name);
   return { operations, lostStyles, lostPaths, sessions };
 }
 
@@ -752,7 +752,7 @@ function defaultRoute(app: V1App, slug: string, policy: V1Policy, connection: Mo
   const moved = new Set<string>();
   const elsewhere: { name: string; v1: string; v2: string | null }[] = [];
   for (const name of reach.operations) {
-    const operation = connection.description.operations.find((one) => one.name === name)!;
+    const operation = connection.description.endpoints.find((one) => one.name === name)!;
     const where = addresses(connection, filledPath(operation));
     if (where.v2 !== null && where.v2 === where.v1) moved.add(name);
     else elsewhere.push({ name, v1: where.v1, v2: where.v2 });
@@ -978,7 +978,7 @@ function listedRoute(app: V1App, slug: string, policy: V1Policy, connection: Mov
   };
 }
 
-// ---------------------------------------------------------------- endpoints
+// ---------------------------------------------------------------- Custom Endpoints
 
 interface V1Endpoint {
   provider: string;
@@ -995,23 +995,23 @@ interface V1Endpoint {
  * v1's endpoint posted to. Named explicitly, so a later change of v2's default never moves
  * it. A reason instead when there is none.
  */
-function endpointTarget(connections: ReadonlyMap<string, MovedConnection>, provider: string, v1Style: string, style: ApiStyle, model: string): { connection: MovedConnection; operation: string; model: string } | string {
+function customEndpointTarget(connections: ReadonlyMap<string, MovedConnection>, provider: string, v1Style: string, style: ApiStyle, model: string): { connection: MovedConnection; operation: string; model: string } | string {
   const connection = connections.get(provider);
   if (connection === undefined) return `the connection ${provider} was not moved`;
   if (model.trim() !== model) return `v1 sent its model ${JSON.stringify(model)} exactly as written, and v2 trims it`;
   const wire = wireModel(connection, model);
   const v1Type = (connection.v1Description ?? connection.description).type;
-  const v1Path = connection.v1.kind === "vercel" ? V1_STYLE_PATHS[v1Style] : V1_ENDPOINT_PATHS[v1Type]?.[v1Style];
+  const v1Path = connection.v1.kind === "vercel" ? V1_STYLE_PATHS[v1Style] : V1_CUSTOM_ENDPOINT_PATHS[v1Type]?.[v1Style];
   if (v1Path === undefined) return `v1 had no ${v1Style} endpoint path for ${a(connection.description.label)} connection`;
   const v1Path_ = v1Path.replace("{model}", encodeURIComponent(wire));
   const v1 = v1Url(connection.v1, v1Path_);
-  // Where the Worker sends an endpoint call (`endpointUpstream`), not where the proxy matcher reads a request.
-  const sent = (operation: OperationDescription) => {
-    const upstream = endpointUpstream(connection.description, operation, wire);
+  // Where the Worker sends an endpoint call (`customEndpointUpstream`), not where the proxy matcher reads a request.
+  const sent = (operation: ProviderEndpointDeclaration) => {
+    const upstream = customEndpointUpstream(connection.description, operation, wire);
     return upstream === null ? null : v2Url(connection, upstream.host, upstream.path, false);
   };
-  for (const operation of connection.description.operations) {
-    if (operation.style !== style || endpointOperationProblem(connection.description, operation) !== null) continue;
+  for (const operation of connection.description.endpoints) {
+    if (operation.style !== style || customEndpointDeclarationProblem(connection.description, operation) !== null) continue;
     if (sent(operation) !== v1) continue;
     // A Gemini endpoint called to stream goes to the same path with `:streamGenerateContent`, in v1 and v2 alike.
     const sibling = streamingSibling(connection.description, operation);
@@ -1021,38 +1021,38 @@ function endpointTarget(connections: ReadonlyMap<string, MovedConnection>, provi
   return `no ${style} operation of ${connection.description.label} posts to ${v1}, where v1 sent it.${repeatsNote([v1])} To keep it at v2's address, add the Custom Endpoint again in the console`;
 }
 
-function endpointsFor(app: V1App, v1Endpoints: Record<string, V1Endpoint>, connections: ReadonlyMap<string, MovedConnection>, report: ReportLine[]): NonNullable<AppConfig["endpoints"]> {
+function customEndpointsFor(app: V1App, v1Endpoints: Record<string, V1Endpoint>, connections: ReadonlyMap<string, MovedConnection>, report: ReportLine[]): NonNullable<AppConfig["custom_endpoints"]> {
   const subject = `app ${app.id}`;
-  const endpoints: NonNullable<AppConfig["endpoints"]> = {};
-  for (const [slug, endpoint] of Object.entries(v1Endpoints)) {
-    const style = STYLE_OF_ENDPOINT[endpoint.api_style];
+  const customEndpoints: NonNullable<AppConfig["custom_endpoints"]> = {};
+  for (const [slug, customEndpoint] of Object.entries(v1Endpoints)) {
+    const style = STYLE_OF_CUSTOM_ENDPOINT[customEndpoint.api_style];
     if (style === undefined) {
-      report.push({ kind: "left_out", code: "endpoint_style", subject, what: `The Custom Endpoint ${slug} speaks ${endpoint.api_style}, which v2 Custom Endpoints do not, and was not moved. Calls to it are refused with endpoint_not_found.` });
+      report.push({ kind: "left_out", code: "endpoint_style", subject, what: `The Custom Endpoint ${slug} speaks ${customEndpoint.api_style}, which v2 Custom Endpoints do not, and was not moved. Calls to it are refused with endpoint_not_found.` });
       continue;
     }
-    const main = endpointTarget(connections, endpoint.provider, endpoint.api_style, style, endpoint.model);
+    const main = customEndpointTarget(connections, customEndpoint.provider, customEndpoint.api_style, style, customEndpoint.model);
     if (typeof main === "string") {
       report.push({ kind: "left_out", code: "endpoint_target", subject, what: `The Custom Endpoint ${slug} was not moved: ${main}. Calls to it are refused with endpoint_not_found.` });
       continue;
     }
-    const fallback = (endpoint.fallback ?? []).flatMap((one) => {
-      const found = endpointTarget(connections, one.provider, endpoint.api_style, style, one.model);
+    const fallback = (customEndpoint.fallback ?? []).flatMap((one) => {
+      const found = customEndpointTarget(connections, one.provider, customEndpoint.api_style, style, one.model);
       if (typeof found === "string") {
         report.push({ kind: "changed", code: "fallback_dropped", subject, what: `The Custom Endpoint ${slug}'s fallback to ${one.provider} (${one.model}) was dropped: ${found}.`, first: true });
         return [];
       }
       return [{ provider: one.provider, operation: found.operation, model: found.model }];
     });
-    endpoints[slug] = {
-      provider: endpoint.provider,
+    customEndpoints[slug] = {
+      provider: customEndpoint.provider,
       operation: main.operation,
       model: main.model,
-      ...(endpoint.params !== undefined && Object.keys(endpoint.params).length > 0 ? { params: endpoint.params } : {}),
-      ...(endpoint.max_output_tokens !== undefined ? { max_output_tokens: endpoint.max_output_tokens } : {}),
+      ...(customEndpoint.params !== undefined && Object.keys(customEndpoint.params).length > 0 ? { params: customEndpoint.params } : {}),
+      ...(customEndpoint.max_output_tokens !== undefined ? { max_output_tokens: customEndpoint.max_output_tokens } : {}),
       ...(fallback.length > 0 ? { fallback } : {}),
     };
   }
-  return endpoints;
+  return customEndpoints;
 }
 
 // ---------------------------------------------------------------- apps
@@ -1257,7 +1257,7 @@ function finishApp(plan: AppPlan, connections: ReadonlyMap<string, MovedConnecti
   const subject = `app ${app.id}`;
   const authentication = v1.authentication as { type?: string } | undefined;
   const names = namesForV2(app, routes, plan.rewrites, report);
-  const endpoints = endpointsFor(app, (v1.endpoints ?? {}) as Record<string, V1Endpoint>, connections, report);
+  const customEndpoints = customEndpointsFor(app, (v1.endpoints ?? {}) as Record<string, V1Endpoint>, connections, report);
   const limits = (v1.limits ?? {}) as { per_user?: V1Scope; per_app?: V1Scope };
   const config = {
     authentication: v1.authentication,
@@ -1270,7 +1270,7 @@ function finishApp(plan: AppPlan, connections: ReadonlyMap<string, MovedConnecti
       per_user: limitScope(limits.per_user, authentication?.type === "apple_app_attest" ? "apple_account" : "user"),
       per_app: limitScope(limits.per_app, null),
     },
-    ...(Object.keys(endpoints).length > 0 ? { endpoints } : {}),
+    ...(Object.keys(customEndpoints).length > 0 ? { custom_endpoints: customEndpoints } : {}),
   };
   const parsed = AppConfigSchema.safeParse(config);
   if (!parsed.success) {

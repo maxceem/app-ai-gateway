@@ -1,19 +1,19 @@
 /**
- * Which declared operations an endpoint can use (plan section 4.4).
+ * Which declared operations a Custom Endpoint can use (plan section 4.4).
  *
- * An endpoint's request is built by the gateway, never from the client's path,
+ * A Custom Endpoint's request is built by the gateway, never from the client's path,
  * so its operation must be one whose path the gateway can fill in alone: a
  * call measured from its answer, sent as a POST, whose path has no part other
  * than its model. Fallbacks may only link operations of the same API style
  * (section 4.1), so one usage reader reads whichever answers.
  *
- * Shared by saving an app (strict) and serving an endpoint (forgiving), so the
- * two never disagree on what an endpoint can be.
+ * Shared by saving an app (strict) and serving a Custom Endpoint (forgiving), so the
+ * two never disagree on what a Custom Endpoint can be.
  */
 import { CUSTOM_OPERATIONS } from "./custom.ts";
 import { BUILT_IN_PROVIDERS } from "./index.ts";
 import { ProviderMatcher } from "./matcher.ts";
-import { servesModel, type ApiStyle, type OperationDescription, type ProviderDescription } from "./operation.ts";
+import { servesModel, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "./operation.ts";
 
 /** By description: a custom provider's is built per connection (`../providers/custom.ts`), and all share one type. */
 const matchers = new WeakMap<ProviderDescription, ProviderMatcher>();
@@ -32,16 +32,16 @@ function matcherOf(description: ProviderDescription): ProviderMatcher {
  * built-in one, or a custom provider's operation of an API style
  * (`./custom.ts`), whatever path a connection lists it at.
  */
-export function declaredOperation(name: string): OperationDescription | null {
+export function declaredOperation(name: string): ProviderEndpointDeclaration | null {
   for (const description of Object.values(BUILT_IN_PROVIDERS)) {
-    const found = description.operations.find((operation) => operation.name === name);
+    const found = description.endpoints.find((operation) => operation.name === name);
     if (found !== undefined) return found;
   }
   return CUSTOM_OPERATIONS.find((operation) => operation.name === name) ?? null;
 }
 
-/** Why `operation` of `description` cannot serve an endpoint, or null when it can. */
-export function endpointOperationProblem(description: ProviderDescription, operation: OperationDescription): string | null {
+/** Why `operation` of `description` cannot serve a Custom Endpoint, or null when it can. */
+export function customEndpointDeclarationProblem(description: ProviderDescription, operation: ProviderEndpointDeclaration): string | null {
   if (operation.lifecycle !== "call" || operation.meter.kind !== "response_json" || operation.style === undefined) {
     return `${operation.name} cannot be a Custom Endpoint: only calls measured from their answer can be`;
   }
@@ -57,14 +57,14 @@ export function endpointOperationProblem(description: ProviderDescription, opera
 }
 
 /**
- * The operation an endpoint target uses on a connection of this type: the named
+ * The operation a Custom Endpoint target uses on a connection of this type: the named
  * one, or the provider's own one of `style`, one that serves `model` where
- * there is one. Null when there is none that can serve an endpoint, or the named
+ * there is one. Null when there is none that can serve a Custom Endpoint, or the named
  * one speaks another style.
  *
  * A named one is used as named, whatever model it is given: saving refuses
- * one that does not serve its model (`endpointShape`), and serving never
- * starts refusing an endpoint that was saved.
+ * one that does not serve its model (`customEndpointShape`), and serving never
+ * starts refusing a Custom Endpoint that was saved.
  *
  * With no name, an operation that serves the model is taken (`servesModel`):
  * a Perplexity target with `openai/gpt-6.2-sol` goes to the Orchestrator API,
@@ -72,12 +72,12 @@ export function endpointOperationProblem(description: ProviderDescription, opera
  * choice is made as if the model did not matter, so serving sends the
  * request where it always did; saving refuses such a target.
  */
-export function endpointOperation(
+export function customEndpointDeclaration(
   description: ProviderDescription,
   style: ApiStyle,
   name: string | undefined,
   model: string,
-): OperationDescription | null {
+): ProviderEndpointDeclaration | null {
   return chosenOperation(description, style, name, model) ?? chosenOperation(description, style, name, null);
 }
 
@@ -92,20 +92,20 @@ export function endpointOperation(
  * `style` that all leave it out has none for it: a v1 path is not a
  * stand-in.
  */
-function chosenOperation(description: ProviderDescription, style: ApiStyle, name: string | undefined, model: string | null): OperationDescription | null {
-  const usable = (operation: OperationDescription) => operation.style === style && endpointOperationProblem(description, operation) === null;
-  if (name !== undefined) return description.operations.find((operation) => operation.name === name && usable(operation)) ?? null;
-  const documented = description.operations.filter((operation) => operation.v1Layout !== true);
+function chosenOperation(description: ProviderDescription, style: ApiStyle, name: string | undefined, model: string | null): ProviderEndpointDeclaration | null {
+  const usable = (operation: ProviderEndpointDeclaration) => operation.style === style && customEndpointDeclarationProblem(description, operation) === null;
+  if (name !== undefined) return description.endpoints.find((operation) => operation.name === name && usable(operation)) ?? null;
+  const documented = description.endpoints.filter((operation) => operation.v1Layout !== true);
   const home = sharedFirstSegment(documented.map((operation) => operation.match.path));
-  const rank = (operation: OperationDescription) => (operation.v1Layout !== true ? 0 : home !== null && operation.match.path.startsWith(`${home}/`) ? 1 : 2);
-  const ofStyle = description.operations.filter(usable);
+  const rank = (operation: ProviderEndpointDeclaration) => (operation.v1Layout !== true ? 0 : home !== null && operation.match.path.startsWith(`${home}/`) ? 1 : 2);
+  const ofStyle = description.endpoints.filter(usable);
   const candidates = model === null ? ofStyle : ofStyle.filter((operation) => servesModel(operation, model));
   if (model !== null && ofStyle.some((operation) => operation.v1Layout !== true) && !candidates.some((operation) => operation.v1Layout !== true)) return null;
   return [...candidates].sort((left, right) => rank(left) - rank(right))[0] ?? null;
 }
 
 /** Why `operation` does not serve `model` (`servesModel`), or null when it does. */
-function modelProblem(operation: OperationDescription, model: string): string | null {
+function modelProblem(operation: ProviderEndpointDeclaration, model: string): string | null {
   if (servesModel(operation, model)) return null;
   if (operation.unservedModels?.includes(model) === true) return `${operation.name} does not serve ${model}; use another operation for it`;
   return operation.modelIds === "namespaced"
@@ -120,8 +120,8 @@ function sharedFirstSegment(paths: readonly string[]): string | null {
   return firsts.size === 1 && only !== undefined && only !== "" ? only : null;
 }
 
-/** An endpoint as its shape is judged: what the contract's endpoint holds. */
-export interface EndpointShape {
+/** A Custom Endpoint as its shape is judged: what the contract's Custom Endpoint holds. */
+export interface CustomEndpointShape {
   readonly provider: string;
   readonly operation: string;
   readonly model: string;
@@ -130,56 +130,56 @@ export interface EndpointShape {
   readonly fallback?: readonly { readonly provider: string; readonly operation?: string | undefined; readonly model: string }[] | undefined;
 }
 
-/** A connection as an endpoint's shape needs it: its type, and its description (null when the type is not supported). */
-export interface EndpointConnection {
+/** A connection as a Custom Endpoint's shape needs it: its type, and its description (null when the type is not supported). */
+export interface CustomEndpointConnection {
   readonly type: string;
   readonly description: ProviderDescription | null;
 }
 
-/** One target an endpoint tries: the endpoint itself (`where` is "") or a fallback (`fallback.<n>`), with the operation it uses. */
-export interface EndpointTarget {
+/** One target a Custom Endpoint tries: the Custom Endpoint itself (`where` is "") or a fallback (`fallback.<n>`), with the operation it uses. */
+export interface CustomEndpointTarget {
   readonly where: string;
   readonly provider: string;
   readonly model: string;
-  readonly connection: EndpointConnection;
-  readonly operation: OperationDescription;
+  readonly connection: CustomEndpointConnection;
+  readonly operation: ProviderEndpointDeclaration;
 }
 
 /**
- * Whether an endpoint has a shape the gateway can serve, by the rules the
+ * Whether a Custom Endpoint has a shape the gateway can serve, by the rules the
  * gateway saves it with, shared with the console so the two never differ:
- * its operation is one an endpoint can use; parameters only for a JSON request;
+ * its operation is one a Custom Endpoint can use; parameters only for a JSON request;
  * each target's connection exists and is supported, and has an operation of
- * the endpoint's API style an endpoint can use (the named one, when a target names
+ * the Custom Endpoint's API style a Custom Endpoint can use (the named one, when a target names
  * one); and an output cap only where the operation has output to cap.
  *
  * `connection` gives a connection by slug, or null when there is none. A
- * problem names its field inside the endpoint, such as `fallback.0.operation`.
+ * problem names its field inside the Custom Endpoint, such as `fallback.0.operation`.
  */
-export function endpointShape(
-  endpoint: EndpointShape,
-  connection: (slug: string) => EndpointConnection | null,
-): { readonly ok: true; readonly style: ApiStyle; readonly declared: OperationDescription; readonly targets: readonly EndpointTarget[] } | { readonly ok: false; readonly path: string; readonly message: string } {
-  const declared = declaredOperation(endpoint.operation);
+export function customEndpointShape(
+  customEndpoint: CustomEndpointShape,
+  connection: (slug: string) => CustomEndpointConnection | null,
+): { readonly ok: true; readonly style: ApiStyle; readonly declared: ProviderEndpointDeclaration; readonly targets: readonly CustomEndpointTarget[] } | { readonly ok: false; readonly path: string; readonly message: string } {
+  const declared = declaredOperation(customEndpoint.operation);
   const style = declared?.style;
-  if (declared === null || style === undefined) return { ok: false, path: "operation", message: `${endpoint.operation} is not an operation a Custom Endpoint can use` };
-  if (endpoint.params !== undefined && declared.model.in === "form") {
+  if (declared === null || style === undefined) return { ok: false, path: "operation", message: `${customEndpoint.operation} is not an operation a Custom Endpoint can use` };
+  if (customEndpoint.params !== undefined && declared.model.in === "form") {
     return { ok: false, path: "params", message: `a ${style} Custom Endpoint takes an upload; params apply only to JSON requests` };
   }
   const listed = [
-    { where: "", provider: endpoint.provider, operation: endpoint.operation as string | undefined, model: endpoint.model },
-    ...(endpoint.fallback ?? []).map((fallback, index) => ({ where: `fallback.${index}`, ...fallback })),
+    { where: "", provider: customEndpoint.provider, operation: customEndpoint.operation as string | undefined, model: customEndpoint.model },
+    ...(customEndpoint.fallback ?? []).map((fallback, index) => ({ where: `fallback.${index}`, ...fallback })),
   ];
-  const targets: EndpointTarget[] = [];
+  const targets: CustomEndpointTarget[] = [];
   for (const [index, target] of listed.entries()) {
     const at = (field: string) => (target.where === "" ? field : `${target.where}.${field}`);
     const found = connection(target.provider);
     if (found === null) return { ok: false, path: at("provider"), message: `no provider connection ${target.provider} exists` };
     const description = found.description;
     if (description === null) return { ok: false, path: at("provider"), message: `provider type ${found.type} is not supported` };
-    const operation = endpointOperation(description, style, target.operation, target.model);
+    const operation = customEndpointDeclaration(description, style, target.operation, target.model);
     if (operation === null) {
-      const named = target.operation === undefined ? undefined : description.operations.find((candidate) => candidate.name === target.operation);
+      const named = target.operation === undefined ? undefined : description.endpoints.find((candidate) => candidate.name === target.operation);
       if (target.operation === undefined) return { ok: false, path: at("provider"), message: `${found.type} has no ${style} operation a Custom Endpoint can use` };
       return {
         ok: false,
@@ -189,7 +189,7 @@ export function endpointShape(
             ? `${target.operation} is not an operation of ${found.type}`
             : named.style !== style
               ? `${target.operation} is not a ${style} operation; a fallback must speak the Custom Endpoint's API style`
-              : (endpointOperationProblem(description, named) ?? `${target.operation} cannot be a Custom Endpoint`),
+              : (customEndpointDeclarationProblem(description, named) ?? `${target.operation} cannot be a Custom Endpoint`),
       };
     }
     // Saving is strict where serving is forgiving: a target whose model no operation serves is refused.
@@ -198,7 +198,7 @@ export function endpointShape(
     }
     const unserved = modelProblem(operation, target.model);
     if (unserved !== null) return { ok: false, path: at("model"), message: unserved };
-    if (index === 0 && endpoint.max_output_tokens !== undefined && operation.policy?.outputCap === undefined) {
+    if (index === 0 && customEndpoint.max_output_tokens !== undefined && operation.policy?.outputCap === undefined) {
       return { ok: false, path: "max_output_tokens", message: `${operation.name} has no output to cap` };
     }
     targets.push({ where: target.where, provider: target.provider, model: target.model, connection: found, operation });
@@ -207,21 +207,21 @@ export function endpointShape(
 }
 
 /**
- * Gemini's streaming method for a `generateContent` operation, as an endpoint
+ * Gemini's streaming method for a `generateContent` operation, as a Custom Endpoint
  * called with `?alt=sse` asks for (v1): the operation of the same style at
  * the same path with `:streamGenerateContent`. Null when there is none.
  */
-export function streamingSibling(description: ProviderDescription, operation: OperationDescription): OperationDescription | null {
+export function streamingSibling(description: ProviderDescription, operation: ProviderEndpointDeclaration): ProviderEndpointDeclaration | null {
   const path = operation.match.path;
   if (!path.endsWith(":generateContent")) return null;
   const streaming = path.replace(/:generateContent$/u, ":streamGenerateContent");
-  return description.operations.find((candidate) => candidate.style === operation.style && candidate.match.path === streaming) ?? null;
+  return description.endpoints.find((candidate) => candidate.style === operation.style && candidate.match.path === streaming) ?? null;
 }
 
-/** The path an endpoint target is sent to, with its model filled in where the path names it. */
-export function endpointUpstream(
+/** The path a Custom Endpoint target is sent to, with its model filled in where the path names it. */
+export function customEndpointUpstream(
   description: ProviderDescription,
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   model: string,
 ): { readonly host: string; readonly path: string } | null {
   const location = operation.model;

@@ -24,7 +24,7 @@ import type { CUSTOM_PATH_STYLES } from "../contracts/admin.ts";
 import { GATEWAY_IDENTITY_HEADERS } from "../contracts/app-config.ts";
 import { BUILT_IN_PROVIDERS } from "./index.ts";
 import { chat, completions, embeddings, images, messages, responses, speech, transcription } from "./llm.ts";
-import { readingRules, type ApiStyle, type OperationDescription, type ProviderAuth, type ProviderDescription, type ReadingRules } from "./operation.ts";
+import { readingRules, type ApiStyle, type ProviderEndpointDeclaration, type ProviderAuth, type ProviderDescription, type ReadingRules } from "./operation.ts";
 import type { PassthroughPath } from "./matcher.ts";
 import { meterCases } from "../pricing/units.ts";
 import { hasMeasure } from "../usage/observation.ts";
@@ -48,7 +48,7 @@ export const CUSTOM_LABEL = "Custom provider";
  * providers use (`./llm.ts`), for a style its source provider does not
  * declare itself.
  */
-const STYLE_BUILDERS: Readonly<Record<(typeof CUSTOM_PATH_STYLES)[number], (name: string, path: string) => OperationDescription>> = {
+const STYLE_BUILDERS: Readonly<Record<(typeof CUSTOM_PATH_STYLES)[number], (name: string, path: string) => ProviderEndpointDeclaration>> = {
   "openai-chat": (name: string, path: string) => chat(name, path),
   "openai-completions": (name: string, path: string) => completions(name, path),
   "openai-responses": (name: string, path: string) => responses(name, path),
@@ -98,7 +98,7 @@ export function customOperationName(style: CustomStyle): string {
 
 /**
  * How each field of a built-in definition is carried onto a custom path. A
- * new field of `OperationDescription` is a compile error here until it is
+ * new field of `ProviderEndpointDeclaration` is a compile error here until it is
  * decided, so none is dropped without a word.
  *
  * - `kept`: the definition's request rules, as they are: its model, its
@@ -110,7 +110,7 @@ export function customOperationName(style: CustomStyle): string {
  *   rewritten upstream, or it is a job or a session): saving refuses the
  *   style there (`customStyleProblem`), rather than serving it without.
  */
-export const CARRIED: { readonly [Field in keyof Required<OperationDescription>]: "kept" | "replaced" | "refused" } = {
+export const CARRIED: { readonly [Field in keyof Required<ProviderEndpointDeclaration>]: "kept" | "replaced" | "refused" } = {
   name: "replaced",
   match: "replaced",
   multiSegment: "refused",
@@ -157,8 +157,8 @@ export const CARRIED: { readonly [Field in keyof Required<OperationDescription>]
  * `orchestrator/v1/responses` is not its Agent API, though both speak
  * Responses); else the first of the style.
  */
-function definitionOf(provider: ProviderDescription, style: CustomStyle, path: string | null): OperationDescription | null {
-  const usable = provider.operations.filter(
+function definitionOf(provider: ProviderDescription, style: CustomStyle, path: string | null): ProviderEndpointDeclaration | null {
+  const usable = provider.endpoints.filter(
     (operation) => operation.style === style && operation.match.method === "POST" && (operation.model.in === "body" || operation.model.in === "form"),
   );
   return usable.find((operation) => operation.match.path === path) ?? usable[0] ?? null;
@@ -184,7 +184,7 @@ export function styleSource(
   style: CustomStyle,
   owner: ProviderDescription | null,
   path: string | null = null,
-): { readonly provider: ProviderDescription; readonly definition: OperationDescription | null } {
+): { readonly provider: ProviderDescription; readonly definition: ProviderEndpointDeclaration | null } {
   const own = owner === null ? null : definitionOf(owner, style, path);
   if (own !== null) return { provider: owner!, definition: own };
   const home = BUILT_IN_PROVIDERS[STYLE_HOME[style]]!;
@@ -205,7 +205,7 @@ export function customStyleProblem(style: CustomStyle, baseUrl: string, path: st
   const at = hostPath(baseUrl, path);
   const { provider, definition } = styleSource(style, owner, at);
   if (definition !== null) {
-    const refused = (Object.keys(CARRIED) as (keyof OperationDescription)[]).find((field) => CARRIED[field] === "refused" && definition[field] !== undefined);
+    const refused = (Object.keys(CARRIED) as (keyof ProviderEndpointDeclaration)[]).find((field) => CARRIED[field] === "refused" && definition[field] !== undefined);
     if (refused !== undefined) return `${provider.label} serves ${style} in a way a listed path cannot (${refused}); use its built-in connection instead`;
   }
   const unmetered = meterCases(customOperation(style, style, owner, at)).some((way) => way.some((usage) => !hasMeasure(usage)));
@@ -219,12 +219,12 @@ export function customStyleProblem(style: CustomStyle, baseUrl: string, path: st
  * field (`CARRIED`), at the listed path, with that provider's rules for
  * reading it (`rules`). Its meter bills at the connection's rates only.
  */
-export function customOperation(style: CustomStyle, path: string, owner: ProviderDescription | null = null, at: string | null = null): OperationDescription {
+export function customOperation(style: CustomStyle, path: string, owner: ProviderDescription | null = null, at: string | null = null): ProviderEndpointDeclaration {
   const name = customOperationName(style);
   const { provider: source, definition: found } = styleSource(style, owner, at);
   const definition = found ?? STYLE_BUILDERS[style](name, path);
   const carried: Record<string, unknown> = {};
-  for (const field of Object.keys(CARRIED) as (keyof OperationDescription)[]) {
+  for (const field of Object.keys(CARRIED) as (keyof ProviderEndpointDeclaration)[]) {
     if (CARRIED[field] === "kept" && definition[field] !== undefined) carried[field] = definition[field];
   }
   const { meter } = definition;
@@ -232,10 +232,10 @@ export function customOperation(style: CustomStyle, path: string, owner: Provide
   const billedMeter =
     meter.kind === "response_json" || meter.kind === "response_header" ? (({ providerCost: _report, ...rest }) => rest)(meter as typeof meter & { providerCost?: unknown }) : meter;
   return {
-    ...(carried as Omit<OperationDescription, "name" | "match" | "meter">),
+    ...(carried as Omit<ProviderEndpointDeclaration, "name" | "match" | "meter">),
     name,
     match: { method: "POST", path },
-    meter: billedMeter as OperationDescription["meter"],
+    meter: billedMeter as ProviderEndpointDeclaration["meter"],
     // A listed path of an image style may be a generation or an edit.
     ...(style === "openai-images" ? { uploads: true as const } : {}),
     // No list price or provider report to fall back on: every way its answers come out needs a rate.
@@ -277,7 +277,7 @@ function rulesOf(rules: ReadingRules): ReadingRules {
  * is, wherever a connection lists it. For checks that read an operation by
  * name alone (an endpoint's style, a rewrite's target).
  */
-export const CUSTOM_OPERATIONS: readonly OperationDescription[] = CUSTOM_STYLES.map((style) => customOperation(style, style));
+export const CUSTOM_OPERATIONS: readonly ProviderEndpointDeclaration[] = CUSTOM_STYLES.map((style) => customOperation(style, style));
 
 /** The host name of a base URL, lower-cased, or null when it does not read. */
 function hostOf(baseUrl: string): string | null {
@@ -326,7 +326,7 @@ export interface CustomSetting {
 export function customDescription(setting: CustomSetting): ProviderDescription {
   const owner = knownHostOwner(setting.baseUrl);
   const host = hostOf(setting.baseUrl) ?? "";
-  const operations = setting.paths.flatMap((listed) =>
+  const endpoints = setting.paths.flatMap((listed) =>
     listed.style !== undefined && isCustomStyle(listed.style) && listed.method === "POST"
       ? [customOperation(listed.style, listed.path, owner, hostPath(setting.baseUrl, listed.path))]
       : [],
@@ -337,7 +337,7 @@ export function customDescription(setting: CustomSetting): ProviderDescription {
     hosts: { main: host },
     auth: setting.auth,
     serviceModes: NO_SERVICE_TIERS,
-    operations,
+    endpoints,
   };
 }
 

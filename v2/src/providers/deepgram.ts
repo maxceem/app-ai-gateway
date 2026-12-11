@@ -28,7 +28,7 @@
  * - Diarization is included in the prerecorded rate.
  * - Live streaming (`wss://.../v1/listen`) is a session, built with the relay.
  */
-import { defineOperation, defineProvider } from "./operation.ts";
+import { declareEndpoint, defineProvider } from "./operation.ts";
 
 /**
  * Options Deepgram bills on top of transcription (its pricing page's add-ons
@@ -82,8 +82,8 @@ export const deepgram = defineProvider({
   serviceModes: [],
   // Lists the models; needs a valid key.
   probe: { path: "v1/models" },
-  operations: [
-    defineOperation({
+  endpoints: [
+    declareEndpoint({
       name: "deepgram.listen",
       match: { method: "POST", path: "v1/listen" },
       lifecycle: "call",
@@ -121,7 +121,7 @@ export const deepgram = defineProvider({
     // (`relay/src/adapters.js`), at the streaming rates (`priceList`), with the request's language and
     // add-ons as price keys. It settles on those minutes when it ends, with no lookup afterwards: they
     // matched Deepgram's own exactly in a real run.
-    defineOperation({
+    declareEndpoint({
       name: "deepgram.listen_stream",
       match: { method: "GET", path: "v1/listen" },
       lifecycle: "session",

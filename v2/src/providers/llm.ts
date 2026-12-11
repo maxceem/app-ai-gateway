@@ -10,8 +10,8 @@
  * with no usage, and the result and its cost arrive only on a later poll the
  * gateway does not serve.
  */
-import type { BackgroundOption, CacheWriteKeptFor, OperationDescription, OutputCap, ProviderCostReport, UsageHeader } from "./operation.ts";
-import { defineOperation } from "./operation.ts";
+import type { BackgroundOption, CacheWriteKeptFor, ProviderEndpointDeclaration, OutputCap, ProviderCostReport, UsageHeader } from "./operation.ts";
+import { declareEndpoint } from "./operation.ts";
 
 /**
  * OpenAI's, Gemini's and Perplexity's `background: true`, and xAI's
@@ -38,7 +38,7 @@ interface TextOptions {
   readonly uploads?: true;
 }
 
-function meter(style: OperationDescription["style"] & string, options: TextOptions) {
+function meter(style: ProviderEndpointDeclaration["style"] & string, options: TextOptions) {
   return {
     kind: "response_json",
     style,
@@ -50,8 +50,8 @@ function meter(style: OperationDescription["style"] & string, options: TextOptio
 }
 
 /** Chat Completions. A stream is asked to end with its usage. */
-export function chat(name: string, path: string, options: TextOptions = {}): OperationDescription {
-  return defineOperation({
+export function chat(name: string, path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
+  return declareEndpoint({
     name,
     match: { method: "POST", path },
     lifecycle: "call",
@@ -65,8 +65,8 @@ export function chat(name: string, path: string, options: TextOptions = {}): Ope
 }
 
 /** Legacy and fill-in-the-middle completions: usage in the Chat Completions shape, capped in `max_tokens`. */
-export function completions(name: string, path: string, options: TextOptions = {}): OperationDescription {
-  return defineOperation({
+export function completions(name: string, path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
+  return declareEndpoint({
     name,
     match: { method: "POST", path },
     lifecycle: "call",
@@ -80,8 +80,8 @@ export function completions(name: string, path: string, options: TextOptions = {
 }
 
 /** The Responses API, and the APIs shaped like it. */
-export function responses(name: string, path: string, options: TextOptions = {}): OperationDescription {
-  return defineOperation({
+export function responses(name: string, path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
+  return declareEndpoint({
     name,
     match: { method: "POST", path },
     lifecycle: "call",
@@ -95,8 +95,8 @@ export function responses(name: string, path: string, options: TextOptions = {})
 }
 
 /** The Messages API, on Anthropic and the services that offer it. */
-export function messages(name: string, path: string, options: TextOptions = {}): OperationDescription {
-  return defineOperation({
+export function messages(name: string, path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
+  return declareEndpoint({
     name,
     match: { method: "POST", path },
     lifecycle: "call",
@@ -116,8 +116,8 @@ export function messages(name: string, path: string, options: TextOptions = {}):
  * where the provider runs one by default; its form is sent unchanged. Its `response_format` is judged where the provider declares
  * `transcriptionFormats`, so the answer carries what it is billed by.
  */
-export function transcription(name: string, path: string, options: { readonly defaultModel?: string } = {}): OperationDescription {
-  return defineOperation({
+export function transcription(name: string, path: string, options: { readonly defaultModel?: string } = {}): ProviderEndpointDeclaration {
+  return declareEndpoint({
     name,
     match: { method: "POST", path },
     lifecycle: "call",
@@ -133,8 +133,8 @@ export function transcription(name: string, path: string, options: { readonly de
  * Image generation or edits. No output cap: an image has no output tokens to
  * bound, and a provider would refuse the field. An edit is a multipart upload.
  */
-export function images(name: string, path: string, options: TextOptions = {}): OperationDescription {
-  return defineOperation({
+export function images(name: string, path: string, options: TextOptions = {}): ProviderEndpointDeclaration {
+  return declareEndpoint({
     name,
     match: { method: "POST", path },
     lifecycle: "call",
@@ -153,8 +153,8 @@ export function images(name: string, path: string, options: TextOptions = {}): O
 }
 
 /** Embeddings, in the OpenAI shape. Billed on their input tokens. */
-export function embeddings(name: string, path: string): OperationDescription {
-  return defineOperation({
+export function embeddings(name: string, path: string): ProviderEndpointDeclaration {
+  return declareEndpoint({
     name,
     match: { method: "POST", path },
     lifecycle: "call",
@@ -173,8 +173,8 @@ export function embeddings(name: string, path: string): OperationDescription {
  * customer's own rate say), and otherwise its cost stays unknown and is
  * logged, as in v1. Usage in the answer, where it has some, always wins.
  */
-export function speech(name: string, path: string): OperationDescription {
-  return defineOperation({
+export function speech(name: string, path: string): ProviderEndpointDeclaration {
+  return declareEndpoint({
     name,
     match: { method: "POST", path },
     lifecycle: "call",
@@ -213,7 +213,7 @@ const V1_DEFAULT_PATHS: readonly (readonly [suffix: string, path: string, style:
   ["transcription.stt", "v1/stt", "transcription"],
 ];
 
-const BUILDERS: Readonly<Record<V1Style, (name: string, path: string, options?: TextOptions) => OperationDescription>> = {
+const BUILDERS: Readonly<Record<V1Style, (name: string, path: string, options?: TextOptions) => ProviderEndpointDeclaration>> = {
   chat,
   responses,
   messages,
@@ -232,14 +232,14 @@ const BUILDERS: Readonly<Record<V1Style, (name: string, path: string, options?: 
  */
 export function withV1Paths(
   type: string,
-  operations: readonly OperationDescription[],
+  operations: readonly ProviderEndpointDeclaration[],
   options: {
     readonly styles?: readonly V1Style[];
     readonly chat?: TextOptions;
     readonly responses?: TextOptions;
     readonly messages?: TextOptions;
   } = {},
-): OperationDescription[] {
+): ProviderEndpointDeclaration[] {
   const all = [...operations];
   const names = new Set(all.map((operation) => operation.name));
   const paths = new Set(all.map((operation) => operation.match.path));

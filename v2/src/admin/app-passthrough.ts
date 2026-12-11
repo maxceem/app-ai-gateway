@@ -213,7 +213,7 @@ function overlapProblem(judge: Judge, compiled: CompiledPassthrough): string | n
     return operation === null ? null : `is the ${operation} endpoint, which the gateway supports; allow it under supported endpoints instead`;
   }
   const description = judge.target.description;
-  const declared = operation === null ? undefined : description.operations.find((one) => one.name === operation);
+  const declared = operation === null ? undefined : description.endpoints.find((one) => one.name === operation);
   const theirs = declared !== undefined ? `${declared.match.method} ${declared.match.path}` : judge.plain.find((one) => listingsMeet(compiled, one))?.listed;
   if (theirs !== undefined) {
     const named = typeof theirs === "string" ? theirs : `${theirs.method} ${theirs.path}`;

@@ -65,7 +65,7 @@ function capture(given: Partial<ConversationCapture> & CaptureHints = {}): Conve
     installId: null,
     appVersion: "1.0",
     clientTraceId: "message-1",
-    endpointSlug: null,
+    customEndpointSlug: null,
     route: "openai/v1/responses",
     provider: "openai",
     model: "gpt-5.6-sol",
@@ -549,7 +549,7 @@ describe("conversation records", () => {
   it("stores ElevenLabs' timestamped audio with the type its output_format names (Sol round 6)", async () => {
     const { storedAudioType } = await import("../src/providers/operation.ts");
     const { elevenlabs } = await import("../src/providers/elevenlabs.ts");
-    const operation = elevenlabs.operations.find((op) => op.name === "elevenlabs.tts_timestamps")!;
+    const operation = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.tts_timestamps")!;
     const spec = operation.storedAudio!;
     expect(storedAudioType(spec, "output_format=pcm_16000")).toBe("audio/pcm");
     expect(storedAudioType(spec, "?output_format=mp3_44100_128")).toBe("audio/mpeg");
@@ -1031,11 +1031,11 @@ describe("conversation storage through the gateway", () => {
     expect(charge!.status).toBe("network_error");
   });
 
-  it("stores an endpoint's call as the provider received it, naming the endpoint", async () => {
+  it("stores a Custom Endpoint's call as the provider received it, naming the Custom Endpoint", async () => {
     const slug = await connection();
     const { appId, key } = await appWith({
       routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
-      endpoints: { meal: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini", params: { temperature: 0 } } },
+      custom_endpoints: { meal: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini", params: { temperature: 0 } } },
       conversations: { store: true },
     });
     fetchSpy.mockImplementation(async () =>
@@ -1048,7 +1048,7 @@ describe("conversation storage through the gateway", () => {
     expect(response.status).toBe(200);
     await env.CONVERSATION_LOG.getByName(appFolderName(ACCOUNT_ID, appId)).flush();
     const [record] = await storedRecords(appId);
-    expect(record).toMatchObject({ endpoint: "meal", model: "gpt-4o-mini" });
+    expect(record).toMatchObject({ custom_endpoint: "meal", model: "gpt-4o-mini" });
     expect(record!.request.value).toMatchObject({ model: "gpt-4o-mini", temperature: 0 });
   });
 

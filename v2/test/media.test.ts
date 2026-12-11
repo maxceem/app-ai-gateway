@@ -479,7 +479,7 @@ describe("usage in other units", () => {
   });
 
   it("does not read a form whose model is in the path, as v1, so its shape is never refused", async () => {
-    const operation = BUILT_IN_PROVIDERS.gemini!.operations.find((declared) => declared.name === "gemini.embed.v1beta")!;
+    const operation = BUILT_IN_PROVIDERS.gemini!.endpoints.find((declared) => declared.name === "gemini.embed.v1beta")!;
     const parsed = await requestBody(new TextEncoder().encode("not a form at all"), "multipart/form-data; boundary=x", operation, BUILT_IN_PROVIDERS.gemini!);
     expect(parsed).toEqual({ kind: "form", fields: new Map() });
   });

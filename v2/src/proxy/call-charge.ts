@@ -38,7 +38,7 @@ import { fromDollars, MoneyError, type NanoDollars, type RateNanoPerMillion } fr
 import { providerListPrice } from "../pricing/billability.ts";
 import type { ModelPrice, PriceSourceKind } from "../pricing/prices.ts";
 import { chargedMeasure, priceInServedMode } from "../pricing/tokens.ts";
-import { declaredOperation } from "../providers/endpoints.ts";
+import { declaredOperation } from "../providers/custom-endpoints.ts";
 import { costReportStep } from "../usage/cost-reports.ts";
 import { usageMeasures, type EstimateReason } from "../usage/measures.ts";
 import { hasMeasure, withoutReport, type UsageObservation } from "../usage/observation.ts";
@@ -59,8 +59,8 @@ export interface CallAttempt {
   readonly providerSlug: string;
   readonly operation: string;
   readonly model: string;
-  /** The endpoint the call came through, if any. Written on each of its attempts. */
-  readonly endpoint?: string | null;
+  /** The Custom Endpoint the call came through, if any. Written on each of its attempts. */
+  readonly customEndpoint?: string | null;
   readonly price: { readonly price: ModelPrice; readonly source: PriceSourceKind } | null;
   /** The operation's answers carry the provider's own cost. */
   readonly reportsCost: boolean;
@@ -361,7 +361,7 @@ export function callCharge(attempt: CallAttempt, outcome: AttemptOutcome, now = 
     providerType: attempt.providerType,
     providerConnectionId: attempt.connectionId,
     operation: attempt.operation,
-    endpoint: attempt.endpoint ?? null,
+    customEndpoint: attempt.customEndpoint ?? null,
     // A passthrough call has no model (`PASSTHROUGH_OPERATION`).
     model: attempt.model === "" ? null : attempt.model,
     status: outcome.status,

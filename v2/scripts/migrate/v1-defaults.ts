@@ -95,7 +95,7 @@ export const V1_CLOUDFLARE_BASE = "https://gateway.ai.cloudflare.com/v1";
 export const V1_VERCEL_BASE = "https://ai-gateway.vercel.sh/";
 
 /** The path a v1 Custom Endpoint posted to on a direct row, per type and endpoint style (`endpointProviderPath`). */
-export const V1_ENDPOINT_PATHS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+export const V1_CUSTOM_ENDPOINT_PATHS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   openai: { responses: "v1/responses", audio_transcription: "v1/audio/transcriptions", image_generation: "v1/images/generations", embeddings: "v1/embeddings" },
   anthropic: { anthropic_messages: "v1/messages" },
   xai: { responses: "v1/responses", audio_transcription: "v1/stt", image_generation: "v1/images/generations" },

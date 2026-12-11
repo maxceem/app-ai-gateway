@@ -252,7 +252,7 @@ describe("Vercel's models, priced and read as their provider's", () => {
   });
 
   it("prices a model from our list under its namespace's provider, and a customer's rate by Vercel's id", () => {
-    const chat = BUILT_IN_PROVIDERS.vercel!.operations.find((operation) => operation.name === "vercel.chat")!;
+    const chat = BUILT_IN_PROVIDERS.vercel!.endpoints.find((operation) => operation.name === "vercel.chat")!;
     const listed = billing(chat, priceSources({ type: "vercel", rates: null }), "openai/gpt-4o-mini");
     expect(listed.problem).toBeNull();
     expect(listed.price?.price).toBe(listPrice("openai", "gpt-4o-mini"));

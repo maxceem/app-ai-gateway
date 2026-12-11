@@ -1,14 +1,14 @@
 /**
- * Compile-time checks of `defineOperation`. This file is never run: the
+ * Compile-time checks of `declareEndpoint`. This file is never run: the
  * typecheck (`pnpm run check`) fails if a line marked `@ts-expect-error` stops
  * being an error, or if a good declaration stops compiling.
  */
-import { defineOperation } from "../src/providers/operation.ts";
+import { declareEndpoint } from "../src/providers/operation.ts";
 
 const base = { lifecycle: "call", transport: "http", meter: { kind: "request_count" } } as const;
 
 // Good: a path part, a model read from it, and an upstream template using it.
-defineOperation({
+declareEndpoint({
   ...base,
   name: "good.part",
   match: { method: "POST", path: "v1/voices/{voice_id}/speak" },
@@ -17,7 +17,7 @@ defineOperation({
 });
 
 // Good: a `{name...}` part with its closed list.
-defineOperation({
+declareEndpoint({
   ...base,
   name: "good.multi",
   match: { method: "POST", path: "run/{model...}" },
@@ -25,7 +25,7 @@ defineOperation({
   model: { in: "path", part: "model" },
 });
 
-defineOperation({
+declareEndpoint({
   ...base,
   name: "bad.model_part",
   match: { method: "POST", path: "v1/voices/{voice_id}" },
@@ -34,14 +34,14 @@ defineOperation({
 });
 
 // @ts-expect-error A `{name...}` part without its closed list.
-defineOperation({
+declareEndpoint({
   ...base,
   name: "bad.multi_without_list",
   match: { method: "POST", path: "run/{model...}" },
   model: { in: "path", part: "model" },
 });
 
-defineOperation({
+declareEndpoint({
   ...base,
   name: "bad.two_multi",
   match: { method: "POST", path: "{owner...}/x/{model...}" },
@@ -50,7 +50,7 @@ defineOperation({
   model: { in: "fixed", model: "m" },
 });
 
-defineOperation({
+declareEndpoint({
   ...base,
   name: "bad.upstream_part",
   match: { method: "POST", path: "v1/voices/{voice_id}" },
@@ -59,7 +59,7 @@ defineOperation({
   model: { in: "fixed", model: "m" },
 });
 
-defineOperation({
+declareEndpoint({
   ...base,
   name: "bad.list_without_multi",
   match: { method: "POST", path: "v1/voices/{voice_id}" },

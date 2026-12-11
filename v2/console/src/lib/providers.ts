@@ -4,7 +4,7 @@ import { BUILT_IN_PROVIDERS } from "@providers/index";
 import { providerTypes } from "@providers/provider-types";
 import { AGENT_OPERATION } from "@contracts/app-config";
 import { connectionOperations, CUSTOM_PATHS_OPERATION } from "@contracts/connection-operations";
-import { declaredOperation } from "@providers/endpoints";
+import { declaredOperation } from "@providers/custom-endpoints";
 import { compilePassthrough, ProviderMatcher, upstreamRoute } from "@providers/matcher";
 import { LIVE_TOKEN, PASSTHROUGH, WEBSOCKET } from "@providers/passthrough";
 import type { HttpMethod, SuggestedPath } from "@providers/operation";
@@ -142,7 +142,7 @@ interface ConnectionShape {
  */
 export function operationsOf(connection: ConnectionShape): OperationChoice[] {
   const description = Object.hasOwn(BUILT_IN_PROVIDERS, connection.type) ? BUILT_IN_PROVIDERS[connection.type] : undefined;
-  const declared = new Map((description?.operations ?? []).map((operation) => [operation.name, operation]));
+  const declared = new Map((description?.endpoints ?? []).map((operation) => [operation.name, operation]));
   return connectionOperations(connection, [...declared.keys()]).map((name) => {
     const operation = declared.get(name);
     const paths = name === CUSTOM_PATHS_OPERATION;

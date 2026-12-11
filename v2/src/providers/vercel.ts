@@ -89,7 +89,7 @@ export const vercel = defineProvider({
     return headers;
   },
   // Vercel publishes no transcription or Gemini `generateContent` API (v1).
-  operations: withV1Paths(
+  endpoints: withV1Paths(
     "vercel",
     [chat("vercel.chat", "v1/chat/completions"), responses("vercel.responses", "v1/responses"), messages("vercel.messages", "v1/messages")],
     { styles: ["chat", "responses", "messages"] },

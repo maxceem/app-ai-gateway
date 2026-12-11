@@ -17,7 +17,7 @@ import { readSavedConversations } from "../apps/app-records.ts";
 import { getBillingAccess, planIncludes } from "../billing/access.ts";
 import { errorFacts } from "../core/error-facts.ts";
 import { log } from "../core/log.ts";
-import { storedAudioType, type OperationDescription } from "../providers/operation.ts";
+import { storedAudioType, type ProviderEndpointDeclaration } from "../providers/operation.ts";
 import { wholeBody } from "../proxy/observe.ts";
 import type { GatewayIdentity } from "../core/types.ts";
 import type { CaptureHints, ConversationCapture } from "./record.ts";
@@ -39,7 +39,7 @@ export type SentBody =
  * What the operation declares about its bodies for capture, gathered once
  * from its description and passed through to the log unchanged.
  */
-export function captureHints(operation: OperationDescription, query: string): CaptureHints {
+export function captureHints(operation: ProviderEndpointDeclaration, query: string): CaptureHints {
   return {
     ...(operation.storedAudio !== undefined
       ? { audio: { fields: [...operation.storedAudio.fields], mime: storedAudioType(operation.storedAudio, query) } }
@@ -65,7 +65,7 @@ export interface CaptureInput {
   readonly appVersion: string | null;
   readonly clientTraceId: string | null;
   /** The Custom Endpoint the call came through, if any. */
-  readonly endpoint: string | null;
+  readonly customEndpoint: string | null;
   /** `<connection slug>/<provider path>`, as v1's route. */
   readonly route: string;
   /** The provider type. */
@@ -207,7 +207,7 @@ async function capture(env: Env, input: CaptureInput): Promise<void> {
     input.identity.installId,
     input.appVersion,
     input.clientTraceId,
-    input.endpoint,
+    input.customEndpoint,
     input.route,
     input.model,
     sentRequest.contentType,
@@ -236,7 +236,7 @@ async function capture(env: Env, input: CaptureInput): Promise<void> {
     installId: field("install_id", input.identity.installId),
     appVersion: field("app_version", input.appVersion),
     clientTraceId: field("trace_id", input.clientTraceId),
-    endpointSlug: field("endpoint", input.endpoint),
+    customEndpointSlug: field("custom_endpoint", input.customEndpoint),
     route: field("route", input.route) ?? OMITTED_FIELD,
     provider: input.provider,
     model: field("model", input.model) ?? OMITTED_FIELD,
