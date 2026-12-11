@@ -104,14 +104,14 @@ export function AppKeyPage() {
 
   if (link === null) {
     return (
-      <HandoffShell title="Make an app key" lines={<SignedInAs user={session.user} />}>
+      <HandoffShell title="Create app key" lines={<SignedInAs user={session.user} />}>
         <HandoffFailed title="This link is missing its proof">Open the full link your CLI or agent gave you.</HandoffFailed>
       </HandoffShell>
     );
   }
   if (elsewhere && member !== undefined && !select.isError) {
     return (
-      <HandoffShell title="Make an app key">
+      <HandoffShell title="Create app key">
         <Spinner />
       </HandoffShell>
     );
@@ -119,7 +119,7 @@ export function AppKeyPage() {
   // An edge case: belonging to several organizations, or a member's role, is never offered, so it may name them here.
   if (elsewhere || !canManage) {
     return (
-      <HandoffShell title="Make an app key" lines={<SignedInAs user={session.user} />}>
+      <HandoffShell title="Create app key" lines={<SignedInAs user={session.user} />}>
         <HandoffFailed title="No permission">
             {select.isError
               ? `Could not switch to this key's organization. ${refusal(select.error)}`
@@ -155,14 +155,14 @@ function AppKeyStep({ id, link, lines }: { id: string; link: Link; lines: React.
 
   if (details.isPending || app.isPending) {
     return (
-      <HandoffShell title="Make an app key" lines={lines}>
+      <HandoffShell title="Create app key" lines={lines}>
         <Spinner />
       </HandoffShell>
     );
   }
   if (details.isError || !data || app.isError || !app.data) {
     return (
-      <HandoffShell title="Make an app key" lines={lines}>
+      <HandoffShell title="Create app key" lines={lines}>
         <HandoffFailed title="This request can no longer be answered">{refusal(details.error ?? app.error)}</HandoffFailed>
       </HandoffShell>
     );
@@ -191,7 +191,7 @@ function MakeKeyCard({
   const [made, setMade] = useState<{ key: string } | null>(null);
   const [told, setTold] = useState<boolean | null>(null);
   const [answer, setAnswer] = useState<"saved" | "denied" | null>(null);
-  const title = `Make a ${maker.words.one}`;
+  const title = `Create ${maker.words.one}`;
 
   const complete = useMutation({
     mutationFn: (keyId: string) => call("completeAppKeyHandoff", { params: { app: app.id, id }, body: { proof: link.proof, key_id: keyId } }),

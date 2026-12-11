@@ -64,7 +64,6 @@ export function AppKeysTab({ app }: { app: App }) {
   const location = useLocation();
   const navigate = useNavigate();
   const arrivedForFirst = (location.state as { newKey?: boolean } | null)?.newKey === true;
-  const [firstKey, setFirstKey] = useState(arrivedForFirst);
   useEffect(() => {
     if (arrivedForFirst) void navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
   }, [arrivedForFirst, location.pathname, location.search, navigate]);
@@ -75,7 +74,6 @@ export function AppKeysTab({ app }: { app: App }) {
 
   /** Opens the dialog for a new key with this name. */
   const openDialog = (initial: string) => {
-    setFirstKey(false);
     setName(initial);
     maker.clearFailure();
     setNaming(true);
@@ -92,14 +90,13 @@ export function AppKeysTab({ app }: { app: App }) {
     if (made === null) return;
     // Shown once, in the console's reveal dialog.
     revealSecret({
-      title: `Copy your new ${kind} now`,
+      title: `Save your ${kind}`,
       description: maker.words.note,
       label: maker.words.label,
       secret: made.key,
       onAcknowledge: maker.forget,
     });
     setNaming(false);
-    setFirstKey(false);
     setName("");
   };
 
@@ -199,7 +196,7 @@ export function AppKeysTab({ app }: { app: App }) {
       <FormDialog
         open={naming}
         onOpenChange={setNaming}
-        title={firstKey ? `Create the app's first ${kind}` : `Create a ${kind}`}
+        title={`Create ${kind}`}
         error={maker.failure}
         submitLabel={maker.actionLabel}
         // Made in this browser, a key needs your passkey; with split keys off, the gateway makes it.

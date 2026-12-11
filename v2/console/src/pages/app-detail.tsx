@@ -51,7 +51,6 @@ import { Problem, ProblemArea, ProblemsShown, useShowAllProblems } from "@/compo
 import { MonthPicker } from "@/components/pickers";
 import { RelativeTime } from "@/components/relative-time";
 import { SaveBar } from "@/components/save-bar";
-import { AllOrSelected } from "@/components/all-or-selected";
 import { ScopeSwitch } from "@/components/scope-switch";
 import { TagsInput } from "@/components/tags-input";
 import {
@@ -509,10 +508,11 @@ function RoutingPanel({
       ) : null}
       <div className="space-y-3">
         <div className="space-y-3">
-          <Label id={`uses-mode-${slug}-label`} className="w-fit">Endpoints this app can call</Label>
-          <AllOrSelected
+          <Label className="w-fit">Endpoints this app can call</Label>
+          {/* On is "All supported endpoints", so a screen reader names the switch by it. */}
+          <ScopeSwitch
             id={`uses-mode-${slug}`}
-            labelledBy={`uses-mode-${slug}-label`}
+            aria-label="All supported endpoints"
             allLabel="All supported endpoints"
             someLabel="Selected endpoints"
             all={draft.everything}
@@ -534,8 +534,7 @@ function RoutingPanel({
         ) : (
           // Its problem shows once the person has left the uses (see `Problem`).
           <ProblemArea className="space-y-2">
-            {/* In a box like the models field, so the uses read as the part "Selected endpoints" opens, not more choices beside it. */}
-            <div className="flex flex-wrap gap-x-5 gap-y-2.5 rounded-md border bg-background px-3 py-2.5 shadow-xs dark:bg-input/30">
+            <div className="flex flex-wrap gap-x-5 gap-y-2.5">
               {capabilities.map((capability) => {
                 // The real requests each choice allows, shown on hover: older path forms kept for v1 apps are left out.
                 const endpoints = [
@@ -579,10 +578,11 @@ function RoutingPanel({
       </div>
       <div className="space-y-3">
         <div className="space-y-3">
-          <Label id={`models-mode-${slug}-label`} className="w-fit">Models this provider serves</Label>
-          <AllOrSelected
+          <Label className="w-fit">Models this provider serves</Label>
+          {/* On is "All models", so a screen reader names the switch by it. */}
+          <ScopeSwitch
             id={`models-mode-${slug}`}
-            labelledBy={`models-mode-${slug}-label`}
+            aria-label="All models"
             allLabel="All models"
             someLabel="Selected models"
             all={modelMode === "all"}
@@ -871,7 +871,6 @@ function ProvidersTab({ app }: { app: App }) {
       <div className="flex justify-center pb-2">
         <ScopeSwitch
           id="provider-access-mode"
-          size="lg"
           aria-label="All providers"
           allLabel="All providers"
           someLabel="Selected providers"
@@ -913,8 +912,8 @@ function ProvidersTab({ app }: { app: App }) {
                     >
                       {/* A quiet mark for a provider with settings of its own for this app, explained on hover. */}
                       {customized ? (
-                        <Hint content="This provider has custom settings for this app.">
-                          <span role="img" aria-label="Custom settings" className="absolute top-1.5 left-1.5 flex size-4 items-center justify-center">
+                        <Hint content="Some settings are configured for this provider.">
+                          <span role="img" aria-label="Some settings configured" className="absolute top-1.5 left-1.5 flex size-4 items-center justify-center">
                             <span className="size-1.5 rounded-full bg-muted-foreground/60" />
                           </span>
                         </Hint>

@@ -55,7 +55,7 @@ describe("the app key page", () => {
     });
     const { router } = renderStep();
 
-    expect(await screen.findByText("Make a secret key")).toBeTruthy();
+    expect(await screen.findByText("Create secret key")).toBeTruthy();
     expect(screen.getByText("Deploy bot")).toBeTruthy();
     // The proof leaves the address bar once it is kept.
     await waitFor(() => expect(router.location.search).toBe(""));

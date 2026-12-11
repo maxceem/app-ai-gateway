@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { App } from "@/lib/types";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link } from "react-router-dom";
 import { SidebarContent } from "./app-sidebar";
@@ -272,5 +272,31 @@ describe("Getting started", () => {
     const before = usageReads();
     await userEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(usageReads()).toBe(before + 1));
+  });
+
+  it("says all is set when the first request lands while it waits, until Done", async () => {
+    // Routes read on every call, so the account's first request can land between two reads.
+    const routes: Record<string, StubRoute> = {
+      "/v2/admin/usage": accountUsage(null),
+      "/v2/admin/providers": { body: { providers: [OPENAI] } },
+      "/v2/admin/apps": { body: { apps: [testApp()] } },
+    };
+    stubApi(routes);
+    renderAuthenticated(<SidebarContent />, { route: "/apps" });
+    await checklist();
+    expect(await screen.findByRole("status", { name: "Waiting for the first request" })).toBeTruthy();
+
+    routes["/v2/admin/usage"] = { body: { month: "2026-12", totals: { ...NO_USAGE, charges: 1 }, apps: [{ app_id: "my-app", name: "My app", deleted: false, ...NO_USAGE, charges: 1 }], first_usage_day: "2026-12-11" } };
+    await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+    const done = await screen.findByRole("region", { name: "You’re all set" });
+    expect(screen.queryByRole("region", { name: "Start in 3 steps" })).toBeNull();
+    for (const label of ["Provider added", "App created", "Received"]) expect(within(done).getByRole("img", { name: label })).toBeTruthy();
+    expect(within(done).getByRole("status").textContent).toBe("Your first request reached the gateway.");
+    expect(within(done).getByRole("link", { name: "See usage" }).getAttribute("href")).toBe("/apps/my-app/usage");
+
+    // No timer takes it away: only Done does, folding it away first. The test ends the fold, as a browser would.
+    await userEvent.click(within(done).getByRole("button", { name: "Done" }));
+    fireEvent.transitionEnd(done.parentElement!.parentElement!);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "You’re all set" })).toBeNull());
   });
 });
