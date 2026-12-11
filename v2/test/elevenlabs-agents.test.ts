@@ -305,6 +305,19 @@ describe(`checking an agent when an app lists it (step 11a, split keys ${splitKe
     expect(asking.map((one) => one.url)).toEqual(["https://api.elevenlabs.io/v1/convai/agents/agent_second"]);
   });
 
+  it.runIf(!splitKeysOn)("checks an agent listed while agent calls were off once the route turns them on", async () => {
+    const { slug } = await seedConnection();
+    // Stored listing the agent while only text to speech is allowed: no agent call could start, so it was never checked.
+    const stored = appConfig(slug, [AGENT], ["POST /v1/text-to-speech/{voice_id}"]);
+    const appId = await seedRoutedApp(stored.authentication, stored.routing);
+    // Turning agent calls on checks the agent it already lists.
+    const asking = elevenLabsApi({ agent: () => ({ status: 200, body: agentSettings({ enableAuth: false }) }) });
+    const enabled = await admin(`/v2/admin/apps/${appId}`, "PUT", { name: "agents", config: appConfig(slug, [AGENT]), revision: 1 });
+    expect(enabled.status).toBe(400);
+    expect(enabled.body.error.message).toContain("authentication off");
+    expect(asking.map((one) => one.url)).toEqual([`https://api.elevenlabs.io/v1/convai/agents/${AGENT}`]);
+  });
+
   it("refuses to list a legacy id (no agent_ prefix) for agents even with a rate a minute, while one listed for text to speech keeps saving (Sol, #275 round 1)", async () => {
     const { slug, id } = await seedConnection();
     await env.DB.prepare("UPDATE provider_connection SET rates_json = ? WHERE id = ?")

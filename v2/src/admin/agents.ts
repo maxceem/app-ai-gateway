@@ -12,9 +12,9 @@
  *
  * Saving is strict (`AGENTS.md`): an agent that fails is refused, and one whose settings can't be read is
  * a `503`, never a guess. On an account with split keys on, no save can read them (the key needs an app's
- * share): that is a `409 split_keys_unsupported`, since a retry never helps. Only what the save newly lists is read: an agent listed before was checked
- * when it was. A model not named as an agent (`agent_…`: a voice model, listed for another operation of
- * the route) is not one (`listedByPrefix` in `../providers/elevenlabs.ts`).
+ * share): that is a `409 split_keys_unsupported`, since a retry never helps. Only what the save newly lists is read: an agent listed before, while
+ * the route allowed agent calls, was checked when it was. A model not named as an agent (`agent_…`: a
+ * voice model, listed for another endpoint of the route) is not one (`listedByPrefix` in `../providers/elevenlabs.ts`).
  */
 import { errorFacts } from "../core/error-facts.ts";
 import { GatewayError } from "../core/errors.ts";
@@ -65,14 +65,18 @@ export async function checkAgents(env: Env, accountId: string, config: AppConfig
   for (const [slug, route] of Object.entries(config.routing.providers)) {
     // With no model list, no agent can be started on the route.
     if (route.models === undefined) continue;
-    // An agent listed before was checked then: only an endpoint whose models are agents bills one.
-    const checked = new Set(current?.routing.providers[slug]?.models ?? []);
-    const agents = [...new Set(route.models)].filter((model) => !checked.has(model) && isAgent(model));
-    if (agents.length === 0) continue;
+    const listed = [...new Set(route.models)].filter(isAgent);
+    if (listed.length === 0) continue;
     const connection = await readConnection(env, accountId, slug);
     const description = connection === null ? null : connectionDescription(connection);
     // The app's own check has refused a missing connection, and one of another type has no agents.
     if (connection === null || description === null || connection.type !== "elevenlabs" || !allowsAgents(description, route)) continue;
+    // An agent listed before was checked then, but only if the route allowed agents then: one listed
+    // while agent calls were off was never checked.
+    const before = current?.routing.providers[slug];
+    const checked = new Set(before !== undefined && allowsAgents(description, before) ? (before.models ?? []) : []);
+    const agents = listed.filter((model) => !checked.has(model));
+    if (agents.length === 0) continue;
     if (connection.status === "disabled") throw refused(slug, agents[0]!, "can't be checked: the provider connection is disabled");
     // With split keys on, the connection's key opens only with an app's share, which a save never has, and
     // the main Worker must never see the key itself. No retry helps, so it is said plainly, never a 503. A
