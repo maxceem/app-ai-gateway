@@ -696,7 +696,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
     operation: "getAppUsageBreakdown",
     cli: {
       command: "usage breakdown",
-      view: { rows: "rows", columns: ["key", "label", "charges", "failed", "input_tokens=In", "output_tokens=Out", "cost_usd=Cost $"] },
+      // A provider endpoint's rows are one per connection and endpoint: each names its connection.
+      view: { rows: "rows", columns: ["key", "label", "connection", "charges", "failed", "input_tokens=In", "output_tokens=Out", "cost_usd=Cost $"] },
     },
     summary: (result) => `${plural(result.rows.length, "row")} by ${result.by} for ${result.app_id} from ${result.from} to ${result.to}.`,
   }),

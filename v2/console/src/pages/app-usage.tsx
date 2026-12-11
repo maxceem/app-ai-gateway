@@ -54,7 +54,7 @@ import {
   today,
 } from "@/lib/format";
 import { FullIds, shortId } from "@/components/short-id";
-import { useAppCharges, useUsageBreakdown, useUsageTimeseries, type ChargeQuery } from "@/lib/queries";
+import { useAppCharges, useProviders, useUsageBreakdown, useUsageTimeseries, type ChargeQuery } from "@/lib/queries";
 import type { App, Charge, UsageDimension } from "@/lib/types";
 import { axisTicks, formatAxisCost, OTHER, pivot, stackedBounds, type Metric } from "@/lib/usage-pivot";
 import { cn } from "@/lib/utils";
@@ -278,6 +278,7 @@ export function UsageTab({ app }: { app: App }) {
                           {dimension === "provider" ? <ProviderIcon type={row.key} /> : null}
                           {dimension === "provider_endpoint" && row.provider_type !== undefined ? <ProviderIcon type={row.provider_type} /> : null}
                           {row.label ?? row.key}
+                          {dimension === "provider_endpoint" && row.connection != null ? <ConnectionName id={row.connection} /> : null}
                         </span>
                       )}
                     </TableCell>
@@ -400,6 +401,16 @@ export function UsageTab({ app }: { app: App }) {
       </Card>
     </div>
   );
+}
+
+/**
+ * The connection a provider endpoint's row came through, by its slug: one endpoint on two
+ * connections is two rows. A connection deleted since keeps its shortened id.
+ */
+function ConnectionName({ id }: { id: string }) {
+  const providers = useProviders();
+  const slug = providers.data?.providers.find((provider) => provider.id === id)?.slug;
+  return <span className="font-sans text-muted-foreground">on {slug ?? shortId(id)}</span>;
 }
 
 /**

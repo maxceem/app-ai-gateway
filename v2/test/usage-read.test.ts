@@ -11,6 +11,9 @@ import worker from "../src/index.ts";
 import { QueryBudget } from "../src/core/query-budget.ts";
 import { LEDGER_CALL_DEADLINE_MS, type LedgerStatement } from "../src/ledger/database.ts";
 import { runUsageRetention } from "../src/ledger/retention.ts";
+import type { CliTool } from "../src/contracts/cli.ts";
+import { humanToolResult } from "../cli/src/tool-output.ts";
+import { plain } from "../cli/src/style.ts";
 import { ACCOUNT_ID, clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedHuman, seedManagementKey, ledger } from "./helpers.ts";
 
 beforeAll(loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS);
@@ -593,6 +596,19 @@ describe("isolation", () => {
 
 describe("tools", () => {
   // `mcp.test.ts` ("works with a CLI or MCP sign-in") reads an app's and the account's usage and charges through the tools.
+  it("show each provider endpoint row's connection in agw's table, so one endpoint on two connections reads as two rows of their own", async () => {
+    const key = await seedManagementKey();
+    const appId = await createApp(key);
+    for (const connection of ["conn_usage_first", "conn_usage_second"]) await seed({ appId, usedAt: at("2025-09-04"), connection });
+    // Drawn as agw draws it: the gateway's own view of the tool, through agw's own table.
+    const tools = (await request(key, "GET", "/v2/cli/tools")).body.tools as CliTool[];
+    const called = await request(key, "POST", "/v2/cli/tools/get_usage_breakdown", { app: appId, by: "provider_endpoint", from: "2025-09-04", to: "2025-09-04" });
+    expect(called.status).toBe(200);
+    const drawn = humanToolResult(tools.find((tool) => tool.name === "get_usage_breakdown")!, called.body.summary, called.body.result, tools, plain);
+    expect(drawn).toContain("conn_usage_first");
+    expect(drawn).toContain("conn_usage_second");
+  });
+
   it("read the whole account's usage when the app is an explicit null, as a missing one does (Neon 7b-3 round 1)", async () => {
     // Its own account: the whole account's apps are asserted exactly.
     const accountId = ownAccount();

@@ -55,8 +55,10 @@ function renderUsage({
   nextBefore = null as string | null,
   rows = [] as Record<string, unknown>[],
   app = testApp() as unknown as App,
+  routes = {} as Parameters<typeof stubApi>[0],
 } = {}) {
   const fetchMock = stubApi({
+    ...routes,
     [`${BASE}/usage/timeseries`]: { body: { app_id: "my-app", from: "2026-08-01", to: "2026-08-30", buckets: [] } },
     [`${BASE}/usage/breakdown`]: { body: { app_id: "my-app", by: "model", from: "2026-08-01", to: "2026-08-30", rows } },
     [`${BASE}/charges`]: { body: { app_id: "my-app", limit: 25, next_before: nextBefore, charges } },
@@ -200,6 +202,20 @@ describe("Usage tab", () => {
       .map((url) => new URL(url, "http://x"))
       .map((url) => (Date.parse(url.searchParams.get("to")!) - Date.parse(url.searchParams.get("from")!)) / 86_400_000 + 1);
     expect(modelSpans).toContain(90);
+  });
+
+  it("names each provider endpoint row's connection, so one endpoint on two connections reads as two rows", async () => {
+    const user = userEvent.setup();
+    const rows = [
+      { key: "POST /v1/chat/completions", label: null, provider_type: "openai", connection: "p1", ...totals, charges: 2 },
+      { key: "POST /v1/chat/completions", label: null, provider_type: "openai", connection: "deadbeefdeadbeef0123", ...totals, charges: 1 },
+    ];
+    // The second connection is gone from the list: it keeps its shortened id.
+    renderUsage({ rows, routes: { "/v2/admin/providers": { body: { providers: [{ id: "p1", slug: "openai-main" }] } } } });
+    await user.click(screen.getByRole("combobox", { name: "Breakdown" }));
+    await user.click(await screen.findByRole("option", { name: "By provider endpoint" }));
+    expect(await screen.findByText("on openai-main")).toBeTruthy();
+    expect(screen.getByText("on deadbe…0123")).toBeTruthy();
   });
 
   it("says how many charges in a breakdown row are still without a price", async () => {
