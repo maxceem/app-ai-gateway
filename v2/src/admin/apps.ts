@@ -543,7 +543,9 @@ export interface ConnectionState {
  * already worked.
  *
  * A Custom Endpoint fallback the new rates could no longer bill is judged too:
- * serving would leave it out of its chain without a word. A proxy call or a
+ * serving would leave it out of its chain without a word. This holds when the
+ * connection is only the fallback: the API style comes from the primary's
+ * own connection, read here as serving reads it. A proxy call or a
  * fallback model the change no longer lets through is not: serving refuses
  * it openly, so deleting a rate it needed still saves. A disabled app is
  * judged in full when it is turned on again.
@@ -579,6 +581,8 @@ export async function checkConnectionChange(
   const previous = before === null ? null : view(before);
   const had = before === null ? null : compiled(before.description);
   const has = compiled(after.description);
+  /** Other connections' descriptions, by slug, read once for every app. */
+  const primaries = new Map<string, ProviderDescription | null>();
   /** Each endpoint the change takes away, with the apps that name it. */
   const removed = new Map<string, Set<string>>();
   for (const app of await apps()) {
@@ -598,8 +602,19 @@ export async function checkConnectionChange(
     if (config.routing.all_providers !== true && !Object.hasOwn(config.routing.providers, connection.slug) && !Object.values(config.custom_endpoints ?? {}).some((customEndpoint) =>
       [customEndpoint.provider, ...(customEndpoint.fallback ?? []).map((one) => one.provider)].includes(connection.slug))) continue;
     config = withEveryConnection(config, [connection.slug]);
-    const served = previous === null ? new Set<string>() : new Set(reachableCalls(config, only(previous)).calls.map(callKey));
-    for (const call of reachableCalls(config, only(next)).calls) {
+    // The primaries' descriptions, for the API style of a fallback on this connection.
+    for (const customEndpoint of Object.values(config.custom_endpoints ?? {})) {
+      const slug = customEndpoint.provider;
+      if (slug === connection.slug || primaries.has(slug)) continue;
+      const row = await db
+        .prepare("SELECT type, rates_json, base_url, passthrough_json, cloudflare_gateway_json FROM provider_connection WHERE account_id = ? AND slug = ?")
+        .bind(accountId, slug)
+        .first<ConnectionRow>();
+      primaries.set(slug, row === null ? null : rowDescription(row));
+    }
+    const describe = (state: ConnectionView) => (slug: string) => (slug === connection.slug ? state.description : (primaries.get(slug) ?? null));
+    const served = previous === null ? new Set<string>() : new Set(reachableCalls(config, only(previous), describe(previous)).calls.map(callKey));
+    for (const call of reachableCalls(config, only(next), describe(next)).calls) {
       if (served.has(callKey(call)) && !repriced.has(call.model)) continue;
       const gap = callGap(call);
       if (gap !== null) throw ratesRefused(call, app.name, connection.slug, gap);

@@ -744,10 +744,16 @@ export const RESOLVED_CALLS = { count: 0 };
  * calls are left out: no decision about them can be made. A route with no
  * model list allows any model with a price, our list's included: those are
  * judged by a test over the price list, as no save could name them all.
+ *
+ * A Custom Endpoint's API style comes from its primary's description, read
+ * through `describe`. By default that is `connection`'s view. A caller that
+ * judges only one connection passes the others' descriptions here, so a
+ * fallback on that connection is still judged.
  */
 export function reachableCalls(
   app: AppCallConfig,
   connection: (slug: string) => ConnectionView | null,
+  describe: (slug: string) => ProviderDescription | null = (slug) => connection(slug)?.description ?? null,
 ): { readonly calls: readonly AppCall[]; readonly unreadable: ReadonlySet<string> } {
   const calls: AppCall[] = [];
   const unreadable = new Set<string>();
@@ -788,8 +794,8 @@ export function reachableCalls(
   }
   for (const [name, customEndpoint] of Object.entries(app.custom_endpoints ?? {})) {
     // The primary's connection decides the API style, as serving reads it (`../proxy/custom-endpoints.ts`).
-    const primary = connection(customEndpoint.provider)?.description;
-    const style = primary === undefined ? undefined : compiled(primary).declaration(customEndpoint.provider_endpoint)?.style;
+    const primary = describe(customEndpoint.provider);
+    const style = primary === null ? undefined : compiled(primary).declaration(customEndpoint.provider_endpoint)?.style;
     if (style === undefined) continue;
     const targets = [{ provider: customEndpoint.provider, provider_endpoint: customEndpoint.provider_endpoint as string | undefined, model: customEndpoint.model }, ...(customEndpoint.fallback ?? [])];
     targets.forEach((target, index) => {
