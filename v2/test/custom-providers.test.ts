@@ -489,6 +489,25 @@ describe("saving a custom provider", () => {
     expect((await admin(key, "PUT", `/v2/admin/providers/${unnamed.body.provider.id}`, { revision: 1, passthrough: [responses] })).status).toBe(200);
   });
 
+  it("lets a path a Custom Endpoint names gain the API style it lacked, which repairs the Custom Endpoint", async () => {
+    const key = await seedManagementKey();
+    const plain = { method: "POST", path: "v1/run" };
+    const created = await createCustom(key, { passthrough: [plain], pricing: PRICING });
+    const slug = created.body.provider.slug as string;
+    // Stored as it was saved before the path lost its style: saving it now would be refused.
+    const appId = `app_custom_repair_${crypto.randomUUID().slice(0, 8)}`;
+    const config = {
+      authentication: { type: "api_key", end_user: { source: "none" } },
+      routing: { providers: {} },
+      custom_endpoints: { run: { provider: slug, provider_endpoint: "POST /v1/run", model: "local-llm" } },
+    };
+    await env.DB.prepare("INSERT INTO app(id, account_id, name, config_json, revision, status, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 'active', ?, ?)")
+      .bind(appId, ACCOUNT_ID, "Repair", JSON.stringify(config), Date.now(), Date.now())
+      .run();
+    const styled = await admin(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, passthrough: [{ ...plain, style: "openai-chat" }] });
+    expect(styled.status, JSON.stringify(styled.body)).toBe(200);
+  });
+
   it("judges the calls a change makes reachable again: an API style re-listed for a model with no rate is refused", async () => {
     const key = await seedManagementKey();
     const chatPath = { method: "POST", path: "chat/completions", style: "openai-chat" };

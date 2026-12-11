@@ -604,7 +604,7 @@ export async function checkConnectionChange(
         const lost =
           (had.has(endpoint) && !has.has(endpoint)) ||
           (had.declaration(endpoint) !== null && has.declaration(endpoint) === null) ||
-          (custom && had.declaration(endpoint)?.style !== has.declaration(endpoint)?.style);
+          (custom && had.declaration(endpoint) !== null && had.declaration(endpoint)!.style !== has.declaration(endpoint)?.style);
         if (lost) removed.set(endpoint, (removed.get(endpoint) ?? new Set()).add(app.name));
       }
     }
