@@ -556,8 +556,9 @@ export interface ConnectionState {
  * after is refused, naming the apps. Its exact text is compared
  * (`compiled(…).has`), so renaming a path part, such as `{id}` to `{item}`,
  * is caught too, and so is a custom path that keeps its text but loses its
- * API style: it is then only a listed path, served without metering. An endpoint the connection did not have before is not
- * judged again, so a change of rates alone never fails on one.
+ * API style: it is then only a listed path, served without metering. An
+ * endpoint the connection did not have before is not judged again, so a
+ * change of rates alone never fails on one.
  */
 export async function checkConnectionChange(
   db: D1Database,

@@ -374,28 +374,28 @@ export function passthroughJson(
       ...(entry.style !== undefined ? { style: entry.style } : {}),
       ...(entry.websocket === true && perMinuteNano !== undefined ? { websocket: true as const, perMinuteNano } : {}),
     };
-    let compiled: CompiledPassthrough;
+    let listing: CompiledPassthrough;
     try {
-      [compiled] = compilePassthrough([bare]) as [CompiledPassthrough];
+      [listing] = compilePassthrough([bare]) as [CompiledPassthrough];
     } catch (error) {
       if (!(error instanceof TemplateError)) throw error;
       throw new GatewayError(400, "invalid_request", `${where}.path: ${error.message}`);
     }
     // Two endpoints that match the same requests are one, whatever their parts are called. A WebSocket endpoint
     // and a plain GET at the same address are two: live sessions reach one, HTTP requests the other (Sol, #274 round 3).
-    const shape = `${listingShape(bare.method, compiled.template)}${bare.websocket === true ? "\u0000websocket" : ""}`;
+    const shape = `${listingShape(bare.method, listing.template)}${bare.websocket === true ? "\u0000websocket" : ""}`;
     if (seen.has(shape)) throw new GatewayError(400, "invalid_request", `${where}: ${key} matches the same requests as another endpoint`);
     seen.add(shape);
     if (callGap(resolvePassthrough(bare)) !== null) {
       throw new GatewayError(400, "invalid_request", `${where}.per_request: the price cannot be charged`);
     }
-    const isNew = !known.has(listingKey(compiled));
+    const isNew = !known.has(listingKey(listing));
     if (isNew) {
-      const problem = namedPartProblem(compiled.template, []);
+      const problem = namedPartProblem(listing.template, []);
       if (problem !== null) throw new GatewayError(400, "invalid_request", `${where}.path: ${problem}`);
     }
     const listed: PassthroughPath = { ...bare, ...(setFields !== undefined && setFields.length > 0 ? { setFields } : {}) };
-    return { where, key, listed, compiled: { listed, template: compiled.template }, isNew };
+    return { where, key, listed, compiled: { listed, template: listing.template }, isNew };
   });
   // Two endpoints that can match one request need no refusal: the more specific one serves it (`moreSpecific`).
   // A plain GET that could match a WebSocket endpoint's address is served as listed: HTTP passthrough sends only
@@ -413,14 +413,14 @@ export function passthroughJson(
   const owner = knownHostOwner(subject.baseUrl);
   const ownerMatcher = owner === null ? null : compiled(owner).matcher;
   const ownerRoute = owner === null ? null : upstreamRoute(owner, { baseUrl: subject.baseUrl, cloudflareGateway: null });
-  for (const { where, key, listed, compiled, isNew } of checked) {
+  for (const { where, key, listed, compiled: listing, isNew } of checked) {
     // An endpoint new or changed in this save is judged for its style: one already listed keeps working.
     if (isNew && listed.style !== undefined && isCustomStyle(listed.style)) {
       const problem = customStyleProblem(listed.style, subject.baseUrl, listed.path);
       if (problem !== null) throw new GatewayError(400, "invalid_request", `${where}.style: ${problem}`);
       // On a known provider's host, a path its declared endpoint serves speaks that endpoint's style:
       // another style's reader would miss what its answers report.
-      const overlapped = ownerMatcher === null || ownerRoute === null ? [] : ownerMatcher.overlappingDeclarations(compiled, ownerRoute);
+      const overlapped = ownerMatcher === null || ownerRoute === null ? [] : ownerMatcher.overlappingDeclarations(listing, ownerRoute);
       const declared = overlapped.find((declaration) => declaration.style !== listed.style) ?? null;
       const declaredStyle = declared?.style;
       if (declared !== null) {
@@ -436,7 +436,7 @@ export function passthroughJson(
     // A plain endpoint newly listed on a known provider's host may not take one of that provider's
     // declared endpoints, which would pass it through unmetered.
     if (isNew && listed.style === undefined && ownerMatcher !== null && ownerRoute !== null) {
-      const declared = ownerMatcher.overlappingDeclaration(compiled, ownerRoute);
+      const declared = ownerMatcher.overlappingDeclaration(listing, ownerRoute);
       if (declared !== null) {
         const style = declared.style;
         throw new GatewayError(
@@ -451,7 +451,7 @@ export function passthroughJson(
     if (listed.style !== undefined && isCustomStyle(listed.style)) {
       // Its own endpoint aside (one per style), no other style's endpoint may take its requests.
       const others = new ProviderMatcher({ ...description, endpoints: description.endpoints.filter((declaration) => declaration.style !== listed.style) });
-      const other = others.overlappingDeclaration(compiled, route);
+      const other = others.overlappingDeclaration(listing, route);
       if (other !== null) {
         throw new GatewayError(400, "invalid_request", `${where}.path: ${key} can match the requests of the ${providerEndpointOf(other)} endpoint; list endpoints that do not overlap`);
       }
@@ -460,7 +460,7 @@ export function passthroughJson(
     if (!isNew && !styleAdded) continue;
     // Plain endpoints are matched before declared ones, so one that could match an
     // API-style endpoint's requests would take them unmetered.
-    const overlapping = matcher.overlappingDeclaration(compiled, route);
+    const overlapping = matcher.overlappingDeclaration(listing, route);
     if (overlapping !== null) {
       throw new GatewayError(400, "invalid_request", `${where}.path: ${key} can match the requests of the ${providerEndpointOf(overlapping)} endpoint; list endpoints that do not overlap`);
     }
@@ -519,8 +519,8 @@ function assertOneJobRate(description: ProviderDescription, rates: CustomerRates
  * A listing's shape and, for a custom provider's path, its API style or whether it is a WebSocket path: what
  * makes it the same listing as before. A plain path turned into a WebSocket path is judged as a new one.
  */
-function listingKey(compiled: CompiledPassthrough): string {
-  return `${listingShape(compiled.listed.method, compiled.template)}\u0000${compiled.listed.style ?? ""}${compiled.listed.websocket === true ? "\u0000websocket" : ""}`;
+function listingKey(listing: CompiledPassthrough): string {
+  return `${listingShape(listing.listed.method, listing.template)}\u0000${listing.listed.style ?? ""}${listing.listed.websocket === true ? "\u0000websocket" : ""}`;
 }
 
 /** Whether two routes send every path to the same provider path (`upstreamTargets`). */

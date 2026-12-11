@@ -208,16 +208,16 @@ function judgeOf(target: PassthroughTarget): Judge {
  * it could take the requests of one of the provider's own endpoints. Said
  * after the endpoint's method and path.
  */
-function overlapProblem(judge: Judge, compiled: CompiledPassthrough): string | null {
-  const declared = judge.matcher.overlappingDeclaration(compiled, judge.route);
+function overlapProblem(judge: Judge, listing: CompiledPassthrough): string | null {
+  const declared = judge.matcher.overlappingDeclaration(listing, judge.route);
   if (judge.target.kind === "builtIn") {
     return declared === null ? null : `is the ${providerEndpointOf(declared)} endpoint, which the gateway supports; allow it under supported endpoints instead`;
   }
-  const plain = declared === null ? judge.plain.find((one) => listingsMeet(compiled, one))?.listed : undefined;
+  const plain = declared === null ? judge.plain.find((one) => listingsMeet(listing, one))?.listed : undefined;
   const theirs = declared !== null ? providerEndpointOf(declared) : plain === undefined ? undefined : listedEndpointOf(plain);
   if (theirs !== undefined) return `can match the requests of this provider's endpoint ${theirs}; allow that under supported endpoints instead`;
   const owner = judge.owner;
-  const owned = owner === null ? null : owner.matcher.overlappingDeclaration(compiled, owner.route);
+  const owned = owner === null ? null : owner.matcher.overlappingDeclaration(listing, owner.route);
   if (owned !== null) return `is ${owner!.description.label}'s ${providerEndpointOf(owned)} endpoint, which the gateway supports; use a ${owner!.description.label} provider for it`;
   return null;
 }
@@ -239,8 +239,8 @@ function storedShapes(stored: unknown): Map<string, unknown> {
   for (const entry of stored as unknown[]) {
     const { method, path, set_fields: setFields } = (entry ?? {}) as { method?: unknown; path?: unknown; set_fields?: unknown };
     if (typeof method !== "string" || typeof path !== "string") continue;
-    const compiled = compiledOf({ method: method as PassthroughPath["method"], path });
-    if (compiled !== null) shapes.set(listingShape(method as PassthroughPath["method"], compiled.template), setFields);
+    const listing = compiledOf({ method: method as PassthroughPath["method"], path });
+    if (listing !== null) shapes.set(listingShape(method as PassthroughPath["method"], listing.template), setFields);
   }
   return shapes;
 }
@@ -275,27 +275,27 @@ export function checkAppPassthrough(
     const at = `${where}.${index}`;
     const key = `${entry.method} ${entry.path}`;
     const unchanged = storedJson.has(JSON.stringify(entry));
-    let compiled: CompiledPassthrough;
+    let listing: CompiledPassthrough;
     try {
-      compiled = compilePassthrough([{ method: entry.method, path: entry.path }])[0]!;
+      listing = compilePassthrough([{ method: entry.method, path: entry.path }])[0]!;
     } catch (error) {
       if (!(error instanceof TemplateError)) throw error;
       // One saved before keeps saving: a stricter rule in a later release never stops a save.
       if (unchanged) return entry;
       throw new GatewayError(400, "invalid_request", `${at}.path: ${error.message}`);
     }
-    const shape = listingShape(entry.method, compiled.template);
+    const shape = listingShape(entry.method, listing.template);
     if (seen.has(shape)) throw new GatewayError(400, "invalid_request", `${at}: ${key} matches the same requests as another passthrough endpoint`);
     seen.add(shape);
     const fields = unchanged ? entry.set_fields?.map((field) => settingOf(field as FieldSetting)) : checkedFields(entry.set_fields, at, entry.method);
     if (!kept.has(shape)) {
       const prefixes = target.kind === "custom" ? [] : apiPrefixesOf(target.description);
-      const problem = namedPartProblem(compiled.template, prefixes);
+      const problem = namedPartProblem(listing.template, prefixes);
       if (problem !== null) throw new GatewayError(400, "invalid_request", `${at}.path: ${problem}`);
     }
     if (!known.has(shape)) {
       judge ??= judgeOf(target);
-      const overlap = overlapProblem(judge, compiled);
+      const overlap = overlapProblem(judge, listing);
       if (overlap !== null) throw new GatewayError(400, "invalid_request", `${at}.path: ${key} ${overlap}`);
     }
     // Kept and sent without settings: it keeps its own, so resending a list never drops a safe default.
@@ -307,7 +307,7 @@ export function checkAppPassthrough(
     let set = fields;
     if (set === undefined && !kept.has(shape) && target.kind === "builtIn") {
       judge ??= judgeOf(target);
-      set = judge.matcher.suggestionFor(compiled, judge.route)?.fields.map(settingOf);
+      set = judge.matcher.suggestionFor(listing, judge.route)?.fields.map(settingOf);
     }
     return { method: entry.method, path: entry.path, ...(set !== undefined && set.length > 0 ? { set_fields: set.map(storedSetting) } : {}) };
   });
@@ -324,9 +324,9 @@ export function passthroughOverlap(target: PassthroughTarget, entries: unknown):
   for (const entry of entries as unknown[]) {
     const { method, path } = (entry ?? {}) as { method?: unknown; path?: unknown };
     if (typeof method !== "string" || typeof path !== "string") continue;
-    const compiled = compiledOf({ method: method as PassthroughPath["method"], path });
-    if (compiled === null) continue;
-    const problem = overlapProblem(judge, compiled);
+    const listing = compiledOf({ method: method as PassthroughPath["method"], path });
+    if (listing === null) continue;
+    const problem = overlapProblem(judge, listing);
     if (problem !== null) return { endpoint: `${method} ${path}`, problem };
   }
   return null;
