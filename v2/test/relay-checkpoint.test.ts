@@ -99,6 +99,16 @@ describe(`checkpoint (split keys ${splitKeysOn ? "on" : "off"})`, () => {
     expect(await charges(ticket.sid)).toEqual([{ id: `${ticket.sid}:slice:1`, cost_nano: expected, price_source: "list_rate", session_ms: MINUTE, measured: "complete" }]);
   });
 
+  it("refuses to open a session whose provider endpoint is gone, and leaves its slice unpriced rather than guess", async () => {
+    // A ticket issued before a release that dropped its endpoint: nothing says which adapter reads it, or how it bills.
+    const { text, ticket } = await ticketFor({ providerEndpoint: "WS /v1/gone" });
+    await expect(openForRelay(env, text)).rejects.toThrow("provider_unavailable");
+    await checkpointForRelay(env, text, live(slice(ticket, 1, { input_tokens: 1_000, output_tokens: 200 })));
+    expect(await charges(ticket.sid)).toMatchObject([{ cost_nano: null, price_source: "unresolved" }]);
+    // The sweep cannot price it either: it stays unresolved.
+    expect(await priceUnresolvedCharge(ledger(), env.DB, { chargeId: `${ticket.sid}:slice:1`, now: Date.now() })).toEqual({ status: "no_price" });
+  });
+
   it("books a slice once when two calls for it overlap, as a retry racing a slow first call would", async () => {
     const { text, ticket } = await ticketFor();
     const one = slice(ticket, 1, { output_tokens: 50 });

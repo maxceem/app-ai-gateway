@@ -152,6 +152,27 @@ describe("app PATCH", () => {
 });
 
 describe("validate and check", () => {
+  it("stores each provider endpoint as its connection writes it, and refuses one named twice, with no method, or unknown", async () => {
+    const key = await seedManagementKey();
+    const { body: provider } = await createProvider(key);
+    const slug = provider.provider.slug as string;
+    // Another spelling of a declared endpoint is stored in the one form: the method in capitals, one space, a leading slash.
+    const { status, body } = await createApp(key, apiKeyConfig({ [slug]: { provider_endpoints: ["post  v1/chat/completions"] } }));
+    expect(status).toBe(201);
+    expect(body.app.config.routing.providers[slug].provider_endpoints).toEqual(["POST /v1/chat/completions"]);
+    const refusals: [string[], string][] = [
+      [["POST /v1/chat/completions", "post v1/chat/completions"], "POST /v1/chat/completions is named twice"],
+      [["/v1/chat/completions"], "names no method"],
+      [["POST /v1/nothing-here"], "POST /v1/nothing-here is not an endpoint of OpenAI"],
+      [[`POST /v1/${"a".repeat(510)}`], "must be at most 512 characters"],
+    ];
+    for (const [endpoints, message] of refusals) {
+      const refused = await createApp(key, apiKeyConfig({ [slug]: { provider_endpoints: endpoints } }));
+      expect(refused.status, message).toBe(400);
+      expect(String(refused.body.error.message), message).toContain(message);
+    }
+  });
+
   it("validates with only the read grant, as a create or an update would be judged", async () => {
     const key = await seedManagementKey();
     const reader = await seedManagementKey({ grant: "read" });

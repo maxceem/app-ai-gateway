@@ -1,9 +1,9 @@
 /**
- * The relay contract across versions (plan 5.1): a relay keeps running while
- * the gateway is deployed under it, so the gateway answers every relay
- * version still deployed. The calls below are the shapes each relay version
- * sends, recorded as plain values and replayed over the real entrypoint
- * (`RelayContract`), as the relay's service binding calls it.
+ * The relay contract (plan 5.1). The relay and the gateway deploy together,
+ * so the gateway need not answer older relay versions. The calls below are
+ * the shapes the relay has sent, recorded as plain values and replayed over
+ * the real entrypoint (`RelayContract`), as the relay's service binding calls
+ * it.
  *
  * - Version 1 (step 9a part 1): `open`, then `close` with `finalSlice: 0` and
  *   no `relayVersion`. It never sends a checkpoint.
