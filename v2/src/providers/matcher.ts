@@ -20,7 +20,7 @@
  * provider, admin paths included (plan section 4.5, owner, 2026-11-21).
  * Which operations an app allows is decided after this, by the app's settings.
  */
-import type { FieldSetting, HttpMethod, OperationDescription, ProviderDescription, SuggestedPath } from "./operation.ts";
+import type { FieldSetting, HttpMethod, ProviderEndpointDeclaration, ProviderDescription, SuggestedPath } from "./operation.ts";
 import {
   fillTemplate,
   joinSegments,
@@ -71,7 +71,7 @@ export interface UpstreamTarget {
 export type MatchResult =
   | {
       readonly kind: "operation";
-      readonly operation: OperationDescription;
+      readonly operation: ProviderEndpointDeclaration;
       readonly parts: Parts;
       readonly upstream: UpstreamTarget;
     }
@@ -92,7 +92,7 @@ export type MatchResult =
   | { readonly kind: "refused"; readonly reason: "not_declared" };
 
 interface CompiledOperation {
-  readonly operation: OperationDescription;
+  readonly operation: ProviderEndpointDeclaration;
   readonly template: Template;
   readonly upstream: Template | null;
   readonly host: string;
@@ -310,7 +310,7 @@ export class ProviderMatcher {
     this.suggested = new Map((provider.suggestedPaths ?? []).map((entry) => [listingShape(entry.method, parseTemplate(entry.path)), entry]));
     this.mints = (provider.suggestedPaths ?? []).filter((entry) => entry.liveToken === true).map((entry) => ({ method: entry.method, template: parseTemplate(entry.path) }));
     const names = new Set<string>();
-    this.operations = provider.operations.map((operation) => {
+    this.operations = provider.endpoints.map((operation) => {
       if (names.has(operation.name)) {
         throw new ProviderDescriptionError(provider.type, `operation "${operation.name}" is declared twice`);
       }

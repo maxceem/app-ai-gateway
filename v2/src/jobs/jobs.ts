@@ -39,7 +39,7 @@ import { listedUnitRate } from "../pricing/billability.ts";
 import { scaledCount, UNIT_RATES } from "../pricing/units.ts";
 import { parseJson, readBounded } from "../core/bounded-body.ts";
 import { connectionDescription, loadConnection, readConnection, sealedCredentials, withStoredCopies, type ConnectionRecord, type SealedCredentials } from "../providers/connections.ts";
-import { UNITS, type JobRequest, type JobSpec, type OperationDescription, type ProviderDescription, type Unit } from "../providers/operation.ts";
+import { UNITS, type JobRequest, type JobSpec, type ProviderEndpointDeclaration, type ProviderDescription, type Unit } from "../providers/operation.ts";
 import { normalizePath } from "../providers/path.ts";
 import { BUILT_IN_PROVIDERS } from "../providers/index.ts";
 import { sealedUpstreamRequest, upstreamUrl } from "../providers/route.ts";
@@ -89,7 +89,7 @@ export function providerRequestId(spec: JobSpec, body: unknown): string | null {
  */
 export function jobEstimate(
   attempt: CallAttempt,
-  operation: OperationDescription,
+  operation: ProviderEndpointDeclaration,
   input: {
     readonly status: ChargeStatus;
     readonly httpStatus: number | null;
@@ -324,7 +324,7 @@ export function jobRequestPath(request: JobRequest, claims: Pick<JobClaims, "mod
 export interface JobContext {
   readonly connection: ConnectionRecord;
   readonly description: ProviderDescription;
-  readonly operation: OperationDescription;
+  readonly operation: ProviderEndpointDeclaration;
   readonly spec: JobSpec;
 }
 
@@ -341,7 +341,7 @@ export async function jobContext(env: Env, claims: JobClaims, options: { readonl
   // A connection that now points somewhere else may have another job under the same request id.
   if ((await routeDigest(connection)) !== claims.route) return null;
   const description = connectionDescription(connection);
-  const operation = description?.operations.find((one) => one.name === claims.operation);
+  const operation = description?.endpoints.find((one) => one.name === claims.operation);
   if (description === null || operation === undefined || operation.lifecycle !== "job" || operation.job === undefined) return null;
   return { connection, description, operation, spec: operation.job };
 }
@@ -448,7 +448,7 @@ export function countsOutputs(spec: JobSpec): boolean {
 
 /** The units a result's outputs can count in: every unit a built-in job operation declares for its outputs (`JobSpec.outputs`). */
 const OUTPUT_UNITS: ReadonlySet<Unit> = new Set<Unit>(
-  Object.values(BUILT_IN_PROVIDERS).flatMap((provider) => provider.operations.flatMap((operation) => (operation.job?.outputs ?? []).map((output) => output.unit))),
+  Object.values(BUILT_IN_PROVIDERS).flatMap((provider) => provider.endpoints.flatMap((operation) => (operation.job?.outputs ?? []).map((output) => output.unit))),
 );
 
 /** A result's outputs, counted by unit: images, videos. */

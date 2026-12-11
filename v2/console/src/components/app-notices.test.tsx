@@ -16,7 +16,7 @@ function appNaming(): App {
     config: {
       ...testApp().config,
       routing: { providers: { openai: { operations: ["openai.chat"], models: ["gpt-new", "gpt-old", "gpt-4"] } }, model_rewrites: { "gpt-4": "gpt-gone" } },
-      endpoints: { chat: { provider: "openai", operation: "openai.chat", model: "gpt-old" } },
+      custom_endpoints: { chat: { provider: "openai", operation: "openai.chat", model: "gpt-old" } },
     },
   }) as unknown as App;
 }

@@ -222,7 +222,7 @@ function everyOption(slug: string, mock: string, storage: Storage): Record<strin
     },
     model_rewrites: { "smoke-alias": "gpt-4o-mini" },
   };
-  const endpoints = {
+  const customEndpoints = {
     "smoke-endpoint": {
       provider: slug,
       operation: "openai.chat",
@@ -246,7 +246,7 @@ function everyOption(slug: string, mock: string, storage: Storage): Record<strin
         per_user: { requests: { per_minute: 30, per_day: 1000 }, spending: { monthly_nano: 5_000_000_000, scope: "user" } },
         per_app: { requests: { per_minute: 600, per_day: 20_000 }, spending: { monthly_nano: 50_000_000_000 }, sessions: { conversational: 4, streaming: 20 } },
       },
-      endpoints,
+      custom_endpoints: customEndpoints,
       ...conversations,
     },
     {
@@ -261,7 +261,7 @@ function everyOption(slug: string, mock: string, storage: Storage): Record<strin
         per_user: { requests: { per_minute: 30, per_day: 1000 }, spending: { monthly_nano: 5_000_000_000, scope: "install" } },
         per_app: { requests: { per_minute: 600, per_day: 20_000 }, spending: { monthly_nano: 50_000_000_000 }, sessions: { conversational: 4, streaming: 20 } },
       },
-      endpoints,
+      custom_endpoints: customEndpoints,
       ...conversations,
     },
   ];

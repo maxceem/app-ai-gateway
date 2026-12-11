@@ -16,7 +16,7 @@ import models from "../src/pricing/models.json";
 import { keyCandidates, loadPriceFile, priceInMode, type ModelPrice } from "../src/pricing/prices.ts";
 import { UNIT_RATES } from "../src/pricing/units.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
-import type { OperationDescription } from "../src/providers/operation.ts";
+import type { ProviderEndpointDeclaration } from "../src/providers/operation.ts";
 import { parseServiceModeName } from "../src/usage/service-modes.ts";
 import { RATE_FIELDS } from "../src/usage/token-rates.ts";
 
@@ -84,13 +84,13 @@ const UNIT_BANDS: Record<string, readonly [number, number]> = {
  * provider's section and the ones its model namespaces point at (Vercel's
  * `openai/`). These are every section a price file may have.
  */
-const READERS = new Map<string, OperationDescription[]>();
+const READERS = new Map<string, ProviderEndpointDeclaration[]>();
 /** A section whose every id is listed as one entry: the one model it may have. */
 const ONE_MODEL = new Map<string, string>();
 for (const provider of Object.values(BUILT_IN_PROVIDERS)) {
   const byPrefix = provider.listedByPrefix;
   if (byPrefix !== undefined) ONE_MODEL.set(byPrefix.type, byPrefix.model);
-  for (const operation of provider.operations) {
+  for (const operation of provider.endpoints) {
     const sections =
       operation.priceList !== undefined
         ? [operation.priceList]
@@ -286,7 +286,7 @@ function entryProblems(entry: Entry, models: Record<string, Entry>, section?: st
     if (!isObject(entry.by)) problems.push("by is not an object");
     else {
       // A key no operation serving the model reads is never known, so every value would bill as an estimate.
-      const keys = new Set((serving ?? Object.values(BUILT_IN_PROVIDERS).flatMap((provider) => provider.operations)).flatMap((operation) => (operation.priceKeys ?? []).map((key) => key.name)));
+      const keys = new Set((serving ?? Object.values(BUILT_IN_PROVIDERS).flatMap((provider) => provider.endpoints)).flatMap((operation) => (operation.priceKeys ?? []).map((key) => key.name)));
       for (const [key, values] of Object.entries(entry.by)) {
         if (!keys.has(key)) problems.push(`by.${key}: no operation serving this model reads this price key`);
         if (!isObject(values)) {

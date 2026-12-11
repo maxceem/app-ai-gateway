@@ -93,7 +93,7 @@ export interface ParseOptions {
 const PART = /^([^{}]*)\{([A-Za-z_][A-Za-z0-9_]*)(\.\.\.)?\}([^{}]*)$/;
 
 /**
- * Parses a template and checks all its rules: the ones `defineOperation`
+ * Parses a template and checks all its rules: the ones `declareEndpoint`
  * checks at compile time, plus the ones only a parser can see.
  */
 export function parseTemplate(source: string, options: ParseOptions = {}): Template {

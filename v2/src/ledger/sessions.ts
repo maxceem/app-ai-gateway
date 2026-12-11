@@ -811,7 +811,7 @@ export async function settleSession(
     providerType: stored.provider_type,
     providerConnectionId: stored.provider_connection_id,
     operation: stored.operation,
-    endpoint: null,
+    customEndpoint: null,
     model: stored.model,
     status: "ok",
     httpStatus: null,

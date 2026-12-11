@@ -84,7 +84,7 @@ import {
   type PassthroughPath,
   type UpstreamRoute,
 } from "../providers/matcher.ts";
-import type { FieldSetting, OperationDescription, ProviderAuth, ProviderDescription } from "../providers/operation.ts";
+import type { FieldSetting, ProviderEndpointDeclaration, ProviderAuth, ProviderDescription } from "../providers/operation.ts";
 import { readCustomAuth, readPassthrough, storedPassthrough } from "../providers/passthrough.ts";
 import { TemplateError } from "../providers/path.ts";
 import { cloudflareIdProblem, normalizedBaseUrl } from "../providers/destinations.ts";
@@ -170,7 +170,7 @@ function assertEffectivePrices(
   stored: CustomerRates,
   model: string,
   providerType: string,
-  operations: readonly OperationDescription[],
+  operations: readonly ProviderEndpointDeclaration[],
   where: string,
 ): void {
   const problem = savedPriceProblem(stored, model, providerType, operations);
@@ -210,7 +210,7 @@ function assertEffectivePrices(
 export function ratesFromPricing(
   pricing: DollarPricing,
   providerType: string,
-  operations: readonly OperationDescription[] = builtInProvider(providerType)?.operations ?? [],
+  operations: readonly ProviderEndpointDeclaration[] = builtInProvider(providerType)?.endpoints ?? [],
 ): CustomerRates {
   const rates: Record<string, Record<string, unknown>> = {};
   for (const [model, price] of Object.entries(pricing)) {
@@ -421,7 +421,7 @@ export function passthroughJson(
       // On a known provider's host, a path its declared operation serves speaks that operation's style:
       // another style's reader would miss what its answers report.
       const overlapped = ownerMatcher === null || ownerRoute === null ? [] : ownerMatcher.overlappingOperations(compiled, ownerRoute);
-      const styleOf = (name: string) => owner!.operations.find((operation) => operation.name === name)?.style;
+      const styleOf = (name: string) => owner!.endpoints.find((operation) => operation.name === name)?.style;
       const declared = overlapped.find((name) => styleOf(name) !== listed.style) ?? null;
       const declaredStyle = declared === null ? undefined : styleOf(declared);
       if (declared !== null) {
@@ -439,7 +439,7 @@ export function passthroughJson(
     if (isNew && listed.style === undefined && ownerMatcher !== null && ownerRoute !== null) {
       const declared = ownerMatcher.overlappingOperation(compiled, ownerRoute);
       if (declared !== null) {
-        const style = owner!.operations.find((operation) => operation.name === declared)?.style;
+        const style = owner!.endpoints.find((operation) => operation.name === declared)?.style;
         throw new GatewayError(
           400,
           "invalid_request",
@@ -452,7 +452,7 @@ export function passthroughJson(
     if (listed.style !== undefined && isCustomStyle(listed.style)) {
       // Its own operation aside, no other style's endpoint may take its requests.
       const name = customOperationName(listed.style);
-      const others = new ProviderMatcher({ ...description, operations: description.operations.filter((operation) => operation.name !== name) });
+      const others = new ProviderMatcher({ ...description, endpoints: description.endpoints.filter((operation) => operation.name !== name) });
       const other = others.overlappingOperation(compiled, route);
       if (other !== null) throw new GatewayError(400, "invalid_request", `${where}.path: ${key} can match the requests of the ${other} endpoint; list endpoints that do not overlap`);
       continue;
@@ -485,7 +485,7 @@ export function assertModesSelectable(
 ): void {
   assertOneJobRate(description, rates, before);
   for (const model of Object.keys(rates ?? {})) {
-    const calls = description.operations.map((operation) => ({ operation, modes: selectableModes(description, operation, baseUrl, model) }));
+    const calls = description.endpoints.map((operation) => ({ operation, modes: selectableModes(description, operation, baseUrl, model) }));
     const unused = unusedModeRate(rates!, before, model, calls);
     if (unused === null) continue;
     throw new GatewayError(
@@ -503,7 +503,7 @@ export function assertModesSelectable(
  * or changes, so a stored price keeps working.
  */
 function assertOneJobRate(description: ProviderDescription, rates: CustomerRates | null, before: CustomerRates | null): void {
-  if (rates === null || !description.operations.some((operation) => operation.lifecycle === "job")) return;
+  if (rates === null || !description.endpoints.some((operation) => operation.lifecycle === "job")) return;
   const unitRates = (table: Readonly<Record<string, unknown>>) => UNIT_RATE_FIELDS.filter((field) => typeof table[field] === "number");
   for (const [model, entry] of Object.entries(rates)) {
     if (before !== null && JSON.stringify(before[model]) === JSON.stringify(entry)) continue;
@@ -798,7 +798,7 @@ export async function createProvider(c: AdminContext): Promise<Response> {
   // A custom provider always stores its key header, so its endpoints are judged even when it lists none yet.
   const listing = customSetting !== null ? passthroughJson(customSetting, body.passthrough ?? [], []) : null;
   const passthroughStored = listing?.stored ?? null;
-  const operations = listing?.description.operations ?? builtIn!.operations;
+  const operations = listing?.description.endpoints ?? builtIn!.endpoints;
   const newRates = body.pricing === undefined ? null : ratesFromPricing(body.pricing, body.type, operations);
   assertModesSelectable(listing?.description ?? builtIn!, baseUrl, newRates, null);
   // Apps may already route to the slug (a connection deleted and made again): their calls are judged on the new
@@ -992,7 +992,7 @@ export async function updateProvider(c: AdminContext): Promise<Response> {
     operationsDescription = checked.description;
   }
   const newRates =
-    body.pricing === undefined || body.pricing === null ? null : ratesFromPricing(body.pricing, current.type, operationsDescription?.operations ?? []);
+    body.pricing === undefined || body.pricing === null ? null : ratesFromPricing(body.pricing, current.type, operationsDescription?.endpoints ?? []);
   // The stored rates, read once: unreadable ones count as none.
   const oldRates = (() => {
     try {

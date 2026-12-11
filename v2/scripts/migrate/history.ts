@@ -380,7 +380,7 @@ export function planHistory(db: DatabaseSync, context: HistoryContext, target: H
         if (reason !== event.reason) count(counts.changed, "rejection_reason_renamed", subject);
         const app = target.apps.get(event.app_id)!;
         const connection = event.provider_slug === null ? undefined : target.connections.get(accountId)?.get(event.provider_slug);
-        const endpoint = event.provider_slug !== null && app.config?.endpoints !== undefined && Object.hasOwn(app.config.endpoints, event.provider_slug);
+        const endpoint = event.provider_slug !== null && app.config?.custom_endpoints !== undefined && Object.hasOwn(app.config.custom_endpoints, event.provider_slug);
         const providerSlug = event.provider_slug === null || connection !== undefined || endpoint ? event.provider_slug : UNRECOGNIZED;
         let model = event.model;
         if (model !== null && !(connection !== undefined && knownModel(app.config?.routing.providers[event.provider_slug!] ?? {}, app.config?.routing.model_rewrites, priceSources(connection), model))) {

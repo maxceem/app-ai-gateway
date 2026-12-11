@@ -12,18 +12,18 @@ import { customerPrice, keyCandidates, servedModes, type CustomerRates } from ".
 import { costAtRate, costOfRates, priceInServedMode } from "../src/pricing/tokens.ts";
 import { meterCases } from "../src/pricing/units.ts";
 import { elevenlabs } from "../src/providers/elevenlabs.ts";
-import { defineOperation, type OperationDescription } from "../src/providers/operation.ts";
+import { declareEndpoint, type ProviderEndpointDeclaration } from "../src/providers/operation.ts";
 import { openai } from "../src/providers/openai.ts";
 import type { UsageObservation } from "../src/usage/observation.ts";
 import { STANDARD_MODE } from "../src/usage/service-modes.ts";
 
-const tts = elevenlabs.operations.find((op) => op.name === "elevenlabs.tts")!;
+const tts = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.tts")!;
 const NONE = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, noTokens: true as const };
 const headerPresent: UsageObservation = { ...NONE, units: { credits: 2_000, characters: 40 }, estimatedUnits: ["characters"] };
 const headerMissing: UsageObservation = { ...NONE, units: { characters: 40 }, estimatedUnits: ["characters"], reportMissing: true };
 
 /** The three answers for one stored price on one operation: save, serve, and whether each header case is charged. */
-function threeWays(operation: OperationDescription, stored: CustomerRates) {
+function threeWays(operation: ProviderEndpointDeclaration, stored: CustomerRates) {
   const sources = priceSources({ type: "elevenlabs", rates: stored });
   const price = customerPrice(stored, "m")!;
   return {
@@ -38,18 +38,18 @@ describe("Fable's cases: save, eligibility and the charge agree", () => {
   it("a header price in credits only: served for the header, refused on save since a missing header cannot be charged", () => {
     expect(threeWays(tts, { m: { per_credit: 50_000_000 } })).toEqual({ save: "wrong_unit", serve: null, present: true, missing: false });
     // Saving the rates on a connection that can only speak refuses it too, for the same reason.
-    const speaking = elevenlabs.operations.filter((op) => op.name.startsWith("elevenlabs.tts"));
+    const speaking = elevenlabs.endpoints.filter((op) => op.name.startsWith("elevenlabs.tts"));
     expect(savedPriceProblem({ m: { per_credit: 50_000_000 } }, "m", "elevenlabs", speaking)).toMatchObject({ kind: "bills_nothing" });
     // A connection save does not know which operations apps enable, but credits alone charge no operation fully:
     // speech to text's answers can come with its audio's length and no header (4b S6, F8).
-    expect(savedPriceProblem({ m: { per_credit: 50_000_000 } }, "m", "elevenlabs", elevenlabs.operations)).toMatchObject({ kind: "bills_nothing" });
+    expect(savedPriceProblem({ m: { per_credit: 50_000_000 } }, "m", "elevenlabs", elevenlabs.endpoints)).toMatchObject({ kind: "bills_nothing" });
     // Credits and an hourly rate charge speech to text fully: the connection saves it.
-    expect(savedPriceProblem({ m: { per_credit: 50_000_000, per_hour: 200_000_000 } }, "m", "elevenlabs", elevenlabs.operations)).toBeNull();
+    expect(savedPriceProblem({ m: { per_credit: 50_000_000, per_hour: 200_000_000 } }, "m", "elevenlabs", elevenlabs.endpoints)).toBeNull();
     // An app enabling text to speech for it is refused: an answer without its header cannot be charged.
-    const enabled = elevenlabs.operations.filter((op) => op.name === "elevenlabs.tts" || op.name === "elevenlabs.stt");
+    const enabled = elevenlabs.endpoints.filter((op) => op.name === "elevenlabs.tts" || op.name === "elevenlabs.stt");
     expect(listedJudgement(enabled, priceSources({ type: "elevenlabs", rates: { m: { per_credit: 50_000_000 } } }), "m")).toEqual({ operation: "elevenlabs.tts" });
     // An app enabling only speech to text lists it.
-    const stt = elevenlabs.operations.filter((op) => op.name === "elevenlabs.stt");
+    const stt = elevenlabs.endpoints.filter((op) => op.name === "elevenlabs.stt");
     expect(listedJudgement(stt, priceSources({ type: "elevenlabs", rates: { m: { per_credit: 50_000_000 } } }), "m")).toBeNull();
   });
 
@@ -61,11 +61,11 @@ describe("Fable's cases: save, eligibility and the charge agree", () => {
       unit: "characters",
       estimated: true,
     });
-    expect(savedPriceProblem(stored, "m", "elevenlabs", elevenlabs.operations)).toBeNull();
+    expect(savedPriceProblem(stored, "m", "elevenlabs", elevenlabs.endpoints)).toBeNull();
   });
 
   it("gives a session's provider events a way to be charged, in tokens or by time", () => {
-    const session = defineOperation({
+    const session = declareEndpoint({
       name: "test.session",
       match: { method: "GET", path: "v1/realtime" },
       lifecycle: "session",
@@ -110,10 +110,10 @@ function random(seed: number): () => number {
 const FIELDS = ["input", "output", "per_image", "per_minute", "per_million_characters", "per_credit", "per_request"];
 const MODES = ["flex", "priority", "eu", "priority+eu"];
 
-const OPERATIONS: readonly OperationDescription[] = [
-  ...openai.operations.filter((op) => ["openai.chat", "openai.transcription", "openai.images", "openai.speech"].includes(op.name)),
+const OPERATIONS: readonly ProviderEndpointDeclaration[] = [
+  ...openai.endpoints.filter((op) => ["openai.chat", "openai.transcription", "openai.images", "openai.speech"].includes(op.name)),
   tts,
-  defineOperation({
+  declareEndpoint({
     name: "test.count",
     match: { method: "POST", path: "v1/count" },
     lifecycle: "call",
@@ -193,8 +193,8 @@ describe("property: the checks are the charge function, run", () => {
 });
 
 describe("Sol's review of the derived checks", () => {
-  const chat = openai.operations.find((op) => op.name === "openai.chat")!;
-  const images = openai.operations.find((op) => op.name === "openai.images")!;
+  const chat = openai.endpoints.find((op) => op.name === "openai.chat")!;
+  const images = openai.endpoints.find((op) => op.name === "openai.images")!;
   const MINUTE: UsageObservation = { ...NONE, units: { audio_seconds: 3_600_000 } };
 
   it("probes with one stored unit, so a rate valid for one real unit never overflows a probe", () => {
@@ -223,7 +223,7 @@ describe("Sol's review of the derived checks", () => {
   });
 
   it("covers tokens and a reported unit together, where the reported unit bills first", () => {
-    const transcription = openai.operations.find((op) => op.name === "openai.transcription")!;
+    const transcription = openai.endpoints.find((op) => op.name === "openai.transcription")!;
     expect(meterCases(transcription).flat()).toContainEqual(expect.objectContaining({ inputTokens: 1, units: { audio_seconds: 1_000 } }));
     // A model priced both ways bills the duration it reported, not its tokens.
     const price = customerPrice({ m: { input: 1_000_000_000, output: 1_000_000_000, per_minute: 6_000_000 } }, "m")!;
@@ -254,7 +254,7 @@ describe("Sol's review of the derived checks", () => {
 });
 
 describe("Fable's review of the derived checks", () => {
-  const chat = openai.operations.find((op) => op.name === "openai.chat")!;
+  const chat = openai.endpoints.find((op) => op.name === "openai.chat")!;
   const NO = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0 };
 
   it("checks each key combination an operation can tell apart once, however many there are", () => {
@@ -286,7 +286,7 @@ describe("Fable's review of the derived checks", () => {
   });
 
   it("probes a fractional unit with one whole unit", () => {
-    const transcription = openai.operations.find((op) => op.name === "openai.transcription")!;
+    const transcription = openai.endpoints.find((op) => op.name === "openai.transcription")!;
     expect(meterCases(transcription).flat()).toContainEqual(expect.objectContaining({ noTokens: true, units: { audio_seconds: 1_000 } }));
   });
 

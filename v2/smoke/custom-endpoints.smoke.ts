@@ -3,9 +3,9 @@
  * deployment (plan step 3b):
  *
  * - a rewritten model is sent and billed as the model it is rewritten to;
- * - an endpoint whose first connection fails with 503 answers from its
+ * - a Custom Endpoint whose first connection fails with 503 answers from its
  *   fallback, and writes two charges, the failed one with no cost;
- * - an endpoint whose first connection answers 400 is not retried: the error is
+ * - a Custom Endpoint whose first connection answers 400 is not retried: the error is
  *   passed through, and one charge is written;
  * - a Perplexity fallback with a maker/model id is sent to Perplexity's
  *   Orchestrator API, not to Sonar's `chat/completions` (the mock answers
@@ -66,7 +66,7 @@ before(async () => {
         providers: { [slugs.working]: { operations: ["openai.chat"], models: ["house-model"] } },
         model_rewrites: { "house-model": "gpt-4o-mini" },
       },
-      endpoints: {
+      custom_endpoints: {
         chain: { provider: slugs.busy, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: slugs.working, model: "gpt-4o-mini" }] },
         strict: { provider: slugs.refusing, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: slugs.working, model: "gpt-4o-mini" }] },
         maker: { provider: slugs.busy, operation: "openai.chat", model: "gpt-4o-mini", fallback: [{ provider: perplexitySlug, model: "openai/gpt-6.2-sol" }] },

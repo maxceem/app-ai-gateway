@@ -28,8 +28,8 @@ export function providerTypes(): readonly ProviderTypeEntry[] {
       .map((description) => ({
         type: description.type,
         label: description.label,
-        styles: [...new Set(description.operations.flatMap((operation) => (operation.style === undefined ? [] : [operation.style])))],
-        operations: description.operations.map((operation) => operation.name),
+        styles: [...new Set(description.endpoints.flatMap((operation) => (operation.style === undefined ? [] : [operation.style])))],
+        operations: description.endpoints.map((operation) => operation.name),
         cloudflareGateway: description.cloudflareGateway !== undefined,
         custom: false,
       }))

@@ -292,7 +292,7 @@ describe("a route through Cloudflare AI Gateway", () => {
   it("serves a provider call and a Custom Endpoint call through the gateway's address and token", async () => {
     const slug = await seedCloudflareConnection();
     const appId = await seedRoutedApp(SERVER_AUTH, { providers: { [slug]: { operations: ["openai.responses"], models: ["gpt-4o-mini"] } } });
-    const config = { authentication: SERVER_AUTH, routing: { providers: { [slug]: { operations: ["openai.responses"], models: ["gpt-4o-mini"] } } }, endpoints: { reply: { provider: slug, operation: "openai.responses", model: "gpt-4o-mini" } } };
+    const config = { authentication: SERVER_AUTH, routing: { providers: { [slug]: { operations: ["openai.responses"], models: ["gpt-4o-mini"] } } }, custom_endpoints: { reply: { provider: slug, operation: "openai.responses", model: "gpt-4o-mini" } } };
     await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), appId).run();
     const { key } = await seedAppKey(appId);
     fetchSpy.mockImplementation(async () => Response.json({ id: "resp_1", model: "gpt-4o-mini", output: [], usage: { input_tokens: 10, output_tokens: 2 } }));

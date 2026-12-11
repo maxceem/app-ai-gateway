@@ -227,7 +227,7 @@ describe("validate and check", () => {
     const key = await seedManagementKey();
     const { body: provider } = await createProvider(key, { pricing: { house: { input: 1, output: 2 } } });
     const slug = provider.provider.slug as string;
-    const config = { ...apiKeyConfig(), endpoints: { support: { provider: slug, operation: "openai.chat", model: "house" } } };
+    const config = { ...apiKeyConfig(), custom_endpoints: { support: { provider: slug, operation: "openai.chat", model: "house" } } };
     expect((await createApp(key, config)).status).toBe(201);
     // Priced per minute, chat could no longer bill the endpoint's model: the rate save is refused.
     const changed = await request(key, "PUT", `/v2/admin/providers/${provider.provider.id}`, { revision: 1, pricing: { house: { per_minute: 1 } } });
@@ -283,7 +283,7 @@ describe("validate and check", () => {
     const { body: second } = await createProvider(key, { pricing: { house: { input: 1, output: 2 } } });
     const config = {
       ...apiKeyConfig(),
-      endpoints: {
+      custom_endpoints: {
         support: {
           provider: first.provider.slug,
           operation: "openai.chat",
@@ -304,7 +304,7 @@ describe("validate and check", () => {
     const { body: second } = await createProvider(key, { pricing: { house: { input: 1, output: 2 }, spare: { input: 1, output: 2 } } });
     const config = {
       ...apiKeyConfig(),
-      endpoints: {
+      custom_endpoints: {
         support: {
           provider: first.provider.slug,
           operation: "openai.chat",
@@ -331,7 +331,7 @@ describe("validate and check", () => {
     const { body: spare } = await createProvider(key, { pricing: { house: { input: 1, output: 2 } } });
     const config = {
       ...apiKeyConfig(),
-      endpoints: {
+      custom_endpoints: {
         support: {
           provider: first.provider.slug,
           operation: "openai.chat",
@@ -405,14 +405,14 @@ describe("validate and check", () => {
     const flex = { input: 1, output: 2, modes: { flex: { input: 0.5, output: 1 } } };
     const { body: provider } = await createProvider(key, { pricing: { house: flex } });
     const slug = provider.provider.slug as string;
-    const config = { ...apiKeyConfig(), endpoints: { support: { provider: slug, operation: "openai.chat", model: "house", params: { service_tier: "flex" } } } };
+    const config = { ...apiKeyConfig(), custom_endpoints: { support: { provider: slug, operation: "openai.chat", model: "house", params: { service_tier: "flex" } } } };
     expect((await createApp(key, config)).status).toBe(201);
     const path = `/v2/admin/providers/${provider.provider.id}`;
     const removed = await request(key, "PUT", path, { revision: 1, pricing: { house: { input: 1, output: 2 } } });
     expect(removed).toMatchObject({ status: 400, body: { error: { code: "pricing_not_configured" } } });
     expect(removed.body.error.message).toContain("flex");
     // An endpoint with no params selects no mode: the same edit saves for it.
-    expect((await createApp(key, { ...apiKeyConfig(), endpoints: { plain: { provider: slug, operation: "openai.chat", model: "house" } } })).status).toBe(201);
+    expect((await createApp(key, { ...apiKeyConfig(), custom_endpoints: { plain: { provider: slug, operation: "openai.chat", model: "house" } } })).status).toBe(201);
     expect((await request(key, "PUT", path, { revision: 1, pricing: { house: { ...flex, input: 2 } } })).status).toBe(200);
   });
 
@@ -421,13 +421,13 @@ describe("validate and check", () => {
     const { body: provider } = await createProvider(key, { pricing: { house: { input: 1, output: 2 } } });
     const slug = provider.provider.slug as string;
     const endpoint = { provider: slug, operation: "openai.chat", model: "house", max_output_tokens: 500 };
-    const config = { ...apiKeyConfig(), endpoints: { support: endpoint } };
+    const config = { ...apiKeyConfig(), custom_endpoints: { support: endpoint } };
     const { body } = await createApp(key, config);
     const path = `/v2/admin/apps/${body.app.id}`;
     expect((await request(key, "PUT", path, { name: "Mgmt", config, status: "disabled", revision: 1 })).status).toBe(200);
     // The price goes while the app is off.
     expect((await request(key, "PUT", `/v2/admin/providers/${provider.provider.id}`, { revision: 1, pricing: null })).status).toBe(200);
-    const lowered = { ...apiKeyConfig(), endpoints: { support: { ...endpoint, max_output_tokens: 200 } } };
+    const lowered = { ...apiKeyConfig(), custom_endpoints: { support: { ...endpoint, max_output_tokens: 200 } } };
     expect((await request(key, "PUT", path, { name: "Mgmt", config: lowered, revision: 2 })).status).toBe(200);
     // Turning it on prices every call: refused until the price is back.
     expect(await request(key, "PUT", path, { name: "Mgmt", config: lowered, status: "active", revision: 3 })).toMatchObject({
@@ -475,13 +475,13 @@ describe("validate and check", () => {
     expect(checked.body.limitations.length).toBeGreaterThan(0);
   });
 
-  it("counts the connections endpoints use, which serve without a routing entry", async () => {
+  it("counts the connections Custom Endpoints use, which serve without a routing entry", async () => {
     const key = await seedManagementKey();
     const { body: first } = await createProvider(key);
     const { body: spare } = await createProvider(key);
     const config = {
       ...apiKeyConfig(),
-      endpoints: {
+      custom_endpoints: {
         chat: {
           provider: first.provider.slug,
           operation: "openai.chat",
@@ -783,7 +783,7 @@ describe("price list and key test", () => {
     expect(openai.styles.slice(0, 3)).toEqual(["openai-chat", "openai-responses", "openai-transcription"]);
     expect(new Set(openai.styles).size).toBe(openai.styles.length);
     // The operations an app's routing names, in the description's order.
-    expect(openai.operations).toEqual(BUILT_IN_PROVIDERS.openai!.operations.map((operation) => operation.name));
+    expect(openai.operations).toEqual(BUILT_IN_PROVIDERS.openai!.endpoints.map((operation) => operation.name));
     expect(types.at(-1)).toEqual({
       type: "custom",
       label: "Custom provider",

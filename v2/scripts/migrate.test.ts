@@ -455,8 +455,8 @@ test("a row through Vercel AI Gateway becomes a Vercel connection, with v1's pre
   assert.equal(vercel.serving_providers_json, JSON.stringify(["bedrock"]));
   assert.ok(readFirst(said("connection claude-vercel", /put anthropic\/ before every model name/u, "changed")));
   assert.deepEqual(config("chat-a1").routing.providers["claude-vercel"], { operations: ["vercel.messages"], models: ["anthropic/claude-fable-5-2"] });
-  assert.equal(config("chat-a1").endpoints.ask.model, "anthropic/claude-fable-5-2");
-  assert.equal(config("chat-a1").endpoints.ask.operation, "vercel.messages");
+  assert.equal(config("chat-a1").custom_endpoints.ask.model, "anthropic/claude-fable-5-2");
+  assert.equal(config("chat-a1").custom_endpoints.ask.operation, "vercel.messages");
   // A type v1 had no Vercel namespace for served nothing there.
   assert.equal(row("provider_connection", "p_vercel_groq"), undefined);
   said("connection groq-vercel", /v1 could not send a Groq row through Vercel AI Gateway/u, "left_out");
@@ -580,10 +580,10 @@ test("a listed model whose v2 name a rewrite sends to another model than v1 did 
 });
 
 test("an endpoint is matched where the Worker sends it, its streaming sibling too (Sol round 3, item 6)", () => {
-  assert.deepEqual(config("gem-m13").endpoints.gen, { provider: "gem", operation: "gemini.generate.v1beta", model: "gemini-2.5-flash" });
-  // A model with a / in it: v1 posted to …/models/tunedModels%2Fmy-model:generateContent, which endpointUpstream builds too
+  assert.deepEqual(config("gem-m13").custom_endpoints.gen, { provider: "gem", operation: "gemini.generate.v1beta", model: "gemini-2.5-flash" });
+  // A model with a / in it: v1 posted to …/models/tunedModels%2Fmy-model:generateContent, which customEndpointUpstream builds too
   // and the proxy matcher refuses (Gemini Neon round 3, item 1).
-  assert.deepEqual(config("gem-m13").endpoints.tuned, { provider: "gem", operation: "gemini.generate.v1beta", model: "tunedModels/my-model" });
+  assert.deepEqual(config("gem-m13").custom_endpoints.tuned, { provider: "gem", operation: "gemini.generate.v1beta", model: "tunedModels/my-model" });
 });
 
 test("a {model} that covers only part of the model name is left out (Sol 3)", () => {
@@ -626,7 +626,7 @@ test("an app's access to a connection left out is named on the app, which adding
 // ---------------------------------------------------------------- endpoints, limits, keys
 
 test("v1 Custom Endpoints move to the operation that posts where v1 did; a fallback to a connection not moved is dropped (Sol, Gemini Neon 3)", () => {
-  const endpoints = config("chat-a1").endpoints;
+  const endpoints = config("chat-a1").custom_endpoints;
   assert.deepEqual(endpoints.summary, {
     provider: "openai",
     operation: "openai.responses",

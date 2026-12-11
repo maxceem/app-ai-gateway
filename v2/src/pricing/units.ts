@@ -14,7 +14,7 @@
  */
 import { MILLI_SCALED_UNITS } from "../ledger/labels.ts";
 import { MILLI_SCALE } from "../money.ts";
-import { requestMeasuresOf, type OperationDescription, type Unit } from "../providers/operation.ts";
+import { requestMeasuresOf, type ProviderEndpointDeclaration, type Unit } from "../providers/operation.ts";
 import type { UsageObservation } from "../usage/observation.ts";
 
 /** Units stored at `MILLI_SCALE`; every other unit is a plain count. */
@@ -110,7 +110,7 @@ function withEstimate(usage: UsageObservation, estimate: Unit | readonly Unit[] 
  *   top (`units`: xAI's text messages).
  * - A session's provider events: tokens, or session seconds.
  */
-export function meterCases(operation: OperationDescription): readonly (readonly UsageObservation[])[] {
+export function meterCases(operation: ProviderEndpointDeclaration): readonly (readonly UsageObservation[])[] {
   const { meter } = operation;
   const reported = (unit: Unit): UsageObservation => ({ ...NO_TOKENS, units: { [unit]: sample(unit) } });
   switch (meter.kind) {

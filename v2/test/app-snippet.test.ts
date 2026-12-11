@@ -264,7 +264,7 @@ describe("first requests for an app", () => {
     const endpoint = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "header", header: "anthropic-version" } },
       routing: { providers: {} },
-      endpoints: { ask: { provider: slug, operation: "anthropic.messages", model: SAMPLE_MODELS["anthropic.messages"]! } },
+      custom_endpoints: { ask: { provider: slug, operation: "anthropic.messages", model: SAMPLE_MODELS["anthropic.messages"]! } },
     });
     expect(endpoint.examples).toEqual([]);
     expect(endpoint.notes).toContainEqual("The Custom Endpoint ask has no example: this app names its end user in anthropic-version, a header the request itself must send.");
@@ -299,9 +299,9 @@ describe("first requests for an app", () => {
     const { appId, examples, notes } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
       routing: { providers: { [slug]: { operations: ["openai.chat"] } } },
-      endpoints: { tuned: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini", params: { temperature: 0 } } },
+      custom_endpoints: { tuned: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini", params: { temperature: 0 } } },
     });
-    expect(examples.map((example) => example.endpoint)).toEqual([undefined]);
+    expect(examples.map((example) => example.custom_endpoint)).toEqual([undefined]);
     expect(notes).toContainEqual(
       `The Custom Endpoint tuned sets fixed parameters, so it has no example here. Send its request as its provider's own API reference describes, without a model, to ${ORIGIN}/v2/apps/${appId}/endpoints/tuned.`,
     );
@@ -357,12 +357,12 @@ describe("first requests for an app", () => {
     const { examples } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
       routing: { providers: { [slug]: { operations: ["anthropic.messages"], max_output_tokens: 128 } } },
-      endpoints: { short: { provider: slug, operation: "anthropic.messages", model: "claude-sonnet-4-5", max_output_tokens: 100 } },
+      custom_endpoints: { short: { provider: slug, operation: "anthropic.messages", model: "claude-sonnet-4-5", max_output_tokens: 100 } },
     });
     const [route, endpoint] = examples;
     expect(route).toMatchObject({ operation: "anthropic.messages", model: SAMPLE_MODELS["anthropic.messages"], headers: { "anthropic-version": "2023-06-01" } });
     expect(route!.body.max_tokens).toBe(128);
-    expect(endpoint).toMatchObject({ endpoint: "short", operation: "anthropic.messages", model: null });
+    expect(endpoint).toMatchObject({ custom_endpoint: "short", operation: "anthropic.messages", model: null });
     expect(endpoint!.body.max_tokens).toBe(100);
   });
 
@@ -419,7 +419,7 @@ describe("first requests for an app", () => {
     const { appId, examples, notes } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
       routing: { providers: { [custom]: { operations: ["custom.openai-images"] } } },
-      endpoints: { edit: { provider: custom, operation: "custom.openai-images", model: "img-model" } },
+      custom_endpoints: { edit: { provider: custom, operation: "custom.openai-images", model: "img-model" } },
     });
     expect(examples).toEqual([]);
     expect(notes).toContainEqual(
@@ -434,7 +434,7 @@ describe("first requests for an app", () => {
     const { appId } = await snippetFor(key, {
       authentication: { type: "api_key", end_user: { source: "none" } },
       routing: { providers: { [slug]: { operations: ["openai.chat"], models: ["gpt-4o-mini"] } } },
-      endpoints: { support: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini" } },
+      custom_endpoints: { support: { provider: slug, operation: "openai.chat", model: "gpt-4o-mini" } },
     });
     expect((await request(key, "PUT", `/v2/admin/providers/${created.body.provider.id}`, { revision: 1, status: "disabled" })).status).toBe(200);
     const answer = await request(key, "GET", `/v2/admin/apps/${appId}/snippet`);

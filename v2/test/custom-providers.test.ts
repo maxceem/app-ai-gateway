@@ -27,11 +27,11 @@ import { reportsCost } from "../src/pricing/prices.ts";
 import { meterCases } from "../src/pricing/units.ts";
 import { hasMeasure } from "../src/usage/observation.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
-import { clientKeyHeaders, readingRules, type OperationDescription } from "../src/providers/operation.ts";
+import { clientKeyHeaders, readingRules, type ProviderEndpointDeclaration } from "../src/providers/operation.ts";
 import { clientAuth, requestCredential } from "../src/client-auth/client-auth.ts";
 import { openai } from "../src/providers/openai.ts";
 import { storedPassthrough } from "../src/providers/passthrough.ts";
-import { declaredOperation } from "../src/providers/endpoints.ts";
+import { declaredOperation } from "../src/providers/custom-endpoints.ts";
 import { sealForTest, asConsoleCreate } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, LOAD_MANAGEMENT_TIMEOUT_MS, loadManagement, seedAccount, seedAppKey, seedManagementKey, seedRoutedApp, ledger } from "./helpers.ts";
 
@@ -107,15 +107,15 @@ describe("a custom provider's description", () => {
         { method: "POST", path: "stt", style: "openai-transcription" },
       ],
     });
-    const [chatOp, messagesOp, sttOp] = unknown.operations as [OperationDescription, OperationDescription, OperationDescription];
+    const [chatOp, messagesOp, sttOp] = unknown.endpoints as [ProviderEndpointDeclaration, ProviderEndpointDeclaration, ProviderEndpointDeclaration];
     expect(readingRules(unknown, chatOp).serviceModes).toBe(openai.serviceModes);
     expect(readingRules(unknown, messagesOp).serviceModes).toBe(BUILT_IN_PROVIDERS.anthropic!.serviceModes);
     expect(readingRules(unknown, sttOp).transcriptionFormats).toBe(openai.transcriptionFormats);
     // OpenAI's own Chat Completions writes its cap where OpenAI reads it.
-    expect(chatOp.policy?.outputCap).toBe(BUILT_IN_PROVIDERS.openai!.operations.find((one) => one.name === "openai.chat")!.policy?.outputCap);
+    expect(chatOp.policy?.outputCap).toBe(BUILT_IN_PROVIDERS.openai!.endpoints.find((one) => one.name === "openai.chat")!.policy?.outputCap);
     // On a known host, that provider's own definition and rules.
     const groq = customDescription({ baseUrl: "https://api.groq.com/openai/v1/", auth: AUTH, paths: [{ method: "POST", path: "chat/completions", style: "openai-chat" }] });
-    expect(readingRules(groq, groq.operations[0]).serviceModes).toBe(BUILT_IN_PROVIDERS.groq!.serviceModes);
+    expect(readingRules(groq, groq.endpoints[0]).serviceModes).toBe(BUILT_IN_PROVIDERS.groq!.serviceModes);
   });
 
   it("carries every field of a built-in definition as `CARRIED` says, for every provider and style", () => {
@@ -126,7 +126,7 @@ describe("a custom provider's description", () => {
         if (definition === null) continue;
         const custom = customOperation(style, "listed/path", owner);
         judged += 1;
-        for (const field of Object.keys(CARRIED) as (keyof OperationDescription)[]) {
+        for (const field of Object.keys(CARRIED) as (keyof ProviderEndpointDeclaration)[]) {
           const where = `${provider.type} ${style} ${field}`;
           if (CARRIED[field] === "kept") expect(custom[field], where).toEqual(definition[field]);
           if (CARRIED[field] === "refused") expect(custom[field], where).toBeUndefined();
@@ -167,7 +167,7 @@ describe("a custom provider's description", () => {
 
   it("reads Kimi's one-hour cache writes from its header on a custom Moonshot chat path, as on Moonshot's own", () => {
     const description = customDescription({ baseUrl: "https://api.moonshot.ai/", auth: AUTH, paths: [{ method: "POST", path: "v1/chat/completions", style: "openai-chat" }] });
-    const meter = description.operations[0]!.meter;
+    const meter = description.endpoints[0]!.meter;
     expect(meter.kind === "response_json" ? meter.usageHeaders : undefined).toEqual([{ header: "msh-usage-cache-write-tokens-1h", bucket: "cache_write", name: "1h" }]);
   });
 
@@ -176,27 +176,27 @@ describe("a custom provider's description", () => {
       { method: "POST" as const, path: "orchestrator/v1/responses", style: "openai-responses" },
       { method: "POST" as const, path: "v1/agent", style: "openai-responses" },
     ];
-    const [orchestratorOp, agentOp] = customDescription({ baseUrl: "https://api.perplexity.ai/", auth: AUTH, paths }).operations as [OperationDescription, OperationDescription];
+    const [orchestratorOp, agentOp] = customDescription({ baseUrl: "https://api.perplexity.ai/", auth: AUTH, paths }).endpoints as [ProviderEndpointDeclaration, ProviderEndpointDeclaration];
     // Perplexity's Orchestrator Responses is not its Agent API: no `models` list, its own unserved models.
     expect(orchestratorOp.rules?.alternativeModels?.paths).toEqual(["routing.default_model", "routing.routes[].model"]);
     expect(agentOp.rules?.alternativeModels?.paths).toEqual(["models[]"]);
     // The same path under a base URL that holds its prefix.
     const prefixed = customDescription({ baseUrl: "https://api.perplexity.ai/orchestrator/v1/", auth: AUTH, paths: [{ method: "POST", path: "responses", style: "openai-responses" }] });
-    expect(prefixed.operations[0]!.rules?.choosingModels).toEqual(["perplexity/auto"]);
+    expect(prefixed.endpoints[0]!.rules?.choosingModels).toEqual(["perplexity/auto"]);
   });
 
   it("judges OpenRouter's fallback lists on a custom path to its in-region hosts, as on its main one", () => {
     for (const baseUrl of ["https://us.openrouter.ai/api/", "https://eu.openrouter.ai/api/"]) {
       const description = customDescription({ baseUrl, auth: AUTH, paths: [{ method: "POST", path: "v1/messages", style: "anthropic-messages" }] });
-      expect(description.operations[0]!.rules?.alternativeModels?.paths, baseUrl).toEqual(["models[]", "fallbacks[].model"]);
+      expect(description.endpoints[0]!.rules?.alternativeModels?.paths, baseUrl).toEqual(["models[]", "fallbacks[].model"]);
     }
   });
 
   it("bills an xAI chat path at the connection's rates, never at xAI's own dollar report", () => {
     const description = customDescription({ baseUrl: "https://api.x.ai/", auth: AUTH, paths: [{ method: "POST", path: "v1/chat/completions", style: "openai-chat" }] });
-    const xaiChat = BUILT_IN_PROVIDERS.xai!.operations.find((one) => one.style === "openai-chat")!;
+    const xaiChat = BUILT_IN_PROVIDERS.xai!.endpoints.find((one) => one.style === "openai-chat")!;
     expect(reportsCost(xaiChat)).toBe(true);
-    expect(reportsCost(description.operations[0]!)).toBe(false);
+    expect(reportsCost(description.endpoints[0]!)).toBe(false);
   });
 
   it("is null for a custom row without its base URL or key header, which no save stores", () => {
@@ -1010,7 +1010,7 @@ describe("serving a custom provider", () => {
     const rates = { "local-img": { input: 1_000_000_000, output: 2_000_000_000, per_image: 40_000_000 } };
     const { appId, slug, key } = await setup([{ method: "POST", path: "v1/images/edits", style: "openai-images" }], ["custom.openai-images"], BASE, rates);
     const stored = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(appId).first<{ config_json: string }>();
-    const config = { ...JSON.parse(stored!.config_json), endpoints: { edit: { provider: slug, operation: "custom.openai-images", model: "local-img" } } };
+    const config = { ...JSON.parse(stored!.config_json), custom_endpoints: { edit: { provider: slug, operation: "custom.openai-images", model: "local-img" } } };
     await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), appId).run();
     fetchSpy.mockResolvedValueOnce(Response.json({ data: [{}], usage: { generated_images: 1 } }));
     const form = new FormData();
@@ -1057,7 +1057,7 @@ describe("serving a custom provider", () => {
     const stored = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(primary.appId).first<{ config_json: string }>();
     const config = {
       ...JSON.parse(stored!.config_json),
-      endpoints: {
+      custom_endpoints: {
         chat: { provider: primary.slug, operation: "custom.openai-chat", model: "local-llm", fallback: [{ provider: fallback.slug, model: "local-llm" }] },
       },
     };
@@ -1087,7 +1087,7 @@ describe("serving a custom provider", () => {
     const stored = await env.DB.prepare("SELECT config_json FROM app WHERE id = ?").bind(disabled.appId).first<{ config_json: string }>();
     const config = {
       ...JSON.parse(stored!.config_json),
-      endpoints: { chat: { provider: disabled.slug, operation: "custom.openai-chat", model: "local-llm", fallback: [{ provider: fallback.slug, model: "local-llm" }] } },
+      custom_endpoints: { chat: { provider: disabled.slug, operation: "custom.openai-chat", model: "local-llm", fallback: [{ provider: fallback.slug, model: "local-llm" }] } },
     };
     await env.DB.prepare("UPDATE app SET config_json = ? WHERE id = ?").bind(JSON.stringify(config), disabled.appId).run();
     fetchSpy.mockResolvedValueOnce(Response.json({ id: "c1", choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));

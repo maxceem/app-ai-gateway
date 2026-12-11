@@ -82,7 +82,7 @@ describe("Deepgram operations and prices", () => {
     const match = new ProviderMatcher(deepgram).match("POST", "v1/listen");
     expect(match).toMatchObject({ kind: "operation", operation: { name: "deepgram.listen" } });
     // Its stream is a live session, started at the session endpoint (10a).
-    for (const op of deepgram.operations.filter((one) => one.lifecycle !== "session")) expect(servedNow(op), op.name).toBe(true);
+    for (const op of deepgram.endpoints.filter((one) => one.lifecycle !== "session")) expect(servedNow(op), op.name).toBe(true);
   });
 
   it("refuses the project, key and token paths", () => {
@@ -103,7 +103,7 @@ describe("Deepgram operations and prices", () => {
 
   it("prices Deepgram's documented nova-3-general spelling as Nova-3", () => {
     expect(listPrice("deepgram", "nova-3-general")).toMatchObject({ rates: listPrice("deepgram", "nova-3")!.rates, keyed: listPrice("deepgram", "nova-3")!.keyed });
-    expect(billing(deepgram.operations[0]!, priceSources({ type: "deepgram", rates: null }), "nova-3-general")).toMatchObject({ problem: null });
+    expect(billing(deepgram.endpoints[0]!, priceSources({ type: "deepgram", rates: null }), "nova-3-general")).toMatchObject({ problem: null });
   });
 
   it("adds the per-minute add-ons on top of the rate the language chose, in any order", () => {
@@ -145,7 +145,7 @@ describe("Deepgram operations and prices", () => {
   });
 
   it("works a request's billing facts out in one place, for the proxy and endpoints alike", () => {
-    const op = deepgram.operations[0]!;
+    const op = deepgram.endpoints[0]!;
     const query = new URLSearchParams("model=nova-3&detect_language=true&multichannel=true&summarize=v2&keyterm=x");
     expect(requestFacts(op, { body: {}, query }, listPrice("deepgram", "nova-3"), {})).toEqual({
       priceKeys: { redact: "false", detect_entities: "false", keyterm: "true" },
@@ -157,7 +157,7 @@ describe("Deepgram operations and prices", () => {
   });
 
   it("needs a price of ours or the customer's: Deepgram's default model has none", () => {
-    const op = deepgram.operations[0]!;
+    const op = deepgram.endpoints[0]!;
     expect(billing(op, priceSources({ type: "deepgram", rates: null }), "nova-3")).toMatchObject({ problem: null });
     expect(billing(op, priceSources({ type: "deepgram", rates: null }), "base-general")).toMatchObject({ problem: "no_price" });
   });
@@ -432,7 +432,7 @@ describe("Deepgram through the proxy", () => {
     // Two channel-minutes at the standard $0.010, never the French $0.005.
     expect(charge).toMatchObject({ price_source: "customer_rate", price_is_estimate: 1, cost_nano: 20_000_000 });
     expect(JSON.parse(String(charge!.measures_json))).toMatchObject({ estimate_reasons: "served_model" });
-    expect(deepgram.operations[0]!.responseDeadlineMs).toBe(20 * 60 * 1000);
+    expect(deepgram.endpoints[0]!.responseDeadlineMs).toBe(20 * 60 * 1000);
   });
 
   it("accepts a reported model name equal to the billed model, as a customer's own model", async () => {
@@ -484,8 +484,8 @@ describe("fal.run", () => {
   it("routes any model in the path; whether it is priced is decided when the call is resolved", () => {
     const matcher = new ProviderMatcher(fal);
     expect(matcher.match("POST", "run/fal-ai/flux/dev")).toMatchObject({ kind: "operation", operation: { name: "fal.run" } });
-    expect(billing(fal.operations[0]!, priceSources({ type: "fal", rates: null }), "fal-ai/flux/dev")).toMatchObject({ problem: null });
-    expect(billing(fal.operations[0]!, priceSources({ type: "fal", rates: null }), "fal-ai/other/model")).toMatchObject({ problem: "no_price" });
+    expect(billing(fal.endpoints[0]!, priceSources({ type: "fal", rates: null }), "fal-ai/flux/dev")).toMatchObject({ problem: null });
+    expect(billing(fal.endpoints[0]!, priceSources({ type: "fal", rates: null }), "fal-ai/other/model")).toMatchObject({ problem: "no_price" });
   });
 
   it("calls fal.run with the model in the path and bills the units fal reports", async () => {
@@ -542,7 +542,7 @@ describe("fal.run", () => {
 
   it("keeps the image count beside the megapixels, so a customer's price per image saves and bills", async () => {
     const own = { "fal-ai/flux/dev": { per_image: 10_000_000 } };
-    expect(billing(fal.operations[0]!, priceSources({ type: "fal", rates: own }), "fal-ai/flux/dev")).toMatchObject({ problem: null });
+    expect(billing(fal.endpoints[0]!, priceSources({ type: "fal", rates: own }), "fal-ai/flux/dev")).toMatchObject({ problem: null });
     const { appId, slug, key } = await setup("fal", { operations: ["fal.run"] }, own);
     fetchSpy.mockResolvedValue(Response.json({ images: [] }));
     await send(`/v2/apps/${appId}/proxy/${slug}/run/fal-ai/flux/dev`, key, JSON.stringify({ prompt: "a cat", num_images: 2 }), { "content-type": "application/json" });

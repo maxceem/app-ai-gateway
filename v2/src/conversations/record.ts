@@ -35,7 +35,7 @@ export interface ConversationCapture {
   installId: string | null;
   appVersion: string | null;
   clientTraceId: string | null;
-  endpointSlug: string | null;
+  customEndpointSlug: string | null;
   route: string;
   provider: string;
   model: string;
@@ -51,17 +51,17 @@ export interface ConversationCapture {
 
 /** What an operation declares about its bodies, for capture: data on the operation, never a provider branch. */
 export interface CaptureHints {
-  /** JSON fields of the answer that hold a recording in base64 (`OperationDescription.storedAudio`). */
+  /** JSON fields of the answer that hold a recording in base64 (`ProviderEndpointDeclaration.storedAudio`). */
   audio?: { fields: readonly string[]; mime: string };
-  /** The request body is a recording sent as raw bytes (`OperationDescription.rawAudio`). */
+  /** The request body is a recording sent as raw bytes (`ProviderEndpointDeclaration.rawAudio`). */
   rawAudioRequest?: boolean;
-  /** A successful answer that is not JSON, events or JSON lines is a recording (`OperationDescription.rawAudioResponse`). */
+  /** A successful answer that is not JSON, events or JSON lines is a recording (`ProviderEndpointDeclaration.rawAudioResponse`). */
   rawAudioResponse?: boolean;
-  /** Form fields of the request that carry a recording (`OperationDescription.audioFormFields`). */
+  /** Form fields of the request that carry a recording (`ProviderEndpointDeclaration.audioFormFields`). */
   audioFormFields?: readonly string[];
-  /** Form fields of the request that carry an image (`OperationDescription.imageFormFields`). */
+  /** Form fields of the request that carry an image (`ProviderEndpointDeclaration.imageFormFields`). */
   imageFormFields?: readonly string[];
-  /** A successful answer is newline-delimited JSON, whatever its content type (`OperationDescription.responseJsonLines`). */
+  /** A successful answer is newline-delimited JSON, whatever its content type (`ProviderEndpointDeclaration.responseJsonLines`). */
   responseJsonLines?: boolean;
 }
 
@@ -621,7 +621,7 @@ export async function conversationRecord(
     install_id: capture.installId,
     app_version: capture.appVersion,
     trace_id: capture.clientTraceId,
-    endpoint: capture.endpointSlug,
+    custom_endpoint: capture.customEndpointSlug,
     route: capture.route,
     provider: capture.provider,
     model: capture.model,

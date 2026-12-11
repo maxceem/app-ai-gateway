@@ -94,14 +94,14 @@ export const UsageTimeseriesResponseSchema = z
  * 400 days; the rest are read from the charges themselves, kept 90 days.
  */
 export const USAGE_TOTALS_DIMENSIONS = ["model", "provider", "connection", "status", "unit"] as const;
-export const USAGE_CHARGE_DIMENSIONS = ["user", "install", "operation", "endpoint", "price_source", "measured", "app_version"] as const;
+export const USAGE_CHARGE_DIMENSIONS = ["user", "install", "operation", "custom_endpoint", "price_source", "measured", "app_version"] as const;
 export const USAGE_DIMENSIONS = [...USAGE_TOTALS_DIMENSIONS, ...USAGE_CHARGE_DIMENSIONS] as const;
 export type UsageDimension = (typeof USAGE_DIMENSIONS)[number];
 
 export const UsageBreakdownQuerySchema = UsageRangeQuerySchema.extend({
   by: z.enum(USAGE_DIMENSIONS).default("model").meta({
     description:
-      "What to group by. model, provider (type), connection, status (ok or failed) and unit come from day totals, kept 400 days. user, install, operation, endpoint, price_source, measured and app_version come from the charges, kept 90 days, over at most 31 days; a correction groups under its own price_source and measured.",
+      "What to group by. model, provider (type), connection, status (ok or failed) and unit come from day totals, kept 400 days. user, install, operation, custom_endpoint, price_source, measured and app_version come from the charges, kept 90 days, over at most 31 days; a correction groups under its own price_source and measured.",
   }),
   limit: LimitSchema,
 });
@@ -163,7 +163,7 @@ export const ChargeSchema = z
     provider_type: z.string(),
     provider_connection_id: z.string().nullable(),
     operation: z.string(),
-    endpoint: z.string().nullable(),
+    custom_endpoint: z.string().nullable().meta({ description: "The slug of the Custom Endpoint the charge came through; null for any other request." }),
     model: z.string().nullable(),
     model_author: z.string().nullable().optional().meta({ description: "Who made the model, from the price list or the model id, as v1. An analytics field only: it never affects prices or limits. Null when unknown." }),
     end_user_id: z.string().nullable(),

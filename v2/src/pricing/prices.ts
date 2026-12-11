@@ -13,7 +13,7 @@
  * entry with `unlisted_since`, and is still priced.
  */
 import { PRICE_FILE } from "./price-file.ts";
-import type { OperationDescription } from "../providers/operation.ts";
+import type { ProviderEndpointDeclaration } from "../providers/operation.ts";
 import { MoneyError, NANO_PER_DOLLAR, rate, rateFromDollarsPerMillion, type RateNanoPerMillion } from "../money.ts";
 import {
   STANDARD_MODE,
@@ -308,7 +308,7 @@ export function chargeCandidates(
 }
 
 /** Whether the operation's answers carry the provider's own cost, so it bills without a price of ours. */
-export function reportsCost(operation: OperationDescription): boolean {
+export function reportsCost(operation: ProviderEndpointDeclaration): boolean {
   const { meter } = operation;
   return (meter.kind === "response_json" || meter.kind === "response_header") && meter.providerCost !== undefined;
 }

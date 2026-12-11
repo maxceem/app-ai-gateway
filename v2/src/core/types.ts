@@ -1,5 +1,5 @@
 import type { KeyShare } from "../vault/key-share.ts";
-import type { AuthenticationConfig, ConversationsConfig, LimitsConfig, EndpointsConfig, RoutingConfig } from "../contracts/app-config.ts";
+import type { AuthenticationConfig, ConversationsConfig, LimitsConfig, CustomEndpointsConfig, RoutingConfig } from "../contracts/app-config.ts";
 
 /** How the client first proved itself. A gateway token carries this over from its exchange. */
 export type AuthMethod = "attest" | "api_key";
@@ -15,8 +15,8 @@ export interface AppRecord {
   routing: RoutingConfig;
   /** The limits the customer set on the app and its end users. */
   limits: LimitsConfig;
-  /** The app's endpoints, by slug (plan section 4.4). */
-  endpoints: EndpointsConfig;
+  /** The app's Custom Endpoints, by slug (plan section 4.4). */
+  customEndpoints: CustomEndpointsConfig;
   /** Conversation storage, where the app turned it on (`conversations.store`); null otherwise. */
   conversations: ConversationsConfig | null;
   /**

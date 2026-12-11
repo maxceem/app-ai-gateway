@@ -197,7 +197,7 @@ export async function startSessionHandler(c: ProxyContext): Promise<Response> {
       // A session that calls other models itself (GPT-Live's backend): the ones the app may call that
       // way, judged as a call to the backend's operation is, travel in the ticket for the relay to enforce.
       const backendSpec = operation.session.backend;
-      const backendOperation = backendSpec === undefined ? undefined : description.operations.find((one) => one.name === backendSpec.operation);
+      const backendOperation = backendSpec === undefined ? undefined : description.endpoints.find((one) => one.name === backendSpec.operation);
       const backend = backendOperation === undefined ? undefined : backendModels(routing, priceSources(connection), backendOperation);
       const relayUrl = relaySessionUrl(c.env, operation.session.mode);
       if (relayUrl === null) {

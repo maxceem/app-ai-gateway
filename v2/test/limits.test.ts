@@ -107,7 +107,7 @@ function app(limits: Record<string, unknown> = {}, authentication: Record<string
     authentication: config.authentication,
     routing: config.routing,
     limits: config.limits,
-    endpoints: config.endpoints ?? {},
+    customEndpoints: config.custom_endpoints ?? {},
     conversations: null,
     accountPending: false,
   };

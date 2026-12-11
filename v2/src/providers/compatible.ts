@@ -6,7 +6,7 @@
  * `withV1Paths`.
  */
 import { chat, completions, embeddings, images, messages, responses, speech, withV1Paths } from "./llm.ts";
-import { defineProvider, type OperationDescription, type ProviderDescription, type ReadingRules } from "./operation.ts";
+import { defineProvider, type ProviderEndpointDeclaration, type ProviderDescription, type ReadingRules } from "./operation.ts";
 import { NO_SERVICE_TIERS } from "../usage/service-modes.ts";
 
 /**
@@ -107,7 +107,7 @@ export const perplexity = defineProvider({
   // fee and the Agent's tools, which our token prices leave out. Both the
   // Agent and the Orchestrator can be served by models the request names
   // besides its own (`AGENT_RULES`, `ORCHESTRATOR_RULES`).
-  operations: withV1Paths("perplexity", [
+  endpoints: withV1Paths("perplexity", [
     plain(chat("perplexity.chat", "chat/completions", { providerCost: "perplexity" })),
     plain(chat("perplexity.chat.v1", "v1/chat/completions", { providerCost: "perplexity" })),
     plain(chat("perplexity.sonar", "v1/sonar", { providerCost: "perplexity" })),
@@ -125,22 +125,22 @@ export const perplexity = defineProvider({
 });
 
 /** An operation that serves only a provider's own plain model names (`modelIds`). */
-function plain(operation: OperationDescription): OperationDescription {
+function plain(operation: ProviderEndpointDeclaration): ProviderEndpointDeclaration {
   return { ...operation, modelIds: "plain" };
 }
 
 /** An Orchestrator API operation: `maker/model` ids, except the Agent API's own, with its reading rules. */
-function orchestrator(operation: OperationDescription): OperationDescription {
+function orchestrator(operation: ProviderEndpointDeclaration): ProviderEndpointDeclaration {
   return { ...namespaced(operation), unservedModels: AGENT_ONLY, rules: ORCHESTRATOR_RULES };
 }
 
 /** An Agent API operation: `maker/model` ids, except the Orchestrator's own, with its reading rules. */
-function agent(operation: OperationDescription): OperationDescription {
+function agent(operation: ProviderEndpointDeclaration): ProviderEndpointDeclaration {
   return { ...namespaced(operation), unservedModels: ORCHESTRATOR_ONLY, rules: AGENT_RULES };
 }
 
 /** An operation that serves only `maker/model` ids (`modelIds`). */
-function namespaced(operation: OperationDescription): OperationDescription {
+function namespaced(operation: ProviderEndpointDeclaration): ProviderEndpointDeclaration {
   return { ...operation, modelIds: "namespaced" };
 }
 
@@ -156,7 +156,7 @@ export const deepseek = defineProvider({
   auth: { header: "authorization", format: "Bearer {key}" },
   probe: { path: "models" },
   serviceModes: NO_SERVICE_TIERS,
-  operations: withV1Paths("deepseek", [
+  endpoints: withV1Paths("deepseek", [
     chat("deepseek.chat", "chat/completions"),
     chat("deepseek.chat.v1", "v1/chat/completions"),
     responses("deepseek.responses", "responses"),
@@ -185,7 +185,7 @@ export const groq = defineProvider({
   ],
   // Its `json` answer has no duration; `verbose_json` does, and extends it.
   transcriptionFormats: { metered: ["verbose_json"], default: "json", upgrades: { json: "verbose_json" } },
-  operations: withV1Paths("groq", [
+  endpoints: withV1Paths("groq", [
     chat("groq.chat", "openai/v1/chat/completions"),
     responses("groq.responses", "openai/v1/responses"),
     speech("groq.speech", "openai/v1/audio/speech"),
@@ -210,7 +210,7 @@ export const mistral = defineProvider({
   ],
   // Regional inference, 10% over the global host.
   regionalOrigins: { "https://api.eu.mistral.ai/": "eu", "https://api.us.mistral.ai/": "us" },
-  operations: withV1Paths("mistral", [
+  endpoints: withV1Paths("mistral", [
     chat("mistral.chat", "v1/chat/completions"),
     completions("mistral.fim", "v1/fim/completions"),
     embeddings("mistral.embeddings", "v1/embeddings"),
@@ -232,7 +232,7 @@ export const together = defineProvider({
   // Its `json` answer has no duration; `verbose_json` does, and extends it.
   transcriptionFormats: { metered: ["verbose_json"], default: "json", upgrades: { json: "verbose_json" } },
   // Video is a job whose result is polled for, so it is not here.
-  operations: withV1Paths("together", [
+  endpoints: withV1Paths("together", [
     chat("together.chat", "v1/chat/completions"),
     completions("together.completions", "v1/completions"),
     images("together.images", "v1/images/generations"),
@@ -249,7 +249,7 @@ export const fireworks = defineProvider({
   auth: { header: "authorization", format: "Bearer {key}" },
   // No probe: its list-models call needs the account id, which the key does not give.
   serviceModes: NO_SERVICE_TIERS,
-  operations: withV1Paths("fireworks", [
+  endpoints: withV1Paths("fireworks", [
     chat("fireworks.chat", "inference/v1/chat/completions"),
     completions("fireworks.completions", "inference/v1/completions"),
     messages("fireworks.messages", "inference/v1/messages"),
@@ -271,7 +271,7 @@ export const cerebras = defineProvider({
   serviceModes: [
     { names: ["service_tier"], axis: "tier", values: { default: "standard", priority: "standard", auto: "standard", flex: "standard" } },
   ],
-  operations: withV1Paths("cerebras", [chat("cerebras.chat", "v1/chat/completions"), completions("cerebras.completions", "v1/completions")]),
+  endpoints: withV1Paths("cerebras", [chat("cerebras.chat", "v1/chat/completions"), completions("cerebras.completions", "v1/completions")]),
 });
 
 /** Kimi's Chat Completions body has only the total cache write; its one-hour share is in a header of an answer that does not stream. */
@@ -288,7 +288,7 @@ export const moonshot = defineProvider({
   auth: { header: "authorization", format: "Bearer {key}" },
   probe: { path: "v1/models" },
   serviceModes: NO_SERVICE_TIERS,
-  operations: withV1Paths("moonshot", [chat("moonshot.chat", "v1/chat/completions", KIMI_CHAT), messages("moonshot.messages", "anthropic/v1/messages")], {
+  endpoints: withV1Paths("moonshot", [chat("moonshot.chat", "v1/chat/completions", KIMI_CHAT), messages("moonshot.messages", "anthropic/v1/messages")], {
     chat: KIMI_CHAT,
   }),
 });
@@ -303,7 +303,7 @@ export const huggingface = defineProvider({
   auth: { header: "authorization", format: "Bearer {key}" },
   // No probe: its model list is public and answers any token.
   serviceModes: NO_SERVICE_TIERS,
-  operations: withV1Paths("huggingface", [chat("huggingface.chat", "v1/chat/completions")]),
+  endpoints: withV1Paths("huggingface", [chat("huggingface.chat", "v1/chat/completions")]),
 });
 
 export const baseten = defineProvider({
@@ -316,7 +316,7 @@ export const baseten = defineProvider({
   auth: { header: "authorization", format: "Bearer {key}" },
   probe: { path: "v1/models" },
   serviceModes: [{ names: ["service_tier"], axis: "tier", values: { default: "standard", flex: "flex", priority: "priority" } }],
-  operations: withV1Paths("baseten", [chat("baseten.chat", "v1/chat/completions")]),
+  endpoints: withV1Paths("baseten", [chat("baseten.chat", "v1/chat/completions")]),
 });
 
 export const bytedance = defineProvider({
@@ -334,7 +334,7 @@ export const bytedance = defineProvider({
   // Seed models that hear price audio input apart, and report it as `audio_tokens`.
   countedInputModalities: ["audio"],
   // Seedream images bill per image; Seedance video is a polled job, so it is not here.
-  operations: withV1Paths("bytedance", [
+  endpoints: withV1Paths("bytedance", [
     chat("bytedance.chat", "chat/completions"),
     responses("bytedance.responses", "responses"),
     images("bytedance.images", "images/generations"),

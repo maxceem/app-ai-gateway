@@ -398,7 +398,7 @@ export function routeAllows(route: { readonly operations?: readonly string[] | u
 export type RoutingConfig = z.output<typeof RoutingConfigSchema>;
 
 /** An endpoint's slug, as in `/v2/apps/{app}/endpoints/{slug}`. */
-export const ENDPOINT_SLUG_PATTERN = /^[a-z0-9-]{1,64}$/;
+export const CUSTOM_ENDPOINT_SLUG_PATTERN = /^[a-z0-9-]{1,64}$/;
 
 const OperationNameSchema = z.string().trim().min(1).max(100);
 
@@ -407,7 +407,7 @@ const OperationNameSchema = z.string().trim().min(1).max(100);
  * failed (a fallback). Its operation must speak the endpoint's API style; left
  * out, it is the connection's first operation of that style.
  */
-const EndpointFallbackSchema = z
+const CustomEndpointFallbackSchema = z
   .object({
     provider: z.string().regex(PROVIDER_SLUG_PATTERN, { error: "must be a provider connection slug" }),
     operation: OperationNameSchema.optional(),
@@ -424,25 +424,25 @@ const EndpointFallbackSchema = z
  * - `fallback` is tried in order when an attempt gets no answer, a 429 or a
  *   5xx. Every attempt is one charge; a failed one costs nothing (D13).
  */
-export const EndpointSchema = z
+export const CustomEndpointSchema = z
   .object({
     provider: z.string().regex(PROVIDER_SLUG_PATTERN, { error: "must be a provider connection slug" }),
     operation: OperationNameSchema,
     model: ModelNameSchema,
     params: z.record(z.string(), z.unknown()).optional(),
     max_output_tokens: z.number().int().positive().optional(),
-    fallback: z.array(EndpointFallbackSchema).optional(),
+    fallback: z.array(CustomEndpointFallbackSchema).optional(),
   })
   .strict();
 
-export const EndpointsConfigSchema = z.record(
-  z.string().regex(ENDPOINT_SLUG_PATTERN, { error: "is not a valid Custom Endpoint slug; use 1-64 characters from a-z, 0-9 and -" }),
-  EndpointSchema,
+export const CustomEndpointsConfigSchema = z.record(
+  z.string().regex(CUSTOM_ENDPOINT_SLUG_PATTERN, { error: "is not a valid Custom Endpoint slug; use 1-64 characters from a-z, 0-9 and -" }),
+  CustomEndpointSchema,
 );
 
-export type Endpoint = z.output<typeof EndpointSchema>;
-export type EndpointFallback = z.output<typeof EndpointFallbackSchema>;
-export type EndpointsConfig = z.output<typeof EndpointsConfigSchema>;
+export type CustomEndpoint = z.output<typeof CustomEndpointSchema>;
+export type CustomEndpointFallback = z.output<typeof CustomEndpointFallbackSchema>;
+export type CustomEndpointsConfig = z.output<typeof CustomEndpointsConfigSchema>;
 
 /**
  * Whose month a `limits.per_user` budget is measured over: one install's, one
@@ -604,7 +604,7 @@ export const AppConfigSchema = z
     authentication: AuthenticationConfigSchema,
     routing: RoutingConfigSchema.prefault({}),
     limits: LimitsConfigSchema.prefault({}),
-    endpoints: EndpointsConfigSchema.optional(),
+    custom_endpoints: CustomEndpointsConfigSchema.optional(),
     /** Conversation storage (step 7). Written only when it differs from its defaults. */
     conversations: ConversationsConfigSchema.optional(),
   })

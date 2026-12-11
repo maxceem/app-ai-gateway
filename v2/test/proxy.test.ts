@@ -625,7 +625,7 @@ describe("second review fixes", () => {
     const config = {
       authentication: { type: "api_key", end_user: { source: "none" } },
       routing: { providers: { [slug]: { operations: ["openai.chat"], future_option: true } } },
-      endpoints: {},
+      custom_endpoints: {},
     };
     await env.DB.prepare(
       "INSERT INTO app(id, account_id, name, config_json, revision, status, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 'active', ?, ?)",

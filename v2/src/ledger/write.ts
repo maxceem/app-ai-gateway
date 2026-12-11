@@ -46,7 +46,8 @@ export interface ChargeRow {
   readonly providerType: string;
   readonly providerConnectionId: string | null;
   readonly operation: string;
-  readonly endpoint: string | null;
+  /** The Custom Endpoint the charge came through, if any. Stored in the `endpoint` column. */
+  readonly customEndpoint: string | null;
   readonly model: string | null;
   readonly status: ChargeStatus;
   readonly httpStatus: number | null;
@@ -111,7 +112,7 @@ const CHARGE_COLUMNS: readonly (readonly [column: string, read: (row: ChargeRow)
   ["provider_type", (r) => r.providerType],
   ["provider_connection_id", (r) => r.providerConnectionId],
   ["operation", (r) => r.operation],
-  ["endpoint", (r) => r.endpoint],
+  ["endpoint", (r) => r.customEndpoint],
   ["model", (r) => r.model],
   ["status", (r) => r.status],
   ["http_status", (r) => r.httpStatus],
@@ -320,7 +321,7 @@ export function chargeFromRow(row: Record<string, unknown>): ChargeRow {
     providerType: String(row.provider_type),
     providerConnectionId: text("provider_connection_id"),
     operation: String(row.operation),
-    endpoint: text("endpoint"),
+    customEndpoint: text("endpoint"),
     model: text("model"),
     status: row.status as ChargeStatus,
     httpStatus: num("http_status"),

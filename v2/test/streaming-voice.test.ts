@@ -29,9 +29,9 @@ import { ticketFor } from "./relay-stand-ins.ts";
 const ORIGIN = "https://gateway.test";
 const RELAY_ENV = { ...env, RELAY_URL: "https://relay.test" } as unknown as Env;
 const SECRET = "dg-secret-for-tests-0123456789";
-const stream = deepgram.operations.find((op) => op.name === "deepgram.listen_stream")!;
-const prerecorded = deepgram.operations.find((op) => op.name === "deepgram.listen")!;
-const tts = elevenlabs.operations.find((op) => op.name === "elevenlabs.tts_websocket")!;
+const stream = deepgram.endpoints.find((op) => op.name === "deepgram.listen_stream")!;
+const prerecorded = deepgram.endpoints.find((op) => op.name === "deepgram.listen")!;
+const tts = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.tts_websocket")!;
 
 beforeEach(() => {
   clearCaches();
@@ -88,7 +88,7 @@ describe(`streaming voice prices and the save rule (step 10a, split keys ${split
 
   it("bills a stream's time at a customer's rates by language alone, with no base rate: the time the save check judged billable is never dropped (Sol, #273 round 1)", () => {
     const stored = { "nova-3": { by: { language: { multi: { per_minute: 5_800_000 }, "*": { per_minute: 4_800_000 } } } } };
-    expect(savedPriceProblem(stored, "nova-3", "deepgram", deepgram.operations)).toBeNull();
+    expect(savedPriceProblem(stored, "nova-3", "deepgram", deepgram.endpoints)).toBeNull();
     const resolved = billing(stream, priceSources({ type: "deepgram", rates: stored }), "nova-3").price;
     const keys = { language: "en", redact: "false", detect_entities: "false", keyterm: "false", diarize: "false" };
     expect(priceSlice({}, resolved, 60_000, keys)).toMatchObject({ costNano: 4_800_000, unit: "session_seconds", priceSource: "customer_rate" });
@@ -142,18 +142,18 @@ describe(`streaming voice prices and the save rule (step 10a, split keys ${split
 
   it("one save rule for every session: a custom price must bill the stream its model is listed for, in the stream's unit", () => {
     // ElevenLabs: a price in credits alone can't bill streamed text, which has no credits header.
-    expect(savedPriceProblem({ eleven_flash_v2_5: { per_credit: 80_000 } }, "eleven_flash_v2_5", "elevenlabs", elevenlabs.operations)).toMatchObject({
+    expect(savedPriceProblem({ eleven_flash_v2_5: { per_credit: 80_000 } }, "eleven_flash_v2_5", "elevenlabs", elevenlabs.endpoints)).toMatchObject({
       kind: "session_rates",
       operation: "elevenlabs.tts_websocket",
       rates: ["per_million_characters"],
       byClock: false,
     });
-    expect(savedPriceProblem({ eleven_flash_v2_5: { per_million_characters: 30_000_000_000 } }, "eleven_flash_v2_5", "elevenlabs", elevenlabs.operations)).toBeNull();
+    expect(savedPriceProblem({ eleven_flash_v2_5: { per_million_characters: 30_000_000_000 } }, "eleven_flash_v2_5", "elevenlabs", elevenlabs.endpoints)).toBeNull();
     // Deepgram: a stream bills time, and its own price keys may set rates by language.
     expect(
-      savedPriceProblem({ "nova-3": { per_minute: 4_000_000, by: { language: { multi: { per_minute: 5_000_000 }, "*": {} } } } }, "nova-3", "deepgram", deepgram.operations),
+      savedPriceProblem({ "nova-3": { per_minute: 4_000_000, by: { language: { multi: { per_minute: 5_000_000 }, "*": {} } } } }, "nova-3", "deepgram", deepgram.endpoints),
     ).toBeNull();
-    expect(savedPriceProblem({ "nova-3": { input: 1_000_000 } }, "nova-3", "deepgram", deepgram.operations)).toMatchObject({
+    expect(savedPriceProblem({ "nova-3": { input: 1_000_000 } }, "nova-3", "deepgram", deepgram.endpoints)).toMatchObject({
       kind: "session_rates",
       operation: "deepgram.listen_stream",
       rates: ["per_minute"],

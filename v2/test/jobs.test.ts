@@ -32,7 +32,7 @@ import { seal as sealVault } from "../vault/src/seal.js";
 
 const ORIGIN = "https://gateway.test";
 const SECRET = "sk-test-fal-key-4321";
-const QUEUE = fal.operations.find((one) => one.name === "fal.queue")!;
+const QUEUE = fal.endpoints.find((one) => one.name === "fal.queue")!;
 const SPEC = QUEUE.job!;
 
 
@@ -1383,7 +1383,7 @@ describe("what a broken body still settles, and rewrites (review fixes, round 6)
   });
 
   it("applies model rewrites to calls only, never to a queued job (plan D13)", () => {
-    const run = fal.operations.find((one) => one.name === "fal.run")!;
+    const run = fal.endpoints.find((one) => one.name === "fal.run")!;
     const rewrites = { "fal-ai/flux/dev": "fal-ai/flux/schnell" };
     expect(rewrittenModel(run, "fal-ai/flux/dev", rewrites)).toBe("fal-ai/flux/schnell");
     expect(rewrittenModel(QUEUE, "fal-ai/flux/dev", rewrites)).toBe("fal-ai/flux/dev");
@@ -2206,10 +2206,10 @@ describe("cancels, unlisted and video models (step 6b)", () => {
 
   it("refuses to save a job model priced with two unit rates, and leaves a stored one alone", () => {
     // Fable round 1: a job settles from the one rate its estimate stored, so per unit plus per job could settle on the wrong one.
-    const two = ratesFromPricing({ "fal-ai/some-model": { per_unit: 0.01, per_request: 0.02 } } as Parameters<typeof ratesFromPricing>[0], "fal", fal.operations);
+    const two = ratesFromPricing({ "fal-ai/some-model": { per_unit: 0.01, per_request: 0.02 } } as Parameters<typeof ratesFromPricing>[0], "fal", fal.endpoints);
     expect(() => assertModesSelectable(fal, null, two, null)).toThrow(/a job model takes one rate/);
     expect(() => assertModesSelectable(fal, null, two, two)).not.toThrow();
-    const one = ratesFromPricing({ "fal-ai/some-model": { per_unit: 0.01 } } as Parameters<typeof ratesFromPricing>[0], "fal", fal.operations);
+    const one = ratesFromPricing({ "fal-ai/some-model": { per_unit: 0.01 } } as Parameters<typeof ratesFromPricing>[0], "fal", fal.endpoints);
     expect(() => assertModesSelectable(fal, null, one, null)).not.toThrow();
   });
 

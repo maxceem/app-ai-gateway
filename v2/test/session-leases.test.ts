@@ -20,7 +20,7 @@ import { refusal } from "../src/proxy/serve.ts";
 import { parseAppConfig } from "../src/admin/apps.ts";
 import { parseTicket } from "../relay/src/ticket.js";
 import { BACKEND_BUDGET_BYTES, backendModelAllowed, backendModels, priceSources } from "../src/pricing/billability.ts";
-import { declaredOperation } from "../src/providers/endpoints.ts";
+import { declaredOperation } from "../src/providers/custom-endpoints.ts";
 import { sealForTest } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, ledger, seedAccount, seedAppKey, seedRoutedApp } from "./helpers.ts";
 

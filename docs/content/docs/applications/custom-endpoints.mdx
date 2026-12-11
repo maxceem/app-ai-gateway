@@ -85,7 +85,7 @@ The app's **Usage** tab can group charges by Custom Endpoint.
 ## In the settings
 
 ```json
-"endpoints": {
+"custom_endpoints": {
   "chat": {
     "provider": "openai",
     "operation": "openai.responses",
@@ -102,5 +102,5 @@ The app's **Usage** tab can group charges by Custom Endpoint.
 }
 ```
 
-The keys of `endpoints` are the names in the URL. `params`, `max_output_tokens` and
+The keys of `custom_endpoints` are the names in the URL. `params`, `max_output_tokens` and
 `fallback` may be left out. A fallback's `operation` may be left out.

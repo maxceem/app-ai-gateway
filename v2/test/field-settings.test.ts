@@ -125,7 +125,7 @@ describe("the named-part rule", () => {
 
   it("never refuses a built-in provider's own declared paths", () => {
     for (const description of Object.values(BUILT_IN_PROVIDERS)) {
-      for (const operation of description.operations) {
+      for (const operation of description.endpoints) {
         const template = parseTemplate(operation.match.path, { multi: true });
         expect(namedPartProblem(template, apiPrefixesOf(description)), `${description.type} ${operation.match.path}`).toBeNull();
       }

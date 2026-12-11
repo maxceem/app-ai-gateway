@@ -564,7 +564,7 @@ test("app snippet shows an iOS app's whole requests by default, and provider typ
     {
       command: "app snippet",
       args: ["app"],
-      view: { rows: "examples", columns: ["provider", "endpoint", "operation", "model"], notes: ["notes"], blocks: ["examples.*.text"], blockTitle: ["provider", "endpoint", "operation", "model"] },
+      view: { rows: "examples", columns: ["provider", "custom_endpoint", "operation", "model"], notes: ["notes"], blocks: ["examples.*.text"], blockTitle: ["provider", "custom_endpoint", "operation", "model"] },
     },
     { properties: { app: { type: "string" } }, required: ["app"] },
   );

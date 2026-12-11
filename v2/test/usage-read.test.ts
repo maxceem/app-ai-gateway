@@ -72,6 +72,8 @@ interface Seed {
   priceSource?: string;
   measured?: string;
   operation?: string;
+  /** The Custom Endpoint the charge came through, written to the `endpoint` column. */
+  customEndpoint?: string;
   input?: number;
   output?: number;
   sessionMs?: number | null;
@@ -86,8 +88,8 @@ async function seed(values: Seed): Promise<string> {
   await ledger(values.accountId ?? ACCOUNT_ID).prepare(
     `INSERT INTO charge (id, kind, account_id, app_id, end_user_id, owner_type, owner_id, provider_type, provider_connection_id,
        operation, model, status, cost_nano, measured, price_source, input_tokens, output_tokens, session_ms, measures_json,
-       correction_kind, corrects_charge_id, client_trace_id, used_at, usage_day, written_at, unit)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?, ?)`,
+       correction_kind, corrects_charge_id, client_trace_id, used_at, usage_day, written_at, unit, endpoint)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -115,6 +117,7 @@ async function seed(values: Seed): Promise<string> {
       new Date(values.usedAt).toISOString().slice(0, 10),
       values.usedAt,
       values.unit ?? null,
+      values.customEndpoint ?? null,
     )
     .run();
   return id;
@@ -208,7 +211,7 @@ describe("days and breakdowns", () => {
     const connection = await request(key, "POST", "/v2/admin/providers", { type: "openai", name: "OpenAI", slug, secret: "sk-live-secret-abcd" });
     const connectionId = connection.body.provider.id as string;
     await seed({ appId, usedAt: at("2025-05-01"), cost: 1_000, connection: connectionId, user: "u1" });
-    await seed({ appId, usedAt: at("2025-05-01", 1), cost: 3_000, provider: "anthropic", model: "claude", user: "u2", operation: "anthropic.messages" });
+    await seed({ appId, usedAt: at("2025-05-01", 1), cost: 3_000, provider: "anthropic", model: "claude", user: "u2", operation: "anthropic.messages", customEndpoint: "chat" });
     await seed({ appId, usedAt: at("2025-05-02"), cost: null, status: "provider_error", connection: connectionId, user: "u1" });
     await seed({ appId, usedAt: at("2025-05-02", 1), kind: "slice", cost: 500, model: null, user: "u1", sessionMs: 90_000 });
 
@@ -241,6 +244,8 @@ describe("days and breakdowns", () => {
     expect(byUser.body.rows).toEqual([expect.objectContaining({ key: "u2", charges: 1, cost_nano: 3_000 })]);
     const byOperation = await request(key, "GET", `/v2/admin/apps/${appId}/usage/breakdown?from=2025-05-01&to=2025-05-03&by=operation`);
     expect(byOperation.body.rows.map((row: any) => [row.key, row.charges])).toEqual([["anthropic.messages", 1], ["openai.chat", 3]]);
+    const byCustomEndpoint = await request(key, "GET", `/v2/admin/apps/${appId}/usage/breakdown?from=2025-05-01&to=2025-05-03&by=custom_endpoint`);
+    expect(byCustomEndpoint.body.rows.map((row: any) => [row.key, row.charges])).toEqual([["chat", 1], [null, 3]]);
   });
 
   it("refuses a range out of order or longer than 400 days", async () => {
@@ -260,7 +265,7 @@ describe("charges", () => {
     const key = await seedManagementKey();
     const appId = await createApp(key);
     const same = at("2025-06-01");
-    const original = await seed({ appId, usedAt: same, id: "ch_b", cost: 1_000, ownerId: "call_1" });
+    const original = await seed({ appId, usedAt: same, id: "ch_b", cost: 1_000, ownerId: "call_1", customEndpoint: "chat" });
     await seed({ appId, usedAt: same, id: "ch_a", kind: "correction", cost: -250, ownerId: "call_1", correctsChargeId: original });
     await seed({ appId, usedAt: same, id: "ch_c", cost: null, status: "timeout", ownerId: "call_2" });
     await seed({ appId, usedAt: same - 1, id: "ch_d", ownerId: "call_3", priceSource: "unresolved" });
@@ -268,7 +273,8 @@ describe("charges", () => {
     const first = await request(key, "GET", `/v2/admin/apps/${appId}/charges?limit=2`);
     expect(first.status).toBe(200);
     expect(first.body.charges.map((row: any) => row.id)).toEqual(["ch_c", "ch_b"]);
-    expect(first.body.charges[0]).toMatchObject({ status: "timeout", cost_nano: null, cost_usd: null, used_at: new Date(same).toISOString() });
+    expect(first.body.charges[0]).toMatchObject({ status: "timeout", cost_nano: null, cost_usd: null, used_at: new Date(same).toISOString(), custom_endpoint: null });
+    expect(first.body.charges[1]).toMatchObject({ id: "ch_b", custom_endpoint: "chat" });
     const second = await request(key, "GET", `/v2/admin/apps/${appId}/charges?limit=2&before=${encodeURIComponent(first.body.next_before)}`);
     expect(second.body.charges.map((row: any) => row.id)).toEqual(["ch_a", "ch_d"]);
     expect(second.body.charges[0]).toMatchObject({ kind: "correction", corrects_charge_id: "ch_b", cost_nano: -250 });

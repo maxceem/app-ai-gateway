@@ -201,12 +201,12 @@ describe("judging a listing where the provider reads it", () => {
     for (const description of Object.values(BUILT_IN_PROVIDERS)) {
       const matcher = new ProviderMatcher(description);
       const words = new Set(["v1", "x", "files", "chat"]);
-      for (const source of description.operations.flatMap((op) => [op.match.path, op.upstream?.path ?? ""])) {
+      for (const source of description.endpoints.flatMap((op) => [op.match.path, op.upstream?.path ?? ""])) {
         for (const piece of source.split("/")) if (piece !== "" && piece !== "*" && !piece.includes("{")) words.add(piece);
       }
       const vocabulary = [...words];
       const shapes = [...vocabulary, "{a}", "{b}", "comp{c}", "{d}:generateContent"];
-      const operations = description.operations
+      const operations = description.endpoints
         .filter((op) => (op.upstream?.host ?? "main") === "main")
         .map((op) => ({
           op,

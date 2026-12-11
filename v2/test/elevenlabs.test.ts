@@ -112,8 +112,8 @@ describe("ElevenLabs operations", () => {
   });
 
   it("serves every ElevenLabs call now; its streaming text to speech is a live session, started at the session endpoint (10a)", () => {
-    for (const op of elevenlabs.operations.filter((one) => one.lifecycle !== "session")) expect(servedNow(op), op.name).toBe(true);
-    expect(elevenlabs.operations.find((op) => op.lifecycle === "session")).toMatchObject({ name: "elevenlabs.tts_websocket", session: { slot: "streaming", mode: "relayed" } });
+    for (const op of elevenlabs.endpoints.filter((one) => one.lifecycle !== "session")) expect(servedNow(op), op.name).toBe(true);
+    expect(elevenlabs.endpoints.find((op) => op.lifecycle === "session")).toMatchObject({ name: "elevenlabs.tts_websocket", session: { slot: "streaming", mode: "relayed" } });
   });
 
   it("prices each listed model's credits at what its characters cost, as real calls measured them (T27)", () => {
@@ -126,8 +126,8 @@ describe("ElevenLabs operations", () => {
   });
 
   it("bills text to speech without a price of ours only through a customer rate, and speech to text through ElevenLabs' own dollars", () => {
-    const tts = elevenlabs.operations.find((op) => op.name === "elevenlabs.tts")!;
-    const stt = elevenlabs.operations.find((op) => op.name === "elevenlabs.stt")!;
+    const tts = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.tts")!;
+    const stt = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.stt")!;
     expect(billing(tts, priceSources({ type: "elevenlabs", rates: null }), "eleven_multilingual_v2")).toMatchObject({ problem: null, reportsCost: false });
     expect(billing(tts, priceSources({ type: "elevenlabs", rates: null }), "no_such_model")).toMatchObject({ problem: "no_price" });
     expect(billing(stt, priceSources({ type: "elevenlabs", rates: null }), "scribe_v2")).toMatchObject({ problem: null, reportsCost: true });
@@ -149,18 +149,18 @@ describe("ElevenLabs operations", () => {
   it("refuses a credits-only price for a text-to-speech model, even beside speech to text, since an answer without its header cannot be charged (4b S3)", () => {
     const stored = { eleven_multilingual_v2: { per_credit: 80_000 } };
     // The streaming session's own rule names it first: it bills characters, and nothing else (10a).
-    expect(savedPriceProblem(stored, "eleven_multilingual_v2", "elevenlabs", elevenlabs.operations)).toMatchObject({ kind: "session_rates", operation: "elevenlabs.tts_websocket", rates: ["per_million_characters"] });
-    const calls = elevenlabs.operations.filter((op) => op.lifecycle !== "session");
+    expect(savedPriceProblem(stored, "eleven_multilingual_v2", "elevenlabs", elevenlabs.endpoints)).toMatchObject({ kind: "session_rates", operation: "elevenlabs.tts_websocket", rates: ["per_million_characters"] });
+    const calls = elevenlabs.endpoints.filter((op) => op.lifecycle !== "session");
     expect(savedPriceProblem(stored, "eleven_multilingual_v2", "elevenlabs", calls)).toMatchObject({ kind: "bills_nothing", operation: expect.stringMatching(/^elevenlabs\.tts/u) });
-    const enabled = elevenlabs.operations.filter((op) => op.name === "elevenlabs.tts" || op.name === "elevenlabs.stt");
+    const enabled = elevenlabs.endpoints.filter((op) => op.name === "elevenlabs.tts" || op.name === "elevenlabs.stt");
     expect(listedJudgement(enabled, priceSources({ type: "elevenlabs", rates: stored }), "eleven_multilingual_v2")).toEqual({ operation: "elevenlabs.tts" });
     // Both rates: every way text to speech answers is charged, and the model lists beside speech to text.
     const both = { eleven_multilingual_v2: { per_credit: 80_000, per_million_characters: 80_000_000_000 } };
     expect(listedJudgement(enabled, priceSources({ type: "elevenlabs", rates: both }), "eleven_multilingual_v2")).toBeNull();
     // A transcription model is not judged against text to speech, so it lists beside it.
-    expect(listedJudgement(elevenlabs.operations, priceSources({ type: "elevenlabs", rates: null }), "scribe_v2")).toBeNull();
+    expect(listedJudgement(elevenlabs.endpoints, priceSources({ type: "elevenlabs", rates: null }), "scribe_v2")).toBeNull();
     // A model priced for an operation it cannot reach at all is still fine there: whisper-1 beside chat (3a-2 S1).
-    const openai = BUILT_IN_PROVIDERS.openai!.operations.filter((op) => op.name === "openai.chat" || op.name === "openai.transcription");
+    const openai = BUILT_IN_PROVIDERS.openai!.endpoints.filter((op) => op.name === "openai.chat" || op.name === "openai.transcription");
     expect(listedJudgement(openai, priceSources({ type: "openai", rates: null }), "whisper-1")).toBeNull();
   });
 
@@ -172,8 +172,8 @@ describe("ElevenLabs operations", () => {
   });
 
   it("treats a model of another listed kind as wrong for the operation, at save and serve alike (4b F2)", () => {
-    const tts = elevenlabs.operations.find((op) => op.name === "elevenlabs.tts")!;
-    const stt = elevenlabs.operations.find((op) => op.name === "elevenlabs.stt")!;
+    const tts = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.tts")!;
+    const stt = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.stt")!;
     const sources = priceSources({ type: "elevenlabs", rates: null });
     expect(billing(tts, sources, "scribe_v2")).toMatchObject({ problem: "wrong_unit", price: null });
     expect(billing(stt, sources, "eleven_multilingual_v2")).toMatchObject({ problem: "wrong_unit", price: null, reportsCost: false });
@@ -230,14 +230,14 @@ describe("ElevenLabs operations", () => {
     });
     // Removing the rewrite later, with the route unchanged, is judged too (4b A4).
     const saved = config({ scribe_v1: "scribe_v2" });
-    const stored = { providers: saved.routing.providers, endpoints: {}, rewrites: saved.routing.model_rewrites! };
+    const stored = { providers: saved.routing.providers, customEndpoints: {}, rewrites: saved.routing.model_rewrites! };
     await expect(checkAppConfig(env.DB, ACCOUNT_ID, config(), stored)).rejects.toMatchObject({ code: "pricing_not_configured", data: { model: "scribe_v1" } });
     // A change elsewhere, with the rewrite kept, still saves.
     await expect(checkAppConfig(env.DB, ACCOUNT_ID, config({ scribe_v1: "scribe_v2" }), stored)).resolves.toBeDefined();
   });
 
   it("judges speech to text on every way its answers come: credits and duration, credits only, duration only (4b F8)", () => {
-    const stt = elevenlabs.operations.find((op) => op.name === "elevenlabs.stt")!;
+    const stt = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.stt")!;
     const [way, ...others] = meterCases(stt);
     expect(others).toEqual([]);
     expect(way!.map((usage) => Object.keys(usage.units ?? {}).sort())).toEqual([["audio_seconds", "credits"], ["credits"], ["audio_seconds"]]);
@@ -248,7 +248,7 @@ describe("ElevenLabs operations", () => {
   });
 
   it("reads a dollar figure of $0 beside a positive body duration as no report, even with no credits header (4b F10)", () => {
-    const stt = elevenlabs.operations.find((op) => op.name === "elevenlabs.stt")!;
+    const stt = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.stt")!;
     const zero = new Headers({ "fiat-cost-before-overages": "0", "fiat-currency": "usd" });
     const reading = { usage: { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, noTokens: true as const, audioSeconds: 4.7 }, providerCostUsd: null, closed: null };
     expect(attemptCostUsd(stt, reading, zero)).toBeNull();
@@ -256,14 +256,14 @@ describe("ElevenLabs operations", () => {
   });
 
   it("reads a JSON cost report too large to store as no report, in the same one place (4b F7)", () => {
-    const op = BUILT_IN_PROVIDERS.openrouter!.operations[0]!;
+    const op = BUILT_IN_PROVIDERS.openrouter!.endpoints[0]!;
     const reading = { usage: null, providerCostUsd: 1e300, closed: null };
     expect(attemptCostUsd(op, reading, new Headers())).toBeNull();
     expect(attemptCostUsd(op, { ...reading, providerCostUsd: 0.002 }, new Headers())).toBe(0.002);
   });
 
   it("reads ElevenLabs' dollar figure only in US dollars and as a number 0 or more", () => {
-    const stt = elevenlabs.operations.find((op) => op.name === "elevenlabs.stt")!;
+    const stt = elevenlabs.endpoints.find((op) => op.name === "elevenlabs.stt")!;
     const cost = (headers: Record<string, string>) => attemptCostUsd(stt, null, new Headers(headers));
     expect(cost({ "fiat-cost-before-overages": "0.0005", "fiat-currency": "usd" })).toBe(0.0005);
     expect(cost({ "fiat-cost-before-overages": "0.0005", "fiat-currency": "USD" })).toBe(0.0005);

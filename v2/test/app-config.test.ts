@@ -5,7 +5,7 @@
  *
  * Ported from v1's `config.test.ts` for the parts v2 kept. The routing,
  * endpoint, limit and field-setting grammar is in `limits.test.ts`,
- * `endpoints.test.ts` and `field-settings.test.ts`; saving through the API is in
+ * `custom-endpoints.test.ts` and `field-settings.test.ts`; saving through the API is in
  * `management.test.ts`.
  */
 import { describe, expect, it } from "vitest";
@@ -59,7 +59,7 @@ describe("defaults and round trip", () => {
     });
     expect(config.routing).toBeDefined();
     expect(config.limits).toBeDefined();
-    expect(config.endpoints).toBeUndefined();
+    expect(config.custom_endpoints).toBeUndefined();
     expect(config.conversations).toBeUndefined();
   });
 

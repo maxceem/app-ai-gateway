@@ -98,7 +98,7 @@ import { SignInTab } from "@/pages/app-auth";
 import { AppNotices } from "@/components/app-notices";
 import { LeaveGuard } from "@/components/leave-guard";
 import { ErrorsTab } from "@/pages/app-errors";
-import { EndpointsTab, RewritesTab } from "@/pages/app-models";
+import { CustomEndpointsTab, RewritesTab } from "@/pages/app-models";
 import { CONVERSATION_RETENTION_DAYS } from "@contracts/app-config";
 
 /** The Usage tab carries the chart library, so it loads only when opened. */
@@ -136,7 +136,7 @@ export const APP_TABS: Tab[] = [
   { slug: "sign-in", label: "Auth policy", icon: ShieldCheck, description: "What the gateway checks before this app's users can call your providers." },
   { slug: "providers", label: "Provider access", icon: Waypoints, description: "The providers this app can call." },
   { slug: "rewrites", label: "Model rewrites", icon: ArrowLeftRight, description: "When the app asks for one model, use another instead." },
-  { slug: "endpoints", label: "Custom endpoints", icon: Route, description: "Your custom endpoints that call real provider endpoints underneath." },
+  { slug: "custom-endpoints", label: "Custom endpoints", icon: Route, description: "Your custom endpoints that call real provider endpoints underneath." },
   { slug: "limits", label: "Limits", icon: Gauge },
   { slug: "users", label: "Users", icon: Users },
   { slug: "usage", label: "Usage", icon: ChartNoAxesColumn },
@@ -149,7 +149,7 @@ export const APP_TABS: Tab[] = [
 export const DEFAULT_APP_TAB = "keys";
 
 /** Slugs that open another section: older addresses, such as an iOS app's former `ios-shares`. */
-const TAB_ALIASES: Record<string, string> = { "ios-shares": "keys", auth: "sign-in", "custom-endpoints": "endpoints" };
+const TAB_ALIASES: Record<string, string> = { "ios-shares": "keys", auth: "sign-in" };
 
 /** The section a URL's tab segment opens. */
 export const appTabFor = (requested: string): string => TAB_ALIASES[requested] ?? requested;
@@ -285,7 +285,7 @@ export function AppDetailPage() {
           {active.slug === "sign-in" ? <SignInTab app={data} level={section} /> : null}
           {active.slug === "providers" ? <ProvidersTab app={data} /> : null}
           {active.slug === "rewrites" ? <RewritesTab app={data} /> : null}
-          {active.slug === "endpoints" ? <EndpointsTab app={data} /> : null}
+          {active.slug === "custom-endpoints" ? <CustomEndpointsTab app={data} /> : null}
           {active.slug === "limits" ? <LimitsTab app={data} /> : null}
           {active.slug === "users" ? <UsersTab app={data} installsOnly={installsOnly} /> : null}
           {active.slug === "jobs" ? <JobsTab app={data} /> : null}

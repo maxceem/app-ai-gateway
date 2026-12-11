@@ -84,7 +84,7 @@ function charge(fields: Partial<ChargeRow> & { usedAt: number }): ChargeRow {
     providerType: "openai",
     providerConnectionId: null,
     operation: "openai.chat",
-    endpoint: null,
+    customEndpoint: null,
     model: "gpt-4o-mini",
     status: "ok",
     httpStatus: 200,
