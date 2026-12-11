@@ -7,7 +7,7 @@
 import { log } from "../core/log.ts";
 import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
 import { builtInProvider } from "../providers/index.ts";
-import type { ProviderEndpointDeclaration } from "../providers/operation.ts";
+import type { ProviderEndpointDeclaration } from "../providers/declaration.ts";
 import { LISTED_WEBSOCKET } from "../providers/passthrough.ts";
 import { compiled } from "../providers/provider-endpoint.ts";
 

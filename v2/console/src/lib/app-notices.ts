@@ -1,7 +1,7 @@
 import { routeAllows, type ProviderRouting } from "@contracts/app-config";
 import { BUILT_IN_PROVIDERS } from "@providers/index";
 import { listedAs } from "@providers/listing";
-import { rewrittenModel } from "@providers/operation";
+import { rewrittenModel } from "@providers/declaration";
 import { providerEndpointOf } from "@providers/provider-endpoint";
 import type { App, PriceList, ProviderConnection } from "@/lib/types";
 

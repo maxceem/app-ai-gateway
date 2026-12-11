@@ -12,7 +12,7 @@ import { priceUnresolvedCharge } from "../src/ledger/corrections.ts";
 import { rate } from "../src/money.ts";
 import type { ModelPrice } from "../src/pricing/prices.ts";
 import { chargedMeasure, priceInServedMode } from "../src/pricing/tokens.ts";
-import { declareEndpoint, type ProviderEndpointDeclaration } from "../src/providers/operation.ts";
+import { declareEndpoint, type ProviderEndpointDeclaration } from "../src/providers/declaration.ts";
 import { attemptUsage } from "../src/proxy/meter.ts";
 import { requestUsage } from "../src/proxy/request-fields.ts";
 import { usageFromMeasures, usageMeasures } from "../src/usage/measures.ts";

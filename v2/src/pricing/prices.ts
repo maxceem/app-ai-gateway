@@ -13,7 +13,7 @@
  * entry with `unlisted_since`, and is still priced.
  */
 import { PRICE_FILE } from "./price-file.ts";
-import type { ProviderEndpointDeclaration } from "../providers/operation.ts";
+import type { ProviderEndpointDeclaration } from "../providers/declaration.ts";
 import { MoneyError, NANO_PER_DOLLAR, rate, rateFromDollarsPerMillion, type RateNanoPerMillion } from "../money.ts";
 import {
   STANDARD_MODE,

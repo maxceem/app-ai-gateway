@@ -17,7 +17,7 @@ import { readSavedConversations } from "../apps/app-records.ts";
 import { getBillingAccess, planIncludes } from "../billing/access.ts";
 import { errorFacts } from "../core/error-facts.ts";
 import { log } from "../core/log.ts";
-import { storedAudioType, type ProviderEndpointDeclaration } from "../providers/operation.ts";
+import { storedAudioType, type ProviderEndpointDeclaration } from "../providers/declaration.ts";
 import { wholeBody } from "../proxy/observe.ts";
 import type { GatewayIdentity } from "../core/types.ts";
 import type { CaptureHints, ConversationCapture } from "./record.ts";

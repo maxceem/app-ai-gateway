@@ -6,7 +6,7 @@
  * `withV1Paths`.
  */
 import { chat, completions, embeddings, images, messages, responses, speech, withV1Paths } from "./llm.ts";
-import { defineProvider, type ProviderEndpointDeclaration, type ProviderDescription, type ReadingRules } from "./operation.ts";
+import { defineProvider, type ProviderEndpointDeclaration, type ProviderDescription, type ReadingRules } from "./declaration.ts";
 import { NO_SERVICE_TIERS } from "../usage/service-modes.ts";
 
 /**

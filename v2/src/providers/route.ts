@@ -25,7 +25,7 @@ import {
   type SealedCredentials,
 } from "./connections.ts";
 import type { SealedCallCredentials, SealedCloudflareToken, SealedProviderKey } from "../vault/client.ts";
-import type { ApiStyle, ProviderAuth, ProviderDescription } from "./operation.ts";
+import type { ApiStyle, ProviderAuth, ProviderDescription } from "./declaration.ts";
 import { cloudflareGatewayOrigin } from "./destinations.ts";
 
 /** Cloudflare AI Gateway's own request headers that an app may send: caching and retries (v1). */

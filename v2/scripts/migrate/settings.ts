@@ -60,7 +60,7 @@ import { declaredHostNames, hostMatches, knownHostOwner } from "../../src/provid
 import { BUILT_IN_PROVIDERS, builtInProvider } from "../../src/providers/index.ts";
 import { ProviderMatcher } from "../../src/providers/matcher.ts";
 import { compiled, providerEndpointOf } from "../../src/providers/provider-endpoint.ts";
-import type { ApiStyle, HttpMethod, ProviderEndpointDeclaration, ProviderDescription } from "../../src/providers/operation.ts";
+import type { ApiStyle, HttpMethod, ProviderEndpointDeclaration, ProviderDescription } from "../../src/providers/declaration.ts";
 import { customEndpointDeclarationProblem, customEndpointUpstream, streamingSibling } from "../../src/providers/custom-endpoints.ts";
 import { upstreamUrl } from "../../src/providers/route.ts";
 import {

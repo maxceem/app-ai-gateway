@@ -30,7 +30,7 @@ import { closeSession } from "../ledger/sessions.ts";
 import { sessionRowOf, verifyTicket, type Ticket } from "./tickets.ts";
 import { deadlineOf } from "../../relay/src/ticket.js";
 import { sessionDeclaration } from "./session-declaration.ts";
-import type { ProviderEndpointDeclaration } from "../providers/operation.ts";
+import type { ProviderEndpointDeclaration } from "../providers/declaration.ts";
 import { activateSessionLeases, releaseSessionLeases, type LeaseOwner } from "../limits/session-admission.ts";
 import type { SlotClaim } from "../do/session-slots.ts";
 import { signedSessionUrl, SignedUrlRefused } from "./elevenlabs-agent.ts";

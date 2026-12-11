@@ -12,7 +12,7 @@
  * The gateway path names the host: `run/...` goes to `fal.run`, `queue/...`
  * to `queue.fal.run`. The job lifecycle is in `../jobs/`.
  */
-import { declareEndpoint, defineProvider } from "./operation.ts";
+import { declareEndpoint, defineProvider } from "./declaration.ts";
 
 /** Billed units arrive in this header, on the response of a run or a queue result. */
 const UNITS_HEADER = "x-fal-billable-units";

@@ -25,7 +25,7 @@
  * provider, admin paths included (plan section 4.5, owner, 2026-11-21).
  * Which endpoints an app allows is decided after this, by the app's settings.
  */
-import type { EndpointMethod, FieldSetting, HttpMethod, ProviderEndpointDeclaration, ProviderDescription, SuggestedPath } from "./operation.ts";
+import type { EndpointMethod, FieldSetting, HttpMethod, ProviderEndpointDeclaration, ProviderDescription, SuggestedPath } from "./declaration.ts";
 import {
   fillTemplate,
   joinSegments,

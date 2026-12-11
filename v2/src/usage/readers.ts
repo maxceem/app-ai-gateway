@@ -20,7 +20,7 @@
  * once, keeping only the values at `READ_PATHS`: a body of any size is read
  * whole, never from kept fragments.
  */
-import type { ApiStyle, ProviderCostReport, UsageHeader } from "../providers/operation.ts";
+import type { ApiStyle, ProviderCostReport, UsageHeader } from "../providers/declaration.ts";
 import { costReader } from "./cost-reports.ts";
 import { framer, isEventStream, type BodyDocument, type SseFrame } from "./frames.ts";
 import type { Modality, ModalityCounts, ReadUsage, TokenVariants, UsageObservation } from "./observation.ts";

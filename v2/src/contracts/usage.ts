@@ -9,7 +9,7 @@
 import { z } from "zod";
 import { CHARGE_KINDS, CHARGE_STATUSES, MEASURED, OWNER_TYPES, PRICE_SOURCES } from "../ledger/labels.ts";
 import { DaySchema, MonthSchema } from "./admin.ts";
-import { PROVIDER_ENDPOINT_MAX_LENGTH } from "../providers/operation.ts";
+import { PROVIDER_ENDPOINT_MAX_LENGTH } from "../providers/declaration.ts";
 
 /** Units stored at `MILLI_SCALE` (a thousandth each), for clients that show counts. */
 export { MILLI_SCALED_UNITS } from "../ledger/labels.ts";

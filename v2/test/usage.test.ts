@@ -17,7 +17,7 @@ import { usageFromMeasures, usageMeasures } from "../src/usage/measures.ts";
 import type { UsageObservation } from "../src/usage/observation.ts";
 import { readBody, withHeaderVariants, type BodyReaderOptions } from "../src/usage/readers.ts";
 import { STANDARD_MODE } from "../src/usage/service-modes.ts";
-import type { ApiStyle } from "../src/providers/operation.ts";
+import type { ApiStyle } from "../src/providers/declaration.ts";
 import { declared } from "./declarations.ts";
 
 function read(text: string, contentType: string, style: ApiStyle, counted?: BodyReaderOptions["counted"]): UsageObservation {

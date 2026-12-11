@@ -4,7 +4,7 @@
  */
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
 import { compilePassthrough, type OwnedListing, type PassthroughPath } from "../src/providers/matcher.ts";
-import type { ProviderEndpointDeclaration } from "../src/providers/operation.ts";
+import type { ProviderEndpointDeclaration } from "../src/providers/declaration.ts";
 import { compiled, providerEndpointOf } from "../src/providers/provider-endpoint.ts";
 import { sessionDeclaration } from "../src/relay/session-declaration.ts";
 

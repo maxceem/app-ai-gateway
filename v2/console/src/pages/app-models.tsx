@@ -35,7 +35,7 @@ import { CUSTOM_ENDPOINT_SLUG_PATTERN, CustomEndpointsConfigSchema, RoutingConfi
 import { sameJson } from "@contracts/canonical-json";
 import { CUSTOM_PROVIDER_TYPE, customDescription } from "@providers/custom";
 import { BUILT_IN_PROVIDERS } from "@providers/index";
-import type { ProviderDescription } from "@providers/operation";
+import type { ProviderDescription } from "@providers/declaration";
 import { customEndpointDeclarationProblem, customEndpointShape } from "@providers/custom-endpoints";
 import { compiled, providerEndpointOf } from "@providers/provider-endpoint";
 import { sentence } from "@/lib/format";

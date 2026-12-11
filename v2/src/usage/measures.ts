@@ -8,7 +8,7 @@
  * characters, credits, ...) and the price key values the request named. So the sweep can price an
  * `unresolved` charge later exactly as the request would have been.
  */
-import { UNITS, type Unit } from "../providers/operation.ts";
+import { UNITS, type Unit } from "../providers/declaration.ts";
 import type { Modality, ModalityCounts, TokenVariants, UsageObservation } from "./observation.ts";
 import { isStandardMode, parseServiceModeName, serviceModeName, STANDARD_MODE, type ServiceMode } from "./service-modes.ts";
 import { VARIANTS } from "./token-rates.ts";

@@ -6,7 +6,7 @@
  *
  * A negative figure is not a charge: it reads as no report, never as a credit.
  */
-import type { ProviderCostReport } from "../providers/operation.ts";
+import type { ProviderCostReport } from "../providers/declaration.ts";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;

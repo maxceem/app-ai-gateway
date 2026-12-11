@@ -15,7 +15,7 @@ import worker from "../src/index.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
 import { apiPrefixesOf, namedPartProblem, ProviderMatcher } from "../src/providers/matcher.ts";
 import { appListings } from "./declarations.ts";
-import { LIVE_TOKEN_WINDOW_SECONDS, type FieldSetting } from "../src/providers/operation.ts";
+import { LIVE_TOKEN_WINDOW_SECONDS, type FieldSetting } from "../src/providers/declaration.ts";
 import { applyFieldSettings, readPassthrough, storedPassthrough } from "../src/providers/passthrough.ts";
 import { parseTemplate } from "../src/providers/path.ts";
 import { clearCaches, loadManagement, LOAD_MANAGEMENT_TIMEOUT_MS, seedAppKey, seedManagementKey, ledger } from "./helpers.ts";

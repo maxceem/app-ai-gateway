@@ -9,7 +9,7 @@
  * same events from its side channel (step 12).
  */
 import { chat, embeddings, images, responses, speech, transcription, withV1Paths } from "./llm.ts";
-import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./operation.ts";
+import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./declaration.ts";
 
 /** A client secret's expiry, counted from when it is created. */
 const EXPIRES_AFTER = { anchor: "created_at", seconds: LIVE_TOKEN_WINDOW_SECONDS };

@@ -12,7 +12,7 @@ import { listPrice } from "../src/pricing/prices.ts";
 import BUILT_IN_PRICES from "../src/pricing/models.json";
 import { priceTokens } from "../src/pricing/tokens.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
-import { clientKeyHeaders, type ProviderDescription } from "../src/providers/operation.ts";
+import { clientKeyHeaders, type ProviderDescription } from "../src/providers/declaration.ts";
 import { savedAlternativesProblem } from "../src/proxy/alternatives.ts";
 import { priceSources } from "../src/pricing/billability.ts";
 import { ProviderMatcher } from "../src/providers/matcher.ts";

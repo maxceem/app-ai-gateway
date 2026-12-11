@@ -12,7 +12,7 @@ import { customerPrice, keyCandidates, servedModes, type CustomerRates } from ".
 import { costAtRate, costOfRates, priceInServedMode } from "../src/pricing/tokens.ts";
 import { meterCases } from "../src/pricing/units.ts";
 import { elevenlabs } from "../src/providers/elevenlabs.ts";
-import { declareEndpoint, type ProviderEndpointDeclaration } from "../src/providers/operation.ts";
+import { declareEndpoint, type ProviderEndpointDeclaration } from "../src/providers/declaration.ts";
 import { openai } from "../src/providers/openai.ts";
 import { providerEndpointOf } from "../src/providers/provider-endpoint.ts";
 import type { UsageObservation } from "../src/usage/observation.ts";

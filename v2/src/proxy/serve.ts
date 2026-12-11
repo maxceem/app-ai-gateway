@@ -65,7 +65,7 @@ import { compiled, type ProviderEndpoint } from "../providers/provider-endpoint.
 import { STANDARD_MODE } from "../usage/service-modes.ts";
 import { keyAuth, sealedUpstreamRequest } from "../providers/route.ts";
 import { vault, type SealedCallCredentials } from "../vault/client.ts";
-import { clientKeyHeaders, modelBodyField, readingRules, rewrittenModel, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/operation.ts";
+import { clientKeyHeaders, modelBodyField, readingRules, rewrittenModel, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/declaration.ts";
 import type { Parts } from "../providers/path.ts";
 import { chargeId, safeCharge, type AttemptOutcome, type CallAttempt } from "./call-charge.ts";
 import { chargedAs, judgedAlternatives, pinnedModels, standingModel } from "./alternatives.ts";

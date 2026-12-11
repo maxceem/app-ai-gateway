@@ -1,7 +1,7 @@
 /**
  * The job lifecycle (plan D9, sections 4.2 and 4.3), the same for every
  * provider. A provider says only where its follow-up requests go and how its
- * answers read (`JobSpec` in `../providers/operation.ts`).
+ * answers read (`JobSpec` in `../providers/declaration.ts`).
  *
  * 1. **Submit**, through the gateway like any call: auth, the app's limits
  *    and the plan allowance. The provider's answer gets a job id the gateway
@@ -40,7 +40,7 @@ import { scaledCount, UNIT_RATES } from "../pricing/units.ts";
 import { parseJson, readBounded } from "../core/bounded-body.ts";
 import { connectionDescription, loadConnection, readConnection, sealedCredentials, withStoredCopies, type ConnectionRecord, type SealedCredentials } from "../providers/connections.ts";
 import { compiled } from "../providers/provider-endpoint.ts";
-import { UNITS, type JobRequest, type JobSpec, type ProviderEndpointDeclaration, type ProviderDescription, type Unit } from "../providers/operation.ts";
+import { UNITS, type JobRequest, type JobSpec, type ProviderEndpointDeclaration, type ProviderDescription, type Unit } from "../providers/declaration.ts";
 import { normalizePath } from "../providers/path.ts";
 import { BUILT_IN_PROVIDERS } from "../providers/index.ts";
 import { sealedUpstreamRequest, upstreamUrl } from "../providers/route.ts";

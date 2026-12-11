@@ -16,7 +16,7 @@
  */
 import { compiledConnectionListings } from "./passthrough.ts";
 import { listingMethod, listingShape, ProviderDescriptionError, ProviderMatcher, type OwnedListing, type PassthroughPath, type UpstreamRoute, type UpstreamTarget } from "./matcher.ts";
-import { PROVIDER_ENDPOINT_MAX_LENGTH, type EndpointMethod, type ProviderEndpointDeclaration, type ProviderDescription } from "./operation.ts";
+import { PROVIDER_ENDPOINT_MAX_LENGTH, type EndpointMethod, type ProviderEndpointDeclaration, type ProviderDescription } from "./declaration.ts";
 import { parseTemplate, TemplateError, type Parts } from "./path.ts";
 
 /** `POST /v1/chat/completions` or `WS /v1/realtime`: a method, one space, `/` and the path template. */

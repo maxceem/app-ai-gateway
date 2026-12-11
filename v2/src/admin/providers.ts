@@ -83,7 +83,7 @@ import {
   type PassthroughPath,
   type UpstreamRoute,
 } from "../providers/matcher.ts";
-import type { FieldSetting, ProviderEndpointDeclaration, ProviderAuth, ProviderDescription } from "../providers/operation.ts";
+import type { FieldSetting, ProviderEndpointDeclaration, ProviderAuth, ProviderDescription } from "../providers/declaration.ts";
 import { compiled, providerEndpointOf } from "../providers/provider-endpoint.ts";
 import { readCustomAuth, readPassthrough, storedPassthrough } from "../providers/passthrough.ts";
 import { TemplateError } from "../providers/path.ts";

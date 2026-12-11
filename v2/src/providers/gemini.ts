@@ -6,7 +6,7 @@
  * tokens of each turn (T4, T19; step 9d).
  */
 import { chat, DETACHED, withV1Paths } from "./llm.ts";
-import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./operation.ts";
+import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./declaration.ts";
 
 /** `generateContent` and its streaming twin, under one API version. */
 function generate(version: "v1" | "v1beta" | "v1alpha") {

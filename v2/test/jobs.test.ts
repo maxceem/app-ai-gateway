@@ -18,7 +18,7 @@ import { runSweep } from "../src/ledger/sweep.ts";
 import { chargeFromRow, type ChargeRow } from "../src/ledger/write.ts";
 import { assertModesSelectable, ratesFromPricing } from "../src/admin/providers.ts";
 import { fal } from "../src/providers/fal.ts";
-import { rewrittenModel } from "../src/providers/operation.ts";
+import { rewrittenModel } from "../src/providers/declaration.ts";
 import type { CallAttempt } from "../src/proxy/call-charge.ts";
 import { JOB_DISCONNECT_GRACE_MS } from "../src/proxy/serve.ts";
 import { sealForTest, testShare } from "./split-keys.ts";

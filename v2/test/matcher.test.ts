@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
 import { compilePassthrough, ProviderDescriptionError, ProviderMatcher, upstreamRoute } from "../src/providers/matcher.ts";
 import { appListings } from "./declarations.ts";
-import { declareEndpoint, defineProvider } from "../src/providers/operation.ts";
+import { declareEndpoint, defineProvider } from "../src/providers/declaration.ts";
 import { elevenlabs } from "../src/providers/elevenlabs.ts";
 import { fal } from "../src/providers/fal.ts";
 import { openai } from "../src/providers/openai.ts";

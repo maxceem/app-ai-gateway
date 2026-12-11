@@ -28,7 +28,7 @@
  * - Diarization is included in the prerecorded rate.
  * - Live streaming (`wss://.../v1/listen`) is a session, built with the relay.
  */
-import { declareEndpoint, defineProvider } from "./operation.ts";
+import { declareEndpoint, defineProvider } from "./declaration.ts";
 
 /**
  * Options Deepgram bills on top of transcription (its pricing page's add-ons

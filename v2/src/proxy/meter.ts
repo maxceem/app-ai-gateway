@@ -13,12 +13,12 @@
 import { builtInProvider } from "../providers/index.ts";
 import { listedIn } from "../providers/listing.ts";
 import { providerEndpointOf } from "../providers/provider-endpoint.ts";
-import { readingRules, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription, type ReadingRules } from "../providers/operation.ts";
+import { readingRules, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription, type ReadingRules } from "../providers/declaration.ts";
 import { errorFacts } from "../core/error-facts.ts";
 import { fromDollars, toMilli } from "../money.ts";
 import { log } from "../core/log.ts";
 import { hasMeasure, type ReadUsage, type UsageObservation } from "../usage/observation.ts";
-import type { Unit } from "../providers/operation.ts";
+import type { Unit } from "../providers/declaration.ts";
 import { scaledCount, unitScale } from "../pricing/units.ts";
 import { bodyReader, withHeaderVariants, type BodyReader } from "../usage/readers.ts";
 import {

@@ -1,7 +1,7 @@
 /**
  * Serving never branches on a provider's id. How a request is read, parsed,
  * metered and priced is declared on the operation or its reading rules
- * (`src/providers/operation.ts`), so a custom provider's path that copies a
+ * (`src/providers/declaration.ts`), so a custom provider's path that copies a
  * built-in definition behaves as that provider's own operation does
  * (`src/providers/custom.ts`). A provider id written in serving code is
  * where that went wrong before: a rule found by name skips every connection

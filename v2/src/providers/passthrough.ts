@@ -36,7 +36,7 @@ import { errorFacts } from "../core/error-facts.ts";
 import { log } from "../core/log.ts";
 import { compilePassthrough, type OwnedListing, type PassthroughPath } from "./matcher.ts";
 import { deleteAt, writeAt } from "../proxy/request-fields.ts";
-import type { FieldSetting, HttpMethod, ProviderEndpointDeclaration, ProviderAuth } from "./operation.ts";
+import type { FieldSetting, HttpMethod, ProviderEndpointDeclaration, ProviderAuth } from "./declaration.ts";
 
 /**
  * How a listed call is served: one request, with no model. Its price comes from the listed path

@@ -14,7 +14,7 @@
  * Nothing else: live sessions (OpenAI's realtime), jobs and other provider
  * paths were reachable only when an app listed them.
  */
-import type { ApiStyle } from "../../src/providers/operation.ts";
+import type { ApiStyle } from "../../src/providers/declaration.ts";
 
 /** v1's default API styles, by v1's name. */
 export const V1_DEFAULT_STYLES = ["responses", "chat_completions", "anthropic_messages", "gemini_native", "audio_transcription"] as const;

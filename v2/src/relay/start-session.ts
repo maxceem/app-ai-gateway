@@ -29,7 +29,7 @@ import { priceKeyValues, removeOutbound } from "../proxy/request-fields.ts";
 import { storeKeyCopies } from "../vault/key-copies.ts";
 import { upstreamRoute } from "../providers/matcher.ts";
 import { upstreamUrl } from "../providers/route.ts";
-import { clientKeyHeaders } from "../providers/operation.ts";
+import { clientKeyHeaders } from "../providers/declaration.ts";
 import { callRefusal, refusal, serveCaller, type ProxyContext } from "../proxy/serve.ts";
 import { UNRECOGNIZED } from "../diagnostics/rejection-events.ts";
 import { issueTicket, newSessionId, TICKET_TTL_MS } from "./tickets.ts";

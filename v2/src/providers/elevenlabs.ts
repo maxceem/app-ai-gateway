@@ -19,7 +19,7 @@
  *
  * v1 never served ElevenLabs, so nothing here replaces anything v1 did.
  */
-import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry, type StoredAudio, type SuggestedField } from "./operation.ts";
+import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry, type StoredAudio, type SuggestedField } from "./declaration.ts";
 
 /** ElevenLabs' own form for an agent's id (its API reference: "Agent id (agent_…)"). */
 const AGENT_PREFIX = "agent_";

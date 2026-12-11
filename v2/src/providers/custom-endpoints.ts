@@ -13,7 +13,7 @@
  * Shared by saving an app (strict) and serving a Custom Endpoint (forgiving), so the
  * two never disagree on what a Custom Endpoint can be.
  */
-import { servesModel, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "./operation.ts";
+import { servesModel, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "./declaration.ts";
 import { compiled, type ProviderEndpoint } from "./provider-endpoint.ts";
 
 /** Why `declaration` of `description` cannot serve a Custom Endpoint, or null when it can. */

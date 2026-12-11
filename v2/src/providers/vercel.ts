@@ -11,7 +11,7 @@
  * table, as v1 did.
  */
 import { chat, messages, responses, withV1Paths } from "./llm.ts";
-import { defineProvider } from "./operation.ts";
+import { defineProvider } from "./declaration.ts";
 
 /** Vercel rejects a whole request whose attribution exceeds its limits, with a 400. */
 const REPORTING_USER_MAX = 256;

@@ -3,7 +3,7 @@
  * typecheck (`pnpm run check`) fails if a line marked `@ts-expect-error` stops
  * being an error, or if a good declaration stops compiling.
  */
-import { declareEndpoint } from "../src/providers/operation.ts";
+import { declareEndpoint } from "../src/providers/declaration.ts";
 
 const base = { lifecycle: "call", transport: "http", meter: { kind: "request_count" } } as const;
 

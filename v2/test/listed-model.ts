@@ -5,7 +5,7 @@
  */
 import { callGap, listedModelRefusal, reachableCalls, type PriceSources } from "../src/pricing/billability.ts";
 import { builtInProvider } from "../src/providers/index.ts";
-import type { ProviderEndpointDeclaration } from "../src/providers/operation.ts";
+import type { ProviderEndpointDeclaration } from "../src/providers/declaration.ts";
 import { providerEndpointOf } from "../src/providers/provider-endpoint.ts";
 
 /** Null when the model may be listed; `{}` when no enabled endpoint serves it; else the endpoint that charges it only partly. */

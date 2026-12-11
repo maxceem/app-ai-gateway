@@ -25,7 +25,7 @@ import type { CUSTOM_PATH_STYLES } from "../contracts/admin.ts";
 import { GATEWAY_IDENTITY_HEADERS } from "../contracts/app-config.ts";
 import { BUILT_IN_PROVIDERS } from "./index.ts";
 import { chat, completions, embeddings, images, messages, responses, speech, transcription } from "./llm.ts";
-import { readingRules, type ApiStyle, type ProviderEndpointDeclaration, type ProviderAuth, type ProviderDescription, type ReadingRules } from "./operation.ts";
+import { readingRules, type ApiStyle, type ProviderEndpointDeclaration, type ProviderAuth, type ProviderDescription, type ReadingRules } from "./declaration.ts";
 import type { PassthroughPath } from "./matcher.ts";
 import { meterCases } from "../pricing/units.ts";
 import { hasMeasure } from "../usage/observation.ts";

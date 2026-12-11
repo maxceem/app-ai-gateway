@@ -21,7 +21,7 @@ import type { StoredCopies } from "../vault/client.ts";
 import { builtInProvider } from "./index.ts";
 import type { PassthroughPath } from "./matcher.ts";
 import { CUSTOM_PROVIDER_TYPE, customDescription } from "./custom.ts";
-import type { ProviderAuth, ProviderDescription } from "./operation.ts";
+import type { ProviderAuth, ProviderDescription } from "./declaration.ts";
 import { readCustomAuth, readPassthrough } from "./passthrough.ts";
 
 /** A connection's Cloudflare AI Gateway setting, as stored (D13). The token is sealed. */

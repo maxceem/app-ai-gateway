@@ -20,7 +20,7 @@ import { errorFacts } from "../core/error-facts.ts";
 import { GatewayError } from "../core/errors.ts";
 import { log } from "../core/log.ts";
 import { routeAllows, type AppConfig, type ProviderRouting } from "../contracts/app-config.ts";
-import type { ProviderDescription } from "../providers/operation.ts";
+import type { ProviderDescription } from "../providers/declaration.ts";
 import { compiled } from "../providers/provider-endpoint.ts";
 import { listedAs } from "../providers/listing.ts";
 import { connectionDescription, readConnection, sealedCredentials } from "../providers/connections.ts";

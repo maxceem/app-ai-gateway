@@ -10,8 +10,8 @@
  * with no usage, and the result and its cost arrive only on a later poll the
  * gateway does not serve.
  */
-import type { BackgroundOption, CacheWriteKeptFor, ProviderEndpointDeclaration, OutputCap, ProviderCostReport, UsageHeader } from "./operation.ts";
-import { declareEndpoint } from "./operation.ts";
+import type { BackgroundOption, CacheWriteKeptFor, ProviderEndpointDeclaration, OutputCap, ProviderCostReport, UsageHeader } from "./declaration.ts";
+import { declareEndpoint } from "./declaration.ts";
 
 /**
  * OpenAI's, Gemini's and Perplexity's `background: true`, and xAI's

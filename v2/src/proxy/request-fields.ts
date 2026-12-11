@@ -14,7 +14,7 @@
  * A JSON body is read by dot path. A form is read from the fields the scanner
  * took from it (`requestFormFields` names them). A query from the URL.
  */
-import { requestMeasuresOf, type FieldRef, type ProviderEndpointDeclaration, type RequestMeasure, type SwitchKind, type Unit } from "../providers/operation.ts";
+import { requestMeasuresOf, type FieldRef, type ProviderEndpointDeclaration, type RequestMeasure, type SwitchKind, type Unit } from "../providers/declaration.ts";
 import { log } from "../core/log.ts";
 import type { ModelPrice } from "../pricing/prices.ts";
 import { scaledCount } from "../pricing/units.ts";

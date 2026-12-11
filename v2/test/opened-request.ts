@@ -7,7 +7,7 @@
  */
 import { GatewayError } from "../src/core/errors.ts";
 import { sealedCredentials, type ConnectionRecord } from "../src/providers/connections.ts";
-import type { ProviderDescription } from "../src/providers/operation.ts";
+import type { ProviderDescription } from "../src/providers/declaration.ts";
 import { sealedUpstreamRequest, type UpstreamRequestInput } from "../src/providers/route.ts";
 import { openSecret, type SecretIdentity } from "../src/vault/secrets.ts";
 

@@ -15,7 +15,7 @@
  * The last two change the body in place and say whether they changed it.
  */
 import { GatewayError } from "../core/errors.ts";
-import type { ProviderEndpointDeclaration, OutputCap, ProviderDescription } from "../providers/operation.ts";
+import type { ProviderEndpointDeclaration, OutputCap, ProviderDescription } from "../providers/declaration.ts";
 import { fieldAt, writeAt } from "./request-fields.ts";
 
 function asRecord(value: unknown): Record<string, unknown> | null {

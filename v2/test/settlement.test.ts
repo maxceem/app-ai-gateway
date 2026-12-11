@@ -17,7 +17,7 @@ import {
   STALE_SESSION_GRACE_MS,
   writeCheckpoint,
   type SessionRow, CHECKPOINT_SETTINGS_DEADLINE_MS } from "../src/ledger/sessions.ts";
-import type { SessionSpec } from "../src/providers/operation.ts";
+import type { SessionSpec } from "../src/providers/declaration.ts";
 import { OPEN_WORK_HANDLERS, PROVIDER_LOOKUPS, runSweep, SWEEP_MAX_TRIES, type OpenWorkHandler } from "../src/ledger/sweep.ts";
 import { LEDGER_LATE_BOOKING_DAYS } from "../src/ledger/late-booking.ts";
 import { recordLedgerEntry, utcDay, type ChargeRow } from "../src/ledger/write.ts";

@@ -14,7 +14,7 @@ import { requestFacts } from "../src/proxy/request-fields.ts";
 import { listPrice } from "../src/pricing/prices.ts";
 import { openai } from "../src/providers/openai.ts";
 import type { ConnectionRecord } from "../src/providers/connections.ts";
-import type { ProviderEndpointDeclaration, ProviderDescription } from "../src/providers/operation.ts";
+import type { ProviderEndpointDeclaration, ProviderDescription } from "../src/providers/declaration.ts";
 import type { CustomEndpoint } from "../src/contracts/app-config.ts";
 import type { Caller } from "../src/proxy/serve.ts";
 import type { SealedCredentials } from "../src/providers/connections.ts";

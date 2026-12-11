@@ -3,7 +3,7 @@ import { destinationText, keyDestinations, type RouteSetting } from "@providers/
 import { BUILT_IN_PROVIDERS } from "@providers/index";
 import { providerTypes } from "@providers/provider-types";
 import { compilePassthrough, ProviderMatcher, upstreamRoute } from "@providers/matcher";
-import type { HttpMethod, SuggestedPath } from "@providers/operation";
+import type { HttpMethod, SuggestedPath } from "@providers/declaration";
 import { listedEndpointOf, providerEndpointOf } from "@providers/provider-endpoint";
 
 /** What people call each built-in provider, and a custom one. A type this build does not know shows as itself. */

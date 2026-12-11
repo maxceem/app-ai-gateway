@@ -9,7 +9,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
-import type { ApiStyle } from "../src/providers/operation.ts";
+import type { ApiStyle } from "../src/providers/declaration.ts";
 import { responseReader } from "../src/proxy/meter.ts";
 import { observeBody } from "../src/proxy/observe.ts";
 import { bodyReader, readBody, type BodyReaderOptions, type BodyReading } from "../src/usage/readers.ts";

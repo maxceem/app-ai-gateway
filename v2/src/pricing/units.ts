@@ -14,7 +14,7 @@
  */
 import { MILLI_SCALED_UNITS } from "../ledger/labels.ts";
 import { MILLI_SCALE } from "../money.ts";
-import { requestMeasuresOf, type ProviderEndpointDeclaration, type Unit } from "../providers/operation.ts";
+import { requestMeasuresOf, type ProviderEndpointDeclaration, type Unit } from "../providers/declaration.ts";
 import type { UsageObservation } from "../usage/observation.ts";
 
 /** Units stored at `MILLI_SCALE`; every other unit is a plain count. */

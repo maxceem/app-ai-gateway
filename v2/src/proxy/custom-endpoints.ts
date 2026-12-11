@@ -46,7 +46,7 @@ import {
   type ConnectionRecord,
   type SealedCredentials,
 } from "../providers/connections.ts";
-import { clientKeyHeaders, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/operation.ts";
+import { clientKeyHeaders, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/declaration.ts";
 import { attemptCopy, customEndpointDeclaration, customEndpointUpstream } from "../providers/custom-endpoints.ts";
 import { compiled, providerEndpointOf } from "../providers/provider-endpoint.ts";
 import { keyAuth } from "../providers/route.ts";

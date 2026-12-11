@@ -1,6 +1,6 @@
 /** Anthropic: the Messages API. */
 import { messages, withV1Paths } from "./llm.ts";
-import { defineProvider } from "./operation.ts";
+import { defineProvider } from "./declaration.ts";
 
 export const anthropic = defineProvider({
   type: "anthropic",

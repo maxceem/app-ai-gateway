@@ -12,7 +12,7 @@
  */
 import { z } from "zod";
 import { BUILT_IN_PROVIDERS } from "../providers/index.ts";
-import { PROVIDER_ENDPOINT_MAX_LENGTH, SDK_KEY_HEADERS, type ProviderEndpointDeclaration } from "../providers/operation.ts";
+import { PROVIDER_ENDPOINT_MAX_LENGTH, SDK_KEY_HEADERS, type ProviderEndpointDeclaration } from "../providers/declaration.ts";
 
 export const APP_ATTEST_ENVIRONMENTS = ["production", "development"] as const;
 export const APP_ATTEST_VERIFY_ON = ["every_request", "token_exchange"] as const;

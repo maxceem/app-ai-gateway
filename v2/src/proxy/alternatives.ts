@@ -20,7 +20,7 @@ import { GatewayError } from "../core/errors.ts";
 import { log } from "../core/log.ts";
 import { callGap, modelSet, resolveAlternative, type Billing, type PriceSources } from "../pricing/billability.ts";
 import { providerEndpointOf } from "../providers/provider-endpoint.ts";
-import { modelBodyField, readingRules, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/operation.ts";
+import { modelBodyField, readingRules, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/declaration.ts";
 import type { ServiceMode, ServiceModeValue } from "../usage/service-modes.ts";
 import type { CallAttempt } from "./call-charge.ts";
 import { requestedServiceMode } from "./meter.ts";

@@ -4,7 +4,7 @@
  * this file through the provider descriptions.
  */
 
-import type { Unit } from "../providers/operation.ts";
+import type { Unit } from "../providers/declaration.ts";
 
 /** The kinds of token a provider may price apart from text. */
 export type Modality = "image" | "audio" | "video";

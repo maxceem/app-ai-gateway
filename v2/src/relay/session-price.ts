@@ -19,7 +19,7 @@
 import { billingForCharge, priceSources, websocketPrice, type ResolvedPrice } from "../pricing/billability.ts";
 import { LISTED_WEBSOCKET } from "../providers/passthrough.ts";
 import { keyCandidates, type ModelPrice } from "../pricing/prices.ts";
-import type { ProviderEndpointDeclaration } from "../providers/operation.ts";
+import type { ProviderEndpointDeclaration } from "../providers/declaration.ts";
 import { sessionDeclaration } from "./session-declaration.ts";
 import type { UsageObservation } from "../usage/observation.ts";
 import type { Ticket } from "./tickets.ts";

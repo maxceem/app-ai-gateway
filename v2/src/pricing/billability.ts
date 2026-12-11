@@ -36,7 +36,7 @@
  */
 import { routeAllows } from "../contracts/app-config.ts";
 import { hasPrefix, listedAs, type ListedModel } from "../providers/listing.ts";
-import { readingRules, rewrittenModel, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/operation.ts";
+import { readingRules, rewrittenModel, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/declaration.ts";
 import { customEndpointDeclaration, streamingSibling } from "../providers/custom-endpoints.ts";
 import { compiled, providerEndpointOf, type ProviderEndpoint } from "../providers/provider-endpoint.ts";
 import type { UsageObservation } from "../usage/observation.ts";
@@ -61,7 +61,7 @@ import {
 } from "./prices.ts";
 import { priceInServedMode } from "./tokens.ts";
 import { meterCases, UNIT_RATES, unitScale } from "./units.ts";
-import type { Unit } from "../providers/operation.ts";
+import type { Unit } from "../providers/declaration.ts";
 
 /** Why a model cannot be billed on a declaration. */
 export type BillingProblem =

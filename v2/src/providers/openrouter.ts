@@ -5,7 +5,7 @@
  * report a cost, are not declared (v1).
  */
 import { chat, withV1Paths } from "./llm.ts";
-import { defineProvider, type ReadingRules } from "./operation.ts";
+import { defineProvider, type ReadingRules } from "./declaration.ts";
 
 // `priority` and `fast` are one tier there, named fast on OpenAI's models.
 const SERVICE_MODES: ReadingRules["serviceModes"] = [

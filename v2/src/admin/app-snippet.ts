@@ -33,7 +33,7 @@ import type { OperationResponse } from "../contracts/catalog.ts";
 import { UNSAFE_COMMAND_TEXT } from "../contracts/cli.ts";
 import { describeConnection } from "../providers/connections.ts";
 import { CUSTOM_PROVIDER_TYPE } from "../providers/custom.ts";
-import { modelBodyField, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/operation.ts";
+import { modelBodyField, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/declaration.ts";
 import { readCustomAuth, readPassthrough } from "../providers/passthrough.ts";
 import { customEndpointDeclaration } from "../providers/custom-endpoints.ts";
 import { compiled, providerEndpointOf } from "../providers/provider-endpoint.ts";

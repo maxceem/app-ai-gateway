@@ -42,7 +42,7 @@ import { costReportStep } from "../usage/cost-reports.ts";
 import { usageMeasures, type EstimateReason } from "../usage/measures.ts";
 import { hasMeasure, withoutReport, type UsageObservation } from "../usage/observation.ts";
 import { isStandardMode, serviceModeName, type ServiceMode, type ServiceModeValue } from "../usage/service-modes.ts";
-import type { ProviderCostReport } from "../providers/operation.ts";
+import type { ProviderCostReport } from "../providers/declaration.ts";
 import type { Alternatives } from "./alternatives.ts";
 
 /** When the sweep first tries to price an `unresolved` charge. */

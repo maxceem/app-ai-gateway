@@ -548,7 +548,7 @@ describe("conversation records", () => {
   });
 
   it("stores ElevenLabs' timestamped audio with the type its output_format names (Sol round 6)", async () => {
-    const { storedAudioType } = await import("../src/providers/operation.ts");
+    const { storedAudioType } = await import("../src/providers/declaration.ts");
     const operation = declared("elevenlabs", "POST /v1/text-to-speech/{voice_id}/with-timestamps");
     const spec = operation.storedAudio!;
     expect(storedAudioType(spec, "output_format=pcm_16000")).toBe("audio/pcm");

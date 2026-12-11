@@ -33,7 +33,7 @@ import { assertAppServes, loadRequestApp } from "../apps/app-records.ts";
 import { parseJson, readBounded } from "../core/bounded-body.ts";
 import { GatewayError } from "../core/errors.ts";
 import { connectionDescription, loadConnection } from "../providers/connections.ts";
-import { clientKeyHeaders } from "../providers/operation.ts";
+import { clientKeyHeaders } from "../providers/declaration.ts";
 import { clientResponseHeaders, noStore } from "../proxy/headers.ts";
 import { ledgerDb } from "../ledger/database.ts";
 import { serveCaller, type ProxyContext } from "../proxy/serve.ts";

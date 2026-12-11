@@ -36,7 +36,7 @@ import {
 } from "../pricing/billability.ts";
 import { BUILT_IN_PROVIDERS, builtInProvider } from "../providers/index.ts";
 import { describeConnection } from "../providers/connections.ts";
-import type { ProviderDescription } from "../providers/operation.ts";
+import type { ProviderDescription } from "../providers/declaration.ts";
 import { compiled, providerEndpointOf } from "../providers/provider-endpoint.ts";
 import { readCustomAuth, readPassthrough } from "../providers/passthrough.ts";
 import type { PassthroughPath } from "../providers/matcher.ts";

@@ -9,7 +9,7 @@
  * T20; step 9b).
  */
 import { chat, completions, embeddings, images, messages, responses, transcription, withV1Paths } from "./llm.ts";
-import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./operation.ts";
+import { declareEndpoint, defineProvider, LIVE_TOKEN_WINDOW_SECONDS, liveTokenExpiry } from "./declaration.ts";
 
 export const xai = defineProvider({
   type: "xai",

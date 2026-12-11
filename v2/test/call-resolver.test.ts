@@ -23,7 +23,7 @@ import { priceInServedMode } from "../src/pricing/tokens.ts";
 import { meterCases } from "../src/pricing/units.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
 import { compiled, providerEndpointOf } from "../src/providers/provider-endpoint.ts";
-import type { ProviderEndpointDeclaration } from "../src/providers/operation.ts";
+import type { ProviderEndpointDeclaration } from "../src/providers/declaration.ts";
 import { MoneyError } from "../src/money.ts";
 import { declared } from "./declarations.ts";
 

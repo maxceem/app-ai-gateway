@@ -26,7 +26,7 @@ import { reportsCost } from "../src/pricing/prices.ts";
 import { meterCases } from "../src/pricing/units.ts";
 import { hasMeasure } from "../src/usage/observation.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
-import { clientKeyHeaders, readingRules, type ProviderEndpointDeclaration } from "../src/providers/operation.ts";
+import { clientKeyHeaders, readingRules, type ProviderEndpointDeclaration } from "../src/providers/declaration.ts";
 import { clientAuth, requestCredential } from "../src/client-auth/client-auth.ts";
 import { openai } from "../src/providers/openai.ts";
 import { storedPassthrough } from "../src/providers/passthrough.ts";
