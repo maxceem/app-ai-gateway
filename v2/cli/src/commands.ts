@@ -212,7 +212,7 @@ export function customFields(type: string, flags: Flags): { auth: { header: stri
       fail(
         "invalid_input",
         `${given.join(", ")} ${given.length === 1 ? "is" : "are"} only for --type custom.`,
-        "A built-in provider has no endpoints of its own to list. Add passthrough endpoints to each app's config instead, at routing.providers.<slug>.passthrough, in the console or with agw app update --operations.",
+        "A built-in provider has no endpoints of its own to list. Add passthrough endpoints to each app's config instead, at routing.providers.<slug>.passthrough, in the console or with agw app update --patch.",
       );
     return null;
   }
@@ -323,7 +323,7 @@ async function appDocument(flags: Flags): Promise<AppDocument> {
  * when a connection is allowed: its entry names no operations. A custom
  * provider's plain and WebSocket endpoints are the operation `custom.paths`.
  * An app's own passthrough endpoints are not operations: they go in the app
- * config (`--file`, or `agw app update --operations`). Nothing when the flag
+ * config (`--file`, or `agw app update --patch`). Nothing when the flag
  * is not given.
  */
 function routingOf(entries: string[]): { routing?: { providers: Record<string, { operations?: string[] }> } } {
@@ -500,7 +500,7 @@ const STATUSES: ReadonlySet<string> = new Set(APP_STATUSES);
 
 /**
  * `agw app update <app>`: `--name` and `--status` as shortcuts, or
- * `--operations` (a JSON Patch) with `--revision`, applied by the gateway's
+ * `--patch` (a JSON Patch) with `--revision`, applied by the gateway's
  * `patchApp`. A shortcut reads the app's current revision first, and is sent
  * once more when someone else changed the app in between, since a new name or
  * status cannot clash with their change.
@@ -515,20 +515,20 @@ export async function appUpdate(ctx: Context, app: string, flags: Flags): Promis
     if (!STATUSES.has(flags.status)) fail("invalid_input", `--status must be one of ${APP_STATUSES.join(", ")}.`);
     shortcuts.push({ op: "replace", path: "/status", value: flags.status });
   }
-  if (flags.operations !== undefined) {
-    if (shortcuts.length) fail("conflicting_flags", "--operations cannot be combined with --name or --status.");
+  if (flags.patch !== undefined) {
+    if (shortcuts.length) fail("conflicting_flags", "--patch cannot be combined with --name or --status.");
     if (flags.revision === undefined)
-      fail("invalid_input", "--operations needs --revision, the revision agw app show printed.", "Run agw app show to read it.");
+      fail("invalid_input", "--patch needs --revision, the revision agw app show printed.", "Run agw app show to read it.");
     const revision = Number(flags.revision);
     if (!Number.isInteger(revision) || revision < 1) fail("invalid_input", "--revision must be a whole number.");
-    const operations = await jsonFlag("operations", flags.operations);
+    const operations = await jsonFlag("patch", flags.patch);
     const { data } = await ctx.call("patchApp", { params: { app }, body: { revision, operations } as never });
     return { app: data.app };
   }
   if (!shortcuts.length)
-    fail("invalid_input", "Name what to change: --name, --status, or --operations with --revision.", "Run agw app update --help.");
+    fail("invalid_input", "Name what to change: --name, --status, or --patch with --revision.", "Run agw app update --help.");
   // The shortcuts read the current revision themselves.
-  if (flags.revision !== undefined) fail("conflicting_flags", "--revision goes with --operations, not with --name or --status.");
+  if (flags.revision !== undefined) fail("conflicting_flags", "--revision goes with --patch, not with --name or --status.");
   for (let attempt = 0; ; attempt++) {
     const { data: current } = await ctx.call("getApp", { params: { app } });
     try {

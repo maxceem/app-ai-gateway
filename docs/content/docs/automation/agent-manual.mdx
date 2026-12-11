@@ -137,7 +137,7 @@ These apply however you connect: CLI, MCP or API.
    lists each provider's operations, and `agw model list` the priced models.
 5. To change an existing app:
    - `agw app update <app> --name … --status …` changes only those.
-   - For any other setting, `agw app update <app> --operations @patch.json
+   - For any other setting, `agw app update <app> --patch @patch.json
      --revision <n>`, with the revision from `app show`. The file is a JSON
      Patch: `add`, `replace` or `remove` at paths such as
      `/config/limits/per_app/requests/per_minute`.
