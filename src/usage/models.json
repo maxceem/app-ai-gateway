@@ -1,5 +1,24 @@
 {
   "openai": {
+    "gpt-6.3-astra": {
+      "kind": "text",
+      "input": 8.0,
+      "cached_input": 0.4,
+      "cache_write": 10.0,
+      "cache_write_12h": 20.0,
+      "output": 40.0,
+      "long_input": 16.0,
+      "long_cached_input": 0.8,
+      "long_cache_write": 20.0,
+      "long_cache_write_12h": 40.0,
+      "long_output": 60.0,
+      "long_context_threshold": 272000,
+      "author": "OpenAI",
+      "modes": {
+        "fast": { "factor": 2.0 }
+      },
+      "release_date": "2026-12-12"
+    },
     "gpt-6.1-sol-healthcare": {
       "kind": "text",
       "input": 2.0,
@@ -1464,6 +1483,23 @@
     }
   },
   "perplexity": {
+    "openai/gpt-6.3-astra": {
+      "kind": "text",
+      "input": 8.0,
+      "cached_input": 0.4,
+      "cache_write": 10.0,
+      "output": 40.0,
+      "long_input": 16.0,
+      "long_cached_input": 0.8,
+      "long_cache_write": 20.0,
+      "long_output": 60.0,
+      "long_context_threshold": 272000,
+      "author": "OpenAI",
+      "modes": {
+        "priority": { "factor": 2.0 }
+      },
+      "release_date": "2026-12-12"
+    },
     "google/gemini-4-carbon": {
       "kind": "text",
       "input": 4.0,
