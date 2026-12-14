@@ -37,7 +37,7 @@ const TIME_FIELDS = ["per_second", "per_minute", "per_hour"];
 const OTHER_FIELDS = ["kind", "author", "release_date", "retirement_date", "unlisted_since", "long_context_threshold", "modes", "price_changes", "routes_to", "by"];
 
 /** The kinds a model may be. An operation serves the kinds its `modelKinds` names, or every kind. */
-const MODEL_KINDS = ["text", "image", "speech", "transcription", "embedding", "realtime", "live", "agent", "video"];
+const MODEL_KINDS = ["text", "image", "speech", "transcription", "embedding", "realtime", "live", "agent", "video", "audio", "3d"];
 
 /** A unit rate fits only the kinds of model that bill by it. Token rates fit every kind. */
 const SESSIONS = ["transcription", "realtime", "live", "agent", "video"];
@@ -48,7 +48,8 @@ const UNIT_KINDS: Record<string, readonly string[]> = {
   per_image: ["image"],
   per_megapixel: ["image"],
   per_video: ["video"],
-  per_unit: ["image", "video"],
+  // fal bills every kind of media it makes in units of its own.
+  per_unit: ["image", "video", "audio", "3d"],
   per_million_characters: ["speech"],
   // Text to speech, and transcription that reports credits (ElevenLabs' Scribe).
   per_credit: ["speech", "transcription"],
