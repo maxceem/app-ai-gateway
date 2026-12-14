@@ -887,7 +887,7 @@ export function rewriteTargetBillable(
   const couldBill = (problem: BillingProblem | null) => problem === null || problem === "wrong_unit";
   return (
     // A voice of a family priced as one (`modelFamilies`) counts by its family's entry.
-    providerTypes.some((type) => listPrice(type, model) !== null || listedPrice(listedByFamily(type, model)) !== null) ||
+    providerTypes.some((type) => listedPrice(listedByFamily(type, model)) !== null) ||
     connections.some(({ sources: connection, declarations }) => {
       if (declarations.some((declaration) => couldBill(billingAt(declaration, null).problem))) return true;
       return declarations.some((declaration) => couldBill(billingAt(declaration, resolve(connection, model, declaration)).problem));

@@ -655,6 +655,12 @@ describe("Deepgram text to speech: voices priced by family", () => {
     expect(same.secondaryUnits).toBeUndefined();
     expect(same.estimatedUnits).toBeUndefined();
     expect(crossCheckLogs(lines)).toEqual([]);
+    // Within 2: rounding, not logged. A small gap past it is logged, since both count characters.
+    attemptUsage(op, { requestUsage: request, listedRate }, null, new Headers({ "dg-char-count": "35" }));
+    expect(crossCheckLogs(lines)).toEqual([]);
+    attemptUsage(op, { requestUsage: request, listedRate }, null, new Headers({ "dg-char-count": "36" }));
+    expect(crossCheckLogs(lines)).toEqual([expect.objectContaining({ header_amount: 36, amount: 33, expected_amount: 33 })]);
+    lines.mockClear();
     // Far from it: still billed by the request, and logged.
     expect(attemptUsage(op, { requestUsage: request, listedRate }, null, new Headers({ "dg-char-count": "90" }))).toMatchObject({ units: { characters: 33 } });
     expect(crossCheckLogs(lines)).toEqual([expect.objectContaining({ header_unit: "characters", header_amount: 90, amount: 33, expected_amount: 33 })]);

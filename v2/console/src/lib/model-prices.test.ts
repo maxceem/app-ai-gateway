@@ -9,6 +9,8 @@ describe("model prices", () => {
   it("suggests the models still offered and the connection's own, but not unlisted ones", () => {
     expect(suggestedModels({ type: "openai", pricing: { "my-model": {} } }, PRICES)).toEqual(["gpt-a", "my-model"]);
     expect(suggestedModels({ type: "fal", pricing: null }, PRICES)).toEqual([]);
+    // A family's entry prices its voices, and is never offered as a model of its own.
+    expect(suggestedModels({ type: "deepgram", pricing: null }, { deepgram: { "nova-3": {}, "aura-2": {}, "aura-1": {} } })).toEqual(["nova-3"]);
   });
 
   it("finds a price in our list, unlisted ones included, or in the connection's own", () => {

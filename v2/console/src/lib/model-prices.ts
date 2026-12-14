@@ -10,12 +10,15 @@ const offered = (entry: Record<string, unknown>) => typeof entry.unlisted_since 
 /**
  * The models to suggest for a connection: the ones our price list still
  * offers for its type, and the ones it has a price of its own for. Any other
- * name can still be typed.
+ * name can still be typed. A family's entry (`modelFamilies`, Deepgram's
+ * `aura-2`) prices the provider's ids that start with its prefix, and is no
+ * model a request can name, so it is never suggested.
  */
 export function suggestedModels(connection: Connection, prices: PriceList): string[] {
   const listed = Object.hasOwn(prices, connection.type) ? prices[connection.type]! : {};
+  const families = new Set((Object.hasOwn(BUILT_IN_PROVIDERS, connection.type) ? BUILT_IN_PROVIDERS[connection.type]!.modelFamilies : undefined)?.map((family) => family.model));
   const ours = Object.entries(listed)
-    .filter(([, entry]) => offered(entry))
+    .filter(([model, entry]) => offered(entry) && !families.has(model))
     .map(([model]) => model);
   return [...new Set([...Object.keys(connection.pricing ?? {}), ...ours])].sort((a, b) => a.localeCompare(b));
 }

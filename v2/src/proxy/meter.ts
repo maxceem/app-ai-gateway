@@ -486,9 +486,9 @@ function inDoubt(usage: UsageObservation | null): UsageObservation | null {
  * what the model's list price implies. The list price states both rates, so
  * their ratio is the header's expected amount per unit of the request's
  * measure (ElevenLabs: about 0.2 credits per character on Flash, 0.4 on
- * Multilingual v2, T27). A header in the measure's own unit should report the
- * same amount. A small text may round up a little, so a gap of 2 whole units,
- * or half the expected amount, is allowed.
+ * Multilingual v2, T27). A small text may round up a little, so a gap of 2
+ * whole units, or half the expected amount, is allowed. A header in the
+ * measure's own unit should report the same count, so any gap over 2 is logged.
  */
 function checkHeader(declaration: ProviderEndpointDeclaration, header: UsageObservation, measured: UsageObservation, headerUnit: Unit, listedRate: ListedRate | null): void {
   const headerAmount = (header.units?.[headerUnit] ?? 0) / unitScale(headerUnit);
@@ -497,7 +497,8 @@ function checkHeader(declaration: ProviderEndpointDeclaration, header: UsageObse
     const amount = count / unitScale(unit);
     const unitRate = listedRate?.(unit) ?? null;
     const expected = unit === headerUnit ? amount : headerRate === null || unitRate === null ? null : (amount * unitRate) / headerRate;
-    const far = expected !== null && Math.abs(headerAmount - expected) > Math.max(2, expected / 2);
+    const allowed = unit === headerUnit ? 2 : Math.max(2, (expected ?? 0) / 2);
+    const far = expected !== null && Math.abs(headerAmount - expected) > allowed;
     if ((headerAmount === 0 && amount > 0) || far) {
       log("info", "header_cross_check_differs", {
         provider_endpoint: providerEndpointOf(declaration),
