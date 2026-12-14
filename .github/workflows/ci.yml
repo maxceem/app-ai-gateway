@@ -89,9 +89,10 @@ jobs:
           node scripts/check-version-unchanged.mjs "origin/${BASE_REF}"
 
   # Price updates arrive as pull requests from the `app-ai-gateway-prices-bot`
-  # GitHub App that change only src/usage/models.json, and a merged one goes
-  # live without a release (.github/workflows/deploy-prices.yml). This holds
-  # that author to that one file. It is a required check, so the job runs on
+  # GitHub App that change only one price list: v1's src/usage/models.json,
+  # whose merge goes live without a release (.github/workflows/deploy-prices.yml),
+  # or v2's v2/src/pricing/models.json. This holds that author to one of those
+  # files. It is a required check, so the job runs on
   # every pull request and always reports a result: its steps, not the job,
   # decide whether there is anything to check. It runs none of the pull
   # request's code, and fails if it cannot read the pull request's files.
@@ -107,6 +108,7 @@ jobs:
         run: echo "Not opened by the prices bot; nothing to check."
 
       - name: Check the price update changes only the price list
+        id: scope
         if: github.event.pull_request.user.login == 'app-ai-gateway-prices-bot[bot]'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -119,10 +121,15 @@ jobs:
             --jq '.[] | [.status, .filename] | @json' > "$RUNNER_TEMP/files.txt"
           echo "Changed files:"
           cat "$RUNNER_TEMP/files.txt"
-          if [ "$(cat "$RUNNER_TEMP/files.txt")" != '["modified","src/usage/models.json"]' ]; then
-            echo "::error::A price update may change src/usage/models.json and nothing else."
-            exit 1
-          fi
+          case "$(cat "$RUNNER_TEMP/files.txt")" in
+            '["modified","src/usage/models.json"]') file=src/usage/models.json ;;
+            '["modified","v2/src/pricing/models.json"]') file=v2/src/pricing/models.json ;;
+            *)
+              echo "::error::A price update may change one price list, src/usage/models.json or v2/src/pricing/models.json, and nothing else."
+              exit 1
+              ;;
+          esac
+          echo "file=$file" >> "$GITHUB_OUTPUT"
 
       # The base branch's own code and price list, never the pull request's
       # code: only its price list is read, as data.
@@ -137,8 +144,9 @@ jobs:
         if: github.event.pull_request.user.login == 'app-ai-gateway-prices-bot[bot]'
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PRICE_FILE: ${{ steps.scope.outputs.file }}
         run: |
           set -euo pipefail
           git fetch --no-tags --depth 1 origin "pull/${PR_NUMBER}/head"
-          git show FETCH_HEAD:src/usage/models.json > "$RUNNER_TEMP/models.json"
-          node scripts/check-price-update.mjs src/usage/models.json "$RUNNER_TEMP/models.json"
+          git show "FETCH_HEAD:${PRICE_FILE}" > "$RUNNER_TEMP/models.json"
+          node scripts/check-price-update.mjs "$PRICE_FILE" "$RUNNER_TEMP/models.json"

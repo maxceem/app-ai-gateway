@@ -17,7 +17,8 @@
 //   - changes how it is billed (per token, per minute, per hour, per image);
 //   - drops one of its rates, which would bill those tokens at another rate;
 //   - moves a rate, in the standard mode or any service mode, by more than
-//     MAX_FACTOR, or to or from $0. A tier in a region that no entry names is
+//     MAX_FACTOR, or to $0. A rate that was $0, such as a free preview, may
+//     take its first real price. A tier in a region that no entry names is
 //     checked too, at the tier's rates times the region's factor, as it is
 //     billed.
 //
@@ -85,7 +86,10 @@ function moved(from, to) {
   if (from === to) return null;
   // A derived rate carries float noise, such as 19.799999999999997.
   const dollars = (value) => `$${Number(value.toPrecision(12))}`;
-  if (from === 0 || to === 0) return `${dollars(from)} → ${dollars(to)}`;
+  // A free rate taking its first real price has no ratio to compare: the
+  // provider has started charging. A drop to $0 still needs a person.
+  if (from === 0) return null;
+  if (to === 0) return `${dollars(from)} → ${dollars(to)}`;
   const ratio = to / from;
   return ratio > MAX_FACTOR || ratio < 1 / MAX_FACTOR ? `${dollars(from)} → ${dollars(to)}, more than ${MAX_FACTOR}x` : null;
 }
