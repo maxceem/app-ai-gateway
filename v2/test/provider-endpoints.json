@@ -274,6 +274,7 @@
   ],
   "deepgram": [
     "POST /v1/listen",
+    "POST /v1/speak",
     "WS /v1/listen"
   ],
   "fal": [

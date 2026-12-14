@@ -37,7 +37,7 @@ what the API and the app's settings use.
 | OpenRouter | `openrouter` | `POST /v1/chat/completions` | No | `GET v1/key` |
 | Vercel AI Gateway | `vercel` | `POST /v1/chat/completions`, `POST /v1/responses`, `POST /v1/messages` | No | `GET v1/credits` |
 | ElevenLabs | `elevenlabs` | `POST /v1/text-to-speech/{voice_id}`, `POST /v1/text-to-speech/{voice_id}/stream`, `POST /v1/text-to-speech/{voice_id}/with-timestamps`, `POST /v1/text-to-speech/{voice_id}/stream/with-timestamps`, each allowed on its own, and `POST /v1/speech-to-text` | No | `GET v1/models` |
-| Deepgram | `deepgram` | `POST /v1/listen` | No | `GET v1/models` |
+| Deepgram | `deepgram` | `POST /v1/listen`, `POST /v1/speak` | No | `GET v1/models` |
 | fal | `fal` | `POST /run/{model...}`, `POST /queue/{model...}` | No | None |
 | Custom provider | `custom` | The paths you list. See [Custom providers](/providers/custom-base-urls#custom-providers). | No | None |
 
@@ -214,6 +214,16 @@ charged at the cost ElevenLabs reports, or else by the audio's length.
 which has no price in the list, so it is served only with your own price.
 Options Deepgram charges extra for, such as redaction, are charged on top. A
 request may take up to 20 minutes before Deepgram answers.
+
+`v1/speak` turns the JSON body's `text` into speech. The query's `model` names
+the voice, such as `?model=aura-2-thalia-en`. With no model, Deepgram uses
+`aura-asteria-en`. It is charged by the characters of `text`, at the price of
+the voice's family: every Aura-2 voice (`aura-2-…`) at the Aura-2 price, and
+every Aura-1 voice at the Aura-1 price. A price of your own is set for each
+voice ID. A `callback` is removed, so the recording always comes back in the
+answer. A request with `mip_opt_out=true` is charged at the voice's price,
+marked as an estimate, because Deepgram does not publish what opting out costs.
+The streaming form of `v1/speak` over WebSocket is not supported yet.
 
 **fal.** `run/{model}` is a call that answers when it is done.
 `queue/{model}` submits a job your app checks on later: see

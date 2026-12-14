@@ -10,12 +10,17 @@ import { billing, priceSources, servedNow } from "../src/pricing/billability.ts"
 import { keyCandidates, listPrice } from "../src/pricing/prices.ts";
 import { deepgram } from "../src/providers/deepgram.ts";
 import { fal } from "../src/providers/fal.ts";
+import { listedAs } from "../src/providers/listing.ts";
 import { ProviderMatcher } from "../src/providers/matcher.ts";
 import { compiled, providerEndpointOf } from "../src/providers/provider-endpoint.ts";
-import { requestFacts } from "../src/proxy/request-fields.ts";
+import { attemptUsage } from "../src/proxy/meter.ts";
+import { requestFacts, requestUsage } from "../src/proxy/request-fields.ts";
+import { checkAppConfig } from "../src/admin/apps.ts";
+import { billingForCharge, listedUnitRate } from "../src/pricing/billability.ts";
 import { deepgramListenUsage } from "../src/usage/readers.ts";
 import { sealForTest } from "./split-keys.ts";
 import { ACCOUNT_ID, clearCaches, seedAccount, seedAppKey, seedRoutedApp, ledger } from "./helpers.ts";
+import type { Unit } from "../src/providers/declaration.ts";
 
 const ORIGIN = "https://gateway.test";
 const SECRET = "sk-test-provider-key-4321";
@@ -48,7 +53,8 @@ async function send(path: string, key: string, body: BodyInit, headers: Record<s
     env,
     ctx,
   );
-  const text = await response.text();
+  // Read as bytes, since a spoken answer is audio.
+  const text = new TextDecoder().decode(await response.arrayBuffer());
   await waitOnExecutionContext(ctx);
   return { response, text };
 }
@@ -563,5 +569,173 @@ describe("POST /run/{model...}", () => {
     const { response } = await send(`/v2/apps/${appId}/proxy/${slug}/run/fal-ai/unpriced/model`, key, JSON.stringify({ prompt: "x" }), { "content-type": "application/json" });
     expect(response.status).toBe(403);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+/** Deepgram's spoken answer: the recording, with the characters it counted in `dg-char-count`. */
+function speech(chars: string | null): Response {
+  const headers: Record<string, string> = { "content-type": "audio/mpeg", "dg-request-id": "dg-req-2", "dg-model-name": "aura-2-thalia-en" };
+  if (chars !== null) headers["dg-char-count"] = chars;
+  return new Response(new Uint8Array([0xff, 0xf3, 0x44, 0xc4]), { headers });
+}
+
+const SPEAK = "POST /v1/speak";
+const speakOp = () => deepgram.endpoints.find((op) => providerEndpointOf(op) === SPEAK)!;
+const TEXT = "Hello from the gateway cost test.";
+
+/** The cross-check lines `lines` logged. */
+function crossCheckLogs(lines: MockInstance<typeof console.log>): Record<string, unknown>[] {
+  return lines.mock.calls.map(([line]) => {
+      try {
+        return JSON.parse(String(line)) as Record<string, unknown>;
+      } catch {
+        return {};
+      }
+    })
+    .filter((line) => line.message === "header_cross_check_differs");
+}
+
+describe("Deepgram text to speech: voices priced by family", () => {
+  it("matches v1/speak and serves it now", () => {
+    expect(compiled(deepgram).match("POST", "v1/speak")).toMatchObject({ kind: "declared", endpoint: SPEAK });
+    expect(servedNow(speakOp())).toBe(true);
+  });
+
+  it("reads each voice as its family's entry: Aura-2 by its prefix, Aura-1 by each of its voices", () => {
+    expect(listedAs("deepgram", "aura-2-thalia-en")).toEqual({ type: "deepgram", model: "aura-2" });
+    expect(listedAs("deepgram", "aura-2-izanami-ja")).toEqual({ type: "deepgram", model: "aura-2" });
+    expect(listedAs("deepgram", "aura-asteria-en")).toEqual({ type: "deepgram", model: "aura-1" });
+    expect(listedAs("deepgram", "aura-zeus-en")).toEqual({ type: "deepgram", model: "aura-1" });
+    // A later family never falls back to Aura-1's lower rate, and other ids are read as written.
+    expect(listedAs("deepgram", "aura-3-thalia-en")).toEqual({ type: "deepgram", model: "aura-3-thalia-en" });
+    expect(listedAs("deepgram", "aura-2-")).toEqual({ type: "deepgram", model: "aura-2-" });
+    expect(listedAs("deepgram", "nova-3")).toEqual({ type: "deepgram", model: "nova-3" });
+    // Families are the provider's own: another type's ids are never read by them.
+    expect(listedAs("elevenlabs", "aura-2-thalia-en")).toEqual({ type: "elevenlabs", model: "aura-2-thalia-en" });
+  });
+
+  it("prices Aura-2 at $30 and Aura-1 at $15 per million characters, and nothing else it does not list", () => {
+    const sources = priceSources({ type: "deepgram", rates: null });
+    expect(billing(speakOp(), sources, "aura-2-thalia-en", undefined, "save")).toMatchObject({ problem: null, price: { source: "list_rate", price: { rates: { per_million_characters: 30_000_000_000 } } } });
+    expect(billing(speakOp(), sources, "aura-luna-en", undefined, "save")).toMatchObject({ problem: null, price: { price: { rates: { per_million_characters: 15_000_000_000 } } } });
+    expect(billing(speakOp(), sources, "aura-3-thalia-en")).toMatchObject({ problem: "no_price" });
+    // A voice is speech: never billable on transcription, and a transcription model never on speech.
+    expect(billing(deepgram.endpoints[0]!, sources, "aura-2-thalia-en")).toMatchObject({ problem: "wrong_unit" });
+    expect(billing(speakOp(), sources, "nova-3")).toMatchObject({ problem: "wrong_unit" });
+    // A charge priced later, by the sweep, reads the family too.
+    expect(billingForCharge(sources, "aura-2-thalia-en", speakOp())).toMatchObject({ source: "list_rate" });
+    expect(listedUnitRate("deepgram", "aura-2-thalia-en", "characters")).toBe(30_000);
+  });
+
+  it("keeps a customer's own rate keyed by the voice it names", () => {
+    const sources = priceSources({ type: "deepgram", rates: { "aura-2-thalia-en": { per_million_characters: 27_000_000_000 } } });
+    expect(billing(speakOp(), sources, "aura-2-thalia-en")).toMatchObject({ price: { source: "customer_rate", price: { rates: { per_million_characters: 27_000_000_000 } } } });
+    expect(billing(speakOp(), sources, "aura-2-andromeda-en")).toMatchObject({ price: { source: "list_rate" } });
+  });
+
+  it("saves an app that lists a voice by its family's price, and refuses one with no family price", async () => {
+    const { slug } = await setup("deepgram", { provider_endpoints: [SPEAK] });
+    const config = (models?: string[]) => ({
+      authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
+      routing: { providers: { [slug]: { provider_endpoints: [SPEAK], ...(models !== undefined ? { models } : {}) } } },
+    });
+    await expect(checkAppConfig(env.DB, ACCOUNT_ID, config(["aura-2-thalia-en", "aura-asteria-en"]))).resolves.toBeDefined();
+    await expect(checkAppConfig(env.DB, ACCOUNT_ID, config())).resolves.toBeDefined();
+    await expect(checkAppConfig(env.DB, ACCOUNT_ID, config(["aura-3-thalia-en"]))).rejects.toMatchObject({ code: "pricing_not_configured", data: { model: "aura-3-thalia-en" } });
+  });
+
+  it("compares dg-char-count with the request's characters, in the same unit, and only logs a difference", () => {
+    const op = speakOp();
+    const request = requestUsage(op, { body: { text: TEXT }, query: new URLSearchParams() });
+    const listedRate = (unit: Unit) => listedUnitRate("deepgram", "aura-2-thalia-en", unit);
+    const lines = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    // The same count: billed exactly, the header not kept as a second count.
+    const same = attemptUsage(op, { requestUsage: request, listedRate }, null, new Headers({ "dg-char-count": "33" }))!;
+    expect(same).toMatchObject({ units: { characters: 33 } });
+    expect(same.secondaryUnits).toBeUndefined();
+    expect(same.estimatedUnits).toBeUndefined();
+    expect(crossCheckLogs(lines)).toEqual([]);
+    // Far from it: still billed by the request, and logged.
+    expect(attemptUsage(op, { requestUsage: request, listedRate }, null, new Headers({ "dg-char-count": "90" }))).toMatchObject({ units: { characters: 33 } });
+    expect(crossCheckLogs(lines)).toEqual([expect.objectContaining({ header_unit: "characters", header_amount: 90, amount: 33, expected_amount: 33 })]);
+    // No header: the request's count alone, exact.
+    expect(attemptUsage(op, { requestUsage: request, listedRate }, null, new Headers())?.estimatedUnits).toBeUndefined();
+  });
+});
+
+describe("Deepgram text to speech through the proxy", () => {
+  it("sends the text as JSON with the voice in the query and the key as a token, passes the audio through, and bills the characters at Aura-2's rate", async () => {
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: [SPEAK] });
+    fetchSpy.mockResolvedValue(speech("33"));
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request(`${ORIGIN}/v2/apps/${appId}/proxy/${slug}/v1/speak?model=aura-2-thalia-en&encoding=mp3`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${key}`, "x-end-user-id": "user-1", "content-type": "application/json" },
+        body: JSON.stringify({ text: TEXT }),
+      }),
+      env,
+      ctx,
+    );
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    await waitOnExecutionContext(ctx);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("audio/mpeg");
+    expect([...bytes]).toEqual([0xff, 0xf3, 0x44, 0xc4]);
+    const [input, init] = fetchSpy.mock.calls[0]!;
+    expect(String(input)).toBe("https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=mp3");
+    expect(new Headers(init?.headers).get("authorization")).toBe(`Token ${SECRET}`);
+    expect(JSON.parse(await new Response(init?.body).text())).toEqual({ text: TEXT });
+    // 33 characters at $30 per million, exact.
+    expect(await chargesOf(appId)).toMatchObject([
+      { provider_endpoint: SPEAK, model: "aura-2-thalia-en", status: "ok", unit: "characters", units: 33, price_source: "list_rate", measured: "complete", price_is_estimate: 0, cost_nano: 990_000 },
+    ]);
+  });
+
+  it("bills Deepgram's default voice, Aura-1's asteria, when the request names none", async () => {
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: [SPEAK] });
+    fetchSpy.mockResolvedValue(speech("33"));
+    const { response } = await send(`/v2/apps/${appId}/proxy/${slug}/v1/speak`, key, JSON.stringify({ text: TEXT }), { "content-type": "application/json" });
+    expect(response.status).toBe(200);
+    expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://api.deepgram.com/v1/speak");
+    // 33 characters at $15 per million.
+    expect(await chargesOf(appId)).toMatchObject([{ model: "aura-asteria-en", unit: "characters", units: 33, price_is_estimate: 0, cost_nano: 495_000 }]);
+  });
+
+  it("refuses a voice with no family price before Deepgram is called", async () => {
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: [SPEAK] });
+    const { response, text } = await send(`/v2/apps/${appId}/proxy/${slug}/v1/speak?model=aura-3-thalia-en`, key, JSON.stringify({ text: TEXT }), { "content-type": "application/json" });
+    expect(response.status).toBe(400);
+    expect(JSON.parse(text)).toMatchObject({ error: { code: "pricing_not_configured" } });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("removes a callback, so the recording comes back now", async () => {
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: [SPEAK] });
+    fetchSpy.mockResolvedValue(speech("33"));
+    const callback = encodeURIComponent("https://callback.example.com/hook");
+    await send(`/v2/apps/${appId}/proxy/${slug}/v1/speak?model=aura-2-thalia-en&callback=${callback}&callback_method=PUT`, key, JSON.stringify({ text: TEXT }), {
+      "content-type": "application/json",
+    });
+    expect(String(fetchSpy.mock.calls[0]![0])).toBe("https://api.deepgram.com/v1/speak?model=aura-2-thalia-en");
+    expect(await chargesOf(appId)).toMatchObject([{ status: "ok", cost_nano: 990_000 }]);
+  });
+
+  it("bills a request that opts out of Deepgram's model improvement program at the voice's rate, as an estimate", async () => {
+    const { appId, slug, key } = await setup("deepgram", { provider_endpoints: [SPEAK] });
+    fetchSpy.mockResolvedValue(speech("33"));
+    const { response } = await send(`/v2/apps/${appId}/proxy/${slug}/v1/speak?model=aura-2-thalia-en&mip_opt_out=true`, key, JSON.stringify({ text: TEXT }), {
+      "content-type": "application/json",
+    });
+    expect(response.status).toBe(200);
+    expect(String(fetchSpy.mock.calls[0]![0])).toContain("mip_opt_out=true");
+    const charges = await chargesOf(appId);
+    expect(charges).toMatchObject([{ unit: "characters", price_is_estimate: 1, cost_nano: 990_000 }]);
+    expect(JSON.parse(String(charges[0]!.measures_json))).toMatchObject({ estimate_reasons: "unpriced_option" });
+    // Turned off, it is no option at all.
+    const off = await setup("deepgram", { provider_endpoints: [SPEAK] });
+    fetchSpy.mockResolvedValue(speech("33"));
+    await send(`/v2/apps/${off.appId}/proxy/${off.slug}/v1/speak?model=aura-2-thalia-en&mip_opt_out=false`, off.key, JSON.stringify({ text: TEXT }), { "content-type": "application/json" });
+    expect(await chargesOf(off.appId)).toMatchObject([{ price_is_estimate: 0 }]);
   });
 });

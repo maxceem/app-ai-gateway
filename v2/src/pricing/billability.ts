@@ -35,7 +35,7 @@
  * guards it).
  */
 import { routeAllows } from "../contracts/app-config.ts";
-import { hasPrefix, listedAs, type ListedModel } from "../providers/listing.ts";
+import { hasPrefix, listedAs, listedByFamily, type ListedModel } from "../providers/listing.ts";
 import { readingRules, rewrittenModel, type ApiStyle, type ProviderEndpointDeclaration, type ProviderDescription } from "../providers/declaration.ts";
 import { customEndpointDeclaration, streamingSibling } from "../providers/custom-endpoints.ts";
 import { compiled, providerEndpointOf, type ProviderEndpoint } from "../providers/provider-endpoint.ts";
@@ -886,7 +886,8 @@ export function rewriteTargetBillable(
 ): boolean {
   const couldBill = (problem: BillingProblem | null) => problem === null || problem === "wrong_unit";
   return (
-    providerTypes.some((type) => listPrice(type, model) !== null) ||
+    // A voice of a family priced as one (`modelFamilies`) counts by its family's entry.
+    providerTypes.some((type) => listPrice(type, model) !== null || listedPrice(listedByFamily(type, model)) !== null) ||
     connections.some(({ sources: connection, declarations }) => {
       if (declarations.some((declaration) => couldBill(billingAt(declaration, null).problem))) return true;
       return declarations.some((declaration) => couldBill(billingAt(declaration, resolve(connection, model, declaration)).problem));
@@ -905,7 +906,12 @@ export function rewriteTargetBillable(
  * (`../proxy/call-charge.ts`), since the provider rounds its own figure.
  */
 export function providerListPrice(providerType: string, model: string): ModelPrice | null {
-  return listPrice(providerType, model);
+  return listedPrice(listedByFamily(providerType, model));
+}
+
+/** Our list's price for a model as it is listed. */
+function listedPrice(listed: ListedModel): ModelPrice | null {
+  return listPrice(listed.type, listed.model);
 }
 
 /** A charge's price, on the declaration it was made on (its `priceList`, if any). */
@@ -1099,7 +1105,7 @@ export function unusedModeRate(
 }
 
 export function listedUnitRate(providerType: string, model: string, unit: Unit): number | null {
-  const price = listPrice(providerType, model);
+  const price = listedPrice(listedByFamily(providerType, model));
   if (price === null) return null;
   for (const { field, units, per } of UNIT_RATES) {
     const value = price.rates[field as keyof ModelPrice["rates"]];

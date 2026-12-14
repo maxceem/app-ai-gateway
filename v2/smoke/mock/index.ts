@@ -26,6 +26,9 @@
  * - `POST /v1/listen`: Deepgram's transcript of 30 seconds of audio, on two
  *   channels with `multichannel=true` in the query, served by the model the
  *   query names, and in French with `detect_language=true`.
+ * - `POST /v1/speak`: Deepgram's text to speech, audio bytes with the
+ *   characters of the body's `text` in `dg-char-count`, and the voice the
+ *   query names (or none) in `x-mock-model`.
  * - `GET /v1/listen` as a WebSocket: Deepgram's live stream (step 10a). Its
  *   answer names the request in `dg-request-id`. Each binary frame is heard as
  *   16 kHz 16-bit mono audio and answered with a `Results` frame of its
@@ -367,6 +370,24 @@ const deepgramListen: Answer = ({ query }) => {
 };
 
 /**
+ * Deepgram text to speech: the recording, with the characters it counted in
+ * `dg-char-count`. The answer says whether a callback reached it, for the
+ * smoke checks to see.
+ */
+const deepgramSpeak: Answer = ({ body, query }) => {
+  const text = typeof body.text === "string" ? body.text : "";
+  return new Response(new Uint8Array(1024).fill(0x55), {
+    headers: {
+      "content-type": "audio/mpeg",
+      "dg-request-id": "dg-mock",
+      "dg-char-count": String([...text].length),
+      "x-mock-callback-received": String(query.has("callback")),
+      "x-mock-model": query.get("model") ?? "",
+    },
+  });
+};
+
+/**
  * fal's `fal.run`: an image per `num_images`, each one megapixel, reported in
  * `x-fal-billable-units` (T15). `mock_no_units` leaves the header out.
  */
@@ -423,6 +444,7 @@ function answerFor(path: string): Answer | null {
   if (/^\/v1\/text-to-speech\/[^/]+(?:\/stream)?(?:\/with-timestamps)?$/u.test(path)) return elevenTts;
   if (path === "/v1/speech-to-text") return elevenStt;
   if (path === "/v1/listen") return deepgramListen;
+  if (path === "/v1/speak") return deepgramSpeak;
   if (/^\/fal-ai\/[^/]+(?:\/[^/]+)*$/u.test(path)) return falRun;
   // Perplexity's Orchestrator API, where maker/model ids go.
   if (path === "/v1/chat/completions" || path === "/orchestrator/v1/chat/completions") return chat;
