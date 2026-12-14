@@ -200,6 +200,16 @@ test("fal.run with no units header works the units out from the requested size",
   assert.equal((await usageOf(user)).cost_nano, 200_000_000);
 });
 
+test("fal.run with no units header and no measure the gateway can read is billed one unit, never as free", { skip }, async () => {
+  const user = `smoke-fal-floor-${run}`;
+  const body = JSON.stringify({ prompt: "a lighthouse", num_images: "one", mock_no_units: true });
+  const response = await call(falSlug, "run/fal-ai/flux/dev", body, user, "application/json");
+  assert.equal(response.status, 200, await response.clone().text());
+  await response.json();
+  // One unit at $0.025, as an estimate.
+  assert.equal((await usageOf(user)).cost_nano, 25_000_000);
+});
+
 test("fal.run refuses a model with no price before calling fal", { skip }, async () => {
   const user = `smoke-fal-unpriced-${run}`;
   const response = await call(falSlug, "run/fal-ai/some-unpriced-model", JSON.stringify({ prompt: "x" }), user, "application/json");

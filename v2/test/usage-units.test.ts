@@ -335,11 +335,12 @@ describe("the unit an unpriced charge is kept under", () => {
 
   it("estimates alone: the first the meter declares, as before (fal with no units header)", () => {
     const run = declared("fal", "POST /run/{model...}");
-    // The megapixels are too large to count, so the image count comes first and the frames' units after it.
+    // fal declares its one-unit floor first, so its units come first; the megapixels are too large
+    // to count, and the frames' units replace the floor.
     const body = { image_size: { width: 1e10, height: 1e10 }, num_frames: 1e12, frame_rate: 1 };
     const usage = attemptUsage(run, { requestUsage: requestUsage(run, fields(body), "video") }, null, new Headers());
-    expect(usage).toMatchObject({ units: { images: 1, model_units: 1e15 }, estimatedUnits: ["images", "model_units", "videos", "requests"] });
-    expect(keptEitherOrder(usage)).toEqual({ unit: "images", units: 1, measured: "estimated" });
+    expect(usage).toMatchObject({ units: { images: 1, model_units: 1e15 }, estimatedUnits: ["model_units", "images", "videos", "requests"] });
+    expect(keptEitherOrder(usage)).toEqual({ unit: "model_units", units: 1e15, measured: "estimated" });
     // With the megapixels counted, their units come first.
     const sized = attemptUsage(run, { requestUsage: requestUsage(run, fields({ num_images: 2 })) }, null, new Headers());
     expect(keptEitherOrder(sized)).toEqual({ unit: "model_units", units: 2000, measured: "estimated" });

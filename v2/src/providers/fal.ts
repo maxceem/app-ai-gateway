@@ -30,6 +30,12 @@ const FETCH_KEPT = [
  * Up front, and when the units header is missing, the units are worked out
  * from the request:
  *
+ * - first, one unit: the floor when the request gives no other measure (an
+ *   image count the gateway cannot read, or of 0, or megapixels too large to
+ *   count), so a price per unit never bills it as free. The measures below
+ *   replace it when the request gives them, being later measures in the same
+ *   unit, but never with 0. An audio or 3D model gets one unit from it, or
+ *   from the image default of one megapixel;
  * - an image model bills each image by its megapixels, rounded up (T15), so
  *   a 1440 × 1440 image is two units. fal's size names are all one megapixel
  *   or less, and a size object's missing side is 512;
@@ -46,6 +52,7 @@ const FETCH_KEPT = [
  * Every one stays an estimate, settled by the job's result.
  */
 const estimate = [
+  { measure: "one", unit: "model_units" },
   {
     measure: "image_megapixels",
     field: "num_images",
