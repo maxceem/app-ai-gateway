@@ -27,6 +27,20 @@
  *   without it.
  * - Diarization is included in the prerecorded rate.
  * - Live streaming (`wss://.../v1/listen`) is a session, built with the relay.
+ *
+ * Text to speech, `POST v1/speak`:
+ *
+ * - The text is the JSON body's `text`; the voice is the query's `model`
+ *   (`aura-2-thalia-en`). With no model, Deepgram uses `aura-asteria-en`.
+ * - The answer is the recording itself, streamed. It is billed by the
+ *   request's characters, exactly, at the voice's family rate per million
+ *   characters: Deepgram bills "per 1,000 characters of input text", and
+ *   prices Aura-2 and Aura-1 each as one (`modelFamilies`). Its
+ *   `dg-char-count` header, "the number of characters that were in the input
+ *   text", is only compared with the count, and logged when it differs.
+ * - `mip_opt_out` has "pricing impacts" Deepgram does not publish: a request
+ *   naming it is billed at the voice's rate as an estimate, and logged.
+ * - Its WebSocket form (`wss://.../v1/speak`) is not served yet.
  */
 import { declareEndpoint, defineProvider } from "./declaration.ts";
 
@@ -70,11 +84,23 @@ const DETECT_LANGUAGE = { in: "query", field: "detect_language" } as const;
  */
 const SERVED_AS = { "nova-3": ["nova-3", "nova-3-general"], "large-whisper": ["whisper-large"] } as const;
 
+/**
+ * Deepgram's voices, priced by family (its pricing page: Aura-2, Aura-1). Every Aura-2 voice is
+ * `aura-2-<voice>-<language>`. Aura-1's voices are a closed list, `aura-<voice>-en`, each named here, so a
+ * later family such as `aura-3-…` never falls back to Aura-1's lower rate.
+ */
+const AURA_1_VOICES = ["angus", "arcas", "asteria", "athena", "helios", "hera", "luna", "orion", "orpheus", "perseus", "stella", "zeus"] as const;
+const VOICE_FAMILIES = [{ prefix: "aura-2-", model: "aura-2" }, ...AURA_1_VOICES.map((voice) => ({ prefix: `aura-${voice}-`, model: "aura-1" }))];
+
+/** The voice Deepgram speaks with when the request names none. */
+const DEFAULT_VOICE = "aura-asteria-en";
+
 export const deepgram = defineProvider({
   type: "deepgram",
   modelAuthor: "Deepgram",
   label: "Deepgram",
   hosts: { main: "api.deepgram.com" },
+  modelFamilies: VOICE_FAMILIES,
   // Its EU host.
   otherHosts: ["api.eu.deepgram.com"],
   auth: { header: "authorization", format: "Token {key}" },
@@ -114,6 +140,30 @@ export const deepgram = defineProvider({
       // then answers 504 itself (docs: pre-recorded audio, Getting Started).
       responseDeadlineMs: 20 * 60 * 1000,
       meter: { kind: "response_json", style: "deepgram-listen", units: ["audio_seconds"], perChannelWhen: { in: "query", field: "multichannel" } },
+    }),
+    // Text to speech: billed by the request's characters, with `dg-char-count` as a cross-check.
+    declareEndpoint({
+      match: { method: "POST", path: "v1/speak" },
+      lifecycle: "call",
+      transport: "binary",
+      model: { in: "query", name: "model", default: DEFAULT_VOICE },
+      modelKinds: ["speech"],
+      // Its answer is the recording itself.
+      rawAudioResponse: true,
+      unpricedOptions: [{ in: "query", field: "mip_opt_out", kind: "flag" }],
+      outbound: {
+        webhooks: [
+          { in: "query", field: "callback" },
+          { in: "query", field: "callback_method" },
+        ],
+      },
+      meter: {
+        kind: "response_header",
+        header: "dg-char-count",
+        unit: "characters",
+        estimate: { measure: "characters", field: "text", unit: "characters" },
+        headerRole: "cross_check",
+      },
     }),
     // Live streaming over WebSocket (10a): a relayed session on a streaming slot. Billed at the larger of
     // the relay's clock from the first audio and the audio Deepgram reports it heard

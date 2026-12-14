@@ -57,7 +57,7 @@ describe("provider types", () => {
     // Anthropic takes v1's transcription paths by their shape alone, but transcribes nothing itself.
     expect(capabilitiesOf(endpointChoicesOf({ type: "anthropic" }))).toEqual(["text"]);
     expect(capabilitiesOf(endpointChoicesOf({ type: "elevenlabs" }))).toEqual(["speech", "transcription", "agents"]);
-    expect(capabilitiesOf(endpointChoicesOf({ type: "deepgram" }))).toEqual(["transcription"]);
+    expect(capabilitiesOf(endpointChoicesOf({ type: "deepgram" }))).toEqual(["speech", "transcription"]);
     expect(capabilitiesOf(endpointChoicesOf({ type: "fal" }))).toEqual(["media"]);
   });
 });

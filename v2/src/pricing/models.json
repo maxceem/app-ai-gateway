@@ -3302,6 +3302,16 @@
         }
       },
       "author": "Deepgram"
+    },
+    "aura-2": {
+      "kind": "speech",
+      "per_million_characters": 30.0,
+      "author": "Deepgram"
+    },
+    "aura-1": {
+      "kind": "speech",
+      "per_million_characters": 15.0,
+      "author": "Deepgram"
     }
   },
   "deepgram-streaming": {

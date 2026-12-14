@@ -1012,6 +1012,15 @@ export interface ProviderDescription {
    */
   readonly listedByPrefix?: { readonly prefix: string; readonly type: string; readonly model: string };
   /**
+   * Model ids the provider prices by family, not one by one: an id that starts with a family's `prefix`, and
+   * has more after it, is priced as the family's entry in our list, `model`, under the provider's own type.
+   * Deepgram names a voice (`aura-2-thalia-en`) but prices Aura-2 as one. The longest matching prefix wins.
+   * If the family has no price, the id has none. Saving and serving both read it (`../providers/listing.ts`),
+   * so they cannot disagree. A customer's own rate is still keyed by the id. Our list never names a model
+   * that a family's prefix covers (a test guards it), so a family never hides an entry of its own.
+   */
+  readonly modelFamilies?: readonly ModelFamily[];
+  /**
    * Request fields naming more models the provider may serve the request
    * with: Vercel's fallback list (`providerOptions.gateway.models[]`),
    * OpenRouter's `models[]` (and `fallbacks[].model` on Messages),
@@ -1143,6 +1152,12 @@ export function declareEndpoint<const P extends string, const U extends string =
 }
 
 /** Declares a provider. */
+/** A family of model ids priced as one entry of our list (`ProviderDescription.modelFamilies`). */
+export interface ModelFamily {
+  readonly prefix: string;
+  readonly model: string;
+}
+
 export function defineProvider<const D extends ProviderDescription>(provider: D): D {
   return provider;
 }

@@ -16,6 +16,7 @@ import models from "../src/pricing/models.json";
 import { keyCandidates, loadPriceFile, priceInMode, type ModelPrice } from "../src/pricing/prices.ts";
 import { UNIT_RATES } from "../src/pricing/units.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
+import { hasPrefix } from "../src/providers/listing.ts";
 import type { ProviderEndpointDeclaration } from "../src/providers/declaration.ts";
 import { parseServiceModeName } from "../src/usage/service-modes.ts";
 import { RATE_FIELDS } from "../src/usage/token-rates.ts";
@@ -329,6 +330,20 @@ describe("the shipped price file", () => {
     for (const section of Object.keys(FILE)) expect([section, READERS.has(section)]).toEqual([section, true]);
     // A section every id is listed as one entry of has that entry only.
     for (const [section, model] of ONE_MODEL) expect([section, Object.keys(FILE[section] ?? {})]).toEqual([section, [model]]);
+  });
+
+  it("prices each model family once, by its own entry, and never hides an entry behind a family", () => {
+    for (const provider of Object.values(BUILT_IN_PROVIDERS)) {
+      const families = provider.modelFamilies ?? [];
+      const section = FILE[provider.type] ?? {};
+      // A family's prefix is never the start of a listed model: that entry would never bill.
+      for (const model of Object.keys(section)) {
+        expect([provider.type, model, families.filter((family) => hasPrefix(model, family.prefix)).map((family) => family.prefix)]).toEqual([provider.type, model, []]);
+      }
+      // Every family has its entry, and no two families share a prefix.
+      for (const family of families) expect([provider.type, family.model, Object.hasOwn(section, family.model)]).toEqual([provider.type, family.model, true]);
+      expect(new Set(families.map((family) => family.prefix)).size).toBe(families.length);
+    }
   });
 
   it("prices every model with rates the gateway reads, in their unit and band, of a kind that fits", () => {

@@ -1,8 +1,9 @@
 /**
  * Deepgram and fal's `fal.run` through a live v2 deployment (plan step 4c):
  * Deepgram's prerecorded speech to text, sent as raw audio and billed by the
- * seconds its answer reports, and a fal image model billed by the units its
- * `x-fal-billable-units` header reports. Everything is made through the
+ * seconds its answer reports; Deepgram's text to speech, billed by the
+ * request's characters at its voice family's price; and a fal image model
+ * billed by the units its `x-fal-billable-units` header reports. Everything is made through the
  * management API and removed afterwards.
  *
  *   V2_BASE_URL=https://gateway.example.com \
@@ -53,7 +54,7 @@ before(async () => {
       authentication: { type: "api_key", end_user: { source: "header", header: "x-end-user-id" } },
       routing: {
         providers: {
-          [deepgramSlug]: { provider_endpoints: ["POST /v1/listen"], models: ["nova-3"] },
+          [deepgramSlug]: { provider_endpoints: ["POST /v1/listen", "POST /v1/speak"], models: ["nova-3", "aura-2-thalia-en", "aura-asteria-en"] },
           [falSlug]: { provider_endpoints: ["POST /run/{model...}"], models: ["fal-ai/flux/dev"] },
         },
       },
@@ -139,6 +140,35 @@ test("Deepgram bills the language it detected", { skip }, async () => {
   await response.json();
   // French, at the monolingual $0.0043 a minute, not the multilingual rate.
   assert.equal((await usageOf(user)).cost_nano, 2_150_000);
+});
+
+/** 33 characters. */
+const SPOKEN = "Hello from the gateway cost test.";
+
+test("Deepgram speaks an Aura-2 voice and bills the request's characters at the Aura-2 price", { skip }, async () => {
+  const user = `smoke-dg-speak-${run}`;
+  const callback = encodeURIComponent("https://callback.example.com/hook");
+  const response = await call(deepgramSlug, `v1/speak?model=aura-2-thalia-en&callback=${callback}`, JSON.stringify({ text: SPOKEN }), user, "application/json");
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal(response.headers.get("content-type"), "audio/mpeg");
+  assert.equal(response.headers.get("x-mock-model"), "aura-2-thalia-en");
+  // The callback is removed, so the recording comes back in the answer.
+  assert.equal(response.headers.get("x-mock-callback-received"), "false");
+  assert.equal((await response.arrayBuffer()).byteLength, 1024);
+  const usage = await usageOf(user);
+  assert.equal(usage.charges, 1);
+  // 33 characters at $30 per million.
+  assert.equal(usage.cost_nano, 990_000);
+});
+
+test("Deepgram speaks its default voice, Aura-1's asteria, when the request names none, at the Aura-1 price", { skip }, async () => {
+  const user = `smoke-dg-speak-default-${run}`;
+  const response = await call(deepgramSlug, "v1/speak", JSON.stringify({ text: SPOKEN }), user, "application/json");
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal(response.headers.get("x-mock-model"), "");
+  await response.arrayBuffer();
+  // 33 characters at $15 per million.
+  assert.equal((await usageOf(user)).cost_nano, 495_000);
 });
 
 test("fal.run bills the units its header reports", { skip }, async () => {

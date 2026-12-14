@@ -3,9 +3,11 @@
  * its service-mode tables. A provider's own model is read as itself. A model
  * of a gateway that serves other providers' models (`modelNamespaces`, Vercel
  * AI Gateway) is read as the provider its namespace names: `openai/gpt-4o` is
- * OpenAI's `gpt-4o`. The one place this mapping is applied, so pricing and
- * service modes always agree on it.
+ * OpenAI's `gpt-4o`. A model of a family the provider prices as one
+ * (`modelFamilies`, Deepgram's voices) is read as its family's entry. The one
+ * place this mapping is applied, so pricing and service modes always agree on it.
  */
+import type { ModelFamily } from "./declaration.ts";
 import { builtInProvider } from "./index.ts";
 
 export interface ListedModel {
@@ -19,10 +21,30 @@ export function listedAs(type: string, model: string): ListedModel {
   // Something of the customer's own, all priced as one entry (an ElevenLabs agent's id, 11a).
   const byPrefix = provider?.listedByPrefix;
   if (byPrefix !== undefined && hasPrefix(model, byPrefix.prefix)) return { type: byPrefix.type, model: byPrefix.model };
+  const family = familyOf(provider?.modelFamilies, model);
+  if (family !== null) return { type, model: family };
   return listedIn(provider?.modelNamespaces, type, model);
 }
 
-/** Whether a model id starts with `prefix` and has more after it: the one test of an id's prefix (`listedByPrefix`, `modelPrefix`). */
+/**
+ * The provider type and model id our list prices `model` under when only a family applies: its family's
+ * entry, or the model itself. For a reader of our list that keeps every other id as written: a rewrite's
+ * target, a cross-check's list rate.
+ */
+export function listedByFamily(type: string, model: string): ListedModel {
+  return { type, model: familyOf(builtInProvider(type)?.modelFamilies, model) ?? model };
+}
+
+/** The family entry `model` is priced as (`modelFamilies`): the longest prefix it has, or null when none. */
+export function familyOf(families: readonly ModelFamily[] | undefined, model: string): string | null {
+  let found: ModelFamily | null = null;
+  for (const family of families ?? []) {
+    if (hasPrefix(model, family.prefix) && (found === null || family.prefix.length > found.prefix.length)) found = family;
+  }
+  return found?.model ?? null;
+}
+
+/** Whether a model id starts with `prefix` and has more after it: the one test of an id's prefix (`listedByPrefix`, `modelFamilies`, `modelPrefix`). */
 export function hasPrefix(model: string, prefix: string): boolean {
   return model.length > prefix.length && model.startsWith(prefix);
 }

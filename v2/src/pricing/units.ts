@@ -138,11 +138,14 @@ export function meterCases(declaration: ProviderEndpointDeclaration): readonly (
         // The request's measure bills, exactly, with the header beside it
         // when it comes; without the header, the measure alone.
         const exact = { ...NO_TOKENS, units: Object.fromEntries(measures.map((measure) => [measure.unit, sample(measure.unit)])) };
-        const way: UsageObservation[] = [{ ...exact, units: { [meter.unit]: sample(meter.unit), ...exact.units }, secondaryUnits: [meter.unit] }, exact];
+        // A header in the measure's own unit is only compared with it, never kept (Deepgram's `dg-char-count`).
+        const sameUnit = Object.hasOwn(exact.units, meter.unit);
+        const way: UsageObservation[] = sameUnit ? [exact] : [{ ...exact, units: { [meter.unit]: sample(meter.unit), ...exact.units }, secondaryUnits: [meter.unit] }, exact];
         // A request whose measure is in doubt: every unit an estimate, the dearest billed.
         if (meter.inDoubtWhen !== undefined) {
           const both = { ...exact, units: { [meter.unit]: sample(meter.unit), ...exact.units } };
-          way.push({ ...both, estimatedUnits: Object.keys(both.units) as Unit[] }, { ...exact, estimatedUnits: Object.keys(exact.units) as Unit[] });
+          if (!sameUnit) way.push({ ...both, estimatedUnits: Object.keys(both.units) as Unit[] });
+          way.push({ ...exact, estimatedUnits: Object.keys(exact.units) as Unit[] });
         }
         return [way];
       }

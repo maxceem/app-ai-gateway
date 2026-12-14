@@ -451,7 +451,9 @@ export type ListedRate = (unit: Unit) => number | null;
  * The request's measure as the billed usage, exact, with the header's amount
  * kept beside it as a secondary measure (`headerRole: "cross_check"`). With
  * no header, the request's measure bills alone, still exact. With only the
- * header, it bills as an estimate.
+ * header, it bills as an estimate. A header in the request measure's own unit
+ * (Deepgram's `dg-char-count`, in characters) is only compared with it, never
+ * kept: a usage holds one count per unit.
  */
 function crossChecked(
   declaration: ProviderEndpointDeclaration,
@@ -464,6 +466,7 @@ function crossChecked(
   if (header === null) return measured;
   if (measured === null) return { ...header, estimatedUnits: [headerUnit] };
   checkHeader(declaration, header, measured, headerUnit, listedRate);
+  if (measured.units?.[headerUnit] !== undefined) return measured;
   return { ...measured, units: { ...header.units, ...measured.units }, secondaryUnits: [headerUnit] };
 }
 
@@ -484,17 +487,18 @@ function inDoubt(usage: UsageObservation | null): UsageObservation | null {
  * their ratio is the header's expected amount per unit of the request's
  * measure (ElevenLabs: about 0.2 credits per character on Flash, 0.4 on
  * Multilingual v2, T27). A small text may round up a little, so a gap of 2
- * whole units, or half the expected amount, is allowed.
+ * whole units, or half the expected amount, is allowed. A header in the
+ * measure's own unit should report the same count, so any gap over 2 is logged.
  */
 function checkHeader(declaration: ProviderEndpointDeclaration, header: UsageObservation, measured: UsageObservation, headerUnit: Unit, listedRate: ListedRate | null): void {
   const headerAmount = (header.units?.[headerUnit] ?? 0) / unitScale(headerUnit);
   const headerRate = listedRate?.(headerUnit) ?? null;
   for (const [unit, count] of Object.entries(measured.units ?? {}) as [Unit, number][]) {
-    if (unit === headerUnit) continue;
     const amount = count / unitScale(unit);
     const unitRate = listedRate?.(unit) ?? null;
-    const expected = headerRate === null || unitRate === null ? null : (amount * unitRate) / headerRate;
-    const far = expected !== null && Math.abs(headerAmount - expected) > Math.max(2, expected / 2);
+    const expected = unit === headerUnit ? amount : headerRate === null || unitRate === null ? null : (amount * unitRate) / headerRate;
+    const allowed = unit === headerUnit ? 2 : Math.max(2, (expected ?? 0) / 2);
+    const far = expected !== null && Math.abs(headerAmount - expected) > allowed;
     if ((headerAmount === 0 && amount > 0) || far) {
       log("info", "header_cross_check_differs", {
         provider_endpoint: providerEndpointOf(declaration),
