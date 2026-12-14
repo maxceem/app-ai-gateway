@@ -120,8 +120,9 @@ describe("fal models priced per unit or per request, of any kind", () => {
     const units = (body: Record<string, unknown>, kind?: string) => requestUsage(run!, { body, query: new URLSearchParams() }, kind)?.units?.model_units;
     // Text to speech names no image or frame: one unit.
     expect(units({ text: "Hello" }, "audio")).toBe(1000);
-    // An image count the gateway cannot read leaves no image measure: still one unit.
+    // An image count the gateway cannot read, or of 0, never brings it below one unit.
     expect(units({ prompt: "a cat", num_images: "many" }, "image")).toBe(1000);
+    expect(units({ text: "Hello", num_images: 0 }, "audio")).toBe(1000);
     // A 2048 × 2048 image is 4 megapixels; 48 frames at 24 fps are 2 seconds.
     expect(units({ prompt: "a cat", image_size: { width: 2048, height: 2048 } }, "image")).toBe(4000);
     expect(units({ prompt: "a cat", num_frames: 48 }, "video")).toBe(2000);
@@ -142,11 +143,15 @@ describe("fal models priced per unit or per request, of any kind", () => {
     listTestModels();
     const { appId, slug, key } = await setup(RUN);
     fetchSpy.mockImplementation(async () => Response.json({ ok: true }));
+    // Image fields mean nothing to these models, so a client may send any value: none brings the charge to 0.
     await call("POST", `/v2/apps/${appId}/proxy/${slug}/run/fal-ai/test/tts`, key, { text: "Hello" });
-    await call("POST", `/v2/apps/${appId}/proxy/${slug}/run/fal-ai/test/mesh`, key, { image_url: "https://example.com/a.png" });
+    await call("POST", `/v2/apps/${appId}/proxy/${slug}/run/fal-ai/test/tts`, key, { text: "Hello", num_images: 0 });
+    await call("POST", `/v2/apps/${appId}/proxy/${slug}/run/fal-ai/test/mesh`, key, { image_url: "https://example.com/a.png", num_images: "many" });
+    const one = { unit: "model_units", units: 1000, measured: "estimated", price_is_estimate: 1 };
     expect(await charges(appId)).toMatchObject([
-      { model: "fal-ai/test/tts", unit: "model_units", units: 1000, measured: "estimated", price_is_estimate: 1, cost_nano: 100_000_000 },
-      { model: "fal-ai/test/mesh", unit: "model_units", units: 1000, measured: "estimated", price_is_estimate: 1, cost_nano: 50_000_000 },
+      { model: "fal-ai/test/tts", ...one, cost_nano: 100_000_000 },
+      { model: "fal-ai/test/tts", ...one, cost_nano: 100_000_000 },
+      { model: "fal-ai/test/mesh", ...one, cost_nano: 50_000_000 },
     ]);
     expect(warned("usage_report_missing")).toBe(true);
   });
@@ -193,8 +198,8 @@ describe("fal models priced per unit or per request, of any kind", () => {
       ]);
     });
 
-    it("keeps the one-unit estimate when an audio job's result has no units header", async () => {
-      const { rows } = await job("fal-ai/test/tts", { text: "Hello" }, () => Response.json({ audio: {} }));
+    it("keeps the one-unit estimate when an audio job's result has no units header, whatever image count it names", async () => {
+      const { rows } = await job("fal-ai/test/tts", { text: "Hello", num_images: 0 }, () => Response.json({ audio: {} }));
       expect(rows).toMatchObject([{ kind: "estimate", unit: "model_units", units: 1000, measured: "estimated", cost_nano: 100_000_000 }]);
     });
 
