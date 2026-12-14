@@ -148,6 +148,7 @@ function requestUsageOf(counts: Readonly<Partial<Record<Unit, number>>>, estimat
 export function requestUsage(declaration: ProviderEndpointDeclaration, fields: RequestFields, priceKind?: string): UsageObservation | null {
   if (declaration.meter.kind === "request_count") return requestUsageOf({ requests: 1 }, false);
   // Every measure the request gives, each in its own unit; one it does not give is left out.
+  // A later measure in the same unit replaces an earlier one.
   const counts: Partial<Record<Unit, number>> = {};
   for (const measure of requestMeasuresOf(declaration.meter)) {
     const amount = measuredAmount(measure, fields, priceKind);

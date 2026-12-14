@@ -172,9 +172,10 @@ export type RequestMeasure =
   /** How many images the request asks for. */
   | { readonly measure: "image_count"; readonly field: string; readonly default?: number }
   /**
-   * Always one: one request, or one output a request always makes (a video
-   * model's one video). Lets a price per request or per output bill a job's
-   * estimate.
+   * Always one: one request, one output a request always makes (a video
+   * model's one video), or one billed unit as a floor that a later measure in
+   * the same unit replaces (fal's `model_units`). Lets a price per request,
+   * per output or per unit bill a job's estimate.
    */
   | { readonly measure: "one" }
   /**
