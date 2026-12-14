@@ -290,7 +290,8 @@ describe("operator authentication", () => {
     const secondOrganizationId = await seedOrganization("second-tenant", userId, "member");
     // Selection replaces the console's cached session, so its account metadata
     // must be identical to the regular session endpoint's response.
-    const expiresAt = "2026-12-14T00:00:00.000Z";
+    // A year from now: a fixed date would expire and lock the member out.
+    const expiresAt = new Date(Date.now() + 365 * 86_400_000).toISOString();
     await env.DB.prepare("UPDATE mgmt_organization SET expires_at = ? WHERE id = ?")
       .bind(expiresAt, secondOrganizationId).run();
 
