@@ -45,7 +45,7 @@ test("a release date is added once and never moved or removed", () => {
   assert.deepEqual(priceUpdateProblems(list({ a: dated }), list({ a: model })), ["openai/a: release_date 2026-05-01 → gone"]);
 });
 
-test("a rate that moves more than 3x, or to or from free, fails, in any mode", () => {
+test("a rate that moves more than 3x, or to free, fails, in any mode", () => {
   // A mode priced by a factor moves with the standard rate, and says so too.
   assert.deepEqual(priceUpdateProblems(list({ a: model }), list({ a: { ...model, output: 30 } })), [
     "openai/a: output $8 → $30, more than 3x",
@@ -57,6 +57,9 @@ test("a rate that moves more than 3x, or to or from free, fails, in any mode", (
     "openai/a: fast input $4 → $0",
     "openai/a: flex input $1 → $0",
   ]);
+  // A free preview taking its first real price passes: no ratio compares with $0.
+  const free = { kind: "text", input: 0, output: 0, modes: { fast: { factor: 2 } } };
+  assert.deepEqual(priceUpdateProblems(list({ a: free }), list({ a: { ...free, input: 0.19, output: 1.5 } })), []);
   const dearer = { ...model, modes: { ...model.modes, fast: { factor: 7 } } };
   assert.deepEqual(priceUpdateProblems(list({ a: model }), list({ a: dearer })), [
     "openai/a: fast input $4 → $14, more than 3x",
