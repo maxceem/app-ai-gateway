@@ -31,6 +31,7 @@
 import type { ServiceModeField, ServiceRegion } from "../usage/service-modes.ts";
 import type { PassthroughPath } from "./matcher.ts";
 import type { Modality } from "../usage/observation.ts";
+import type { ModelKind } from "../pricing/units.ts";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -675,7 +676,7 @@ export interface ProviderEndpointDeclaration {
    * connection) is not one it is saved against. A model with no kind is judged
    * by its price alone.
    */
-  readonly modelKinds?: readonly string[];
+  readonly modelKinds?: readonly ModelKind[];
   /**
    * The form of model id it serves, where a provider serves its own plain
    * names and other makers' `maker/model` ids at different paths: Perplexity's

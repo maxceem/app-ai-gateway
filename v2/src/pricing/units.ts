@@ -31,9 +31,30 @@ export function scaledCount(unit: Unit, value: number): number {
   return Math.ceil(Number(scaled.toPrecision(15)));
 }
 
+/**
+ * Every kind of model the price list may name (`kind` on an entry). This is
+ * the one list: the shipped price file's test and the tools that write the
+ * price list read it from here. An operation serves the kinds its
+ * `modelKinds` names, or every kind.
+ */
+export const MODEL_KINDS = ["text", "image", "speech", "transcription", "embedding", "realtime", "live", "agent", "video", "audio", "3d"] as const;
+
+/** A kind of model the price list may name. */
+export type ModelKind = (typeof MODEL_KINDS)[number];
+
+/** Whether `value` is a kind of model the price list may name. */
+export function isModelKind(value: unknown): value is ModelKind {
+  return (MODEL_KINDS as readonly unknown[]).includes(value);
+}
+
+/** The kinds a session runs as: each may bill by time. */
+const SESSION_KINDS: readonly ModelKind[] = ["transcription", "realtime", "live", "agent", "video"];
+
 export interface UnitRate {
   /** The rate's name in a price (the price file and a customer's rates), in dollars per `amount`. */
   readonly field: string;
+  /** The kinds of model it may price. Missing: every kind. Token rates fit every kind. */
+  readonly kinds?: readonly ModelKind[];
   /** The units it bills. A time rate bills any time unit. */
   readonly units: readonly Unit[];
   /** How many stored counts one rate amount covers: 60,000 for a rate per minute on milliseconds. */
@@ -54,17 +75,17 @@ const TIME_UNITS: readonly Unit[] = ["audio_seconds", "video_seconds", "session_
  * request, and among those the dearest (`preferred` in `./tokens.ts`).
  */
 export const UNIT_RATES: readonly UnitRate[] = [
-  { field: "per_minute", units: TIME_UNITS, per: 60 * MILLI_SCALE },
-  { field: "per_hour", units: TIME_UNITS, per: 3600 * MILLI_SCALE },
-  { field: "per_second", units: TIME_UNITS, per: MILLI_SCALE },
-  { field: "per_image", units: ["images"], per: 1 },
-  { field: "per_video", units: ["videos"], per: 1 },
-  { field: "per_megapixel", units: ["megapixels"], per: MILLI_SCALE },
-  { field: "per_million_characters", units: ["characters"], per: 1_000_000 },
-  { field: "per_credit", units: ["credits"], per: MILLI_SCALE },
-  { field: "per_unit", units: ["model_units"], per: MILLI_SCALE },
+  { field: "per_minute", kinds: SESSION_KINDS, units: TIME_UNITS, per: 60 * MILLI_SCALE },
+  { field: "per_hour", kinds: SESSION_KINDS, units: TIME_UNITS, per: 3600 * MILLI_SCALE },
+  { field: "per_second", kinds: SESSION_KINDS, units: TIME_UNITS, per: MILLI_SCALE },
+  { field: "per_image", kinds: ["image"], units: ["images"], per: 1 },
+  { field: "per_video", kinds: ["video"], units: ["videos"], per: 1 },
+  { field: "per_megapixel", kinds: ["image"], units: ["megapixels"], per: MILLI_SCALE },
+  { field: "per_million_characters", kinds: ["speech"], units: ["characters"], per: 1_000_000 },
+  { field: "per_credit", kinds: ["speech", "transcription"], units: ["credits"], per: MILLI_SCALE },
+  { field: "per_unit", kinds: ["image", "video", "audio", "3d"], units: ["model_units"], per: MILLI_SCALE },
   { field: "per_request", units: ["requests"], per: 1 },
-  { field: "per_text_message", units: ["text_messages"], per: 1, additive: true },
+  { field: "per_text_message", kinds: ["realtime", "live", "agent"], units: ["text_messages"], per: 1, additive: true },
 ];
 
 /** The names of every unit rate. */
