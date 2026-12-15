@@ -1,5 +1,51 @@
 {
   "openai": {
+    "gpt-audio": {
+      "kind": "text",
+      "input": 2.5,
+      "output": 10.0,
+      "audio_input": 32.0,
+      "audio_output": 64.0,
+      "author": "OpenAI",
+      "release_date": "2026-12-14"
+    },
+    "gpt-audio-mini": {
+      "kind": "text",
+      "input": 0.6,
+      "output": 2.4,
+      "audio_input": 10.0,
+      "audio_output": 20.0,
+      "author": "OpenAI",
+      "release_date": "2026-12-14"
+    },
+    "gpt-audio-1.5": {
+      "kind": "text",
+      "input": 2.5,
+      "output": 10.0,
+      "audio_input": 32.0,
+      "audio_output": 64.0,
+      "author": "OpenAI",
+      "release_date": "2026-12-14"
+    },
+    "gpt-6.3-astra": {
+      "kind": "text",
+      "input": 8.0,
+      "cached_input": 0.4,
+      "cache_write": 10.0,
+      "cache_write_12h": 20.0,
+      "output": 40.0,
+      "long_input": 16.0,
+      "long_cached_input": 0.8,
+      "long_cache_write": 20.0,
+      "long_cache_write_12h": 40.0,
+      "long_output": 60.0,
+      "long_context_threshold": 272000,
+      "author": "OpenAI",
+      "modes": {
+        "fast": { "factor": 2.0 }
+      },
+      "release_date": "2026-12-14"
+    },
     "gpt-live-1.1": {
       "kind": "live",
       "per_minute": 0.05,
@@ -1266,6 +1312,14 @@
     }
   },
   "gemini": {
+    "gemini-nano-banana-3": {
+      "kind": "image",
+      "input": 1.5,
+      "output": 7.5,
+      "image_output": 30.0,
+      "author": "Google",
+      "release_date": "2026-12-14"
+    },
     "gemini-4-live": {
       "kind": "realtime",
       "input": 0.75,
@@ -1662,6 +1716,23 @@
     }
   },
   "perplexity": {
+    "openai/gpt-6.3-astra": {
+      "kind": "text",
+      "input": 8.0,
+      "cached_input": 0.4,
+      "cache_write": 10.0,
+      "output": 40.0,
+      "long_input": 16.0,
+      "long_cached_input": 0.8,
+      "long_cache_write": 20.0,
+      "long_output": 60.0,
+      "long_context_threshold": 272000,
+      "author": "OpenAI",
+      "modes": {
+        "priority": { "factor": 2.0 }
+      },
+      "release_date": "2026-12-14"
+    },
     "google/gemini-4-carbon": {
       "kind": "text",
       "input": 4.0,
@@ -1723,7 +1794,7 @@
       "long_context_threshold": 272000,
       "author": "OpenAI",
       "modes": {
-        "flex": { "factor": 0.5 },
+        "flex": { "factor": 0.5, "input": 4.0, "cached_input": 0.2, "cache_write": 5.0, "output": 20.0, "long_input": 8.0, "long_cached_input": 0.4, "long_cache_write": 10.0, "long_output": 30.0, "unlisted_since": "2026-12-14" },
         "priority": { "factor": 2.0 }
       },
       "release_date": "2026-11-19"
@@ -1741,7 +1812,7 @@
       "long_context_threshold": 272000,
       "author": "OpenAI",
       "modes": {
-        "flex": { "factor": 0.5 },
+        "flex": { "factor": 0.5, "input": 1.0, "cached_input": 0.05, "cache_write": 1.25, "output": 5.0, "long_input": 2.0, "long_cached_input": 0.1, "long_cache_write": 2.5, "long_output": 7.5, "unlisted_since": "2026-12-14" },
         "priority": { "factor": 2.0 }
       },
       "release_date": "2026-11-19"
@@ -2432,6 +2503,22 @@
     }
   },
   "together": {
+    "stepfun-ai/Step-5": {
+      "kind": "text",
+      "input": 1.0,
+      "cached_input": 0.1,
+      "output": 2.7,
+      "author": "StepFun",
+      "release_date": "2026-12-14"
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot": {
+      "kind": "text",
+      "input": 0.2,
+      "cached_input": 0.004,
+      "output": 0.8,
+      "author": "DeepSeek",
+      "release_date": "2026-12-14"
+    },
     "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": {
       "kind": "text",
       "input": 0.6,
@@ -2567,7 +2654,8 @@
       "cached_input": 0.04,
       "output": 1.2,
       "author": "Reflection",
-      "release_date": "2026-10-05"
+      "release_date": "2026-10-05",
+      "retirement_date": "2026-12-18"
     },
     "nvidia/NVIDIA-Nemotron-3.5-Super-VL": {
       "kind": "text",
@@ -2632,9 +2720,9 @@
     },
     "zai-org/GLM-5.3": {
       "kind": "text",
-      "input": 1.4,
-      "cached_input": 0.26,
-      "output": 4.4,
+      "input": 1.26,
+      "cached_input": 0.234,
+      "output": 3.96,
       "author": "Z.ai",
       "modes": {
         "us": { "factor": 1.25 }
@@ -2714,6 +2802,13 @@
     }
   },
   "cerebras": {
+    "inkling-2-small": {
+      "kind": "text",
+      "input": 0.0,
+      "output": 0.0,
+      "author": "Thinking Machines",
+      "release_date": "2026-12-14"
+    },
     "qwen-3.8-27b": {
       "kind": "text",
       "input": 0.99,
@@ -2788,7 +2883,7 @@
     "zai-org/GLM-5.4": {
       "kind": "text",
       "input": 1.4,
-      "cached_input": 0.14,
+      "cached_input": 0.18,
       "output": 4.4,
       "author": "Z.ai",
       "release_date": "2026-12-03"
@@ -2938,6 +3033,17 @@
     }
   },
   "bytedance": {
+    "dola-seed-2-1-turbo-260628": {
+      "kind": "text",
+      "input": 0.5,
+      "cached_input": 0.1,
+      "output": 2.5,
+      "author": "ByteDance",
+      "modes": {
+        "flex": { "factor": 0.5, "cached_input": 0.1 }
+      },
+      "release_date": "2026-06-28"
+    },
     "glm-5-4-261123": {
       "kind": "text",
       "input": 1.4,
@@ -3040,7 +3146,8 @@
       "modes": {
         "flex": { "factor": 0.5, "cached_input": 0.1 }
       },
-      "release_date": "2026-06-23"
+      "release_date": "2026-06-23",
+      "unlisted_since": "2026-12-14"
     },
     "seed-2-0-pro-260328": {
       "kind": "text",
@@ -3407,6 +3514,726 @@
     }
   },
   "fal": {
+    "tripo3d/p1/image-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.01,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "tripo3d/tripo/v2.5/multiview-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.01,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "tripo3d/tripo/v2.5/image-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.01,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/hyper3d/rodin": {
+      "kind": "3d",
+      "per_unit": 0.4,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.02,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/hunyuan-3d/v3.1/rapid/image-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.02,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/meshy/rigging": {
+      "kind": "3d",
+      "per_unit": 0.8,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/hyper3d/rodin/v2.5/text-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.4,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/hyper3d/rodin/v2.5": {
+      "kind": "3d",
+      "per_unit": 0.4,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/sam-3/3d-body": {
+      "kind": "3d",
+      "per_unit": 0.02,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/hunyuan3d/v2/multi-view": {
+      "kind": "3d",
+      "per_unit": 0.16,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/hyper3d/rodin/v2": {
+      "kind": "3d",
+      "per_unit": 0.4,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/hunyuan3d-v3/text-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.02,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/hunyuan3d-v3/image-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.02,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/meshy/v6/text-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.8,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/meshy/v6/multi-image-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.4,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/meshy/v6/image-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.8,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/trellis-2": {
+      "kind": "3d",
+      "per_unit": 0.05,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/hunyuan-3d/v3.1/pro/text-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.02,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/hunyuan-3d/v3.1/pro/image-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.02,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "tripo3d/h3.1/multiview-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.01,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "tripo3d/h3.1/text-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.01,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "tripo3d/h3.1/image-to-3d": {
+      "kind": "3d",
+      "per_unit": 0.01,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/trellis": {
+      "kind": "3d",
+      "per_unit": 0.02,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/hunyuan-motion": {
+      "kind": "3d",
+      "per_unit": 0.08,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/sam-3/3d-objects": {
+      "kind": "3d",
+      "per_unit": 0.02,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/minimax-music/v2": {
+      "kind": "audio",
+      "per_unit": 0.03,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kokoro/american-english": {
+      "kind": "audio",
+      "per_unit": 0.02,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/chatterbox/speech-to-speech": {
+      "kind": "audio",
+      "per_unit": 0.015,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/chatterbox/text-to-speech": {
+      "kind": "audio",
+      "per_unit": 0.025,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/minimax/speech-02-turbo": {
+      "kind": "audio",
+      "per_unit": 0.06,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "sonilo/v1.1/text-to-sound-effects": {
+      "kind": "audio",
+      "per_unit": 0.0018,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "sonilo/v1.1/text-to-music": {
+      "kind": "audio",
+      "per_unit": 0.0025,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/index-tts-2/text-to-speech": {
+      "kind": "audio",
+      "per_unit": 0.002,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "cassetteai/music-generator": {
+      "kind": "audio",
+      "per_unit": 0.02,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/inworld-tts": {
+      "kind": "audio",
+      "per_unit": 0.01,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/lyria3/pro": {
+      "kind": "audio",
+      "per_unit": 0.08,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bytedance/seed-audio-1.0": {
+      "kind": "audio",
+      "per_unit": 0.1875,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/gemini-3.1-flash-tts": {
+      "kind": "audio",
+      "per_unit": 0.05,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/minimax/speech-2.8-turbo": {
+      "kind": "audio",
+      "per_unit": 0.06,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/minimax/speech-2.8-hd": {
+      "kind": "audio",
+      "per_unit": 0.1,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "xai/tts/v1": {
+      "kind": "audio",
+      "per_unit": 0.015,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/minimax/speech-02-hd": {
+      "kind": "audio",
+      "per_unit": 0.1,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/ace-step/prompt-to-audio": {
+      "kind": "audio",
+      "per_unit": 0.0002,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bytedance/seed-audio-1.5/text-to-audio": {
+      "kind": "audio",
+      "per_unit": 0.15,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "google/nano-banana-2.1/edit": {
+      "kind": "image",
+      "per_unit": 1.0,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "google/nano-banana-2.1": {
+      "kind": "image",
+      "per_unit": 1.0,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/flux/dev/image-to-image": {
+      "kind": "image",
+      "per_unit": 0.03,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/bria/background/remove": {
+      "kind": "image",
+      "per_unit": 0.018,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/flux-2/edit": {
+      "kind": "image",
+      "per_unit": 0.012,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/flux-2": {
+      "kind": "image",
+      "per_unit": 0.012,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bytedance/seedream/v5/pro/text-to-image": {
+      "kind": "image",
+      "per_unit": 0.0675,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bytedance/seedream/v5/pro/edit": {
+      "kind": "image",
+      "per_unit": 0.0675,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/flux-2/flash/edit": {
+      "kind": "image",
+      "per_unit": 0.005,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/flux-2/flash": {
+      "kind": "image",
+      "per_unit": 0.005,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/sana": {
+      "kind": "image",
+      "per_unit": 0.001,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/flux-lora/image-to-image": {
+      "kind": "image",
+      "per_unit": 0.035,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/flux-lora": {
+      "kind": "image",
+      "per_unit": 0.035,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/seedvr/upscale/image": {
+      "kind": "image",
+      "per_unit": 0.001,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/bytedance/seedream/v4.5/text-to-image": {
+      "kind": "image",
+      "per_unit": 0.04,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/bytedance/seedream/v4.5/edit": {
+      "kind": "image",
+      "per_unit": 0.04,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/sam-3/image": {
+      "kind": "image",
+      "per_unit": 0.005,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/film": {
+      "kind": "image",
+      "per_unit": 0.0013,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/moondream-next/detection": {
+      "kind": "image",
+      "per_unit": 0.0011,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/z-image/turbo": {
+      "kind": "image",
+      "per_unit": 0.005,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/nano-banana": {
+      "kind": "image",
+      "per_unit": 0.0398,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/nano-banana/edit": {
+      "kind": "image",
+      "per_unit": 0.0398,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/nano-banana-pro": {
+      "kind": "image",
+      "per_unit": 0.15,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/nano-banana-pro/edit": {
+      "kind": "image",
+      "per_unit": 0.15,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/nano-banana-2": {
+      "kind": "image",
+      "per_unit": 0.08,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "openai/gpt-image-2": {
+      "kind": "image",
+      "per_unit": 1.0,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bria/fibo-2/edit": {
+      "kind": "image",
+      "per_unit": 0.04,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "openai/gpt-image-2/edit": {
+      "kind": "image",
+      "per_unit": 1.0,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "blackforestlabs/flux-3/edit-image": {
+      "kind": "image",
+      "per_unit": 0.048,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/nano-banana-2/edit": {
+      "kind": "image",
+      "per_unit": 0.08,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "microsoft/mai-image-2.7/edit": {
+      "kind": "image",
+      "per_unit": 1.0,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "alibaba/wan-3.0/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.05,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "alibaba/wan-3.0-prime/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.05,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "alibaba/wan-3.0/reference-to-video": {
+      "kind": "video",
+      "per_unit": 0.05,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/pixverse/v6/text-to-video": {
+      "kind": "video",
+      "per_unit": 0.005,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/pixverse/v6/extend": {
+      "kind": "video",
+      "per_unit": 0.005,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/pixverse/v6/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.005,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/o3/standard/video-to-video/edit": {
+      "kind": "video",
+      "per_unit": 0.14,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/o3/standard/text-to-video": {
+      "kind": "video",
+      "per_unit": 0.14,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/o3/standard/reference-to-video": {
+      "kind": "video",
+      "per_unit": 0.14,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/veo3.1/fast/first-last-frame-to-video": {
+      "kind": "video",
+      "per_unit": 0.15,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/o3/standard/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.14,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/veo3.1/fast": {
+      "kind": "video",
+      "per_unit": 0.15,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bytedance/seedance-2.0/mini/text-to-video": {
+      "kind": "video",
+      "per_unit": 0.007,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/veo3.1/fast/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.15,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bytedance/seedance-2.0/mini/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.007,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bytedance/seedance-2.0/mini/reference-to-video": {
+      "kind": "video",
+      "per_unit": 0.007,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bytedance/seedance-2.5/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.0214,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/v2.6/pro/text-to-video": {
+      "kind": "video",
+      "per_unit": 0.07,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bytedance/seedance-2.5/reference-to-video": {
+      "kind": "video",
+      "per_unit": 0.0214,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/v2.6/pro/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.07,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "xai/grok-imagine-video/v1.5/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.01,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "veed/video-background-removal/fast": {
+      "kind": "video",
+      "per_unit": 0.008,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/bytedance/seedance/v1/pro/fast/image-to-video": {
+      "kind": "video",
+      "per_unit": 1.0,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/o3/pro/reference-to-video": {
+      "kind": "video",
+      "per_unit": 0.14,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/o3/pro/video-to-video/edit": {
+      "kind": "video",
+      "per_unit": 0.14,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/o3/pro/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.14,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bytedance/seedance-2.0/fast/text-to-video": {
+      "kind": "video",
+      "per_unit": 0.0112,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bytedance/seedance-2.0/fast/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.0112,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "bytedance/seedance-2.0/fast/reference-to-video": {
+      "kind": "video",
+      "per_unit": 0.0112,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "xai/grok-imagine-video/text-to-video": {
+      "kind": "video",
+      "per_unit": 0.05,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "xai/grok-imagine-video/reference-to-video": {
+      "kind": "video",
+      "per_unit": 0.05,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "xai/grok-imagine-video/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.05,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/v3/standard/text-to-video": {
+      "kind": "video",
+      "per_unit": 0.14,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/v3/standard/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.14,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/v3/pro/text-to-video": {
+      "kind": "video",
+      "per_unit": 0.14,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/v3/pro/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.14,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "fal-ai/kling-video/v2.5-turbo/pro/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.07,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "minimax/h3-max-turbo/text-to-video": {
+      "kind": "video",
+      "per_unit": 0.025,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "minimax/h3-max-turbo/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.025,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "minimax/h3-max/text-to-video": {
+      "kind": "video",
+      "per_unit": 0.05,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "minimax/h3-max/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.05,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "minimax/h3-max/reference-to-video": {
+      "kind": "video",
+      "per_unit": 0.05,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "blackforestlabs/flux-3-max/text-to-video": {
+      "kind": "video",
+      "per_unit": 0.085,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
+    "blackforestlabs/flux-3-max/image-to-video": {
+      "kind": "video",
+      "per_unit": 0.085,
+      "author": "fal",
+      "release_date": "2026-12-14"
+    },
     "fal-ai/flux/schnell": {
       "kind": "image",
       "per_unit": 0.003,
