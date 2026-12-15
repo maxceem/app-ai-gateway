@@ -4,7 +4,9 @@
 name: Publish Swift package
 
 on:
+  # Only pull requests into main run here, as in ci.yml.
   pull_request:
+    branches: [main]
     paths:
       - "app-ai-gateway-swift/**"
       - "scripts/publish-swift-package.sh"
