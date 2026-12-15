@@ -14,7 +14,7 @@
 import { describe, expect, it } from "vitest";
 import models from "../src/pricing/models.json";
 import { keyCandidates, loadPriceFile, priceInMode, type ModelPrice } from "../src/pricing/prices.ts";
-import { UNIT_RATES } from "../src/pricing/units.ts";
+import { isModelKind, MODEL_KINDS, UNIT_RATES } from "../src/pricing/units.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
 import { hasPrefix } from "../src/providers/listing.ts";
 import type { ProviderEndpointDeclaration } from "../src/providers/declaration.ts";
@@ -36,26 +36,8 @@ const TIME_FIELDS = ["per_second", "per_minute", "per_hour"];
 /** Every field an entry may have besides its rates. */
 const OTHER_FIELDS = ["kind", "author", "release_date", "retirement_date", "unlisted_since", "long_context_threshold", "modes", "price_changes", "routes_to", "by"];
 
-/** The kinds a model may be. An operation serves the kinds its `modelKinds` names, or every kind. */
-const MODEL_KINDS = ["text", "image", "speech", "transcription", "embedding", "realtime", "live", "agent", "video", "audio", "3d"];
-
-/** A unit rate fits only the kinds of model that bill by it. Token rates fit every kind. */
-const SESSIONS = ["transcription", "realtime", "live", "agent", "video"];
-const UNIT_KINDS: Record<string, readonly string[]> = {
-  per_second: SESSIONS,
-  per_minute: SESSIONS,
-  per_hour: SESSIONS,
-  per_image: ["image"],
-  per_megapixel: ["image"],
-  per_video: ["video"],
-  // fal bills every kind of media it makes in units of its own.
-  per_unit: ["image", "video", "audio", "3d"],
-  per_million_characters: ["speech"],
-  // Text to speech, and transcription that reports credits (ElevenLabs' Scribe).
-  per_credit: ["speech", "transcription"],
-  per_request: MODEL_KINDS,
-  per_text_message: ["realtime", "live", "agent"],
-};
+/** A unit rate fits only the kinds of model that bill by it (`kinds` in units.ts). Token rates fit every kind. */
+const UNIT_KINDS: Record<string, readonly string[]> = Object.fromEntries(UNIT_RATES.map((rate) => [rate.field, rate.kinds ?? MODEL_KINDS]));
 
 /**
  * Where each rate's dollars must fall, both ends exclusive; 0 is allowed too.
@@ -190,7 +172,7 @@ function entryProblems(entry: Entry, models: Record<string, Entry>, section?: st
   }
 
   // The operations that serve this model: those reading its section that admit its kind.
-  const kind = typeof entry.kind === "string" && MODEL_KINDS.includes(entry.kind) ? entry.kind : undefined;
+  const kind = isModelKind(entry.kind) ? entry.kind : undefined;
   const serving = readers?.filter((operation) => kind === undefined || operation.modelKinds === undefined || operation.modelKinds.includes(kind));
   if (kind === undefined) problems.push(`kind ${String(entry.kind)} is not a model kind`);
   else if (serving !== undefined && serving.length === 0) problems.push(`no operation reading ${section} serves the kind ${kind}`);

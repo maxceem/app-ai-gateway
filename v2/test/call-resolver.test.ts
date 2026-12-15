@@ -20,7 +20,7 @@ import {
 } from "../src/pricing/billability.ts";
 import { keyCandidates, PRICE_LIST, reportsCost, servedModes, type CustomerRates, type ModelPrice } from "../src/pricing/prices.ts";
 import { priceInServedMode } from "../src/pricing/tokens.ts";
-import { meterCases } from "../src/pricing/units.ts";
+import { isModelKind, meterCases } from "../src/pricing/units.ts";
 import { BUILT_IN_PROVIDERS } from "../src/providers/index.ts";
 import { compiled, providerEndpointOf } from "../src/providers/provider-endpoint.ts";
 import type { ProviderEndpointDeclaration } from "../src/providers/declaration.ts";
@@ -60,7 +60,7 @@ function randomRates(random: () => number): Record<string, unknown> {
 /** Whether every way `operation`'s answers come out is charged, at every key value and mode, read straight from the charge function. */
 function chargedEveryWay(operation: ProviderEndpointDeclaration, price: ModelPrice): boolean {
   if (reportsCost(operation)) return true;
-  if (operation.modelKinds !== undefined && price.kind !== undefined && !operation.modelKinds.includes(price.kind)) return false;
+  if (operation.modelKinds !== undefined && price.kind !== undefined && !(isModelKind(price.kind) && operation.modelKinds.includes(price.kind))) return false;
   const read = new Set((operation.priceKeys ?? []).map((key) => key.name));
   for (const candidate of keyCandidates(price).candidates) {
     const keys = Object.fromEntries(Object.entries(candidate.values).filter(([name]) => read.has(name)));

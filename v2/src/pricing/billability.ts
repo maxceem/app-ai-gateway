@@ -60,7 +60,7 @@ import {
   type PriceSourceKind,
 } from "./prices.ts";
 import { priceInServedMode } from "./tokens.ts";
-import { meterCases, UNIT_RATES, unitScale } from "./units.ts";
+import { isModelKind, meterCases, UNIT_RATES, unitScale } from "./units.ts";
 import type { Unit } from "../providers/declaration.ts";
 
 /** Why a model cannot be billed on a declaration. */
@@ -214,7 +214,7 @@ type Reach = "full" | "partial" | "none";
  * price with no kind is judged by its rates alone.
  */
 function kindServed(declaration: ProviderEndpointDeclaration, price: ModelPrice): boolean {
-  return declaration.modelKinds === undefined || price.kind === undefined || declaration.modelKinds.includes(price.kind);
+  return declaration.modelKinds === undefined || price.kind === undefined || (isModelKind(price.kind) && declaration.modelKinds.includes(price.kind));
 }
 
 function reach(declaration: ProviderEndpointDeclaration, price: ModelPrice, mode: ServiceMode, keys: Readonly<Record<string, string>> | undefined): Reach {
