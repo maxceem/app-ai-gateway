@@ -11,7 +11,10 @@
 name: CI
 
 on:
+  # Only pull requests into main run here. Work on other branches is
+  # verified locally with `pnpm run verify` before it merges.
   pull_request:
+    branches: [main]
   push:
     branches: [main]
 
