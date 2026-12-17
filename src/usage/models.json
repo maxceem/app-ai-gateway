@@ -123,6 +123,7 @@
       "kind": "transcription",
       "input": 2.5,
       "output": 10.0,
+      "audio_input": 6.0,
       "author": "OpenAI",
       "release_date": "2025-10-17",
       "retirement_date": "2027-02-26"
@@ -692,6 +693,7 @@
       "kind": "transcription",
       "input": 1.25,
       "output": 5.0,
+      "audio_input": 3.0,
       "author": "OpenAI",
       "release_date": "2025-03-20",
       "retirement_date": "2027-02-26"
@@ -700,6 +702,7 @@
       "kind": "transcription",
       "input": 2.5,
       "output": 10.0,
+      "audio_input": 6.0,
       "author": "OpenAI",
       "release_date": "2025-03-20",
       "retirement_date": "2027-02-26"
@@ -1179,7 +1182,7 @@
       "output": 20.0,
       "author": "Google",
       "release_date": "2025-05-01",
-      "retirement_date": "2026-12-18"
+      "retirement_date": "2027-01-30"
     },
     "gemini-2.5-flash-preview-tts": {
       "kind": "speech",
@@ -1187,7 +1190,7 @@
       "output": 10.0,
       "author": "Google",
       "release_date": "2025-05-01",
-      "retirement_date": "2026-12-18"
+      "retirement_date": "2027-01-30"
     },
     "gemini-3.1-flash-tts-preview": {
       "kind": "speech",
@@ -1195,7 +1198,7 @@
       "output": 20.0,
       "author": "Google",
       "release_date": "2026-04-15",
-      "retirement_date": "2026-12-18"
+      "retirement_date": "2027-01-30"
     },
     "gemini-4-hydrogen": {
       "kind": "text",
@@ -1483,6 +1486,14 @@
     }
   },
   "perplexity": {
+    "perplexity/hydra-1-flash": {
+      "kind": "text",
+      "input": 0.15,
+      "cached_input": 0.03,
+      "output": 0.5,
+      "author": "Perplexity",
+      "release_date": "2026-12-17"
+    },
     "openai/gpt-6.3-astra": {
       "kind": "text",
       "input": 8.0,
@@ -2018,10 +2029,26 @@
     }
   },
   "mistral": {
+    "mistral-5-flash": {
+      "kind": "text",
+      "input": 0.21,
+      "cached_input": 0.025,
+      "output": 0.6,
+      "author": "Mistral",
+      "release_date": "2026-12-17"
+    },
+    "mistral-5-nano": {
+      "kind": "text",
+      "input": 0.105,
+      "cached_input": 0.0125,
+      "output": 0.3,
+      "author": "Mistral",
+      "release_date": "2026-12-17"
+    },
     "zai-glm-5-4": {
       "kind": "text",
       "input": 1.4,
-      "cached_input": 0.14,
+      "cached_input": 0.18,
       "output": 4.4,
       "author": "Z.ai",
       "release_date": "2026-12-02"
@@ -2265,6 +2292,24 @@
     }
   },
   "together": {
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214-spot": {
+      "kind": "text",
+      "input": 0.06,
+      "output": 0.24,
+      "author": "DeepSeek",
+      "release_date": "2026-12-17"
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+      "kind": "text",
+      "input": 0.24,
+      "cached_input": 0.0048,
+      "output": 0.96,
+      "author": "DeepSeek",
+      "modes": {
+        "us": { "factor": 1.25 }
+      },
+      "release_date": "2026-12-17"
+    },
     "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot": {
       "kind": "text",
       "input": 0.2,
@@ -2303,7 +2348,8 @@
       "cached_input": 0.075,
       "output": 4.5,
       "author": "Alibaba",
-      "release_date": "2026-11-19"
+      "release_date": "2026-11-19",
+      "retirement_date": "2026-12-18"
     },
     "openai/whisper-large-v3": {
       "kind": "transcription",
@@ -2343,7 +2389,8 @@
       "cached_input": 0.5,
       "output": 7.5,
       "author": "Alibaba",
-      "release_date": "2026-05-21"
+      "release_date": "2026-05-21",
+      "retirement_date": "2026-12-18"
     },
     "meta-models/Muse-Glimmer-30B": {
       "kind": "text",
@@ -2449,14 +2496,16 @@
       "input": 0.15,
       "output": 0.47,
       "author": "Alibaba",
-      "release_date": "2026-08-26"
+      "release_date": "2026-08-26",
+      "retirement_date": "2026-12-18"
     },
     "Qwen/Qwen3.7-Plus": {
       "kind": "text",
       "input": 0.32,
       "output": 1.28,
       "author": "Alibaba",
-      "release_date": "2026-06-02"
+      "release_date": "2026-06-02",
+      "retirement_date": "2026-12-18"
     },
     "deepseek-ai/DeepSeek-V4.1-Flash": {
       "kind": "text",
@@ -2503,7 +2552,8 @@
       "input": 0.5,
       "output": 3.0,
       "author": "Alibaba",
-      "release_date": "2026-04-02"
+      "release_date": "2026-04-02",
+      "retirement_date": "2026-12-18"
     },
     "Qwen/Qwen3.8-2.4T-A95B": {
       "kind": "text",
@@ -2566,8 +2616,8 @@
   "cerebras": {
     "inkling-2-small": {
       "kind": "text",
-      "input": 0.0,
-      "output": 0.0,
+      "input": 0.19,
+      "output": 1.5,
       "author": "Thinking Machines",
       "release_date": "2026-12-14"
     },
@@ -2642,6 +2692,14 @@
     }
   },
   "baseten": {
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+      "kind": "text",
+      "input": 0.25,
+      "cached_input": 0.005,
+      "output": 1.0,
+      "author": "DeepSeek",
+      "release_date": "2026-12-17"
+    },
     "zai-org/GLM-5.4": {
       "kind": "text",
       "input": 1.4,
@@ -2795,6 +2853,22 @@
     }
   },
   "bytedance": {
+    "deepseek-v4-1-flash-261214": {
+      "kind": "text",
+      "input": 0.3,
+      "cached_input": 0.006,
+      "output": 1.2,
+      "author": "DeepSeek",
+      "release_date": "2026-12-14"
+    },
+    "deepseek-v4-1-flash-economy-261214": {
+      "kind": "text",
+      "input": 0.24,
+      "cached_input": 0.005,
+      "output": 0.96,
+      "author": "DeepSeek",
+      "release_date": "2026-12-14"
+    },
     "dola-seed-2-1-turbo-260628": {
       "kind": "text",
       "input": 0.5,
@@ -2869,6 +2943,9 @@
       "cached_input": 0.006,
       "output": 1.2,
       "author": "DeepSeek",
+      "modes": {
+        "flex": { "factor": 0.5 }
+      },
       "release_date": "2026-09-10"
     },
     "deepseek-v4-1-flash-261017": {
